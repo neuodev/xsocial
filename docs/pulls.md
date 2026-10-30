@@ -30,7 +30,8 @@ agent-first: each action of the window is an `AppState` action with its MCP tool
 
 The code says `pull` (`issue_pulls`, `api/src/pulls.rs`), `diff` (`diffs`, `api/src/diffs/`, the
 desktop's `differ/`) and `checkout` (`checkouts.rs`). The window says "Pull request" and "Changed
-files", its button "Order files". "Review" names nothing here, so no one takes it for an AI review.
+files", its button "Prepare for review": it readies the PR for the member's own review, never
+reviews it itself.
 
 ## 2. What is in, what waits
 
@@ -69,7 +70,7 @@ natively, shared by the API and the desktop:
 - **Sizes:** every file GitHub lists, up to its 3,000 a PR (past that, the diff says GitHub
   listed only the first 3,000); however many, all are ordered (§6.1, in passes).
 
-### 3.2 Tables (`api/migrations/0045_pulls.sql`, `0046_layers.sql`, `0047_diffs.sql`)
+### 3.2 Tables (`api/migrations/0045_pulls.sql` to `0048_views.sql`)
 
 - `issue_pulls`: `issue_id`, `repository_id`, `number`, `created_by`, `created_at`, keyed by the
   first three, cascading from the issue and the repository. Title and state are read live (§4).
@@ -84,6 +85,8 @@ natively, shared by the API and the desktop:
 - R2 keeps the snapshot GitHub answered (path, status, +/−, patch, previous path), too big for a
   D1 row, at `orgs/<org>/diffs/<id>.json`, as knowledge files are (api/src/knowledge.rs). It never
   changes, so a diff reads the same once the branch is force-pushed; it goes with its repository.
+- `pull_views`: each member's files viewed, by the PR and path, with the SHA-256 of the change
+  marked: viewed across starting over, unviewed once its change changes (`diffs/views.rs`).
 
 ## 4. The API
 
@@ -105,6 +108,9 @@ POST   diffs/lease           { "device" }    the oldest claimable of mine, with 
 POST   diffs/<id>/lease      { "lease" }     the heartbeat: a new `lease_until` (409: fenced)
 POST   diffs/<id>/answer     { "lease", "groups" }   (409: fenced; 400: `check` refused)
 POST   diffs/<id>/fail       { "lease", "error" }
+GET    diffs/<id>/views      PUT { "paths", "viewed" }: the member's files viewed, a folder at once
+GET    repositories/<id>/pulls/<number>/files     its files now, GitHub's order, before any diff
+GET    repositories/<id>/contents?path=&ref=<sha> a file at a commit: { "text" } (null: not there)
 ```
 
 - **The picker:** GitHub's search (`is:pr repo:acme/app repo:acme/www <search> sort:updated-desc`)
@@ -162,13 +168,15 @@ while signed out or while the device is held. Under one lease, its heartbeat bes
 2. **Order** (Claude): write each patch not a test (`is_test`) as a file, with an index of paths,
    sizes, the layers in order with their descriptions, and the repository's context. Claude Code
    (its system prompt in a file, as `claude.rs` passes it) reads the index, opens the patches it
-   needs, and answers JSON: per layer, its files in the order their changes build on each other
-   (a helper before its callers, a type before its users, an export or route table last), each
-   with its why. `check` reads it; a refused answer is retried once with the problem, then fails.
-   **A large PR** (over 150 files not tests) goes in passes, so no answer outgrows Claude's
-   context: one places each file in a layer, from the index; then one per layer orders its files
-   and writes their whys, reading only that layer's patches, a layer of over 150 split in turn by
-   folder. Code checks each pass and joins them in the layers' order.
+   needs, and answers JSON **keyed by file**: every path a required key, no other allowed (so
+   none is forgotten or made up), each its layer, its number in the layer's order (a helper
+   before its callers, a type before its users, an export or route table last; ties keep the
+   index's order) and its why. `check` reads it; a refused answer is retried once with the
+   problem, then fails. **A large PR** (over 150 files not tests) goes in passes, so no answer
+   outgrows Claude's context nor its schema the command line: placing passes of 300 files at
+   most, from the index; then one per layer orders its files and writes their whys, reading
+   only that layer's patches, a layer of over 150 split in turn by folder. Code checks each pass
+   and joins them in the layers' order.
 3. Answer, and delete the patches' folder; else fail, saying why.
 
 ### 6.2 ⌘-click (docs/navigation.md)
@@ -186,13 +194,18 @@ scrolls there; any other opens a peek beside it, ⌘-clickable in turn.
   `⎇ acme/app#118 Title`, its state (open, draft, merged, closed) and its diff's; "+" opens the
   picker: a repository filter, the search, latest updated first, scrolling (`usePages`, `More`).
 - **A PR opens on its own page** in the issue's place (`Work › #42 › acme/app#118`, Esc back): its
-  title, branch, author and +/−, then its changed files. Its primary `Button` is "Order files".
+  title, branch, author and +/−, then its changed files. Its primary `Button`, "Prepare for
+  review", is at the bar's end. Before it is prepared, its files show as any diff viewer's: as
+  GitHub lists them now (`pulls/<n>/files`), one "Changed files" heading, no viewed boxes.
 - **Changed files:** each layer a heading (`Schema · 2 files`), its files in order, each a folding
   card (path, +/−, why) over its patch as a unified diff; then Other; then **Tests** (12), folded.
   A file tree down the side mirrors the order. The diff component is our own, in `@xsocial/ui`
   (gutters, `+`/`−` tints from DESIGN.md's tokens), each name a ⌘-click target; colours wait.
+  An SVG shows drawn, before | after (`contents` at base and head; an `<img>` of a data URL, so
+  no script runs), its
+  header's "Raw | Rendered" showing its patch.
 - **Who builds it**, above the files: "Ahmed is ordering the files on Ahmed's MacBook · 1m",
-  "Waiting for Ahmed's desktop · 6m", or the failure. Another member's "Order files" asks "Stop
+  "Waiting for Ahmed's desktop · 6m", or the failure. Another member's "Prepare for review" asks "Stop
   Ahmed's and start over?". **Outdated** once the PR moved on: "3 new commits since".
 
 ### 6.4 The agent

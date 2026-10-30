@@ -6,7 +6,7 @@
 use std::sync::Arc;
 
 use tauri::State;
-use xsocial_core::diffs::{Diff, Diffs, Snapshot};
+use xsocial_core::diffs::{Content, Diff, Diffs, PullFiles, Snapshot, Viewed};
 use xsocial_core::pulls::{Linked, Links, Pulls};
 
 use super::Result;
@@ -83,4 +83,44 @@ pub async fn diff(state: State<'_, Arc<AppState>>, id: String) -> Result<Diff> {
 #[tauri::command]
 pub async fn diff_files(state: State<'_, Arc<AppState>>, id: String) -> Result<Snapshot> {
     state.diff_files(&id).await
+}
+
+/// The diff's files the member marked viewed: the PR's page checks them in its tree.
+#[tauri::command]
+pub async fn diff_views(state: State<'_, Arc<AppState>>, id: String) -> Result<Viewed> {
+    state.diff_views(&id).await
+}
+
+/// Marks the diff's files at `paths` viewed, or unmarks them: a file's box, or a folder's.
+#[tauri::command]
+pub async fn mark_diff_views(
+    state: State<'_, Arc<AppState>>,
+    id: String,
+    paths: Vec<String>,
+    viewed: bool,
+) -> Result<Viewed> {
+    state.mark_diff_views(&id, &paths, viewed).await
+}
+
+/// A repository's file at a commit: the PR's page draws an SVG at its base and its head.
+#[tauri::command]
+pub async fn repository_content(
+    state: State<'_, Arc<AppState>>,
+    repository_id: String,
+    path: String,
+    commit: String,
+) -> Result<Content> {
+    state
+        .repository_content(&repository_id, &path, &commit)
+        .await
+}
+
+/// A PR's files as GitHub lists them now: its page before it is prepared for review.
+#[tauri::command]
+pub async fn pull_files(
+    state: State<'_, Arc<AppState>>,
+    repository_id: String,
+    number: u32,
+) -> Result<PullFiles> {
+    state.pull_files(&repository_id, number).await
 }

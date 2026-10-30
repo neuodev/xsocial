@@ -8,7 +8,7 @@ use rmcp::handler::server::wrapper::Parameters;
 use rmcp::{Json, tool, tool_router};
 use schemars::JsonSchema;
 use serde::Deserialize;
-use xsocial_core::diffs::{Diff, Diffs, Snapshot};
+use xsocial_core::diffs::{Content, Diff, Diffs, PullFiles, Snapshot, Viewed};
 use xsocial_core::pulls::{Linked, Links, Pulls};
 
 use super::{Removed, Server, message};
@@ -81,6 +81,42 @@ pub struct DiffArgs {
 pub struct DiffFilesArgs {
     /// The diff's id, as list_pull_request_diffs gives it.
     pub diff: String,
+    /// The files whose patches to read, by path, at most 20; none to list every file without one.
+    #[serde(default)]
+    pub paths: Vec<String>,
+}
+
+#[derive(Debug, Deserialize, JsonSchema)]
+#[serde(rename_all = "camelCase", deny_unknown_fields)]
+pub struct MarkArgs {
+    /// The diff's id, as list_pull_request_diffs gives it.
+    pub diff: String,
+    /// The files to mark, by path, as read_diff_files lists them: every file of a folder to
+    /// mark the folder.
+    pub paths: Vec<String>,
+    /// True to mark them viewed, false to unmark them.
+    pub viewed: bool,
+}
+
+#[derive(Debug, Deserialize, JsonSchema)]
+#[serde(rename_all = "camelCase", deny_unknown_fields)]
+pub struct FileArgs {
+    /// The repository, its id as list_repositories gives it.
+    pub repository_id: String,
+    /// The file's path in it: "web/logo.svg".
+    pub path: String,
+    /// The commit to read it at, its SHA: a PR's `baseSha` for before its change, its `headSha`
+    /// for after.
+    pub commit: String,
+}
+
+#[derive(Debug, Deserialize, JsonSchema)]
+#[serde(rename_all = "camelCase", deny_unknown_fields)]
+pub struct PullFilesArgs {
+    /// The repository the PR is on, its id as search_pull_requests gives it.
+    pub repository_id: String,
+    /// The PR's number: 118 for acme/app#118.
+    pub number: u32,
     /// The files whose patches to read, by path, at most 20; none to list every file without one.
     #[serde(default)]
     pub paths: Vec<String>,
@@ -195,6 +231,73 @@ impl Server {
     ) -> Result<Json<Snapshot>, String> {
         let snapshot = self.state.diff_files(&args.diff).await.map_err(message)?;
         Ok(Json(with_patches(snapshot, &args.paths)))
+    }
+
+    #[tool(
+        description = "The files of a diff (by its id) the user marked viewed, as they check them on the pull request's page: `paths`, in the diff's order. A file stays viewed across starting over until its change changes (a push), then reads unviewed again. Each member's own."
+    )]
+    async fn list_viewed_diff_files(
+        &self,
+        Parameters(args): Parameters<DiffArgs>,
+    ) -> Result<Json<Viewed>, String> {
+        let viewed = self.state.diff_views(&args.diff).await.map_err(message)?;
+        Ok(Json(viewed))
+    }
+
+    #[tool(
+        description = "Marks files of a diff (by its id and their `paths`) viewed for the user, or unmarks them (`viewed` false), as they check them on the pull request's page; a folder is every file in it. Only when the user asks. Returns what reads viewed after."
+    )]
+    async fn mark_diff_files_viewed(
+        &self,
+        Parameters(args): Parameters<MarkArgs>,
+    ) -> Result<Json<Viewed>, String> {
+        let viewed = self
+            .state
+            .mark_diff_views(&args.diff, &args.paths, args.viewed)
+            .await
+            .map_err(message)?;
+        Ok(Json(viewed))
+    }
+
+    #[tool(
+        description = "A file of one of the org's repositories (by its `repositoryId` and `path`) whole, at a `commit` (its SHA): a PR's `baseSha` for before its change, its `headSha` for after. `text`, null where the commit has no such file (an added file's base, a removed file's head). For when a patch isn't enough to say why a file changed. Refused for a file over 1 MB or not text."
+    )]
+    async fn read_repository_file(
+        &self,
+        Parameters(args): Parameters<FileArgs>,
+    ) -> Result<Json<Content>, String> {
+        let content = self
+            .state
+            .repository_content(&args.repository_id, &args.path, &args.commit)
+            .await
+            .map_err(message)?;
+        Ok(Json(content))
+    }
+
+    #[tool(
+        description = "A pull request's changed files (by its `repositoryId` and `number`) as GitHub lists them now, in GitHub's order, before any diff orders them: the commits read (`headSha` into `baseSha`), then each file's `path`, `status`, `additions`, `deletions` and `previous` path when renamed; `truncated` past 3,000. Each file's `patch` only for the `paths` asked for, at most 20 at a time."
+    )]
+    async fn list_pull_request_files(
+        &self,
+        Parameters(args): Parameters<PullFilesArgs>,
+    ) -> Result<Json<PullFiles>, String> {
+        let pull = self
+            .state
+            .pull_files(&args.repository_id, args.number)
+            .await
+            .map_err(message)?;
+
+        // Only the patches asked for, as a diff's files are read (state/diffs.rs).
+        let snapshot = Snapshot {
+            files: pull.files,
+            truncated: pull.truncated,
+        };
+        let read = with_patches(snapshot, &args.paths);
+        Ok(Json(PullFiles {
+            files: read.files,
+            truncated: read.truncated,
+            ..pull
+        }))
     }
 }
 

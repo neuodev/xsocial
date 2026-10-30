@@ -44,6 +44,7 @@ pub mod strategies;
 pub mod tags;
 pub mod throttles;
 pub mod users;
+pub mod viewed;
 pub mod views;
 pub mod webhooks;
 
@@ -97,6 +98,10 @@ impl Db {
 
     pub fn diffs(&self) -> diffs::Diffs<'_> {
         diffs::Diffs { db: self }
+    }
+
+    pub fn viewed(&self) -> viewed::Viewed<'_> {
+        viewed::Viewed { db: self }
     }
 
     pub fn drafts(&self) -> drafts::Drafts<'_> {

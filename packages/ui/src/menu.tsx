@@ -36,12 +36,12 @@ type Look = "pill" | "row";
 // check on the chosen one, and any `actions` below a hairline:
 //
 //   (Acme ▾)
-//   ┌──────────────────────┐
-//   │ ✓ Acme               │
-//   │   Neuodev            │
-//   │ ──────────────────── │
-//   │   Join or create…    │
-//   └──────────────────────┘
+//   ┌──────────────────┐
+//   │ Acme           ✓ │
+//   │ Neuodev          │
+//   │ ──────────────── │
+//   │ Join or create…  │
+//   └──────────────────┘
 //
 // For one choice of a few, where a row of pills would not fit (the header) or would repeat on
 // every row (a member's role). Picking the chosen one again changes nothing. Base UI's Menu runs
@@ -98,30 +98,33 @@ const TRIGGERS: Record<Look, string> = {
 
 const ALIGNS: Record<Look, "start" | "end"> = { pill: "end", row: "start" };
 
+// DESIGN.md's menu (§7): the popover surface, a 0.5px edge, rounded 12px, the menu's lift, 13px
+// text, opening as Linear's does (styles.css's `.menu-pop`: in over 150ms, out at once).
 const popup =
-	"flex flex-col rounded-md border border-hairline bg-canvas-elevated p-1 text-body-md text-ink shadow-[0_2px_2px_rgba(0,0,0,0.04),0_8px_16px_-4px_rgba(0,0,0,0.08)] outline-none";
+	"menu-pop flex flex-col rounded-md border border-popover-edge bg-popover p-1 text-fg-primary text-ui shadow-menu outline-none";
 
-// The list's width: at least 12rem under a pill; a row's own width (Base UI's `--anchor-width`),
-// and never under 12rem, so a row narrowed to its icon (the collapsed sidebar's org, 32px) opens
-// a list its names fit in, rather than one word a line.
+// The list's width: at least 8rem under a pill, compact as Linear's; a row's own width (Base
+// UI's `--anchor-width`), and never under 12rem, so a row narrowed to its icon (the collapsed
+// sidebar's org, 32px) opens a list its names fit in, rather than one word a line.
 const POPUPS: Record<Look, string> = {
-	pill: "min-w-48",
+	pill: "min-w-32",
 	row: "w-(--anchor-width) min-w-48",
 };
 
-// A fixed first column for the check mark, so labels line up whether or not it shows.
+// A compact row, Linear's: 28px, its label then the check mark in a fixed last column, so labels
+// line up whether or not it shows; highlighted in the menu's grey, rounded 8px inside the edge.
 const item =
-	"grid cursor-pointer grid-cols-[1rem_1fr] items-center gap-2 rounded-sm px-2 py-1.5 outline-none select-none data-highlighted:bg-hairline-soft";
+	"grid h-7 cursor-pointer grid-cols-[1fr_1rem] items-center gap-3 rounded-card ps-3 pe-2 outline-none select-none data-highlighted:bg-menu-highlight";
 
 function OptionItem({ option }: { option: Option }) {
 	return (
 		<Base.RadioItem value={option.value} closeOnClick className={item}>
-			<Base.RadioItemIndicator className="col-start-1">
-				<Check className="size-4" aria-hidden />
-			</Base.RadioItemIndicator>
-			<span dir="auto" className="col-start-2 truncate text-start">
+			<span dir="auto" className="col-start-1 truncate text-start">
 				{option.label}
 			</span>
+			<Base.RadioItemIndicator className="col-start-2">
+				<Check className="size-3.5" aria-hidden />
+			</Base.RadioItemIndicator>
 		</Base.RadioItem>
 	);
 }
@@ -131,7 +134,7 @@ function Actions({ actions }: { actions: readonly MenuAction[] }) {
 	if (actions.length === 0) return null;
 	return (
 		<>
-			<Base.Separator className="mx-1 my-1 h-px bg-hairline" />
+			<Base.Separator className="mx-1 my-1 h-px bg-popover-edge" />
 			{actions.map((action) => (
 				<ActionItem key={action.label} action={action} />
 			))}
@@ -142,7 +145,7 @@ function Actions({ actions }: { actions: readonly MenuAction[] }) {
 function ActionItem({ action }: { action: MenuAction }) {
 	return (
 		<Base.Item onClick={action.onClick} className={item}>
-			<span className="col-start-2 text-start text-body">{action.label}</span>
+			<span className="col-start-1 text-start text-fg-secondary">{action.label}</span>
 		</Base.Item>
 	);
 }

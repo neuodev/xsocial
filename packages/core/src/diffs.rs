@@ -141,6 +141,35 @@ pub struct Diff {
     pub updated_at: i64,
 }
 
+/// The files of a diff the member marked viewed, as its page and Zed's tree check them, those
+/// whose change is still the one marked: `{ "paths": ["api/src/lib.rs"] }`, in the diff's order.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, JsonSchema)]
+#[serde(rename_all = "camelCase")]
+pub struct Viewed {
+    pub paths: Vec<String>,
+}
+
+/// A repository's file at one commit, for a pull request's page to draw (an SVG, before and
+/// after): `{ "text": "<svg …>…</svg>" }`; `{ "text": null }` where the commit has no such file.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, JsonSchema)]
+#[serde(rename_all = "camelCase")]
+pub struct Content {
+    pub text: Option<String>,
+}
+
+/// A pull request's changed files as GitHub lists them now, in its order, before any diff orders
+/// them, at the head and base commits read: what its page shows until it is prepared for review.
+/// In JSON: `{ "headSha": "9f3c…", "baseSha": "1d5f…", "files": [ … ], "truncated": false }`.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, JsonSchema)]
+#[serde(rename_all = "camelCase")]
+pub struct PullFiles {
+    pub head_sha: String,
+    pub base_sha: String,
+    pub files: Vec<File>,
+    /// Whether GitHub listed [`MAX_FILES`] and stopped: the pull request has more than these.
+    pub truncated: bool,
+}
+
 /// A pull request's diffs, newest first: `{ "diffs": [ … ] }`.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, JsonSchema)]
 #[serde(rename_all = "camelCase")]

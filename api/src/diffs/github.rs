@@ -1,7 +1,10 @@
-//! What starting a diff asks GitHub's REST API (start.rs), and how it reads the answers: a pull
-//! request's head and base commits, and its changed files a page at a time, each with its patch.
-//! Pure: the paths and the reading are tested natively, without GitHub.
+//! What a diff asks GitHub's REST API, and how it reads the answers: starting one (start.rs), a
+//! pull request's head and base commits, and its changed files a page at a time, each with its
+//! patch; its page drawing a file (content.rs), the file at one commit. Pure: the paths and the
+//! reading are tested natively, without GitHub.
 
+use base64::Engine;
+use base64::engine::general_purpose::STANDARD;
 use serde::Deserialize;
 use serde_json::Value;
 use xsocial_core::diffs::File;
@@ -74,11 +77,117 @@ pub fn read_files(answer: &Value) -> Result<Vec<File>, String> {
     Ok(files)
 }
 
+/// Where a file is at commit `sha`, its path's parts percent-encoded, its slashes kept:
+/// `/repos/acme/app/contents/web/a%20b.svg?ref=9f3c1d2`.
+pub fn contents_path(owner: &str, name: &str, path: &str, sha: &str) -> String {
+    format!("/repos/{owner}/{name}/contents/{}?ref={sha}", encoded(path))
+}
+
+/// Whether `text` names a commit as GitHub writes one: 7 to 40 lower-case hex digits, so nothing
+/// else reaches the query it is put in.
+///
+///   "9f3c1d2" → true; a 40-digit SHA → true; "main", "9F3C1D2", "9f3c&x=1", "9f3c" → false
+pub fn is_commit(text: &str) -> bool {
+    (7..=40).contains(&text.len())
+        && text
+            .bytes()
+            .all(|byte| byte.is_ascii_digit() || (b'a'..=b'f').contains(&byte))
+}
+
+/// `path` with every byte but a letter, a digit, `-`, `.`, `_`, `~` and `/` percent-encoded, as a
+/// URL's path takes it: "web/a b#1.svg" → "web/a%20b%231.svg"; "é" (2 bytes) → "%C3%A9".
+fn encoded(path: &str) -> String {
+    path.bytes()
+        .map(|byte| match byte {
+            b'A'..=b'Z' | b'a'..=b'z' | b'0'..=b'9' | b'-' | b'.' | b'_' | b'~' | b'/' => {
+                char::from(byte).to_string()
+            }
+            _ => format!("%{byte:02X}"),
+        })
+        .collect()
+}
+
+/// Why a file GitHub answered for can't be shown as text.
+#[derive(Debug, PartialEq, Eq)]
+pub enum Unreadable {
+    /// Over GitHub's 1 MB, past which it gives no content.
+    TooLarge,
+    /// Not a file (a folder, a submodule), or its bytes no UTF-8 text (an image, a binary).
+    NotText,
+}
+
+/// A file as GitHub's contents API answers it: its content in base64, wrapped every 60
+/// characters; `encoding` "none" and no content past 1 MB.
+#[derive(Deserialize)]
+struct Contents {
+    #[serde(rename = "type")]
+    kind: String,
+    #[serde(default)]
+    encoding: Option<String>,
+    #[serde(default)]
+    content: Option<String>,
+}
+
+/// A file's text from GitHub's answer for it.
+///
+///   { "type": "file", "encoding": "base64", "content": "PHN2Zy8+\n" } → Ok("<svg/>")
+///   { "type": "file", "encoding": "none", "content": "" }             → Err(TooLarge)
+///   [ … ] (a folder), { "type": "submodule" }, PNG bytes               → Err(NotText)
+pub fn read_contents(answer: &Value) -> Result<String, Unreadable> {
+    let contents = Contents::deserialize(answer).map_err(|_| Unreadable::NotText)?;
+    if contents.kind != "file" {
+        return Err(Unreadable::NotText);
+    }
+    if contents.encoding.as_deref() != Some("base64") {
+        return Err(Unreadable::TooLarge);
+    }
+
+    // Its base64 unwrapped (GitHub breaks it into lines), decoded, then read as UTF-8.
+    let wrapped = contents.content.unwrap_or_default();
+    let base64: String = wrapped.split_ascii_whitespace().collect();
+    let bytes = STANDARD.decode(base64).map_err(|_| Unreadable::NotText)?;
+    String::from_utf8(bytes).map_err(|_| Unreadable::NotText)
+}
+
 #[cfg(test)]
 mod tests {
     use serde_json::json;
 
     use super::*;
+
+    #[test]
+    fn asks_for_a_file_at_a_commit_its_path_encoded() {
+        assert_eq!(
+            contents_path("acme", "app", "web/a b#1.svg", "9f3c1d2"),
+            "/repos/acme/app/contents/web/a%20b%231.svg?ref=9f3c1d2"
+        );
+        assert_eq!(encoded("é.md"), "%C3%A9.md");
+    }
+
+    #[test]
+    fn takes_only_a_commit_as_github_writes_one() {
+        assert!(is_commit("9f3c1d2"));
+        assert!(is_commit(&"a".repeat(40)));
+        for text in ["main", "9F3C1D2", "9f3c&x=1", "9f3c", &"a".repeat(41)] {
+            assert!(!is_commit(text), "{text}");
+        }
+    }
+
+    #[test]
+    fn reads_a_files_text_from_its_base64() {
+        let svg = json!({ "type": "file", "encoding": "base64", "content": "PHN2\nZy8+\n" });
+        let large = json!({ "type": "file", "encoding": "none", "content": "" });
+        let png = json!({ "type": "file", "encoding": "base64", "content": "iVBORw0KGgo=" });
+
+        assert_eq!(read_contents(&svg), Ok("<svg/>".to_string()));
+        assert_eq!(read_contents(&large), Err(Unreadable::TooLarge));
+        assert_eq!(read_contents(&png), Err(Unreadable::NotText));
+        assert_eq!(read_contents(&json!([])), Err(Unreadable::NotText));
+        assert_eq!(
+            read_contents(&json!({ "type": "submodule" })),
+            Err(Unreadable::NotText)
+        );
+    }
 
     #[test]
     fn asks_for_a_pull_request_and_its_files_a_page_at_a_time() {

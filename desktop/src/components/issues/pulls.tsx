@@ -24,7 +24,7 @@ import { toast } from "@/toasts";
 // The pull requests carrying an issue out (docs/pulls.md, §6.3), the value of its Properties
 // card's "PRs" field (page.tsx, sidebar.tsx's `Field`), each read live from GitHub by the app: a
 // line each, its state's icon and its full name ("neuodev/xhire#75"), its title on hover,
-// opening it on GitHub (its own page comes with its changed files), unlinked by the × on hover;
+// opening its own page with its changed files (components/pulls/), unlinked by the × on hover;
 // then "Add pull request", Linear's search menu (`Lookup`) over the org's listed repositories'
 // pull requests, latest updated first, searched as you type.
 //
@@ -36,7 +36,7 @@ import { toast } from "@/toasts";
 // Linking and unlinking are optimistic (AGENTS.md, React): the line comes or goes at once, the
 // app is asked, and the change holds until the links load again; a refusal is said in a toast,
 // and the reload puts back what is true.
-export function IssuePulls({ issue }: { issue: Issue }) {
+export function IssuePulls({ issue, onOpen }: { issue: Issue; onOpen: (line: Line) => void }) {
 	const [links, reload] = useCommand(() => api.issuePulls(issue.id), issue.id);
 	const [shown, change] = useOptimistic(shownOf(links), changed);
 
@@ -60,22 +60,25 @@ export function IssuePulls({ issue }: { issue: Issue }) {
 
 	return (
 		<div className="flex min-w-0 flex-1 flex-col">
-			<Links shown={shown} onUnlink={unlink} />
+			<Links shown={shown} onOpen={onOpen} onUnlink={unlink} />
 			<AddPull linked={linkedOf(shown)} onPick={link} />
 		</div>
 	);
 }
 
+// What a link's line does: open its page, or unlink it.
+type Acting = { onOpen: (line: Line) => void; onUnlink: (line: Line) => void };
+
 // The links while they load, a line in their shape; nothing once they couldn't be (the toast
 // says why); then each link, and why GitHub couldn't be asked, if it couldn't.
-function Links({ shown, onUnlink }: { shown: Shown; onUnlink: (line: Line) => void }) {
+function Links({ shown, onOpen, onUnlink }: { shown: Shown } & Acting) {
 	if (shown.state === "loading") return <LineSkeleton />;
 	if (shown.state === "failed") return null;
 	return (
 		<>
 			<ul aria-label="Its pull requests" className="flex flex-col">
 				{shown.data.lines.map((line) => (
-					<PullLine key={keyOf(line)} link={line} onUnlink={onUnlink} />
+					<PullLine key={keyOf(line)} link={line} onOpen={onOpen} onUnlink={onUnlink} />
 				))}
 			</ul>
 			<Problem problem={shown.data.problem} />
@@ -84,14 +87,14 @@ function Links({ shown, onUnlink }: { shown: Shown; onUnlink: (line: Line) => vo
 }
 
 // One link: the PR's state and full name, its title in a tooltip on hover (or that GitHub can't
-// see it), opening it on GitHub; unlinked by the × shown on hover.
-function PullLine({ link, onUnlink }: { link: Line; onUnlink: (line: Line) => void }) {
+// see it), opening its page; unlinked by the × shown on hover.
+function PullLine({ link, onOpen, onUnlink }: { link: Line } & Acting) {
 	return (
 		<li className="group/pull flex h-8 items-center gap-1 rounded-sm hover:bg-hairline-soft">
 			<Tooltip label={titleOf(link)} hint={hintOf(link)}>
 				<button
 					type="button"
-					onClick={() => attempt(() => api.openLink(urlOf(link)))}
+					onClick={() => onOpen(link)}
 					className="flex h-8 min-w-0 flex-1 cursor-pointer items-center gap-2 px-2 text-start"
 				>
 					<StateIcon state={stateOf(link)} />
@@ -167,7 +170,7 @@ function LineSkeleton() {
 // | draft  | a dashed pull request    | mute        |
 // | merged | a merge                  | pull-merged |
 // | closed | a crossed pull request   | error       |
-function StateIcon({ state }: { state: PullState | null }) {
+export function StateIcon({ state }: { state: PullState | null }) {
 	const drawn = "size-3.5 shrink-0";
 	if (state === "open") {
 		return <GitPullRequest aria-label="Open" className={`${drawn} text-pull-open`} />;
@@ -213,7 +216,7 @@ function linkedOf(shown: Shown): string[] {
 }
 
 // A pull request's full name, as GitHub writes it: "neuodev/xhire#75".
-function nameOf(pull: Pick<Line, "owner" | "name" | "number">): string {
+export function nameOf(pull: Pick<Line, "owner" | "name" | "number">): string {
 	return `${pull.owner}/${pull.name}#${pull.number}`;
 }
 
@@ -238,14 +241,14 @@ function hintOf(link: Line): string | undefined {
 
 // Where a link opens: the PR's page GitHub gave, or its address made from its names when GitHub
 // can't see it ("https://github.com/acme/app/pull/118"), for the member to see why.
-function urlOf(link: Line): string {
+export function urlOf(link: Line): string {
 	if (link.pull !== null) return link.pull.url;
 	return `https://github.com/${link.owner}/${link.name}/pull/${link.number}`;
 }
 
 // Who opened a pull request and when it was last updated: "jane · Oct 30"; the date alone once
 // their account is gone.
-function bylineOf(pull: Pull): string {
+export function bylineOf(pull: Pull): string {
 	const updated = shortDate(pull.updatedAt);
 	if (pull.author === null) return updated;
 	return `${pull.author.login} · ${updated}`;

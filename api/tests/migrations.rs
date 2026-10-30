@@ -2852,6 +2852,36 @@ fn keeps_a_diff_whole_as_it_stands_and_one_under_way_per_pull_request() {
 }
 
 #[test]
+fn keeps_a_members_viewed_files_once_each_until_the_repository_goes() {
+    let db = with_jane_at_acme();
+    add_repository(&db, "app", ("acme", "app"), "The app.", None);
+    // Marks `path` of acme/app#118 viewed by jane, its change's hash `change`.
+    let view = |path: &str, change: &str| {
+        db.execute(
+            "INSERT INTO pull_views (org_id, repository_id, number, user_id, path, change,
+                                     viewed_at)
+             VALUES ('acme', 'app', 118, 'jane', ?1, ?2, 0)",
+            params![path, change],
+        )
+        .is_ok()
+    };
+    let hash = "a".repeat(64);
+
+    assert!(view("api/src/lib.rs", &hash));
+    assert!(!view("api/src/lib.rs", &hash), "once per file");
+    assert!(!view("api/src/main.rs", "abc"), "a SHA-256 in hex");
+    assert!(!view("", &hash), "a path");
+
+    db.execute("DELETE FROM repositories WHERE id = 'app'", [])
+        .unwrap();
+    assert_eq!(
+        count(&db, "pull_views"),
+        0,
+        "a repository goes with its views"
+    );
+}
+
+#[test]
 fn keeps_a_repositorys_layers_in_order_until_the_repository_goes() {
     let db = with_jane_at_acme();
     add_repository(&db, "app", ("acme", "app"), "The app.", None);

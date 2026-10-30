@@ -71,8 +71,8 @@ pub async fn start(
 
 /// The PR's head and base commits, and its files at that head: read, then its head read again,
 /// and all of it once more when the head moved meanwhile (a push while reading). A 409 when it
-/// moved both times.
-async fn read(
+/// moved both times. Listing the PR's files before any diff reads them the same way (current.rs).
+pub(super) async fn read(
     call: &Call<'_>,
     org: &str,
     repository: &Repository,

@@ -233,6 +233,10 @@ const LABELS = new Map([
 	["list_pull_request_diffs", "Read a pull request's diffs"],
 	["read_diff", "Read a diff"],
 	["read_diff_files", "Read a diff's files"],
+	["list_viewed_diff_files", "Read the files you viewed"],
+	["mark_diff_files_viewed", "Marked files viewed"],
+	["read_repository_file", "Read a repository's file"],
+	["list_pull_request_files", "Read a pull request's files"],
 	// GitHub.
 	["list_repositories", "Read the GitHub repositories"],
 	["add_repository", "Added a GitHub repository"],

@@ -235,6 +235,8 @@
 //! POST   /v1/orgs/<org>/diffs/<id>/lease      its heartbeat, under the lease
 //! POST   /v1/orgs/<org>/diffs/<id>/answer     its groups, under the lease
 //! POST   /v1/orgs/<org>/diffs/<id>/fail       why it couldn't be built, under the lease
+//! GET    /v1/orgs/<org>/diffs/<id>/views      its files the member marked viewed
+//! PUT    /v1/orgs/<org>/diffs/<id>/views      mark them viewed, or not
 //! POST   /v1/orgs/<org>/github/graphql        ask GitHub a query with its token, only reading
 //!
 //! GET    /v1/orgs/<org>/strategy              its strategy
@@ -881,6 +883,26 @@ pub enum Route<'a> {
         org: &'a str,
         diff: &'a str,
     },
+    /// The diff's files the member marked viewed, and marking them.
+    DiffViews {
+        org: &'a str,
+        diff: &'a str,
+    },
+    MarkDiffViews {
+        org: &'a str,
+        diff: &'a str,
+    },
+    /// A repository's file at a commit (`?path=…&ref=<sha>`): a PR's SVG before and after.
+    RepositoryContent {
+        org: &'a str,
+        repository: &'a str,
+    },
+    /// A pull request's files as GitHub lists them now, before any diff.
+    PullFiles {
+        org: &'a str,
+        repository: &'a str,
+        number: &'a str,
+    },
     QueryGithub(&'a str),
 
     OrgStrategy(&'a str),
@@ -1449,6 +1471,28 @@ pub fn route<'a>(method: &Method, path: &'a str) -> Routed<'a> {
             (Method::Get, Route::RepositoryLayers { org, repository }),
             (Method::Put, Route::SetRepositoryLayers { org, repository }),
         ]),
+        // A repository's file at a commit, read by any member.
+        ["v1", "orgs", org, "repositories", repository, "contents"] => {
+            to(&[(Method::Get, Route::RepositoryContent { org, repository })])
+        }
+        // A pull request's files as GitHub lists them now, before any diff orders them.
+        [
+            "v1",
+            "orgs",
+            org,
+            "repositories",
+            repository,
+            "pulls",
+            number,
+            "files",
+        ] => to(&[(
+            Method::Get,
+            Route::PullFiles {
+                org,
+                repository,
+                number,
+            },
+        )]),
         // A pull request's diffs: read by any member, started by any; one diff, and its files.
         [
             "v1",
@@ -1492,6 +1536,10 @@ pub fn route<'a>(method: &Method, path: &'a str) -> Routed<'a> {
         ["v1", "orgs", org, "diffs", diff, "fail"] => {
             to(&[(Method::Post, Route::FailDiff { org, diff })])
         }
+        ["v1", "orgs", org, "diffs", diff, "views"] => to(&[
+            (Method::Get, Route::DiffViews { org, diff }),
+            (Method::Put, Route::MarkDiffViews { org, diff }),
+        ]),
         ["v1", "orgs", org, "github", "graphql"] => to(&[(Method::Post, Route::QueryGithub(org))]),
 
         ["v1", "orgs", org, "strategy"] => to(&[
@@ -2498,6 +2546,39 @@ mod tests {
                 Route::FailDiff {
                     org: "o",
                     diff: "d",
+                },
+            ),
+            (
+                Method::Get,
+                "/v1/orgs/o/diffs/d/views",
+                Route::DiffViews {
+                    org: "o",
+                    diff: "d",
+                },
+            ),
+            (
+                Method::Put,
+                "/v1/orgs/o/diffs/d/views",
+                Route::MarkDiffViews {
+                    org: "o",
+                    diff: "d",
+                },
+            ),
+            (
+                Method::Get,
+                "/v1/orgs/o/repositories/r/contents",
+                Route::RepositoryContent {
+                    org: "o",
+                    repository: "r",
+                },
+            ),
+            (
+                Method::Get,
+                "/v1/orgs/o/repositories/r/pulls/118/files",
+                Route::PullFiles {
+                    org: "o",
+                    repository: "r",
+                    number: "118",
                 },
             ),
             (

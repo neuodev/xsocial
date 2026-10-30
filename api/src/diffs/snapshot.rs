@@ -5,6 +5,7 @@
 //! as a member starts over, superseding it (start.rs).
 
 use serde::Deserialize;
+use xsocial_core::diffs::{File, Snapshot};
 
 use crate::Call;
 use crate::http::Refusal;
@@ -34,20 +35,34 @@ struct Path {
     path: String,
 }
 
-/// The paths of `org`'s diff `id`'s changed files, in GitHub's order:
-/// `["api/migrations/0047_diffs.sql", "desktop/src/page.tsx", "api/tests/diffs.rs"]`. Kept
+/// `org`'s diff `id`'s changed files whole, their patches with them, in GitHub's order. Kept
 /// before the diff's row was made, so its absence is ours to fix: a 500.
-pub async fn snapshot_paths(call: &Call<'_>, org: &str, id: &str) -> Result<Vec<String>, Refusal> {
+pub async fn snapshot_files(call: &Call<'_>, org: &str, id: &str) -> Result<Vec<File>, Refusal> {
+    let text = snapshot_text(call, org, id).await?;
+    let read: Snapshot = serde_json::from_str(&text)
+        .map_err(|error| Refusal::internal(format!("diff {id}'s snapshot: {error}")))?;
+    Ok(read.files)
+}
+
+/// `org`'s diff `id`'s snapshot as R2 keeps it, as text.
+async fn snapshot_text(call: &Call<'_>, org: &str, id: &str) -> Result<String, Refusal> {
     let object = call
         .files
         .get(snapshot_key(org, id))
         .execute()
         .await?
         .ok_or_else(|| Refusal::internal(format!("diff {id} has no snapshot")))?;
-    let text = match object.body() {
-        Some(body) => body.text().await?,
-        None => String::new(),
-    };
+    match object.body() {
+        Some(body) => Ok(body.text().await?),
+        None => Ok(String::new()),
+    }
+}
+
+/// The paths of `org`'s diff `id`'s changed files, in GitHub's order:
+/// `["api/migrations/0047_diffs.sql", "desktop/src/page.tsx", "api/tests/diffs.rs"]`. Kept
+/// before the diff's row was made, so its absence is ours to fix: a 500.
+pub async fn snapshot_paths(call: &Call<'_>, org: &str, id: &str) -> Result<Vec<String>, Refusal> {
+    let text = snapshot_text(call, org, id).await?;
     let read: Paths = serde_json::from_str(&text)
         .map_err(|error| Refusal::internal(format!("diff {id}'s snapshot: {error}")))?;
     Ok(read.files.into_iter().map(|file| file.path).collect())

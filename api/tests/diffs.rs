@@ -429,6 +429,135 @@ fn fails_a_diff_its_desktop_could_not_build(test: &Test) {
     assert_eq!(lease(test, &acme, &acme.omar, "Omar's MacBook"), None);
 }
 
+/// A member marks a diff's files viewed, and unmarks one: each member's own, kept across
+/// starting over (the files' changes the same), refused for a file the diff doesn't hold. A
+/// file whose change changed since reads unviewed (src/diffs/views.rs, its unit tests).
+fn marks_files_viewed_each_members_own(test: &Test) {
+    let acme = acme(test);
+    let diff = start(test, &acme, &acme.omar);
+    let views = format!("/v1/orgs/{}/diffs/{}/views", acme.org, text(&diff["id"]));
+    let mark = |by: &Person, paths: Value, viewed: bool| {
+        test.by(by)
+            .put(&views, json!({ "paths": paths, "viewed": viewed }))
+    };
+
+    assert_eq!(test.by(&acme.omar).get(&views).body, json!({ "paths": [] }));
+    let marked = mark(
+        &acme.omar,
+        json!(["desktop/src/page.tsx", "api/migrations/0047_diffs.sql"]),
+        true,
+    );
+    assert_eq!(marked.status, StatusCode::OK, "{marked:?}");
+    assert_eq!(
+        marked.body["paths"],
+        json!(["api/migrations/0047_diffs.sql", "desktop/src/page.tsx"]),
+        "in the diff's order"
+    );
+    assert_eq!(
+        test.by(&acme.jane).get(&views).body,
+        json!({ "paths": [] }),
+        "omar's own"
+    );
+    let unmarked = mark(&acme.omar, json!(["desktop/src/page.tsx"]), false);
+    assert_eq!(
+        unmarked.body["paths"],
+        json!(["api/migrations/0047_diffs.sql"])
+    );
+    let unknown = mark(&acme.omar, json!(["nowhere.rs"]), true);
+    assert_eq!(unknown.status, StatusCode::BAD_REQUEST);
+    assert_eq!(
+        unknown.error(),
+        "`nowhere.rs` isn't one of this diff's files."
+    );
+
+    // Started over, the files' changes the same: still viewed on the new diff; the old one's
+    // files are gone.
+    let again = start(test, &acme, &acme.jane);
+    let newer = format!("/v1/orgs/{}/diffs/{}/views", acme.org, text(&again["id"]));
+    assert_eq!(
+        test.by(&acme.omar).get(&newer).body["paths"],
+        json!(["api/migrations/0047_diffs.sql"])
+    );
+    assert_eq!(test.by(&acme.omar).get(&views).status, StatusCode::GONE);
+}
+
+/// Any member lists a PR's files as GitHub has them now, before any diff: in GitHub's order, with
+/// the commits read; nothing is kept, so no diff starts.
+fn lists_a_pull_requests_files_before_any_diff(test: &Test) {
+    let acme = acme(test);
+    let files = test.by(&acme.omar).get(&format!(
+        "/v1/orgs/{}/repositories/{}/pulls/118/files",
+        acme.org, acme.app
+    ));
+
+    assert_eq!(files.status, StatusCode::OK, "{files:?}");
+    assert_eq!(
+        (&files.body["headSha"], &files.body["baseSha"]),
+        (&json!("9f3c1d2"), &json!("1d5fe91"))
+    );
+    let paths: Vec<&Value> = files.body["files"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .map(|file| &file["path"])
+        .collect();
+    assert_eq!(
+        paths,
+        [
+            "api/migrations/0047_diffs.sql",
+            "desktop/src/page.tsx",
+            "api/tests/diffs.rs"
+        ]
+    );
+    let diffs = test.by(&acme.omar).get(&format!(
+        "/v1/orgs/{}/repositories/{}/pulls/118/diffs",
+        acme.org, acme.app
+    ));
+    assert_eq!(diffs.body, json!({ "diffs": [] }), "none started");
+}
+
+/// Any member reads a repository's file at a commit, as GitHub has it there; none where the
+/// commit has no such file. Refused without a path, or for a ref that isn't a commit's SHA.
+fn reads_a_repository_file_at_a_commit(test: &Test) {
+    let acme = acme(test);
+    let content = |query: &str| {
+        test.by(&acme.jane).get(&format!(
+            "/v1/orgs/{}/repositories/{}/contents?{query}",
+            acme.org, acme.app
+        ))
+    };
+
+    // page.tsx: "a\n" at the base, "b\n" at the head, in base64 as GitHub gives it.
+    for (sha, base64) in [("1d5fe91", "YQo="), ("9f3c1d2", "Ygo=")] {
+        test.api.github.answer(
+            &acme.token,
+            &format!("GET /repos/acme/app/contents/desktop/src/page.tsx?ref={sha}"),
+            json!({ "type": "file", "encoding": "base64", "content": base64 }),
+        );
+    }
+    assert_eq!(
+        content("path=desktop/src/page.tsx&ref=1d5fe91").body,
+        json!({ "text": "a\n" })
+    );
+    assert_eq!(
+        content("path=desktop/src/page.tsx&ref=9f3c1d2").body,
+        json!({ "text": "b\n" })
+    );
+
+    // The migration isn't at the base: none.
+    assert_eq!(
+        content("path=api/migrations/0047_diffs.sql&ref=1d5fe91").body,
+        json!({ "text": null })
+    );
+
+    // No path; a branch rather than a commit, never asked of GitHub.
+    assert_eq!(content("ref=1d5fe91").status, StatusCode::BAD_REQUEST);
+    let branch = content("path=desktop/src/page.tsx&ref=main");
+    assert_eq!(branch.status, StatusCode::BAD_REQUEST);
+    let asked = test.api.github.asked_with(&acme.token);
+    assert!(!asked.iter().any(|one| one.request.contains("ref=main")));
+}
+
 /// Someone outside the org starts, lists and reads none of its diffs.
 fn hides_the_diffs_from_outside_the_org(test: &Test) {
     let acme = acme(test);
@@ -439,12 +568,21 @@ fn hides_the_diffs_from_outside_the_org(test: &Test) {
         "/v1/orgs/{}/repositories/{}/pulls/118/diffs",
         acme.org, acme.app
     );
+    let pull_files = format!(
+        "/v1/orgs/{}/repositories/{}/pulls/118/files",
+        acme.org, acme.app
+    );
 
     for answer in [
         test.by(&lina).post(&pull, json!({})),
         test.by(&lina).get(&pull),
         test.by(&lina).get(&one),
         test.by(&lina).get(&format!("{one}/files")),
+        test.by(&lina).get(&format!(
+            "/v1/orgs/{}/repositories/{}/contents?path=a.svg&ref=9f3c1d2",
+            acme.org, acme.app
+        )),
+        test.by(&lina).get(&pull_files),
         test.by(&lina).post(
             &format!("/v1/orgs/{}/diffs/lease", acme.org),
             json!({ "device": "Lina's laptop" }),
@@ -470,6 +608,9 @@ fn main() {
             builds_a_diff_from_an_answer_checked_and_put_in_order,
             refuses_a_superseded_build_its_writes,
             fails_a_diff_its_desktop_could_not_build,
+            marks_files_viewed_each_members_own,
+            lists_a_pull_requests_files_before_any_diff,
+            reads_a_repository_file_at_a_commit,
             hides_the_diffs_from_outside_the_org,
         ],
     );

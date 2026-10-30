@@ -140,7 +140,7 @@ export function fileSize(bytes: number): string {
 	return `${(bytes / MB).toFixed(1)} MB`;
 }
 
-// "1 lead", "3 leads".
-export function plural(count: number, one: string, many: string): string {
-	return `${count} ${count === 1 ? one : many}`;
+// "1 lead", "3 leads", "1,240 files": the count's thousands grouped, as `count` does.
+export function plural(value: number, one: string, many: string): string {
+	return `${count(value)} ${value === 1 ? one : many}`;
 }

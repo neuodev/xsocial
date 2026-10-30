@@ -532,6 +532,16 @@ async fn answer(
         Route::RenewDiff { org, diff } => diffs::build::renew(org, diff, request, call).await,
         Route::AnswerDiff { org, diff } => diffs::build::answer(org, diff, request, call).await,
         Route::FailDiff { org, diff } => diffs::build::fail(org, diff, request, call).await,
+        Route::DiffViews { org, diff } => diffs::views::of_diff(org, diff, request, call).await,
+        Route::MarkDiffViews { org, diff } => diffs::views::mark(org, diff, request, call).await,
+        Route::RepositoryContent { org, repository } => {
+            diffs::content::content(org, repository, request, call).await
+        }
+        Route::PullFiles {
+            org,
+            repository,
+            number,
+        } => diffs::current::files(org, (repository, number), request, call).await,
         Route::QueryGithub(org) => github::query(org, request, call).await,
 
         Route::OrgStrategy(org) => strategy::org(org, request, call).await,

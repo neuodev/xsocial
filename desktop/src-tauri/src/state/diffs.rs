@@ -7,7 +7,7 @@
 //! Starting one tells the window and wakes this desktop's differ at once, as the API also tells
 //! every desktop of the org once it lands, which wakes the differ of each.
 
-use xsocial_core::diffs::{Diff, Diffs, File, Snapshot};
+use xsocial_core::diffs::{Content, Diff, Diffs, File, PullFiles, Snapshot, Viewed};
 
 use super::{AppState, Error, Topic};
 
@@ -36,7 +36,7 @@ impl AppState {
             .remote()?
             .pull_diffs(repository, number)
             .await?
-            .ok_or_else(|| Error("no such repository".to_string()))
+            .ok_or_else(no_such_repository)
     }
 
     /// The org's diff `id`: where it stands, who builds it, its layers and, once built, its
@@ -57,6 +57,60 @@ impl AppState {
             .await?
             .ok_or_else(no_such_diff)
     }
+
+    /// The files of diff `id` the member marked viewed, whose change is still the one marked.
+    pub async fn diff_views(&self, id: &str) -> Result<Viewed, Error> {
+        self.account
+            .remote()?
+            .diff_views(id)
+            .await?
+            .ok_or_else(no_such_diff)
+    }
+
+    /// Marks the files of diff `id` at `paths` viewed by the member, or unmarks them (a folder's
+    /// files, all at once): what reads viewed after. The member's own, so no one is told.
+    pub async fn mark_diff_views(
+        &self,
+        id: &str,
+        paths: &[String],
+        viewed: bool,
+    ) -> Result<Viewed, Error> {
+        self.account
+            .remote()?
+            .mark_diff_views(id, paths, viewed)
+            .await
+    }
+
+    /// The file at `path` of the org's repository `repository` at commit `commit` (its SHA): its
+    /// text, none where the commit has no such file. A PR's page draws an SVG at its base and its
+    /// head; Claude reads a file whole where its patch isn't enough.
+    pub async fn repository_content(
+        &self,
+        repository: &str,
+        path: &str,
+        commit: &str,
+    ) -> Result<Content, Error> {
+        self.account
+            .remote()?
+            .repository_content(repository, path, commit)
+            .await?
+            .ok_or_else(no_such_repository)
+    }
+
+    /// The files of PR `number` of the org's repository `repository` as GitHub lists them now,
+    /// before any diff orders them: what its page shows until it is prepared for review.
+    pub async fn pull_files(&self, repository: &str, number: u32) -> Result<PullFiles, Error> {
+        self.account
+            .remote()?
+            .pull_files(repository, number)
+            .await?
+            .ok_or_else(no_such_repository)
+    }
+}
+
+/// What is said of a repository id naming none of the org's.
+fn no_such_repository() -> Error {
+    Error("no such repository".to_string())
 }
 
 /// What is said of a diff id naming none.

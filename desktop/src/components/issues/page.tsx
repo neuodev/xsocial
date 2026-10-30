@@ -1,6 +1,7 @@
 import type { LiveItem } from "@xsocial/common";
 import { IconButton, MarkdownEditor, More, quoteSource, Skeleton } from "@xsocial/ui";
 import { Lightbulb, Plus, Trash2 } from "lucide-react";
+import { useState } from "react";
 
 import { api, attempt, type Issue, type IssueBrief, type IssueChange, IssueSchema } from "@/api";
 import { issueTalk, Thread } from "@/components/comments/thread";
@@ -13,6 +14,7 @@ import { BarActions } from "@/components/frame";
 import { stepsOf } from "@/components/issues/grouping";
 import { StatusIcon } from "@/components/issues/icons";
 import { useKey } from "@/components/issues/keys";
+import type { Line } from "@/components/issues/linked";
 import type { Team } from "@/components/issues/people";
 import {
 	AssigneePicker,
@@ -27,6 +29,7 @@ import {
 import { IssuePulls } from "@/components/issues/pulls";
 import { IssueRow, Steps } from "@/components/issues/row";
 import { Card, Field, Sidebar, SidebarSkeleton } from "@/components/issues/sidebar";
+import { PullPage } from "@/components/pulls/page";
 import { useAutosave } from "@/hooks/autosave";
 import { type Loaded, useCommand } from "@/hooks/command";
 import { useDetail } from "@/hooks/frame";
@@ -57,6 +60,9 @@ import { request } from "@/showing";
 //   │ ┌ Leave a comment… ──────────── (↑) ┐    │ ┌ Ideas ──────────────────────┐ │
 //   └──────────────────────────────────────────┴───────────────────────────────┘
 //
+// A pull request opened from its PRs field takes the page's place (components/pulls/page.tsx),
+// its full name a step more on the path, Esc back to the issue.
+//
 // Keyed by the issue, so opening another starts afresh (and saves what was being written).
 export function IssuePage({
 	id,
@@ -77,17 +83,35 @@ export function IssuePage({
 	onBack: () => void;
 }) {
 	const [issue] = useCommand(() => api.issue(id), id);
+	// The pull request opened from its PRs field, on its own page in the issue's place.
+	const [pull, setPull] = useState<Line | null>(null);
 	useDetail(nameOf(issue), onBack);
-	useKey("Escape", onBack);
+	useKey("Escape", () => back(pull, setPull, onBack));
+	if (pull !== null) {
+		return <PullPage issueId={id} line={pull} team={team} onBack={() => setPull(null)} />;
+	}
 	return (
 		<>
-			<Body issue={issue} team={team} today={today} onOpen={onOpen} onNewStep={onNewStep} />
+			<Body
+				issue={issue}
+				team={team}
+				today={today}
+				onOpen={onOpen}
+				onNewStep={onNewStep}
+				onOpenPull={setPull}
+			/>
 			<BarActions>
 				<Viewers item={liveOf(issue)} size="sm" />
 				<Remove id={id} onRemoved={onBack} />
 			</BarActions>
 		</>
 	);
+}
+
+// Esc: from a pull request's page back to its issue, else from the issue back to the list.
+function back(pull: Line | null, close: (pull: null) => void, onBack: () => void) {
+	if (pull === null) return onBack();
+	close(null);
 }
 
 // The issue as its room names it, for who else has it open; none until it loads (it may be
@@ -121,6 +145,8 @@ function Remove({ id, onRemoved }: { id: string; onRemoved: () => void }) {
 type Opening = {
 	onOpen: (id: string) => void;
 	onNewStep: (parentId: string, projectId: string | null) => void;
+	// Opens one of its pull requests on its own page.
+	onOpenPull: (pull: Line) => void;
 };
 
 function Body({
@@ -129,11 +155,19 @@ function Body({
 	today,
 	onOpen,
 	onNewStep,
+	onOpenPull,
 }: { issue: Loaded<Issue>; team: Team; today: Date } & Opening) {
 	if (issue.state === "loading") return <Loading />;
 	if (issue.state === "failed") return <Unavailable what="this issue" />;
 	return (
-		<Sheet issue={issue.data} team={team} today={today} onOpen={onOpen} onNewStep={onNewStep} />
+		<Sheet
+			issue={issue.data}
+			team={team}
+			today={today}
+			onOpen={onOpen}
+			onNewStep={onNewStep}
+			onOpenPull={onOpenPull}
+		/>
 	);
 }
 
@@ -147,6 +181,7 @@ function Sheet({
 	today,
 	onOpen,
 	onNewStep,
+	onOpenPull,
 }: { issue: Issue; team: Team; today: Date } & Opening) {
 	const live = useLive({ kind: "issue", id: loaded.id }, (doc) => {
 		fillText(doc, TITLE, "line", loaded.title);
@@ -196,7 +231,7 @@ function Sheet({
 					<Thread noun="issue" events={eventsOf(issue)} talk={issueTalk(issue.id)} team={team} />
 				</article>
 			</div>
-			<Properties issue={issue} team={team} today={today} save={save} />
+			<Properties issue={issue} team={team} today={today} save={save} onOpenPull={onOpenPull} />
 		</div>
 	);
 }
@@ -235,11 +270,13 @@ function Properties({
 	team,
 	today,
 	save,
+	onOpenPull,
 }: {
 	issue: Issue;
 	team: Team;
 	today: Date;
 	save: (change: IssueChange) => void;
+	onOpenPull: (pull: Line) => void;
 }) {
 	return (
 		<Sidebar label="The issue's properties">
@@ -294,7 +331,7 @@ function Properties({
 					<IdeasPicker look="row" has={issue.ideas} onChange={(ideaIds) => save({ ideaIds })} />
 				</Field>
 				<Field name="PRs" align="top">
-					<IssuePulls issue={issue} />
+					<IssuePulls issue={issue} onOpen={onOpenPull} />
 				</Field>
 			</Card>
 			<Ideas ideas={issue.ideas} />

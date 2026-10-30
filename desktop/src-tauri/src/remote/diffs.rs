@@ -11,10 +11,10 @@
 use reqwest::Method;
 use serde::Deserialize;
 use serde_json::json;
-use xsocial_core::diffs::{Diff, Diffs, Group, Leased, Snapshot};
+use xsocial_core::diffs::{Content, Diff, Diffs, Group, Leased, PullFiles, Snapshot, Viewed};
 
 use crate::cloud::{Refused, segment};
-use crate::remote::Remote;
+use crate::remote::{Remote, query};
 use crate::state::Error;
 
 /// What came of answering a diff with Claude's groups.
@@ -58,6 +58,57 @@ impl Remote {
     /// such diff. Refused for one superseded, whose files went as a member started over.
     pub async fn diff_files(&self, id: &str) -> Result<Option<Snapshot>, Error> {
         self.maybe(&format!("/diffs/{}/files", segment(id))).await
+    }
+
+    /// The files of diff `id` this member marked viewed, whose change is still the one marked;
+    /// `None` when there is no such diff.
+    pub async fn diff_views(&self, id: &str) -> Result<Option<Viewed>, Error> {
+        self.maybe(&format!("/diffs/{}/views", segment(id))).await
+    }
+
+    /// Marks the files of diff `id` at `paths` viewed by this member, or unmarks them: what
+    /// reads viewed after. Refused for a path the diff doesn't hold.
+    pub async fn mark_diff_views(
+        &self,
+        id: &str,
+        paths: &[String],
+        viewed: bool,
+    ) -> Result<Viewed, Error> {
+        let path = format!("/diffs/{}/views", segment(id));
+        self.put(&path, json!({ "paths": paths, "viewed": viewed }))
+            .await
+    }
+
+    /// The file at `path` of the org's repository `repository` at commit `commit` (its SHA): its
+    /// text, or none where the commit has no such file; `None` for no such repository. Refused
+    /// for a file too large or not text, or a ref that isn't a SHA.
+    ///
+    ///   ("r1", "web/logo.svg", "1d5fe91")
+    ///     → GET /repositories/r1/contents?path=web%2Flogo.svg&ref=1d5fe91
+    pub async fn repository_content(
+        &self,
+        repository: &str,
+        path: &str,
+        commit: &str,
+    ) -> Result<Option<Content>, Error> {
+        let at = format!("/repositories/{}/contents", segment(repository));
+        let pairs = [
+            ("path", Some(path.to_string())),
+            ("ref", Some(commit.to_string())),
+        ];
+        self.maybe(&query(&at, &pairs)).await
+    }
+
+    /// The files of PR `number` of the org's repository `repository` as GitHub lists them now,
+    /// before any diff orders them, with the commits read; `None` for no such repository.
+    /// Refused for a PR GitHub doesn't have, or while the org has no GitHub token.
+    pub async fn pull_files(
+        &self,
+        repository: &str,
+        number: u32,
+    ) -> Result<Option<PullFiles>, Error> {
+        let at = format!("/repositories/{}/pulls/{number}/files", segment(repository));
+        self.maybe(&at).await
     }
 
     /// Leases the oldest diff this member started that a desktop may build, to this desktop,
