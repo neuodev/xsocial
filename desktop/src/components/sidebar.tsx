@@ -1,4 +1,15 @@
-import { AgentIcon, Button, GithubIcon, IconButton, Logo, Tooltip } from "@xsocial/ui";
+import {
+	AgentIcon,
+	Button,
+	GithubIcon,
+	IconButton,
+	isMac,
+	isShortcut,
+	keysOf,
+	Logo,
+	Tooltip,
+	useLatest,
+} from "@xsocial/ui";
 import {
 	AppWindow,
 	Bookmark,
@@ -45,6 +56,7 @@ import {
 	type ReactElement,
 	type ReactNode,
 	useContext,
+	useEffect,
 	useState,
 } from "react";
 import { z } from "zod";
@@ -110,7 +122,7 @@ const TAB_ICONS: Record<Exclude<Tab, "agent">, LucideIcon> = {
 //
 // A screen opens on its first page (Activity on To review); a page, the page.
 //
-// Collapsed (the button at its top, remembered across launches), it is a rail of icons, Linear-
+// Collapsed (the button at its top, or ⌘B: remembered across launches), it is a rail of icons, Linear-
 // style, freeing the room for the screen: 56px wide (its 12px sides around the 32px column of
 // icons), each icon's name in a tooltip beside it, a count asking for the user a blue dot on its
 // icon. A screen's pages stay in the same flat column, on a soft grey block, so they read as its.
@@ -138,6 +150,7 @@ export function Sidebar({
 	account: AccountStanding;
 }) {
 	const [collapsed, setCollapsed] = useRemembered("sidebar-collapsed", z.boolean(), false);
+	useShortcut(() => setCollapsed(!collapsed));
 	return (
 		<Collapsed.Provider value={collapsed}>
 			<aside className={railOf(collapsed)}>
@@ -161,6 +174,29 @@ export function Sidebar({
 // Whether the sidebar is collapsed to its icons, for its rows to read.
 const Collapsed = createContext(false);
 
+const MAC = isMac(navigator.userAgent);
+
+// Calls `onPress` on ⌘B (Ctrl+B off a Mac) wherever the focus is, Linear's and Zed's toggle of
+// the sidebar, and keeps the browser from doing its own with it; but not in a rich text field (a
+// comment, a draft), where ⌘B is bold. Listened for once; the latest `onPress` is the one called.
+function useShortcut(onPress: () => void) {
+	const latest = useLatest(onPress);
+	useEffect(() => {
+		function keys(event: KeyboardEvent) {
+			if (!isShortcut(event, MAC, "b") || inRichText(event.target)) return;
+			event.preventDefault();
+			latest.current();
+		}
+		window.addEventListener("keydown", keys);
+		return () => window.removeEventListener("keydown", keys);
+	}, [latest]);
+}
+
+// Whether a key goes to a rich text field (contenteditable), where ⌘B makes the text bold.
+function inRichText(target: EventTarget | null): boolean {
+	return target instanceof HTMLElement && target.isContentEditable;
+}
+
 // The sidebar's column: 224px wide, or 56px collapsed, its width moving between the two. What
 // overflows it while it is narrow (a name on its way out) is cut off, never scrolled to.
 function railOf(collapsed: boolean): string {
@@ -181,6 +217,7 @@ function Header({ collapsed, onToggle }: { collapsed: boolean; onToggle: () => v
 			<IconButton
 				label={toggle.label}
 				icon={<toggle.Icon aria-hidden="true" />}
+				keys={keysOf(MAC, "b")}
 				onClick={onToggle}
 			/>
 		</div>
