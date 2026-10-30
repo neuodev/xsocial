@@ -1,8 +1,9 @@
-import { Button, IconButton, Skeleton } from "@xsocial/ui";
+import { Button, IconButton, Menu, Patch, Skeleton } from "@xsocial/ui";
 import { Pencil, Trash2 } from "lucide-react";
 import { type FormEvent, useState } from "react";
 
 import { api, attempt, type Repository, type Status } from "@/api";
+import { SIZES, setCodeSize, useCodeSize } from "@/code";
 import { Unavailable } from "@/components/common/unavailable";
 import { Block, Group, Row } from "@/components/settings/card";
 import { RepositoryLayers } from "@/components/settings/layers";
@@ -42,6 +43,17 @@ const MAX_CONTEXT = 4000;
 //   │ [What to know reading it                                    ] │
 //   │ (Add repository)                                              │
 //   └──────────────────────────────────────────────────────────────┘
+//   Pull requests
+//   ┌──────────────────────────────────────────────────────────────┐
+//   │ Code font size                                       (12px ▾) │
+//   │ ┌──────────────────────────────────────────────────────────┐ │
+//   │ │ 1  const config = {                                       │ │
+//   │ │ ▌  debug: true,                     (a sample change, at  │ │
+//   │ │ ▌4 headers: { … },                   the size picked)     │ │
+//   │ └──────────────────────────────────────────────────────────┘ │
+//   └──────────────────────────────────────────────────────────────┘
+//
+// The code font size is this window's alone (code.ts), like its theme.
 export function Github({ status, onChanged }: { status: Status; onChanged: () => void }) {
 	const [repositories] = useCommand(api.repositories);
 	return (
@@ -67,7 +79,52 @@ export function Github({ status, onChanged }: { status: Status; onChanged: () =>
 				<RepositoryList repositories={repositories} />
 				<AddRepository />
 			</Group>
+			<Group title="Pull requests">
+				<Row label="Code font size" help="How big a pull request's code is, in pixels.">
+					<CodeSize />
+				</Row>
+				<Block>
+					<div className="overflow-hidden rounded-card border border-code-edge">
+						<Patch patch={SAMPLE} language="typescript" />
+					</div>
+				</Block>
+			</Group>
 		</>
+	);
+}
+
+// A change shown under the code font size, as Linear's settings show one, for the size picked to
+// be seen on real code: a pull request's patch, drawn as a pull request's page draws it.
+const SAMPLE = [
+	"@@ -1,8 +1,9 @@",
+	" const config = {",
+	'   apiUrl: "https://api.example.com",',
+	"   timeout: 5000,",
+	"-  debug: true,",
+	'+  headers: { "Content-Type": "application/json" },',
+	" };",
+	"-async function fetchUser(id: string): Promise<User> {",
+	"-  const url = `${config.apiUrl}/users/${id}`;",
+	"+async function fetchUser(id: string): Promise<User | null> {",
+	"+  const url = `${config.apiUrl}/v2/users/${id}`;",
+	"   const res = await fetch(url);",
+	"+  return res.ok ? res.json() : null;",
+].join("\n");
+
+// Each code font size offered, Linear's: "10px" to "24px".
+const SIZE_OPTIONS = SIZES.map((size) => ({ value: String(size), label: `${size}px` }));
+
+// The code's font size as a menu of every size, the chosen one checked; it applies at once and
+// holds for the next launch (code.ts). Only this window's.
+function CodeSize() {
+	const size = useCodeSize();
+	return (
+		<Menu
+			aria-label="Code font size"
+			value={String(size)}
+			options={SIZE_OPTIONS}
+			onChange={(picked) => setCodeSize(Number(picked))}
+		/>
 	);
 }
 

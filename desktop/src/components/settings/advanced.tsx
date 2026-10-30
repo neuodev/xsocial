@@ -1,7 +1,8 @@
 import { Switch } from "@xsocial/ui";
 
-import { api, attempt, type Status } from "@/api";
+import { api, type Status } from "@/api";
 import { Block, Row } from "@/components/settings/card";
+import { useSaved } from "@/components/settings/saved";
 import type { Loaded } from "@/hooks/command";
 
 // What the advanced switch shows, each in a line under it. Add one here when a new advanced
@@ -20,27 +21,34 @@ const FEATURES = [
 // One switch for every advanced feature, off until turned on: views for looking under the hood,
 // listed in a block under its row. Only what the window shows changes: what they show is kept
 // either way (a transcript is stored whether or not it is shown). Rows of the App page's System
-// group (settings.tsx); nothing while the status loads.
+// group (settings.tsx); nothing while the status loads. The switch is optimistic (saved.ts): it
+// turns at once, and the views follow once the status loads again.
 //
 //   Advanced features                                            [ ●]
 //   Features for looking under the hood, hidden until you turn them on.
 //   ─────────────────────────────────────────────────────────────────
 //   Transcripts: a button on each proposal opens …
-export function Advanced({ status, onChanged }: { status: Loaded<Status>; onChanged: () => void }) {
+export function Advanced({
+	status,
+	onChanged,
+}: {
+	status: Loaded<Status>;
+	onChanged: () => Promise<void>;
+}) {
 	if (status.state !== "ready") return null;
+	return <AdvancedRows saved={status.data.advanced} onChanged={onChanged} />;
+}
 
-	async function change(next: boolean) {
-		await attempt(() => api.setAdvanced(next));
-		onChanged();
-	}
-
+// The switch and the features it shows, once the status is loaded.
+function AdvancedRows({ saved, onChanged }: { saved: boolean; onChanged: () => Promise<void> }) {
+	const [advanced, change] = useSaved({ saved, save: api.setAdvanced, reload: onChanged });
 	return (
 		<>
 			<Row
 				label="Advanced features"
 				help="Features for looking under the hood, hidden until you turn them on."
 			>
-				<Switch checked={status.data.advanced} onChange={change} label="Show advanced features" />
+				<Switch checked={advanced} onChange={change} label="Show advanced features" />
 			</Row>
 			<Block>
 				<ul className="flex flex-col gap-1">

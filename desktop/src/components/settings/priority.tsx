@@ -1,5 +1,6 @@
 import { IconButton, Pill, Skeleton } from "@xsocial/ui";
 import { ArrowDown, ArrowUp, X } from "lucide-react";
+import { startTransition, useOptimistic } from "react";
 
 import { api, attempt, type Tag } from "@/api";
 import { Unavailable } from "@/components/common/unavailable";
@@ -10,7 +11,9 @@ import { type Loaded, useCommand } from "@/hooks/command";
 // the leads whose recent posts carry the highest-ranked tag, after how active a lead is, whose
 // turn it is and its posts' importance (src-tauri/src/priority.rs). The ranked tags are listed in
 // order, each movable up and down or taken out; the others below, each added at the bottom with
-// a click. The ranking is one block of the group, the tags not ranked another.
+// a click. The ranking is one block of the group, the tags not ranked another. Every change is
+// optimistic (AGENTS.md, React): the new ranking shows at once, is saved whole, and holds until
+// the tags load again; a refusal toasts, and the reload puts back what is true.
 //
 //   Priority tags
 //   Runs check first the leads whose recent posts carry the tag at the top, …
@@ -22,18 +25,33 @@ import { type Loaded, useCommand } from "@/hooks/command";
 //   │ (Event) (Job post)                                            │
 //   └──────────────────────────────────────────────────────────────┘
 export function Priority() {
-	const [tags] = useCommand(api.tags);
+	const [tags, reload] = useCommand(api.tags);
+	const [shown, show] = useOptimistic(tags, rankedAs);
+
+	// Shows the ranking `ids` at once, saves it (a refusal a toast), then holds it until the tags
+	// have loaded again.
+	function rank(ids: string[]) {
+		startTransition(async () => {
+			show(ids);
+			await attempt(() => api.setPriorityTags(ids));
+			await reload();
+		});
+	}
+
 	return (
 		<Group
 			title="Priority tags"
 			help="Runs check first the leads whose recent posts carry the tag at the top, then the next. It sorts leads equally active, equally due and with equally important posts, so it decides who is checked when the budget runs short."
 		>
-			<Body tags={tags} />
+			<Body tags={shown} rank={rank} />
 		</Group>
 	);
 }
 
-function Body({ tags }: { tags: Loaded<Tag[]> }) {
+// Saves a new ranking, the highest first, by the tags' ids.
+type Rank = (ids: string[]) => void;
+
+function Body({ tags, rank }: { tags: Loaded<Tag[]>; rank: Rank }) {
 	if (tags.state === "loading") {
 		return (
 			<Block>
@@ -58,14 +76,14 @@ function Body({ tags }: { tags: Loaded<Tag[]> }) {
 	const order = ranked(tags.data).map((tag) => tag.id);
 	return (
 		<>
-			<Ranked tags={ranked(tags.data)} order={order} />
-			<Unranked tags={unranked(tags.data)} order={order} />
+			<Ranked tags={ranked(tags.data)} order={order} rank={rank} />
+			<Unranked tags={unranked(tags.data)} order={order} rank={rank} />
 		</>
 	);
 }
 
 // The ranked tags, the highest first; a line saying so when none is ranked.
-function Ranked({ tags, order }: { tags: Tag[]; order: string[] }) {
+function Ranked({ tags, order, rank }: { tags: Tag[]; order: string[]; rank: Rank }) {
 	if (tags.length === 0) {
 		return (
 			<Block>
@@ -79,7 +97,7 @@ function Ranked({ tags, order }: { tags: Tag[]; order: string[] }) {
 		<Block>
 			<ol className="flex flex-col gap-2">
 				{tags.map((tag, place) => (
-					<RankedTag key={tag.id} tag={tag} place={place} order={order} />
+					<RankedTag key={tag.id} tag={tag} place={place} order={order} rank={rank} />
 				))}
 			</ol>
 		</Block>
@@ -87,7 +105,17 @@ function Ranked({ tags, order }: { tags: Tag[]; order: string[] }) {
 }
 
 //   1  Funding                 ↑ ↓ ✕
-function RankedTag({ tag, place, order }: { tag: Tag; place: number; order: string[] }) {
+function RankedTag({
+	tag,
+	place,
+	order,
+	rank,
+}: {
+	tag: Tag;
+	place: number;
+	order: string[];
+	rank: Rank;
+}) {
 	return (
 		<li className="flex items-center gap-3">
 			<span className="w-5 text-end text-label-sm text-mute tabular-nums">{place + 1}</span>
@@ -116,7 +144,7 @@ function RankedTag({ tag, place, order }: { tag: Tag; place: number; order: stri
 }
 
 // The tags not ranked, each a pill that ranks it at the bottom; nothing when all are ranked.
-function Unranked({ tags, order }: { tags: Tag[]; order: string[] }) {
+function Unranked({ tags, order, rank }: { tags: Tag[]; order: string[]; rank: Rank }) {
 	if (tags.length === 0) return null;
 	return (
 		<Block label="Not ranked" help="Press one to rank it at the bottom.">
@@ -134,9 +162,26 @@ function Unranked({ tags, order }: { tags: Tag[]; order: string[] }) {
 	);
 }
 
-// Saves a new ranking; the tags are read again when the app says something changed.
-function rank(ids: string[]) {
-	attempt(() => api.setPriorityTags(ids));
+// The tags as they show once ranked `ids`, the highest first, before the app answers: each tag
+// in `ids` gets its place as its priority, every other none. Applied again to each fresh answer
+// while the ranking is saved, it gives the same tags: idempotent. Nothing changes while they load.
+//
+// | tags (priority)          | ids        | after                     |
+// | ------------------------ | ---------- | ------------------------- |
+// | a 0, b 1, c null         | [b, a]     | a 1, b 0, c null          |
+// | a 0, b 1, c null         | [a, b, c]  | a 0, b 1, c 2             |
+// | a 0, b 1, c null         | [b]        | a null, b 0, c null       |
+export function rankedAs(tags: Loaded<Tag[]>, ids: string[]): Loaded<Tag[]> {
+	if (tags.state !== "ready") return tags;
+	const data = tags.data.map((tag) => ({ ...tag, priority: placeOf(ids, tag.id) }));
+	return { state: "ready", data };
+}
+
+// A tag's place in a ranking, 0 the highest; null when it is not in it.
+function placeOf(ids: readonly string[], id: string): number | null {
+	const place = ids.indexOf(id);
+	if (place === -1) return null;
+	return place;
 }
 
 // The ranked tags, the highest first: priority 0 first. `sort` sorts in place, but only the
