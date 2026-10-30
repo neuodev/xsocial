@@ -17,7 +17,7 @@ use xsocial_core::github::Repository;
 use xsocial_core::layers::Layer;
 
 use super::answer::{read_order, read_place, read_whole};
-use super::plan::{MAX_PASS_FILES, Plan, orders, plan};
+use super::plan::{MAX_PASS_FILES, MAX_PLACE_FILES, Placement, Plan, joined, orders, parts, plan};
 use super::prompt::{
     again, entries, order, order_schema, place, place_schema, system, whole, whole_schema,
 };
@@ -89,15 +89,9 @@ pub async fn build(asker: &impl Asker, material: &Material<'_>) -> Result<Vec<Gr
                 material.layers,
                 &entries(material.files, &paths),
             );
-            // Read against every file, tests among them, which `check` sets apart.
-            let all: Vec<String> = material
-                .files
-                .iter()
-                .map(|file| file.path.clone())
-                .collect();
-            let schema = whole_schema(material.layers);
+            let schema = whole_schema(material.layers, &paths);
             asked(asker, (&system, &question, &schema), |answer| {
-                read_whole(answer, material.layers, &all)
+                read_whole(answer, material.layers, &paths)
             })
             .await
         }
@@ -105,28 +99,31 @@ pub async fn build(asker: &impl Asker, material: &Material<'_>) -> Result<Vec<Gr
     }
 }
 
-/// A large pull request's files at `paths` (none a test): each placed in a layer, then each
-/// layer's ordered, a pass each, then joined in the layers' order.
+/// A large pull request's files at `paths` (none a test): each placed in a layer, 300 at most a
+/// pass, then each layer's ordered, a pass each, then joined in the layers' order.
 async fn in_passes(
     asker: &impl Asker,
     system: &str,
     material: &Material<'_>,
     paths: &[String],
 ) -> Result<Vec<Group>, String> {
-    // Each file placed, from the index of them all.
-    let question = place(
-        material.repository,
-        material.layers,
-        &entries(material.files, paths),
-    );
-    let schema = place_schema(material.layers);
-    let placements = asked(asker, (system, &question, &schema), |answer| {
-        read_place(answer, material.layers, paths)
-    })
-    .await?;
+    // Each file placed, a part of them at a time, from the index of that part.
+    let mut placements: Vec<Placement> = Vec::new();
+    for part in parts(paths.to_vec(), MAX_PLACE_FILES) {
+        let question = place(
+            material.repository,
+            material.layers,
+            &entries(material.files, &part),
+        );
+        let schema = place_schema(material.layers, &part);
+        let placed = asked(asker, (system, &question, &schema), |answer| {
+            read_place(answer, material.layers, &part)
+        })
+        .await?;
+        placements.extend(placed);
+    }
 
     // Then each layer's files ordered, in turn, from the index of its own.
-    let schema = order_schema();
     let mut answers: Vec<(Option<String>, Vec<Placed>)> = Vec::new();
     for pass in orders(&placements, material.layers, MAX_PASS_FILES) {
         let layer = pass
@@ -138,13 +135,14 @@ async fn in_passes(
             layer,
             &entries(material.files, &pass.paths),
         );
+        let schema = order_schema(&pass.paths);
         let files = asked(asker, (system, &question, &schema), |answer| {
             read_order(answer, &pass, material.layers)
         })
         .await?;
         answers.push((pass.layer.clone(), files));
     }
-    Ok(ordered(super::plan::joined(answers), material.layers))
+    Ok(ordered(joined(answers), material.layers))
 }
 
 /// Asks `asker` the question `(system, prompt, schema)` until `read` keeps its answer, at most
@@ -261,8 +259,22 @@ mod tests {
         }
     }
 
-    fn why(path: &str) -> Value {
-        json!({ "path": path, "why": format!("Changes {path}.") })
+    /// A file of the one pass's answer: in `layer`, `order`th in it.
+    fn whole_file(layer: Value, order: u32, path: &str) -> Value {
+        json!({ "layer": layer, "order": order, "why": format!("Changes {path}.") })
+    }
+
+    /// The paths a question's schema asks for, its `files`' required keys.
+    fn asked_for(question: &Question) -> Vec<String> {
+        question.schema["properties"]["files"]["required"]
+            .as_array()
+            .map(|paths| {
+                paths
+                    .iter()
+                    .filter_map(|path| path.as_str().map(str::to_string))
+                    .collect()
+            })
+            .unwrap_or_default()
     }
 
     #[tokio::test]
@@ -277,12 +289,13 @@ mod tests {
             layers: &layers(),
             files: &files,
         };
-        // UI given first: the groups come back in the layers' order.
-        let asker = scripted(|_: &Question| {
-            Ok(json!({ "groups": [
-                { "layer": "ui", "files": [why("web/page.tsx")] },
-                { "layer": "schema", "files": [why("db/0047.sql")] },
-            ] }))
+        // Asked for the two files that aren't tests, by path; UI's given first.
+        let asker = scripted(|question: &Question| {
+            assert_eq!(asked_for(question), ["web/page.tsx", "db/0047.sql"]);
+            Ok(json!({ "files": {
+                "web/page.tsx": whole_file(json!("ui"), 1, "web/page.tsx"),
+                "db/0047.sql": whole_file(json!("schema"), 1, "db/0047.sql"),
+            } }))
         });
 
         let groups = build(&asker, &material).await.unwrap();
@@ -306,9 +319,9 @@ mod tests {
             layers: &layers(),
             files: &files,
         };
-        // Always leaves b.rs out.
+        // Always leaves b.rs out, as Claude Code would refuse to: the code checks still.
         let asker = scripted(|_: &Question| {
-            Ok(json!({ "groups": [ { "layer": null, "files": [why("a.rs")] } ] }))
+            Ok(json!({ "files": { "a.rs": whole_file(Value::Null, 1, "a.rs") } }))
         });
 
         let failed = build(&asker, &material).await;
@@ -344,10 +357,11 @@ mod tests {
 
     #[tokio::test]
     async fn places_a_large_pull_request_then_orders_it_layer_by_layer() {
-        // 160 files not tests: 80 migrations, 70 screens, 10 docs.
-        let paths: Vec<String> = (0..80)
+        // 330 files not tests: 180 migrations, 140 screens, 10 docs. Placed in two parts (db/,
+        // then web/ and docs/), then ordered: Schema in two parts of 150 and 30, UI, Other.
+        let paths: Vec<String> = (0..180)
             .map(|n| format!("db/{n:03}.sql"))
-            .chain((0..70).map(|n| format!("web/{n:03}.tsx")))
+            .chain((0..140).map(|n| format!("web/{n:03}.tsx")))
             .chain((0..10).map(|n| format!("docs/{n:03}.md")))
             .collect();
         let files: Vec<File> = paths.iter().map(|path| file(path)).collect();
@@ -356,17 +370,22 @@ mod tests {
             layers: &layers(),
             files: &files,
         };
-        // Places each by its extension; orders each layer's files backwards.
+        // Places each file asked for by its extension; numbers each part's files backwards.
         let asker = scripted(|question: &Question| {
-            let paths = listed(question.prompt);
-            if question.schema["properties"].get("placed").is_some() {
-                let placed: Vec<Value> = paths
-                    .iter()
-                    .map(|path| json!({ "path": path, "layer": layer_of(path) }))
-                    .collect();
-                return Ok(json!({ "placed": placed }));
-            }
-            let files: Vec<Value> = paths.iter().rev().map(|path| why(path)).collect();
+            let paths = asked_for(question);
+            let placing = question.schema["$defs"]["file"]["required"] == json!(["layer"]);
+            let count = u32::try_from(paths.len()).unwrap();
+            let files: serde_json::Map<String, Value> = (0..)
+                .zip(&paths)
+                .map(|(n, path)| {
+                    let value = if placing {
+                        json!({ "layer": layer_of(path) })
+                    } else {
+                        json!({ "order": count - n, "why": format!("Changes {path}.") })
+                    };
+                    (path.clone(), value)
+                })
+                .collect();
             Ok(json!({ "files": files }))
         });
 
@@ -382,13 +401,17 @@ mod tests {
         assert_eq!(
             shown,
             [
-                (Some("schema"), 80, "db/079.sql"),
-                (Some("ui"), 70, "web/069.tsx"),
+                (Some("schema"), 180, "db/149.sql"),
+                (Some("ui"), 140, "web/139.tsx"),
                 (None, 10, "docs/009.md"),
             ]
         );
         let asked = asker.asked.lock().unwrap();
-        assert_eq!(asked.len(), 4, "placed, then three layers ordered");
-        assert_eq!(listed(&asked[1]).len(), 80, "only Schema's files");
+        let sizes: Vec<usize> = asked.iter().map(|prompt| listed(prompt).len()).collect();
+        assert_eq!(
+            sizes,
+            [180, 150, 150, 30, 140, 10],
+            "placed in two parts, then Schema in two, UI, Other"
+        );
     }
 }

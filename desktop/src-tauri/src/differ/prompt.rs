@@ -7,7 +7,7 @@
 //! Nothing here judges the code: Claude orders the files and says why each changed, never
 //! whether it is right.
 
-use serde_json::{Value, json};
+use serde_json::{Map, Value, json};
 use xsocial_core::diffs::{File, MAX_WHY_CHARS};
 use xsocial_core::github::Repository;
 use xsocial_core::layers::Layer;
@@ -36,11 +36,14 @@ section! {
             that description, or in Other when it fits none (by its layer `null`). Tests are set
             apart and never given.
 
-            Within a layer, order its files by how their changes build on each other: a file
-            before the files whose changes use it. A helper before its callers, a type before
-            what uses it, a schema before the code reading it, a module before the file that
-            declares or exports it, a route or export table last. Files whose changes don't
-            touch each other keep their order in the index.
+            Within a layer, number its files in the order to read them, 1 first, by how their
+            changes build on each other: a file before the files whose changes use it. A helper
+            before its callers, a type before what uses it, a schema before the code reading it,
+            a module before the file that declares or exports it, a route or export table last.
+            Files whose changes don't touch each other keep their order in the index.
+
+            Answer every file under its own path, as the index writes it: each one is asked
+            for, and no other.
         ",
     }
 }
@@ -202,9 +205,8 @@ section! {
     struct WholeTask {
         title: "Your task",
         body: "
-            Place every file of the index in one layer, or in Other; order each layer's files;
-            and say why each changed. Answer each layer that holds files once, by its id, its
-            files in the order to read them; every file exactly once.
+            Answer every file of the index under its path: the layer it belongs in, by its id,
+            or `null` for Other; its place in that layer's order, 1 first; and why it changed.
         ",
     }
 }
@@ -214,10 +216,10 @@ section! {
     struct PlaceTask {
         title: "Your task",
         body: "
-            This pull request is large, so it is read in passes: this one only places each file.
-            Place every file of the index in one layer, by its id, or in Other (`null`), by its
-            path and what the layers hold; open a patch only when its path can't tell. Every file
-            exactly once. The files are ordered and explained after, layer by layer.
+            This pull request is large, so it is read in passes: this one only places files.
+            Answer every file of the index under its path with the layer it belongs in, by its
+            id, or `null` for Other, by its path and what the layers hold; open a patch only when
+            its path can't tell. The files are ordered and explained after, layer by layer.
         ",
     }
 }
@@ -228,8 +230,8 @@ section! {
         title: "Your task",
         body: "
             This pull request is large, so it is read in passes: these files were placed in
-            {layer}. Put every one of them in the order to read them, and say why each changed.
-            Every file exactly once.
+            {layer}. Answer every one of them under its path with its place in the order to read
+            them, 1 first, and why it changed.
         ",
         layer: Option<&'a Layer> => |layer: &Option<&Layer>| match layer {
             Some(layer) => format!("the layer {}", layer.name),
@@ -299,73 +301,86 @@ fn layer_schema(layers: &[Layer]) -> Value {
     json!({ "enum": ids.collect::<Vec<_>>() })
 }
 
-/// A file ordered, with its why: `{ "path": "…", "why": "…" }`.
-fn placed_schema() -> Value {
-    json!({
-        "type": "object",
-        "properties": {
-            "path": { "type": "string" },
-            "why": { "type": "string", "minLength": 1, "maxLength": MAX_WHY_CHARS },
-        },
-        "required": ["path", "why"],
-        "additionalProperties": false,
-    })
+/// A file's place in its layer's order: 1 first.
+fn order_value() -> Value {
+    json!({ "type": "integer", "minimum": 1 })
 }
 
-/// The one pass's answer: `{ "groups": [ { "layer": "<id>" or null, "files": [ … ] } ] }`.
-pub fn whole_schema(layers: &[Layer]) -> Value {
+/// Why a file changed: one line of 1 to 200 characters.
+fn why_value() -> Value {
+    json!({ "type": "string", "minLength": 1, "maxLength": MAX_WHY_CHARS })
+}
+
+/// An answer keyed by file, so none is forgotten or made up: `{ "files": { "<path>": … } }`,
+/// every one of `paths` a required key, no other key allowed, each matching `value`. `value` is
+/// written once, under `$defs`, each path pointing to it, so each file costs the schema one
+/// short line: Claude Code takes it on the command line, which Windows caps at 32,767
+/// characters (150 paths of 60 characters ≈ 150 × (60 + 30) × 2 ≈ 27,000, the required list
+/// included).
+///
+///   ["a.rs", "b.rs"] → { "$defs": { "file": value }, "properties": { "files": { "properties":
+///     { "a.rs": { "$ref": "#/$defs/file" }, "b.rs": { … } }, "required": ["a.rs", "b.rs"],
+///     "additionalProperties": false } }, … }
+fn keyed(paths: &[String], value: Value) -> Value {
+    let each = json!({ "$ref": "#/$defs/file" });
+    let properties: Map<String, Value> = paths
+        .iter()
+        .map(|path| (path.clone(), each.clone()))
+        .collect();
     json!({
         "type": "object",
+        "$defs": { "file": value },
         "properties": {
-            "groups": {
-                "type": "array",
-                "items": {
-                    "type": "object",
-                    "properties": {
-                        "layer": layer_schema(layers),
-                        "files": { "type": "array", "items": placed_schema() },
-                    },
-                    "required": ["layer", "files"],
-                    "additionalProperties": false,
-                },
+            "files": {
+                "type": "object",
+                "properties": properties,
+                "required": paths,
+                "additionalProperties": false,
             },
         },
-        "required": ["groups"],
-        "additionalProperties": false,
-    })
-}
-
-/// The placing pass's answer: `{ "placed": [ { "path": "…", "layer": "<id>" or null } ] }`.
-pub fn place_schema(layers: &[Layer]) -> Value {
-    json!({
-        "type": "object",
-        "properties": {
-            "placed": {
-                "type": "array",
-                "items": {
-                    "type": "object",
-                    "properties": {
-                        "path": { "type": "string" },
-                        "layer": layer_schema(layers),
-                    },
-                    "required": ["path", "layer"],
-                    "additionalProperties": false,
-                },
-            },
-        },
-        "required": ["placed"],
-        "additionalProperties": false,
-    })
-}
-
-/// An ordering pass's answer: `{ "files": [ { "path": "…", "why": "…" } ] }`.
-pub fn order_schema() -> Value {
-    json!({
-        "type": "object",
-        "properties": { "files": { "type": "array", "items": placed_schema() } },
         "required": ["files"],
         "additionalProperties": false,
     })
+}
+
+/// The one pass's answer, each file at `paths` keyed:
+/// `{ "files": { "<path>": { "layer": "<id>" or null, "order": 1, "why": "…" } } }`.
+pub fn whole_schema(layers: &[Layer], paths: &[String]) -> Value {
+    let value = json!({
+        "type": "object",
+        "properties": {
+            "layer": layer_schema(layers),
+            "order": order_value(),
+            "why": why_value(),
+        },
+        "required": ["layer", "order", "why"],
+        "additionalProperties": false,
+    });
+    keyed(paths, value)
+}
+
+/// The placing pass's answer, each file at `paths` keyed:
+/// `{ "files": { "<path>": { "layer": "<id>" or null } } }`.
+pub fn place_schema(layers: &[Layer], paths: &[String]) -> Value {
+    let value = json!({
+        "type": "object",
+        "properties": { "layer": layer_schema(layers) },
+        "required": ["layer"],
+        "additionalProperties": false,
+    });
+    keyed(paths, value)
+}
+
+/// An ordering pass's answer, each file at `paths` keyed:
+/// `{ "files": { "<path>": { "order": 1, "why": "…" } } }`.
+pub fn order_schema(paths: &[String]) -> Value {
+    let value = json!({
+        "type": "object",
+        "properties": { "order": order_value(), "why": why_value() },
+        "required": ["order", "why"],
+        "additionalProperties": false,
+    });
+    keyed(paths, value)
 }
 
 #[cfg(test)]
@@ -440,7 +455,7 @@ mod tests {
         assert!(whole.contains("## Schema (id `l1`)\n\nSQL migrations."));
         assert!(whole.contains("- db/0047.sql · modified · +12 −3 · patches/0000.diff"));
         assert!(place.contains("(It has none: place every file in Other.)"));
-        assert!(place.contains("only places each file"));
+        assert!(place.contains("this one only places files"));
         assert!(order.contains("Other, as they fit no layer"));
         assert!(
             !order.contains("Its layers"),
@@ -459,17 +474,38 @@ mod tests {
     }
 
     #[test]
-    fn answers_a_layer_by_one_of_its_ids_or_null() {
-        let schema = whole_schema(&[schema()]);
+    fn asks_for_every_file_by_its_path_and_no_other() {
+        let paths = ["db/0047.sql".to_string(), "web/page.tsx".to_string()];
 
-        let layer = &schema["properties"]["groups"]["items"]["properties"]["layer"];
-        assert_eq!(layer["enum"], json!(["l1", null]));
+        let schema = whole_schema(&[schema()], &paths);
+
+        let files = &schema["properties"]["files"];
+        assert_eq!(files["required"], json!(["db/0047.sql", "web/page.tsx"]));
+        assert_eq!(files["additionalProperties"], json!(false));
         assert_eq!(
-            place_schema(&[])["properties"]["placed"]["items"]["properties"]["layer"]["enum"],
+            files["properties"]["web/page.tsx"],
+            json!({ "$ref": "#/$defs/file" })
+        );
+        let value = &schema["$defs"]["file"];
+        assert_eq!(value["required"], json!(["layer", "order", "why"]));
+        assert_eq!(value["properties"]["layer"]["enum"], json!(["l1", null]));
+    }
+
+    #[test]
+    fn asks_each_pass_for_what_it_answers() {
+        let paths = ["a.rs".to_string()];
+
+        let place = place_schema(&[], &paths);
+        let order = order_schema(&paths);
+
+        assert_eq!(
+            place["$defs"]["file"]["properties"]["layer"]["enum"],
             json!([null])
         );
+        assert_eq!(place["$defs"]["file"]["required"], json!(["layer"]));
+        assert_eq!(order["$defs"]["file"]["required"], json!(["order", "why"]));
         assert_eq!(
-            order_schema()["properties"]["files"]["items"]["properties"]["why"]["maxLength"],
+            order["$defs"]["file"]["properties"]["why"]["maxLength"],
             200
         );
     }

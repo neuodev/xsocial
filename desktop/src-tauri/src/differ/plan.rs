@@ -3,7 +3,8 @@
 //!
 //! ```text
 //!   ≤ 150 files not tests:  Whole ── every file placed in a layer, ordered, each with its why
-//!   more:                   Place ── each file in a layer, from the index alone
+//!   more:                   Place ── each file in a layer, from the index alone (in parts of
+//!                             │       300 at most, by folder)
 //!                             └─> Order, one per layer (a layer over 150 split by folder)
 //!                                 ── its files ordered, each with its why
 //! ```
@@ -16,6 +17,12 @@ use xsocial_core::layers::Layer;
 /// The most files one pass reads: above it, a pull request is placed first, then ordered layer
 /// by layer, and a layer above it is ordered in parts.
 pub const MAX_PASS_FILES: usize = 150;
+
+/// The most files one placing pass places: each costs its answer a line, and its schema a key
+/// (prompt.rs, `keyed`), which Claude Code takes on the command line; above it, they are placed
+/// in parts, by folder ([`parts`]). 300 paths of 60 characters with only a layer each make a
+/// schema of about 300 × (60 + 30) × 2 ≈ 54,000 characters: within macOS's and Linux's limits.
+pub const MAX_PLACE_FILES: usize = 300;
 
 /// How a diff's files are asked about first.
 #[derive(Debug, Clone, PartialEq, Eq)]
