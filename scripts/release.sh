@@ -1,6 +1,6 @@
 #!/usr/bin/env bash
 # Releases Xsocial from this Mac: builds the desktop app's installers for macOS, Windows and Linux,
-# side by side, migrates and deploys the API they talk to, tags the release on GitHub with its
+# one after another, migrates and deploys the API they talk to, tags the release on GitHub with its
 # notes, and uploads the installers to Cloudflare R2, the one place users and the installed apps
 # download them from, then empties the build folders. It runs here rather than on GitHub's runners, whose macOS and
 # Windows minutes cost far more than the build is worth.
@@ -18,7 +18,7 @@
 # stopped (a build failed, the network dropped, Ctrl-C) goes on from the first step not done:
 #
 #   ==> Tested the API: done before
-#   ==> Building linux 2.4.1, side by side       ← only the build that failed builds again
+#   ==> Building linux 2.4.1                     ← only the build that failed builds again
 #   ==> Put desktop/2.4.1/Xsocial_2.4.1_amd64.deb on R2
 #
 # What a step made must still be there for it to count as done (a build's installers, a file
@@ -246,16 +246,16 @@ step "tested the API" pnpm api test
 # - they also make the signed update files (on macOS the app as a .tar.gz, on Windows the
 #   installer itself), which tauri.conf.json leaves off so a plain `pnpm desktop bundle` needs
 #   no key;
-# - they run here side by side, so the frontend they bundle is built once, beforehand, rather
-#   than by each: `beforeBuildCommand` (tauri.conf.json's `pnpm build`) set empty, which Tauri
-#   skips. (`null` would not do: Tauri's merge keeps a key set to null.)
+# - the frontend they bundle is built once, beforehand, rather than by each:
+#   `beforeBuildCommand` (tauri.conf.json's `pnpm build`) set empty, which Tauri skips. (`null`
+#   would not do: Tauri's merge keeps a key set to null.)
 here="$(mktemp -d)/here.json"
 echo '{"bundle":{"createUpdaterArtifacts":true},"build":{"beforeBuildCommand":""}}' > "$here"
 
 # The three builds, each one platform's installers. The Tauri CLI is run directly, not through
 # turbo, which would build the frontend again in each. Windows builds in a target folder of its
-# own, target/windows: cargo locks the one it builds in for the whole build (its build scripts'
-# folder, target/release, whatever the target), so sharing macOS's, the two would take turns.
+# own, target/windows, so its build scripts (target/release, whatever the target) stay apart from
+# macOS's.
 #
 # macOS builds the app alone here (`--bundles app`), with its update files, made from the app;
 # its disk image is packed once the three are done (below).
@@ -373,26 +373,6 @@ for platform in macos windows linux; do
 	fi
 done
 
-# start <name> <function>: runs the build in the background, each line of its output headed
-# by its name, so the three read apart as they interleave:
-#
-#   [macos]       Compiling xsocial v2.0.0
-#   [linux] ==> Building Linux (x64)
-#
-# Its process goes in `pids`, its name at the same place in `names`. The subshell keeps
-# `set -o pipefail`, so it fails as the build does, not as the loop heading its lines.
-pids=()
-names=()
-start() {
-	(
-		"$2" 2>&1 | while IFS= read -r line; do
-			printf '[%s] %s\n' "$1" "$line"
-		done
-	) &
-	pids+=("$!")
-	names+=("$1")
-}
-
 # What the builds bundle, built once: the extension and the shared packages, then the desktop's
 # frontend into desktop/dist (turbo.json, `build`), which the Linux build copies into its
 # container. The Rust targets of the macOS and Windows builds, added to the toolchain pinned in
@@ -403,27 +383,20 @@ prepare() {
 	pnpm desktop build
 }
 
-# The builds still to make, side by side. Every one is waited for, so none is left running,
-# before saying which failed, if any: "builds failed: windows linux". Each that succeeded is
-# noted, so running the release again builds only the others.
+# The builds still to make, one after another, so they never compete for the Mac's cores, memory
+# and disk. One that fails does not stop the others: each that succeeded is noted, then the
+# failed are named, "builds failed: windows linux", so running the release again builds only
+# those. Each `build_<platform>` is one command, so `if` reads that command's status.
 build() {
-	# A script's background jobs ignore Ctrl-C, so stopping the release would leave them
-	# building: on Ctrl-C (or a kill), stop everything in the release's process group, the
-	# builds and this script.
-	trap 'trap - INT TERM; kill 0' INT TERM
-	echo "==> Building ${building[*]} $version, side by side"
+	local failed=() platform
 	for platform in "${building[@]}"; do
-		start "$platform" "build_$platform"
-	done
-	local failed=() i
-	for i in "${!pids[@]}"; do
-		if wait "${pids[$i]}"; then
-			finished "built ${names[$i]}"
+		echo "==> Building $platform $version"
+		if "build_$platform"; then
+			finished "built $platform"
 		else
-			failed+=("${names[$i]}")
+			failed+=("$platform")
 		fi
 	done
-	trap - INT TERM
 	[ "${#failed[@]}" -eq 0 ] ||
 		fail "builds failed: ${failed[*]}; see their lines above, then run the release again to build only those"
 }
