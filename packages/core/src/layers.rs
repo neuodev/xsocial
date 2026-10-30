@@ -1,7 +1,9 @@
 //! A repository's layers (docs/pulls.md, §3.1): its admins' names for where a file sits, in the
 //! order a pull request's changed files are read ("Schema", then "Models", … then "UI"), each
-//! with a description saying which files it holds. Claude places each changed file in one of
-//! them and orders the files within each; whatever fits none goes to [`OTHER`], always last.
+//! with a description saying which files it holds, in markdown. Claude places each changed file
+//! in one of them and orders the files within each; whatever fits none goes to [`OTHER`], always
+//! last. Each has an id of its own, kept through renames and moves, by which the agent changes
+//! one (its description by pieces, core's `edits`), never the list again.
 //!
 //! The API keeps them in that order (api/src/repositories.rs) and the desktop reads them; the
 //! rules here are pure, so both read a list the same way: [`tidied`] trims what an admin typed,
@@ -23,13 +25,16 @@ pub const MAX_DESCRIPTION_CHARS: usize = 300;
 /// never one of its own names, whatever the case.
 pub const OTHER: &str = "Other";
 
-/// One layer. In JSON: `{ "name": "Schema", "description": "SQL migrations under api/migrations" }`.
+/// One of a repository's layers, as kept. In JSON:
+/// `{ "id": "…", "name": "Schema", "description": "SQL migrations under `api/migrations`" }`.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, JsonSchema)]
 #[serde(rename_all = "camelCase", deny_unknown_fields)]
 pub struct Layer {
+    /// Its id, given when it was added, kept through renames and moves.
+    pub id: String,
     /// One line, 1 to 40 characters, unique in the repository whatever its case: "Schema".
     pub name: String,
-    /// Which files it holds, 1 to 300 characters: "SQL migrations under api/migrations".
+    /// Which files it holds, in markdown, 1 to 300 characters.
     pub description: String,
 }
 
@@ -40,13 +45,43 @@ pub struct Layers {
     pub layers: Vec<Layer>,
 }
 
-/// `layers` as kept: each name and description trimmed, in the same order.
+/// A layer as the list is saved whole: one already kept, by its `id`, or a new one, without.
+/// In JSON: `{ "id": "…", "name": "Schema", "description": "…" }`, or `{ "name": "Docs", … }`.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, JsonSchema)]
+#[serde(rename_all = "camelCase", deny_unknown_fields)]
+pub struct NewLayer {
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub id: Option<String>,
+    pub name: String,
+    pub description: String,
+}
+
+/// The list saved whole, in its order: `{ "layers": [ … ] }`.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, JsonSchema)]
+#[serde(rename_all = "camelCase", deny_unknown_fields)]
+pub struct NewLayers {
+    pub layers: Vec<NewLayer>,
+}
+
+impl From<&Layer> for NewLayer {
+    /// A layer kept, as the list is saved again: by its id, as it stands.
+    fn from(layer: &Layer) -> Self {
+        Self {
+            id: Some(layer.id.clone()),
+            name: layer.name.clone(),
+            description: layer.description.clone(),
+        }
+    }
+}
+
+/// `layers` as kept: each name and description trimmed, in the same order, their ids as given.
 ///
 ///   [{ " Schema ", " SQL migrations " }] → [{ "Schema", "SQL migrations" }]
-pub fn tidied(layers: &[Layer]) -> Vec<Layer> {
+pub fn tidied(layers: &[NewLayer]) -> Vec<NewLayer> {
     layers
         .iter()
-        .map(|layer| Layer {
+        .map(|layer| NewLayer {
+            id: layer.id.clone(),
             name: layer.name.trim().to_string(),
             description: layer.description.trim().to_string(),
         })
@@ -65,8 +100,9 @@ pub fn tidied(layers: &[Layer]) -> Vec<Layer> {
 /// | a name over two lines                    | "the layer \"Sch…\"'s name is one line"        |
 /// | `Other`, `other`                         | "\"Other\" is kept for what fits no layer; …"  |
 /// | Schema and `schema`                      | "two layers are named \"schema\"; …"           |
+/// | two given one id                         | "the layer \"UI\" is given twice"              |
 /// | a description `""` or of 301 characters  | "the layer \"Schema\" needs a description of …" |
-pub fn check_layers(layers: &[Layer]) -> Option<String> {
+pub fn check_layers(layers: &[NewLayer]) -> Option<String> {
     if layers.len() > MAX_LAYERS {
         return Some(format!("a repository has at most {MAX_LAYERS} layers"));
     }
@@ -78,24 +114,30 @@ pub fn check_layers(layers: &[Layer]) -> Option<String> {
         }
     }
 
-    // Two of one name, whatever their case: the second found is named.
+    // Two of one name whatever its case, or one kept layer given twice: the second found named.
     for (index, layer) in layers.iter().enumerate() {
-        let taken = layers[..index]
+        let before = &layers[..index];
+        if before
             .iter()
-            .any(|before| before.name.eq_ignore_ascii_case(&layer.name));
-        if taken {
+            .any(|other| other.name.eq_ignore_ascii_case(&layer.name))
+        {
             return Some(format!(
                 "two layers are named \"{}\"; give each its own name",
                 layer.name
             ));
+        }
+        if layer.id.is_some() && before.iter().any(|other| other.id == layer.id) {
+            return Some(format!("the layer \"{}\" is given twice", layer.name));
         }
     }
     None
 }
 
 /// Why one layer won't do on its own, or `None`.
-fn layer_problem(layer: &Layer) -> Option<String> {
-    let Layer { name, description } = layer;
+fn layer_problem(layer: &NewLayer) -> Option<String> {
+    let NewLayer {
+        name, description, ..
+    } = layer;
     if name.is_empty() {
         return Some("each layer needs a name".to_string());
     }
@@ -134,18 +176,26 @@ fn first_line(name: &str) -> &str {
 mod tests {
     use super::*;
 
-    fn layer(name: &str, description: &str) -> Layer {
-        Layer {
+    fn layer(name: &str, description: &str) -> NewLayer {
+        NewLayer {
+            id: None,
             name: name.to_string(),
             description: description.to_string(),
+        }
+    }
+
+    fn kept(id: &str, name: &str) -> NewLayer {
+        NewLayer {
+            id: Some(id.to_string()),
+            ..layer(name, "x")
         }
     }
 
     #[test]
     fn keeps_named_and_described_layers_in_their_order() {
         let layers = [
-            layer("Schema", "SQL migrations under api/migrations"),
-            layer("Models", "Queries under api/src/models"),
+            kept("l1", "Schema"),
+            layer("Models", "Queries under `api/src/models`"),
             layer("UI", &"é".repeat(MAX_DESCRIPTION_CHARS)),
         ];
 
@@ -154,18 +204,38 @@ mod tests {
     }
 
     #[test]
-    fn trims_what_an_admin_typed() {
-        let tidy = tidied(&[layer("  Schema ", "\n SQL migrations  ")]);
+    fn trims_what_an_admin_typed_keeping_the_ids() {
+        let tidy = tidied(&[NewLayer {
+            id: Some("l1".to_string()),
+            ..layer("  Schema ", "\n SQL migrations  ")
+        }]);
 
-        assert_eq!(tidy, [layer("Schema", "SQL migrations")]);
+        assert_eq!(
+            tidy,
+            [NewLayer {
+                id: Some("l1".to_string()),
+                ..layer("Schema", "SQL migrations")
+            }]
+        );
+    }
+
+    #[test]
+    fn saves_a_kept_layer_again_by_its_id() {
+        let layer = Layer {
+            id: "l1".to_string(),
+            name: "Schema".to_string(),
+            description: "SQL".to_string(),
+        };
+
+        assert_eq!(NewLayer::from(&layer).id.as_deref(), Some("l1"));
     }
 
     #[test]
     fn refuses_layers_it_cannot_keep() {
-        let many: Vec<Layer> = (0..=MAX_LAYERS)
+        let many: Vec<NewLayer> = (0..=MAX_LAYERS)
             .map(|n| layer(&format!("L{n}"), "x"))
             .collect();
-        let problem = |layers: &[Layer]| check_layers(layers).unwrap();
+        let problem = |layers: &[NewLayer]| check_layers(layers).unwrap();
 
         assert_eq!(problem(&many), "a repository has at most 12 layers");
         assert_eq!(problem(&[layer("", "x")]), "each layer needs a name");
@@ -178,6 +248,10 @@ mod tests {
         assert_eq!(
             problem(&[layer("Schema", "x"), layer("schema", "y")]),
             "two layers are named \"schema\"; give each its own name"
+        );
+        assert_eq!(
+            problem(&[kept("l1", "Schema"), kept("l1", "UI")]),
+            "the layer \"UI\" is given twice"
         );
         assert!(problem(&[layer("Schema", "")]).starts_with("the layer \"Schema\" needs"));
         assert!(problem(&[layer("Schema", &"x".repeat(301))]).contains("1 to 300"));

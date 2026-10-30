@@ -333,6 +333,8 @@ pub fn run() {
             commands::github::add_repository,
             commands::github::update_repository,
             commands::github::remove_repository,
+            commands::github::repository_layers,
+            commands::github::set_repository_layers,
             commands::github::set_github_token,
             commands::feed,
             commands::count_feed,

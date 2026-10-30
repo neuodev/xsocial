@@ -2790,16 +2790,24 @@ fn keeps_a_repositorys_layers_in_order_until_the_repository_goes() {
     let db = with_jane_at_acme();
     add_repository(&db, "app", ("acme", "app"), "The app.", None);
     add_org(&db, "globex", "Globex").unwrap();
-    // Adds to repository "app", as of `org`, the layer `name` at `position`.
-    let layer = |org: &str, position: i64, name: &str, description: &str| {
-        db.execute(
-            "INSERT INTO repository_layers (org_id, repository_id, position, name, description)
-             VALUES (?1, 'app', ?2, ?3, ?4)",
-            params![org, position, name, description],
+    // Adds to repository "app", as of `org`, the layer `name` at `position`, its id made of both
+    // ("0 Schema"), so each try is a layer of its own.
+    let layer =
+        |org: &str, position: i64, name: &str, description: &str| {
+            db.execute(
+            "INSERT INTO repository_layers (id, org_id, repository_id, position, name, description)
+             VALUES (?1, ?2, 'app', ?3, ?4, ?5)",
+            params![format!("{position} {name}"), org, position, name, description],
         )
-    };
+        };
 
     assert!(layer("acme", 0, "Schema", "SQL migrations").is_ok());
+    let again = db.execute(
+        "INSERT INTO repository_layers (id, org_id, repository_id, position, name, description)
+         VALUES ('0 Schema', 'acme', 'app', 5, 'Docs', 'x')",
+        [],
+    );
+    assert!(again.is_err(), "each id once");
     assert!(layer("acme", 1, "Models", &"é".repeat(300)).is_ok());
     assert!(layer("acme", 11, "UI", "React").is_ok(), "the 12th place");
     assert!(layer("acme", 12, "Docs", "x").is_err(), "at most 12");

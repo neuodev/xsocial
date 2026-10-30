@@ -234,6 +234,11 @@ const LABELS = new Map([
 	["add_repository", "Added a GitHub repository"],
 	["update_repository", "Changed a GitHub repository"],
 	["remove_repository", "Removed a GitHub repository"],
+	["list_repository_layers", "Read a repository's layers"],
+	["add_repository_layer", "Added a repository layer"],
+	["update_repository_layer", "Changed a repository layer"],
+	["edit_repository_layer", "Edited a repository layer"],
+	["remove_repository_layer", "Removed a repository layer"],
 	["set_github_token", "Saved the GitHub token"],
 	["query_github", "Asked GitHub"],
 	// Skills.

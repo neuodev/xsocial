@@ -333,18 +333,32 @@ fn sets_a_repositorys_layers_whole_by_its_admins(test: &Test) {
         ["Schema", "Models", "UI"]
     );
 
+    // Each kept layer has an id, and keeps it renamed and moved; one left out goes.
+    let id_of = |body: &Value, at: usize| body["layers"][at]["id"].as_str().unwrap().to_string();
+    let (schema, ui) = (id_of(&set.body, 0), id_of(&set.body, 2));
+    assert_ne!(schema, ui);
     let reordered = test.by(&jane).put(
         &path,
         json!({ "layers": [
-            { "name": "UI", "description": "React under desktop/src" },
-            { "name": "Schema", "description": "SQL migrations" },
+            { "id": ui, "name": "Web", "description": "React under desktop/src" },
+            { "id": schema, "name": "Schema", "description": "SQL migrations" },
+            { "name": "Docs", "description": "The docs folder" },
         ] }),
     );
     assert_eq!(reordered.status, StatusCode::OK, "{reordered:?}");
-    assert_eq!(
-        names(&test.by(&omar).get(&path).body),
-        ["UI", "Schema"],
-        "replaced whole"
+    let read = test.by(&omar).get(&path).body;
+    assert_eq!(names(&read), ["Web", "Schema", "Docs"], "replaced whole");
+    assert_eq!(id_of(&read, 0), ui, "renamed and moved, its id kept");
+    assert_eq!(id_of(&read, 1), schema);
+    let stranger = test.by(&jane).put(
+        &path,
+        json!({ "layers": [ { "id": "nothing", "name": "UI", "description": "x" } ] }),
+    );
+    assert_eq!(stranger.status, StatusCode::BAD_REQUEST);
+    assert!(
+        stranger
+            .error()
+            .starts_with("No layer nothing in this repository")
     );
 
     let by_omar = test.by(&omar).put(&path, json!({ "layers": [] }));
@@ -368,11 +382,9 @@ fn refuses_layers_it_cannot_keep(test: &Test) {
     let (jane, _, org) = jane_and_omar(test);
     let app = add_app(test, &jane, &org);
     let path = format!("/v1/orgs/{org}/repositories/{app}/layers");
-    let kept = json!({ "layers": [ { "name": "Schema", "description": "SQL migrations" } ] });
-    assert_eq!(
-        test.by(&jane).put(&path, kept.clone()).status,
-        StatusCode::OK
-    );
+    let first = json!({ "layers": [ { "name": "Schema", "description": "SQL migrations" } ] });
+    let kept = test.by(&jane).put(&path, first);
+    assert_eq!(kept.status, StatusCode::OK, "{kept:?}");
     let set = |layers: Value| test.by(&jane).put(&path, json!({ "layers": layers }));
 
     let twice = set(json!([
@@ -397,7 +409,11 @@ fn refuses_layers_it_cannot_keep(test: &Test) {
         let refused = set(layers.clone());
         assert_eq!(refused.status, StatusCode::BAD_REQUEST, "{layers}");
     }
-    assert_eq!(test.by(&jane).get(&path).body, kept, "the layers kept stay");
+    assert_eq!(
+        test.by(&jane).get(&path).body,
+        kept.body,
+        "the layers kept stay"
+    );
 }
 
 /// Someone outside the org reads and sets none of its repositories' layers.
