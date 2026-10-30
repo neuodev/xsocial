@@ -23,6 +23,7 @@ pub mod notes;
 pub mod projects;
 pub mod proposals;
 pub mod publications;
+pub mod pulls;
 pub mod refs;
 pub mod review;
 pub mod schedules;

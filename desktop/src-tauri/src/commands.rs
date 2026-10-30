@@ -19,6 +19,7 @@ pub mod live;
 pub mod metrics;
 pub mod projects;
 pub mod publications;
+pub mod pulls;
 pub mod refs;
 pub mod skills;
 pub mod strategy;

@@ -16,6 +16,7 @@ pub mod logs;
 pub mod metrics;
 pub mod projects;
 pub mod publications;
+pub mod pulls;
 pub mod recent;
 pub mod referable;
 pub mod references;

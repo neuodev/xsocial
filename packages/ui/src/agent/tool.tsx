@@ -204,7 +204,7 @@ const LABELS = new Map([
 	["comment_on_idea", "Commented on an idea"],
 	["update_idea_comment", "Edited a comment on an idea"],
 	["remove_idea_comment", "Removed a comment on an idea"],
-	// Issues, their labels and comments, and projects.
+	// Issues, their labels and comments, projects, and the pull requests carrying them out.
 	["list_issues", "Read the issues"],
 	["get_issue", "Opened an issue"],
 	["add_issue", "Added an issue"],
@@ -225,6 +225,10 @@ const LABELS = new Map([
 	["update_project", "Changed a project"],
 	["edit_project", "Edited a project"],
 	["remove_project", "Removed a project"],
+	["search_pull_requests", "Searched the pull requests"],
+	["list_issue_pull_requests", "Read an issue's pull requests"],
+	["link_pull_request", "Linked a pull request"],
+	["unlink_pull_request", "Unlinked a pull request"],
 	// GitHub.
 	["list_repositories", "Read the GitHub repositories"],
 	["add_repository", "Added a GitHub repository"],
