@@ -75,13 +75,14 @@ use crate::account::Account;
 use crate::backup::Backup;
 use crate::cloud::Cloud;
 use crate::db::Database;
+use crate::differ::progress::Progress;
 use crate::differ::run::Differ;
 use crate::extension::Extension;
 use crate::knowledge::Knowledge;
 use crate::live::{Heard, Live};
 use crate::monitor::Monitor;
 use crate::skills::mirror::Mirror;
-use crate::state::{AppState, LoginItem, Moving, Notify, Wake};
+use crate::state::{AppState, Building, LoginItem, Moving, Notify, Wake};
 use crate::unfinished::Unfinished;
 use crate::updates::Updates;
 use crate::writer::Writer;
@@ -117,6 +118,10 @@ const CHANGED: &str = "monitor-changed";
 const PRESENCE: &str = "monitor-presence";
 const LIVE: &str = "monitor-live";
 const LIVE_RESET: &str = "monitor-live-reset";
+
+/// How far the diff this desktop builds is (differ/progress.rs), as it changes; null once the
+/// build ends.
+const DIFF_PROGRESS: &str = "diff-progress";
 
 /// The tray icon's id, to find it again when the theme changes.
 const TRAY: &str = "main";
@@ -280,6 +285,7 @@ pub fn run() {
             commands::pulls::mark_diff_views,
             commands::pulls::repository_content,
             commands::pulls::pull_files,
+            commands::pulls::diff_progress,
             commands::assets::assets,
             commands::assets::asset,
             commands::assets::pick_assets,
@@ -601,13 +607,24 @@ fn setup(app: &mut App) -> Result<(), Box<dyn std::error::Error>> {
     let writing = writer.clone();
 
     // The differ (differ/run.rs) builds the diffs this member started, its patches written into
-    // <app data>/diffs/ while it does; woken when the API says the diffs changed.
+    // <app data>/diffs/ while it does; woken when the API says the diffs changed. How far the
+    // build is goes to the window as it changes (`diff-progress`, null once it ends), and is kept
+    // for the state to answer a window opened meanwhile (`diff_progress`).
     let changed = notify.clone();
+    let building = Building::default();
+    let progressing = building.clone();
+    let handle = app.handle().clone();
     let differ = Differ::start(
         account.clone(),
         dir.join("diffs"),
         presence.clone(),
         move || changed(&[Topic::Diffs]),
+        move |progress: Option<Progress>| {
+            let _ = handle.emit(DIFF_PROGRESS, &progress);
+            *progressing
+                .lock()
+                .unwrap_or_else(|poisoned| poisoned.into_inner()) = progress;
+        },
     );
     let wake = Wake {
         writer: Arc::new(move || writer.wake()),
@@ -665,7 +682,8 @@ fn setup(app: &mut App) -> Result<(), Box<dyn std::error::Error>> {
             backup: Arc::new(backup),
             writer: writing,
         })
-        .live(live.clone()),
+        .live(live.clone())
+        .building(building),
     );
     // The updater asks the state whether the app is quiet before installing on its own. A weak
     // reference, since the state holds the updater: the two would otherwise keep each other.

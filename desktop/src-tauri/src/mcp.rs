@@ -3353,6 +3353,7 @@ mod tests {
             "mark_diff_files_viewed",
             "read_repository_file",
             "list_pull_request_files",
+            "read_diff_progress",
             "list_assets",
             "get_asset",
             "view_asset",

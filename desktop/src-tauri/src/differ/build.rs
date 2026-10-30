@@ -18,6 +18,7 @@ use xsocial_core::layers::Layer;
 
 use super::answer::{read_order, read_place, read_whole};
 use super::plan::{MAX_PASS_FILES, MAX_PLACE_FILES, Placement, Plan, joined, orders, parts, plan};
+use super::progress::Tracker;
 use super::prompt::{
     again, entries, order, order_schema, place, place_schema, system, whole, whole_schema,
 };
@@ -43,10 +44,12 @@ pub trait Asker {
 }
 
 /// Claude Code with the member's engine, run in the diff's working folder, where the patches are,
-/// with the tools that read and nothing else (src/agent.rs).
+/// with the tools that read and nothing else (src/agent.rs); each patch it reads counted on
+/// `tracker`, as it streams, for the window to show how far it is.
 pub struct Claude<'a> {
     pub engine: Engine,
     pub folder: &'a Path,
+    pub tracker: &'a Tracker<'a>,
 }
 
 impl Asker for Claude<'_> {
@@ -63,7 +66,7 @@ impl Asker for Claude<'_> {
                 tools: true,
             },
         };
-        agent::ask(&request)
+        agent::ask_watching(&request, |message| self.tracker.saw(message))
             .await
             .answer
             .map_err(|error| error.to_string())
@@ -79,11 +82,17 @@ pub struct Material<'a> {
 
 /// The groups of `material`'s files, as `asker` orders them, in the layers' order: in one pass,
 /// or placed then ordered layer by layer for a large pull request. Why it couldn't be, in words
-/// for the member, when Claude couldn't answer or kept answering what can't be kept.
-pub async fn build(asker: &impl Asker, material: &Material<'_>) -> Result<Vec<Group>, String> {
+/// for the member, when Claude couldn't answer or kept answering what can't be kept. Each pass
+/// sets its step on `tracker` as it starts.
+pub async fn build(
+    asker: &impl Asker,
+    material: &Material<'_>,
+    tracker: &Tracker<'_>,
+) -> Result<Vec<Group>, String> {
     let system = system();
     match plan(material.files) {
         Plan::Whole(paths) => {
+            tracker.step("Ordering the files");
             let question = whole(
                 material.repository,
                 material.layers,
@@ -95,7 +104,7 @@ pub async fn build(asker: &impl Asker, material: &Material<'_>) -> Result<Vec<Gr
             })
             .await
         }
-        Plan::InPasses(paths) => in_passes(asker, &system, material, &paths).await,
+        Plan::InPasses(paths) => in_passes(asker, (&system, tracker), material, &paths).await,
     }
 }
 
@@ -103,13 +112,17 @@ pub async fn build(asker: &impl Asker, material: &Material<'_>) -> Result<Vec<Gr
 /// pass, then each layer's ordered, a pass each, then joined in the layers' order.
 async fn in_passes(
     asker: &impl Asker,
-    system: &str,
+    (system, tracker): (&str, &Tracker<'_>),
     material: &Material<'_>,
     paths: &[String],
 ) -> Result<Vec<Group>, String> {
-    // Each file placed, a part of them at a time, from the index of that part.
+    // Each file placed, a part of them at a time, from the index of that part: "Placing files
+    // 2 of 3" for the second of three parts.
     let mut placements: Vec<Placement> = Vec::new();
-    for part in parts(paths.to_vec(), MAX_PLACE_FILES) {
+    let parts = parts(paths.to_vec(), MAX_PLACE_FILES);
+    let count = parts.len();
+    for (at, part) in parts.into_iter().enumerate() {
+        tracker.step(format!("Placing files {} of {count}", at + 1));
         let question = place(
             material.repository,
             material.layers,
@@ -130,6 +143,11 @@ async fn in_passes(
             .layer
             .as_ref()
             .and_then(|id| material.layers.iter().find(|layer| layer.id == *id));
+        // "Ordering Schema", or "Ordering Other" for the files no layer holds.
+        tracker.step(format!(
+            "Ordering {}",
+            layer.map_or("Other", |layer| layer.name.as_str())
+        ));
         let question = order(
             material.repository,
             layer,
@@ -204,6 +222,20 @@ mod tests {
             answer,
             asked: Mutex::new(Vec::new()),
         }
+    }
+
+    /// `material`'s groups as `asker` orders them, the steps it took kept in order.
+    async fn built(
+        asker: &impl Asker,
+        material: &Material<'_>,
+    ) -> (Result<Vec<Group>, String>, Vec<String>) {
+        let steps = Mutex::new(Vec::new());
+        let send = |progress: super::super::progress::Progress| {
+            steps.lock().unwrap().push(progress.step);
+        };
+        let tracker = Tracker::new("d1", material.files.len(), &send);
+        let groups = build(asker, material, &tracker).await;
+        (groups, steps.into_inner().unwrap())
     }
 
     fn file(path: &str) -> File {
@@ -298,10 +330,12 @@ mod tests {
             } }))
         });
 
-        let groups = build(&asker, &material).await.unwrap();
+        let (groups, steps) = built(&asker, &material).await;
+        let groups = groups.unwrap();
 
         let order: Vec<Option<&str>> = groups.iter().map(|group| group.layer.as_deref()).collect();
         assert_eq!(order, [Some("schema"), Some("ui")]);
+        assert_eq!(steps, ["Ordering the files"]);
         let asked = asker.asked.lock().unwrap();
         assert_eq!(asked.len(), 1);
         assert_eq!(
@@ -324,7 +358,7 @@ mod tests {
             Ok(json!({ "files": { "a.rs": whole_file(Value::Null, 1, "a.rs") } }))
         });
 
-        let failed = build(&asker, &material).await;
+        let (failed, _) = built(&asker, &material).await;
 
         assert_eq!(
             failed,
@@ -349,7 +383,7 @@ mod tests {
         let asker = scripted(|_: &Question| Err("The AI engine is not installed".to_string()));
 
         assert_eq!(
-            build(&asker, &material).await,
+            built(&asker, &material).await.0,
             Err("The AI engine is not installed".to_string())
         );
         assert_eq!(asker.asked.lock().unwrap().len(), 1);
@@ -389,8 +423,13 @@ mod tests {
             Ok(json!({ "files": files }))
         });
 
-        let groups = build(&asker, &material).await.unwrap();
+        let (groups, steps) = built(&asker, &material).await;
+        let groups = groups.unwrap();
 
+        // Placed in two parts, then each layer ordered, Other last.
+        assert_eq!(steps[..2], ["Placing files 1 of 2", "Placing files 2 of 2"]);
+        assert!(steps.contains(&"Ordering SCHEMA".to_string()));
+        assert_eq!(steps.last().map(String::as_str), Some("Ordering Other"));
         let shown: Vec<(Option<&str>, usize, &str)> = groups
             .iter()
             .map(|group| {

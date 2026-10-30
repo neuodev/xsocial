@@ -47,6 +47,7 @@ use crate::budget::{self, ResearchDay, RunSpend};
 use crate::cloud::{Invitation, Invited, Made, Member, Role as OrgRole, Session};
 use crate::coverage::{self, BudgetCoverage};
 use crate::db::{self, Database};
+use crate::differ::progress::Progress;
 use crate::engagement::{self, Revision};
 use crate::extension::{Extension, Versions};
 use crate::images::{self, Picture, Sent};
@@ -151,7 +152,14 @@ pub struct AppState {
     /// Live editing's pipe to the org's socket (src/live.rs); one that tells no window until
     /// lib.rs gives the app's (`live`), as in tests.
     live: Arc<Live>,
+    /// How far the diff this desktop builds is (differ/progress.rs), as the differ last told it;
+    /// none while it builds none. lib.rs gives the differ's (`building`); none in tests.
+    building: Building,
 }
+
+/// How far the diff this desktop builds is, shared by the differ, which writes it as it goes,
+/// and the state, which reads it for the window and MCP.
+pub type Building = Arc<Mutex<Option<Progress>>>;
 
 /// The leads on the org's list, and their places in the order a run checks them, as read from
 /// the API at `read_at`, for searching and counting them (src/search.rs).
@@ -718,7 +726,13 @@ impl AppState {
             recent: references::Searched::default(),
             blocks: blocks::Blocks::default(),
             live: Arc::new(Live::new(Arc::new(|_| {}))),
+            building: Building::default(),
         }
+    }
+
+    /// The state with the differ's progress (src/lib.rs, `setup`).
+    pub fn building(self, building: Building) -> Self {
+        Self { building, ..self }
     }
 
     /// The state with this device's move to the cloud (src/lib.rs, `setup`).

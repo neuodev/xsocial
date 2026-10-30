@@ -7,11 +7,12 @@
 use rmcp::handler::server::wrapper::Parameters;
 use rmcp::{Json, tool, tool_router};
 use schemars::JsonSchema;
-use serde::Deserialize;
+use serde::{Deserialize, Serialize};
 use xsocial_core::diffs::{Content, Diff, Diffs, PullFiles, Snapshot, Viewed};
 use xsocial_core::pulls::{Linked, Links, Pulls};
 
 use super::{Removed, Server, message};
+use crate::differ::progress::Progress;
 use crate::remote::pulls::{PullFilter, PullNamed};
 use crate::state::diffs::with_patches;
 
@@ -108,6 +109,13 @@ pub struct FileArgs {
     /// The commit to read it at, its SHA: a PR's `baseSha` for before its change, its `headSha`
     /// for after.
     pub commit: String,
+}
+
+/// How far the diff this desktop builds is, as an object (MCP's answers are objects):
+/// `{ "progress": { "diff", "step", "read", "patches" } }`, or `{ "progress": null }`.
+#[derive(Debug, Serialize, JsonSchema)]
+pub struct Building {
+    pub progress: Option<Progress>,
 }
 
 #[derive(Debug, Deserialize, JsonSchema)]
@@ -272,6 +280,15 @@ impl Server {
             .await
             .map_err(message)?;
         Ok(Json(content))
+    }
+
+    #[tool(
+        description = "How far the diff this desktop is preparing for review is, as Claude works on it: its `diff` id, the `step` under way (\"Ordering the files\", \"Placing files 2 of 3\", \"Ordering Schema\") and how many of its `patches` Claude has `read`. `progress` is null while this desktop prepares none; another desktop's is known only by who builds it (list_pull_request_diffs)."
+    )]
+    async fn read_diff_progress(&self) -> Result<Json<Building>, String> {
+        Ok(Json(Building {
+            progress: self.state.diff_progress(),
+        }))
     }
 
     #[tool(

@@ -27,10 +27,10 @@ function lineOf(latest: Diff | null, me = "omar") {
 }
 
 describe("standingOf", () => {
-	it("says no one has ordered the files before any diff", () => {
-		expect(lineOf(null)).toBe("No one has ordered its files yet.");
+	it("says it isn't prepared for review before any diff", () => {
+		expect(lineOf(null)).toBe("Not prepared for review yet.");
 		expect(lineOf(diff({ status: "superseded", supersededBy: "d2" }))).toBe(
-			"No one has ordered its files yet.",
+			"Not prepared for review yet.",
 		);
 	});
 
@@ -41,7 +41,7 @@ describe("standingOf", () => {
 		);
 	});
 
-	it("says who orders the files on which desktop while its lease holds", () => {
+	it("says who prepares it on which desktop while its lease holds", () => {
 		const building = diff({
 			status: "building",
 			leasedOn: "Jane's MacBook",
@@ -50,9 +50,9 @@ describe("standingOf", () => {
 		});
 
 		expect(lineOf(building)).toBe(
-			`jane is ordering the files on Jane's MacBook · ${ago(NOW - 6 * MINUTE, NOW)}`,
+			`jane is preparing it on Jane's MacBook · ${ago(NOW - 6 * MINUTE, NOW)}`,
 		);
-		expect(lineOf(building, "jane")).toMatch(/^You're ordering the files on Jane's MacBook/);
+		expect(lineOf(building, "jane")).toMatch(/^You're preparing it on Jane's MacBook/);
 	});
 
 	it("waits again once its desktop went quiet, since it was last heard from", () => {
@@ -66,12 +66,12 @@ describe("standingOf", () => {
 		expect(lineOf(quiet)).toBe(`Waiting for jane's desktop · ${ago(NOW - 3 * MINUTE, NOW)}`);
 	});
 
-	it("says when it was ordered, or why it couldn't be", () => {
+	it("says when it was prepared, or why it couldn't be", () => {
 		const built = diff({ status: "built", groups: [], updatedAt: NOW - 120 * MINUTE });
 
-		expect(lineOf(built)).toBe(`Ordered by jane's desktop · ${ago(NOW - 120 * MINUTE, NOW)}`);
+		expect(lineOf(built)).toBe(`Prepared by jane's desktop · ${ago(NOW - 120 * MINUTE, NOW)}`);
 		expect(lineOf(diff({ status: "failed", error: "Claude timed out" }))).toBe(
-			"Couldn't order the files: Claude timed out",
+			"Couldn't prepare it: Claude timed out",
 		);
 	});
 

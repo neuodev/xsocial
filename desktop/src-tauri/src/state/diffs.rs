@@ -10,6 +10,7 @@
 use xsocial_core::diffs::{Content, Diff, Diffs, File, PullFiles, Snapshot, Viewed};
 
 use super::{AppState, Error, Topic};
+use crate::differ::progress::Progress;
 
 /// The most patches one read of a diff's files gives Claude, so an answer never outgrows its
 /// context: a large PR's run to megabytes.
@@ -105,6 +106,15 @@ impl AppState {
             .pull_files(repository, number)
             .await?
             .ok_or_else(no_such_repository)
+    }
+
+    /// How far the diff this desktop builds is: its step and the patches Claude has read; none
+    /// while it builds none (another desktop's build is known only by who builds it).
+    pub fn diff_progress(&self) -> Option<Progress> {
+        self.building
+            .lock()
+            .unwrap_or_else(|poisoned| poisoned.into_inner())
+            .clone()
     }
 }
 

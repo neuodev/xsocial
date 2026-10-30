@@ -403,6 +403,12 @@ pub struct Asked {
 /// Asks Claude one question. Each message is kept as it streams ([`converse`]), so a question
 /// that times out still has everything Claude did until then.
 pub async fn ask(request: &Request<'_>) -> Asked {
+    ask_watching(request, |_| {}).await
+}
+
+/// Asks Claude one question as [`ask`] does, showing `watch` each message as it streams: the
+/// differ counts the patches Claude reads with it, so the window shows how far it is.
+pub async fn ask_watching(request: &Request<'_>, watch: impl Fn(&Value)) -> Asked {
     // The system prompt in its file, kept until Claude Code has ended; a file that cannot be
     // written fails the question as one Claude Code could not start.
     let system = match PromptFile::write(request.system).await {
@@ -415,7 +421,11 @@ pub async fn ask(request: &Request<'_>) -> Asked {
         }
     };
     let mut messages = Vec::new();
-    let keep = |line: &str| messages.push(message(line));
+    let keep = |line: &str| {
+        let streamed = message(line);
+        watch(&streamed);
+        messages.push(streamed);
+    };
     let ended = converse(
         &arguments(request, &system.argument()),
         &input(request.prompt, request.images),

@@ -10,6 +10,7 @@ use xsocial_core::diffs::{Content, Diff, Diffs, PullFiles, Snapshot, Viewed};
 use xsocial_core::pulls::{Linked, Links, Pulls};
 
 use super::Result;
+use crate::differ::progress::Progress;
 use crate::remote::pulls::{PullFilter, PullNamed};
 use crate::state::AppState;
 
@@ -113,6 +114,12 @@ pub async fn repository_content(
     state
         .repository_content(&repository_id, &path, &commit)
         .await
+}
+
+/// How far the diff this desktop builds is, for a PR's page opened mid-build; null while none.
+#[tauri::command]
+pub fn diff_progress(state: State<'_, Arc<AppState>>) -> Option<Progress> {
+    state.diff_progress()
 }
 
 /// A PR's files as GitHub lists them now: its page before it is prepared for review.

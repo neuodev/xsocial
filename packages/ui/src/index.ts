@@ -58,7 +58,15 @@ export type { Shared, Writer } from "@/editor/shared";
 export { EmptyState } from "@/empty";
 export { Flow, type FlowLink, type FlowNode } from "@/flow";
 export { GithubIcon } from "@/github";
-export { coloredOf, highlightPatch, languageOf, type Token } from "@/highlight";
+export {
+	coloredOf,
+	colouredExactly,
+	highlightFromFiles,
+	highlightPatch,
+	languageOf,
+	type Sides,
+	type Token,
+} from "@/highlight";
 export { type ImportanceCounts, ImportanceTabs, type ShelfTab } from "@/importance";
 export { initials } from "@/initials";
 export { Json } from "@/json";
@@ -107,6 +115,7 @@ export { SendButton } from "@/send";
 export { Sentinel } from "@/sentinel";
 export { useSettled } from "@/settled";
 export { Skeleton } from "@/skeleton";
+export { Spinner } from "@/spinner";
 export { Switch } from "@/switch";
 export { ago } from "@/time";
 export { tintColorOf } from "@/tint";

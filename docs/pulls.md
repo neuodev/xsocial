@@ -204,9 +204,10 @@ scrolls there; any other opens a peek beside it, ⌘-clickable in turn.
   An SVG shows drawn, before | after (`contents` at base and head; an `<img>` of a data URL, so
   no script runs), its
   header's "Raw | Rendered" showing its patch.
-- **Who builds it**, above the files: "Ahmed is ordering the files on Ahmed's MacBook · 1m",
-  "Waiting for Ahmed's desktop · 6m", or the failure. Another member's "Prepare for review" asks "Stop
-  Ahmed's and start over?". **Outdated** once the PR moved on: "3 new commits since".
+- **Who builds it**, in the bar with a spinner: on the building desktop, how far Claude is
+  (`diff-progress`: "Ordering the files · read 23 of 57"); elsewhere "Ahmed is preparing it on
+  Ahmed's MacBook", "Waiting for Ahmed's desktop", or the failure. Another member's "Prepare for
+  review" asks "Stop Ahmed's and start over?". **Outdated** once the PR moved on.
 
 ### 6.4 The agent
 

@@ -1,8 +1,8 @@
-import { Button, Dialog, IconButton, Notice, Skeleton } from "@xsocial/ui";
+import { Button, Dialog, IconButton, Notice, Skeleton, Spinner } from "@xsocial/ui";
 import { ExternalLink, ListOrdered } from "lucide-react";
 import { startTransition, useMemo, useOptimistic, useState } from "react";
 
-import { api, attempt, type Diff, type Diffs, type Pull } from "@/api";
+import { api, attempt, type Diff, type Diffs, type Progress, type Pull } from "@/api";
 import { ALL_BUT_EVERYTHING } from "@/changes";
 import { BarActions } from "@/components/frame";
 import type { Line } from "@/components/issues/linked";
@@ -11,22 +11,24 @@ import { bylineOf, nameOf, StateIcon, urlOf } from "@/components/issues/pulls";
 import { LinesChanged } from "@/components/pulls/lines";
 import { FileList, type FileListing, useFileList } from "@/components/pulls/list";
 import { type Laid, laidOut, unordered } from "@/components/pulls/order";
+import { progressLine, useProgress } from "@/components/pulls/progress";
 import { pendingDiff, standingOf, stopQuestion, underWay } from "@/components/pulls/standing";
 import type { Commits } from "@/components/pulls/svg";
 import { FileTree } from "@/components/pulls/tree";
 import { type Marking, marked } from "@/components/pulls/viewed";
 import { plural } from "@/format";
-import { type Loaded, useCommand } from "@/hooks/command";
+import { cacheOf, type Loaded, useCommand } from "@/hooks/command";
 import { useDetail } from "@/hooks/frame";
 import { useNow } from "@/hooks/now";
 
 // A pull request's own page (docs/pulls.md, §6.3), in its issue's place, laid out as Zed's diff
 // in DESIGN.md's Linear design: on the left, its changed files as a tree under each layer
 // (tree.tsx); on the right, the whole width given to the code: what it is (its title, branches,
-// who opened it, its size, and, quieter, who prepared it for review and on which desktop), then
-// its files in the order to read them, layer by layer, each its header (staying on top as its
-// code scrolls), why it changed, and its patch, coloured; the tests folded last. Its full name
-// ends the panel's path; Esc goes back to the issue (issues/page.tsx).
+// who opened it, its size), then its files in the order to read them, layer by layer, each its
+// header (staying on top as its code scrolls), why it changed, and its patch, coloured; the tests
+// folded last. Its full name ends the panel's path; Esc goes back to the issue (issues/page.tsx).
+// Where its preparing stands is in the bar (`Standing`): how far Claude is, with a spinner.
+// Opened again, it shows what it last loaded at once, a spinner in the bar while it loads anew.
 //
 // Before it is prepared for review, it shows as any diff viewer would: its files as GitHub lists
 // them now, in GitHub's order under one heading, "Changed files", with their patches and
@@ -34,11 +36,11 @@ import { useNow } from "@/hooks/now";
 // is where Linear puts a page's: last at the bar's right end, after ↗, as Work's "New issue";
 // preparing it swaps in its diff's files, in the order to read them.
 //
-//   Work › #42 Draft the hiring post › neuodev/xhire#75             ↗  (⇅ Prepare for review)
+//   Work › #42 › neuodev/xhire#75   ◌ Ordering the files · read 23 of 57  ↗  (⇅ Prepare for review)
 //   ┌ Schema · 1 file ─────────┬─────────────────────────────────────────────────────────────┐
 //   │  ▢ api/migrations        │ Link issues to their pull requests                          │
 //   │     ⊞ 0047_diffs.sql +40 │ ⎇ feat/pulls → main · jane · Oct 30 · +412 −37 · 14 files   │
-//   │ UI · 1 file              │ Prepared by jane's desktop · 2 hr. ago                      │
+//   │ UI · 1 file              │                                                             │
 //   │  ▢ desktop/src           │ Schema · 1 file                                             │
 //   │     ⊡ page.tsx    +12 −3 │ ▾ 0047_diffs.sql api/migrations/                    +40 −0  │
 //   │ Tests · 3 files          │   Adds the diffs table, one row per build.                  │
@@ -63,7 +65,11 @@ export function PullPage({
 	const [links] = useCommand(() => api.issuePulls(issueId), issueId);
 	const pull = livePull(links, line);
 	const asked = { repositoryId: line.repositoryId, number: line.number };
-	const [diffs, reload] = useCommand(() => api.pullDiffs(asked), nameOf(line));
+	// Each load shown from its last answer at once, opened again, while it loads anew behind it
+	// (`refreshing`, a spinner in the bar).
+	const [diffs, reload, refreshingDiffs] = useCommand(() => api.pullDiffs(asked), nameOf(line), {
+		cache: DIFFS,
+	});
 	const [latest, show] = useOptimistic(latestOf(diffs), shownPending);
 	const kept = keptOf(latest);
 	// The diff's files once it has some, else the pull request's as GitHub lists them now; nothing
@@ -71,14 +77,21 @@ export function PullPage({
 	// Read again only as the diff changes, or on a sign-in (each read of a PR's asks GitHub, page
 	// by page; its files at a commit never change).
 	const waiting = latest.state === "loading";
-	const [shown] = useCommand(
+	const [shown, , refreshingShown] = useCommand(
 		() => shownOf({ waiting, diff: kept, pull: asked }),
-		sourceOf({ waiting, diff: kept }),
-		{ unshown: ALL_BUT_EVERYTHING },
+		`${nameOf(line)}\n${sourceOf({ waiting, diff: kept })}`,
+		{ unshown: ALL_BUT_EVERYTHING, cache: SHOWN },
 	);
 	// Laid out once per load, so its rows keep their identity as the list scrolls.
 	const laid = useMemo(() => laidOf(shown), [shown]);
-	const [views, reloadViews] = useCommand(() => viewsOf(kept), kept?.id ?? "none");
+	const [views, reloadViews, refreshingViews] = useCommand(
+		() => viewsOf(kept),
+		kept?.id ?? "none",
+		{ cache: VIEWS },
+	);
+	const refreshing = refreshingDiffs || refreshingShown || refreshingViews;
+	// How far this desktop's build of the diff is, as Claude works on it.
+	const progress = useProgress(kept?.id ?? latestDiff(latest)?.id ?? null);
 	const [viewedPaths, showMarked] = useOptimistic(viewedOf(views), marked);
 	// One set per change of the viewed files, so the list's rows aren't laid out again each render.
 	const viewed = useMemo(() => new Set(viewedPaths), [viewedPaths]);
@@ -124,10 +137,7 @@ export function PullPage({
 				<Tree laid={laid} viewed={viewed} onMark={mark} onJump={listing.jump} />
 				<div ref={setPane} className="relative min-w-0 flex-1 overflow-y-auto">
 					<article className="flex flex-col gap-6 px-6 pt-6 pb-16">
-						<div className="flex flex-col gap-2">
-							<Header line={line} pull={pull} />
-							<Status latest={latest} team={team} />
-						</div>
+						<Header line={line} pull={pull} />
 						<Outdated latest={latest} pull={pull} />
 						<NoLayers diff={kept} />
 						<Files laid={laid} listing={listing} viewed={viewed} onMark={mark} />
@@ -144,6 +154,7 @@ export function PullPage({
 				}}
 			/>
 			<BarActions>
+				<Standing latest={latest} team={team} progress={progress} refreshing={refreshing} />
 				<IconButton
 					label="Open on GitHub"
 					icon={<ExternalLink aria-hidden="true" className="size-4" />}
@@ -154,6 +165,12 @@ export function PullPage({
 		</>
 	);
 }
+
+// The page's loads as last answered, by PR (and source), for a page opened again to show them
+// at once while they load anew: its diffs, the files shown, and those viewed.
+const DIFFS = cacheOf<Diffs>();
+const SHOWN = cacheOf<Shown | null>();
+const VIEWS = cacheOf<string[]>();
 
 // The latest diff as loaded: null before any.
 type Latest = Loaded<Diff | null>;
@@ -315,29 +332,57 @@ function preparedOf(latest: Latest): boolean {
 	return diff !== null && diff.status !== "superseded";
 }
 
-// Who prepared it for review and on which desktop, or whom it waits for, or why it couldn't be,
-// quiet under the byline: "Ordered by jane's desktop · 2 hr. ago"; before it ever was, that its
-// files are in GitHub's order. A line's skeleton while the diffs load.
-function Status({ latest, team }: { latest: Latest; team: Team }) {
+// Where its preparing stands, in the bar before its actions, as Linear shows a page's work under
+// way: while it is prepared, a spinner and how far Claude is, when this desktop prepares it
+// ("Ordering the files · read 23 of 57"), else who prepares it ("Waiting for jane's desktop");
+// once prepared, quietly when ("Prepared by your desktop · 2 hr. ago"); why it couldn't be, in
+// red. A spinner alone while the page loads anew behind what it showed (`refreshing`); nothing
+// before it was ever prepared (its primary action says it).
+//
+//   ◌ Ordering the files · read 23 of 57     ↗  (⇅ Prepare for review)
+function Standing({
+	latest,
+	team,
+	progress,
+	refreshing,
+}: {
+	latest: Latest;
+	team: Team;
+	progress: Progress | null;
+	refreshing: boolean;
+}) {
 	const now = useNow(30_000);
-	if (latest.state === "loading") {
-		return <Skeleton className="h-4 w-64" label="Loading who prepared it" />;
-	}
-	if (!preparedOf(latest)) {
-		return (
-			<p className="text-fg-tertiary text-meta">
-				Not prepared for review: its files in GitHub's order.
-			</p>
-		);
-	}
+	const diff = latestDiff(latest);
+	if (diff === null || diff.status === "superseded") return <Refreshing refreshing={refreshing} />;
 	const standing = standingOf({
-		diff: latestDiff(latest),
+		diff,
 		headSha: "",
 		now,
 		me: team.me,
 		nameOf: (id) => nameFor(team, id),
 	});
-	return <p className="text-fg-tertiary text-meta">{standing.line}</p>;
+	if (underWay(diff)) {
+		const line = progress === null ? standing.line : progressLine(progress);
+		return (
+			<span className="flex min-w-0 items-center gap-2 text-fg-secondary text-meta">
+				<Spinner label="Preparing it for review" />
+				<span className="truncate">{line}</span>
+			</span>
+		);
+	}
+	const tone = diff.status === "failed" ? "text-danger" : "text-fg-tertiary";
+	return (
+		<span className={`flex min-w-0 items-center gap-2 text-meta ${tone}`}>
+			<Refreshing refreshing={refreshing} />
+			<span className="truncate">{standing.line}</span>
+		</span>
+	);
+}
+
+// The spinner of a page loading anew behind what it showed; nothing otherwise.
+function Refreshing({ refreshing }: { refreshing: boolean }) {
+	if (!refreshing) return null;
+	return <Spinner label="Checking for a newer version" />;
 }
 
 // That the order read an older head than the pull request's now; nothing while it is current,

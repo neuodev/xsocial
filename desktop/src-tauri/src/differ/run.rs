@@ -25,6 +25,7 @@ use tokio::sync::Notify;
 use xsocial_core::diffs::{File, Group, HEARTBEAT_MS, Leased};
 
 use super::build::{Claude, Material, build};
+use super::progress::{Progress, Tracker};
 use super::prompt::patch_file;
 use crate::account::{Account, Presence};
 use crate::remote::Remote;
@@ -54,6 +55,8 @@ pub struct Differ {
     presence: Presence,
     /// Told after each diff is built, failed or dropped, so the window shows it.
     changed: Box<dyn Fn() + Send + Sync>,
+    /// Told how far the build under way is as it goes (progress.rs), and none once it ends.
+    progress: Box<dyn Fn(Option<Progress>) + Send + Sync>,
 }
 
 impl Differ {
@@ -64,6 +67,7 @@ impl Differ {
         folder: PathBuf,
         presence: Presence,
         changed: impl Fn() + Send + Sync + 'static,
+        progress: impl Fn(Option<Progress>) + Send + Sync + 'static,
     ) -> Arc<Self> {
         let differ = Arc::new(Self {
             account,
@@ -71,6 +75,7 @@ impl Differ {
             wake: Notify::new(),
             presence,
             changed: Box::new(changed),
+            progress: Box::new(progress),
         });
         let running = differ.clone();
         tauri::async_runtime::spawn(async move {
@@ -102,6 +107,7 @@ impl Differ {
                 return;
             };
             self.build_one(&remote, &leased).await;
+            (self.progress)(None);
             (self.changed)();
         }
     }
@@ -156,7 +162,21 @@ impl Differ {
             layers: &diff.layers,
             files: &snapshot.files,
         };
-        build(&Claude { engine, folder }, &material)
+
+        // How far it is, told as it goes: of the patches written, those Claude has read.
+        let send = |progress: Progress| (self.progress)(Some(progress));
+        let patches = snapshot
+            .files
+            .iter()
+            .filter(|file| file.patch.is_some())
+            .count();
+        let tracker = Tracker::new(&diff.id, patches, &send);
+        let claude = Claude {
+            engine,
+            folder,
+            tracker: &tracker,
+        };
+        build(&claude, &material, &tracker)
             .await
             .map_err(Stopped::Failed)
     }

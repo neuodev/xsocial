@@ -145,8 +145,8 @@ on this project are not experienced Rust programmers. When writing or changing R
   deciding itself whether to render; shared UI takes what varies as props and embeds anywhere.
 - No `&&` or ternaries in JSX; branch with flat early-return `if`s. A `.map` renders one
   component per item (`items.map((item) => <Item key={…} item={item} />)`), never inline markup.
-- Loading is a skeleton in the content's shape, never a spinner or "Loading…" (that text for
-  screen readers only, `sr-only`); the one spinner is a `Button` waiting on its submit (`busy`).
+- Loading: a skeleton in the content's shape at first (never "Loading…", but `sr-only`); after,
+  the last answer (`useCommand`'s `cache`), reloaded behind a bar `Spinner` (or `Button`'s `busy`).
 - Every action is optimistic: its outcome shows at once (React's `useOptimistic`, set in a
   `startTransition`), the command runs, then the action awaits the reload (`await reload()`), so
   the change holds until the truth replaces it; a failure toasts, the reload undoes it.

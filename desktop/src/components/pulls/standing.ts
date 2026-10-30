@@ -23,36 +23,36 @@ export type Standing = { line: string; outdated: boolean };
 //
 // | diff                                  | line                                                     |
 // | ------------------------------------- | -------------------------------------------------------- |
-// | none                                  | "No one has ordered its files yet."                      |
+// | none                                  | "Not prepared for review yet."                           |
 // | waiting, jane's, started 6 min ago    | "Waiting for jane's desktop · 6 min. ago"                |
-// | building on "Jane's MacBook", held    | "jane is ordering the files on Jane's MacBook · 1 min. ago" |
+// | building on "Jane's MacBook", held    | "jane is preparing it on Jane's MacBook · 1 min. ago"    |
 // | building, its lease run out           | "Waiting for jane's desktop · 3 min. ago" (last heard)   |
-// | built, 2 hours ago                    | "Ordered by jane's desktop · 2 hr. ago"                  |
-// | failed "Claude timed out"             | "Couldn't order the files: Claude timed out"             |
-// | the asker's own                       | "Waiting for your desktop", "You're ordering the files…" |
+// | built, 2 hours ago                    | "Prepared by jane's desktop · 2 hr. ago"                 |
+// | failed "Claude timed out"             | "Couldn't prepare it: Claude timed out"                  |
+// | the asker's own                       | "Waiting for your desktop", "You're preparing it…"       |
 export function standingOf(asked: Asked): Standing {
 	return { line: lineOf(asked), outdated: outdatedOf(asked) };
 }
 
 function lineOf({ diff, now, me, nameOf }: Asked): string {
-	if (diff === null || diff.status === "superseded") return "No one has ordered its files yet.";
+	if (diff === null || diff.status === "superseded") return "Not prepared for review yet.";
 	const mine = diff.startedBy === me;
 	const whose = mine ? "your" : `${nameOf(diff.startedBy)}'s`;
 	if (diff.status === "failed") return failedLine(diff.error);
-	if (diff.status === "built") return `Ordered by ${whose} desktop · ${ago(diff.updatedAt, now)}`;
+	if (diff.status === "built") return `Prepared by ${whose} desktop · ${ago(diff.updatedAt, now)}`;
 	if (diff.status === "building" && held(diff, now)) {
 		const who = mine ? "You're" : `${nameOf(diff.startedBy)} is`;
-		return `${who} ordering the files${onDevice(diff.leasedOn)} · ${ago(diff.createdAt, now)}`;
+		return `${who} preparing it${onDevice(diff.leasedOn)} · ${ago(diff.createdAt, now)}`;
 	}
 	// Waiting since it started, or building under a lease run out since it was last heard from.
 	const since = diff.heardAt === null ? diff.createdAt : diff.heardAt;
 	return `Waiting for ${whose} desktop · ${ago(since, now)}`;
 }
 
-// Why the files couldn't be ordered: "Couldn't order the files: Claude timed out".
+// Why it couldn't be prepared: "Couldn't prepare it: Claude timed out".
 function failedLine(error: string | null): string {
-	if (error === null) return "Couldn't order the files.";
-	return `Couldn't order the files: ${error}`;
+	if (error === null) return "Couldn't prepare it.";
+	return `Couldn't prepare it: ${error}`;
 }
 
 // The device building it, as the line ends: " on Jane's MacBook"; nothing when unnamed.

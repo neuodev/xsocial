@@ -1539,6 +1539,17 @@ const PullFilesSchema = z.strictObject({
 
 export type PullFiles = z.infer<typeof PullFilesSchema>;
 
+// How far the diff this desktop builds is (differ/progress.rs, `Progress`): the step under way
+// and how many of its patches Claude has read. Also the `diff-progress` event's payload.
+export const ProgressSchema = z.strictObject({
+	diff: z.string(),
+	step: z.string(),
+	read: z.number(),
+	patches: z.number(),
+});
+
+export type Progress = z.infer<typeof ProgressSchema>;
+
 // How to connect Claude Desktop to the app's MCP server (src-tauri/src/mcp.rs).
 const ConnectionSchema = z.strictObject({
 	// The claude_desktop_config.json entry for Claude Desktop's chat and Cowork. It carries no
@@ -2093,6 +2104,8 @@ export const api = {
 	// A pull request's files as GitHub lists them now: its page before it is prepared for review.
 	pullFiles: (pull: { repositoryId: string; number: number }) =>
 		call(PullFilesSchema, "pull_files", pull),
+	// How far the diff this desktop builds is; null while it builds none.
+	diffProgress: () => call(ProgressSchema.nullable(), "diff_progress"),
 	// The org's strategy and the member's own (docs/strategy.md), each as last saved; saved whole
 	// from the form (the org's by its admins only), a save of one unchanged keeping no version.
 	strategy: () => call(VersionedStrategySchema, "strategy"),
