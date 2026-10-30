@@ -2,15 +2,15 @@
 
 ## Working in stages
 
-- Split any change larger than a single focused edit into stages, each one a coherent step
-  that builds and passes its checks on its own.
-- Before each stage, brief the user: what you are about to do, and what you deliberately will
-  not do in it. Then start at once; do not wait for feedback on the brief.
+- Split any change larger than one focused edit into stages, each building and passing alone.
+- Before each stage, brief the user on what you'll do and deliberately won't; then start at once.
 - Once a stage is done, neither commit nor stage it (`git add`, only right before a commit the
   user asked for). Stop, brief the user on what you did (what changed, what was checked, what is
   left open), and wait for their feedback before committing or starting the next stage.
 - Never start the desktop app's or the extension's servers yourself (`pnpm dev`, `tauri dev`,
   Vite): the user runs them, and checks the screens.
+- Run what takes a while (tests, typechecks, lints, builds) in the background, and keep working
+  or take the user's next message meanwhile: never sit waiting on it; read its result once done.
 
 ## Workspaces
 
