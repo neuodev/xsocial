@@ -170,6 +170,7 @@ fn applies_every_migration_to_an_empty_database() {
         "idea_comments",
         "issue_pulls",
         "repository_layers",
+        "diffs",
     ] {
         assert_eq!(count(&db, table), 0, "{table}");
     }
@@ -2783,6 +2784,71 @@ fn keeps_what_is_said_of_a_repository_trimmed_and_within_limits() {
     db.execute("DELETE FROM orgs WHERE id = 'acme'", [])
         .unwrap();
     assert_eq!(count(&db, "repositories"), 0);
+}
+
+/// Adds to Acme's repository "app" the diff `id` of PR `number`, by Jane, its status and the
+/// columns that go with it given as SQL (`"'building', 'lease-1', NULL, NULL, NULL"`: status,
+/// lease_id, groups, error, superseded_by); whether the table took it.
+fn add_diff(db: &Connection, id: &str, number: i64, state: &str) -> bool {
+    db.execute(
+        &format!(
+            "INSERT INTO diffs (id, org_id, repository_id, number, head_sha, base_sha, status,
+                                lease_id, groups, error, superseded_by, started_by, layers, files,
+                                created_at, updated_at)
+             VALUES (?1, 'acme', 'app', ?2, '9f3c1d2', '1d5fe91', {state}, 'jane', '[]', 3, 5, 5)"
+        ),
+        params![id, number],
+    )
+    .is_ok()
+}
+
+#[test]
+fn keeps_a_diff_whole_as_it_stands_and_one_under_way_per_pull_request() {
+    let db = with_jane_at_acme();
+    add_repository(&db, "app", ("acme", "app"), "The app.", None);
+    let waiting = "'waiting', NULL, NULL, NULL, NULL";
+    let building = "'building', 'lease-1', NULL, NULL, NULL";
+
+    // What goes with each status, and nothing else.
+    assert!(add_diff(&db, "d1", 118, waiting));
+    assert!(add_diff(&db, "d2", 117, building));
+    assert!(add_diff(&db, "d3", 116, "'built', NULL, '[]', NULL, NULL"));
+    assert!(add_diff(
+        &db,
+        "d4",
+        115,
+        "'failed', NULL, NULL, 'Claude timed out', NULL"
+    ));
+    assert!(add_diff(
+        &db,
+        "d5",
+        118,
+        "'superseded', NULL, NULL, NULL, 'd1'"
+    ));
+    for (id, state) in [
+        ("e1", "'building', NULL, NULL, NULL, NULL"),
+        ("e2", "'waiting', 'lease-1', NULL, NULL, NULL"),
+        ("e3", "'built', NULL, NULL, NULL, NULL"),
+        ("e4", "'waiting', NULL, '[]', NULL, NULL"),
+        ("e5", "'failed', NULL, NULL, NULL, NULL"),
+        ("e6", "'superseded', NULL, NULL, NULL, NULL"),
+        ("e7", "'built', NULL, '{}', NULL, NULL"),
+        ("e8", "'done', NULL, NULL, NULL, NULL"),
+    ] {
+        assert!(!add_diff(&db, id, 200, state), "{id}: {state}");
+    }
+
+    // One under way per pull request: a second waiting or building one of #118 is refused.
+    assert!(!add_diff(&db, "f1", 118, waiting), "one under way");
+    assert!(!add_diff(&db, "f2", 118, building), "one under way");
+    assert!(
+        add_diff(&db, "f3", 116, waiting),
+        "#116's last is built: one may start"
+    );
+
+    db.execute("DELETE FROM repositories WHERE id = 'app'", [])
+        .unwrap();
+    assert_eq!(count(&db, "diffs"), 0, "a repository goes with its diffs");
 }
 
 #[test]

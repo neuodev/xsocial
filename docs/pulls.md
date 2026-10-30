@@ -56,11 +56,13 @@ natively, shared by the API and the desktop:
 - **`is_test(path)`**: a test by path alone, in any language: `tests/`, `__tests__/`, `test/` and
   `spec/` folders; `*.test.*`, `*.spec.*`, `*_test.go`, `test_*.py`, `*Test.java`; `*.snap`.
   `api/tests/drafts.rs` is one; `src/testing.rs` is not. Inline test modules stay in their file.
-- **`check_layers(layers)`**: 0 to 12 layers, each name trimmed, 1 to 40 characters, unique
-  whatever its case, "Other" reserved; each description 1 to 300 characters.
-- **`check(answer, layers, files)`**: Claude's answer places every file not a test exactly once,
-  in one of the diff's layers or **Other**, with a why of 1 to 200 characters, and names no other
-  path; a problem sentence otherwise ("`api/src/lib.rs` is missing").
+- **`layers::check_layers`**: 0 to 12 layers, each with an id kept through renames and moves, a
+  name trimmed, 1 to 40 characters, unique whatever its case, "Other" reserved; a description in
+  markdown, 1 to 300 characters.
+- **`check(groups, layers, files)`**: Claude's answer, groups each naming a layer by id (null
+  for Other), places every file not a test exactly once, with a why of 1 to 200 characters on one
+  line, and names no other path; a problem sentence otherwise ("`api/src/lib.rs` is placed in no
+  layer"). `ordered` then puts the groups in the layers' order, Other last.
 - **`claimable(status, lease_until, now)`**: `waiting`, or `building` with its lease run out.
 - **Other** comes after the repository's layers, for what fits none (docs, CI, a lock file). A
   repository with no layers gets one group, Other, still ordered by Claude.
@@ -71,17 +73,17 @@ natively, shared by the API and the desktop:
 
 - `issue_pulls`: `issue_id`, `repository_id`, `number`, `created_by`, `created_at`, keyed by the
   first three, cascading from the issue and the repository. Title and state are read live (§4).
-- `repository_layers`: `repository_id`, `position` (from 0), `name`, `description`; name and
-  position unique per repository. Cascades from the repository.
+- `repository_layers`: `id`, `repository_id`, `position` (from 0), `name`, `description`; name
+  and position unique per repository. Cascades from the repository.
 - `diffs`: `repository_id`, `number`, `head_sha`, `base_sha`, `status`, `started_by` (the member
-  building it), `lease_id`, `lease_until`, `heard_at`, `leased_on` (the device's name),
-  `attempts`, `layers` (JSON: the layers copied when it starts, so editing them later leaves it
-  as it was; once built, each with its files in order and their whys), `error`, `superseded_by`,
-  timestamps. **One active** diff per PR: a unique index on `(org_id, repository_id, number)`
-  where `status IN ('waiting', 'building')`.
+  building it), `lease_id` (set exactly while building), `lease_until`, `heard_at`, `leased_on`
+  (the device's name), `attempts`, `layers` (JSON: copied when it starts, so editing them later
+  leaves it as it was), `groups` (JSON, once built), `files`, `truncated`, `error`,
+  `superseded_by`, timestamps. **One active** diff per PR: a unique index on `(org_id,
+  repository_id, number)` where `status IN ('waiting', 'building')`.
 - R2 keeps the snapshot GitHub answered (path, status, +/−, patch, previous path), too big for a
-  D1 row, at `orgs/<org>/diffs/<id>.json`, as knowledge files are (api/src/knowledge.rs). It goes
-  with its row and never changes: a diff reads the same even once the branch is force-pushed.
+  D1 row, at `orgs/<org>/diffs/<id>.json`, as knowledge files are (api/src/knowledge.rs). It never
+  changes, so a diff reads the same once the branch is force-pushed; it goes with its repository.
 
 ## 4. The API
 

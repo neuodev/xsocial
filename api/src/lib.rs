@@ -22,6 +22,7 @@ mod chats;
 mod cipher;
 mod collection;
 mod content;
+mod diffs;
 mod email;
 mod engagements;
 mod events;
@@ -515,6 +516,18 @@ async fn answer(
         Route::SetRepositoryLayers { org, repository } => {
             repositories::set_layers(org, repository, request, call).await
         }
+        Route::PullDiffs {
+            org,
+            repository,
+            number,
+        } => diffs::read::of_pull(org, (repository, number), request, call).await,
+        Route::StartDiff {
+            org,
+            repository,
+            number,
+        } => diffs::start::start(org, (repository, number), request, call).await,
+        Route::Diff { org, diff } => diffs::read::show(org, diff, request, call).await,
+        Route::DiffFiles { org, diff } => diffs::read::files(org, diff, request, call).await,
         Route::QueryGithub(org) => github::query(org, request, call).await,
 
         Route::OrgStrategy(org) => strategy::org(org, request, call).await,

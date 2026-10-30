@@ -227,6 +227,10 @@
 //! DELETE /v1/orgs/<org>/repositories/<id>     take one off                       (admins)
 //! GET    /v1/orgs/<org>/repositories/<id>/layers   its layers, in their order
 //! PUT    /v1/orgs/<org>/repositories/<id>/layers   set them, the whole list         (admins)
+//! GET    /v1/orgs/<org>/repositories/<id>/pulls/<number>/diffs   a PR's diffs, newest first
+//! POST   /v1/orgs/<org>/repositories/<id>/pulls/<number>/diffs   start one, superseding
+//! GET    /v1/orgs/<org>/diffs/<id>            one diff
+//! GET    /v1/orgs/<org>/diffs/<id>/files      its snapshot of the changed files
 //! POST   /v1/orgs/<org>/github/graphql        ask GitHub a query with its token, only reading
 //!
 //! GET    /v1/orgs/<org>/strategy              its strategy
@@ -839,6 +843,25 @@ pub enum Route<'a> {
         org: &'a str,
         repository: &'a str,
     },
+    /// The PR `number` of the org's repository `repository` (its id).
+    PullDiffs {
+        org: &'a str,
+        repository: &'a str,
+        number: &'a str,
+    },
+    StartDiff {
+        org: &'a str,
+        repository: &'a str,
+        number: &'a str,
+    },
+    Diff {
+        org: &'a str,
+        diff: &'a str,
+    },
+    DiffFiles {
+        org: &'a str,
+        diff: &'a str,
+    },
     QueryGithub(&'a str),
 
     OrgStrategy(&'a str),
@@ -1407,6 +1430,38 @@ pub fn route<'a>(method: &Method, path: &'a str) -> Routed<'a> {
             (Method::Get, Route::RepositoryLayers { org, repository }),
             (Method::Put, Route::SetRepositoryLayers { org, repository }),
         ]),
+        // A pull request's diffs: read by any member, started by any; one diff, and its files.
+        [
+            "v1",
+            "orgs",
+            org,
+            "repositories",
+            repository,
+            "pulls",
+            number,
+            "diffs",
+        ] => to(&[
+            (
+                Method::Get,
+                Route::PullDiffs {
+                    org,
+                    repository,
+                    number,
+                },
+            ),
+            (
+                Method::Post,
+                Route::StartDiff {
+                    org,
+                    repository,
+                    number,
+                },
+            ),
+        ]),
+        ["v1", "orgs", org, "diffs", diff] => to(&[(Method::Get, Route::Diff { org, diff })]),
+        ["v1", "orgs", org, "diffs", diff, "files"] => {
+            to(&[(Method::Get, Route::DiffFiles { org, diff })])
+        }
         ["v1", "orgs", org, "github", "graphql"] => to(&[(Method::Post, Route::QueryGithub(org))]),
 
         ["v1", "orgs", org, "strategy"] => to(&[
@@ -2350,6 +2405,40 @@ mod tests {
                 Route::SetRepositoryLayers {
                     org: "o",
                     repository: "r",
+                },
+            ),
+            (
+                Method::Get,
+                "/v1/orgs/o/repositories/r/pulls/118/diffs",
+                Route::PullDiffs {
+                    org: "o",
+                    repository: "r",
+                    number: "118",
+                },
+            ),
+            (
+                Method::Post,
+                "/v1/orgs/o/repositories/r/pulls/118/diffs",
+                Route::StartDiff {
+                    org: "o",
+                    repository: "r",
+                    number: "118",
+                },
+            ),
+            (
+                Method::Get,
+                "/v1/orgs/o/diffs/d",
+                Route::Diff {
+                    org: "o",
+                    diff: "d",
+                },
+            ),
+            (
+                Method::Get,
+                "/v1/orgs/o/diffs/d/files",
+                Route::DiffFiles {
+                    org: "o",
+                    diff: "d",
                 },
             ),
             (

@@ -16,7 +16,8 @@
 //! the repositories they list (a fine-grained token, read-only, on those repositories).
 //!
 //! GitHub is at `GITHUB_URL` (wrangler.jsonc's vars): its real address, and the tests' own
-//! stand-in when they run (packages/testing/src/github.rs).
+//! stand-in when they run (packages/testing/src/github.rs). Its REST API is read too ([`get`]),
+//! for a pull request's changed files and their patches, which GraphQL doesn't give.
 
 use serde::Deserialize;
 use serde_json::{Map, Value, json};
@@ -89,6 +90,44 @@ pub async fn ask(call: &Call<'_>, org: &str, body: &Value) -> Result<Value, Refu
     serde_json::from_str(&text)
         .map_err(|_| Refusal::new(502, "GitHub answered something that isn't JSON."))
 }
+
+/// Asks GitHub's REST API for `path` ("/repos/acme/app/pulls/118/files?per_page=100&page=1")
+/// with `org`'s token: its answer as JSON, or `None` when GitHub has nothing there (404, which is
+/// also what it answers for a repository the token can't see). For what GraphQL doesn't give: a
+/// pull request's files with their patches (src/diffs/start.rs). A 409 while the org has no
+/// token; a 502 when GitHub refused otherwise, couldn't be reached, or answered no JSON.
+pub async fn get(call: &Call<'_>, org: &str, path: &str) -> Result<Option<Value>, Refusal> {
+    let token = token(call, org).await?;
+
+    // The token as a bearer, who asks, and the version of the API the answer is read as.
+    let headers = Headers::new();
+    headers.set("Authorization", &format!("Bearer {token}"))?;
+    headers.set("User-Agent", USER_AGENT)?;
+    headers.set("Accept", "application/vnd.github+json")?;
+    headers.set("X-GitHub-Api-Version", REST_VERSION)?;
+    let mut init = RequestInit::new();
+    init.with_method(Method::Get).with_headers(headers);
+    let request = Request::new_with_init(&format!("{}{path}", call.github_url), &init)?;
+    let mut response = Fetch::Request(request)
+        .send()
+        .await
+        .map_err(|error| Refusal::new(502, format!("GitHub couldn't be reached: {error}.")))?;
+    let (status, text) = (response.status_code(), response.text().await?);
+
+    // Nothing there; refused; or its answer, which must be JSON.
+    if status == 404 {
+        return Ok(None);
+    }
+    if !(200..300).contains(&status) {
+        return Err(Refusal::new(502, refused(status, &text)));
+    }
+    let answer = serde_json::from_str(&text)
+        .map_err(|_| Refusal::new(502, "GitHub answered something that isn't JSON."))?;
+    Ok(Some(answer))
+}
+
+/// The version of GitHub's REST API [`get`] reads its answers as.
+const REST_VERSION: &str = "2022-11-28";
 
 /// The org's GitHub token, unsealed; a 409 while an admin hasn't set one.
 async fn token(call: &Call<'_>, org: &str) -> Result<String, Refusal> {

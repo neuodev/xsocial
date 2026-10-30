@@ -14,6 +14,7 @@ pub mod assets;
 pub mod changes;
 pub mod channels;
 pub mod comments;
+pub mod diffs;
 pub mod edits;
 pub mod engagements;
 pub mod github;

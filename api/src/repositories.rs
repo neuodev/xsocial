@@ -28,6 +28,7 @@ use xsocial_core::github::{MAX_REPOSITORIES, Name, Repositories, Repository, che
 use xsocial_core::layers::{Layer, Layers, NewLayer, NewLayers, check_layers, tidied};
 
 use crate::Call;
+use crate::diffs::snapshot::snapshot_key;
 use crate::http::{self, Refusal, sentence};
 use crate::models::repositories::{Refused, Said};
 use crate::settings::admin;
@@ -137,7 +138,8 @@ pub async fn update(
 }
 
 /// `DELETE /v1/orgs/<org>/repositories/<id>`: takes a repository off the list, for the org's
-/// admins; a 404 for no such repository.
+/// admins, its layers, links and diffs with it, and its diffs' snapshots from R2; a 404 for no
+/// such repository.
 pub async fn remove(
     org: &str,
     id: &str,
@@ -146,8 +148,14 @@ pub async fn remove(
 ) -> Result<Response, Refusal> {
     let entered = orgs::enter(request, call, org).await?;
     admin(&entered)?;
+
+    // Its diffs' ids read before its rows go (they cascade), for their snapshots to go after.
+    let diffs = call.db.diffs().ids_of_repository(org, id).await?;
     if !call.db.repositories().remove(org, id).await? {
         return Err(Refusal::not_found());
+    }
+    for diff in diffs {
+        call.files.delete(snapshot_key(org, &diff)).await?;
     }
     Ok(http::done()?)
 }
@@ -224,8 +232,9 @@ fn id_of(layer: &NewLayer, kept: &[Layer]) -> Result<String, Refusal> {
     }
 }
 
-/// `org`'s repository `id`; a 404 when it lists none so (at most 20: read from its list).
-async fn found(call: &Call<'_>, org: &str, id: &str) -> Result<Repository, Refusal> {
+/// `org`'s repository `id`; a 404 when it lists none so (at most 20: read from its list). Its
+/// layers' routes here, and its pull requests' diffs (src/diffs/).
+pub(crate) async fn found(call: &Call<'_>, org: &str, id: &str) -> Result<Repository, Refusal> {
     call.db
         .repositories()
         .list(org)

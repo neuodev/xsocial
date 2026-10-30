@@ -1,18 +1,20 @@
-//! A stand-in for GitHub's GraphQL API, for the tests of the agent's questions of GitHub
-//! (api/tests/github.rs): a small HTTP server on a free port of this machine, which the tests'
-//! API asks instead of GitHub (`GITHUB_URL`), so nothing reaches GitHub. It keeps every request,
-//! for a test to check what was asked with which token, and answers each by echoing it back.
+//! A stand-in for GitHub's GraphQL and REST APIs, for the tests of what the API asks GitHub
+//! (api/tests/github.rs, pulls.rs, diffs.rs): a small HTTP server on a free port of this machine,
+//! which the tests' API asks instead of GitHub (`GITHUB_URL`), so nothing reaches GitHub. It
+//! keeps every request, for a test to check what was asked with which token.
 //!
-//! | token          | `POST /graphql` answers                                                 |
+//! | token          | answers                                                                 |
 //! | -------------- | ----------------------------------------------------------------------- |
-//! | any            | 200 `{ "data": { "asked": <the body> }, "errors": [] }`                  |
-//! | one answered   | 200 with the answer [`Github::answer`] gave it, for a query holding its words |
+//! | one answered   | 200 with the answer [`Github::answer`] gave it: for a GraphQL query holding its words, or a REST request that is them exactly |
 //! | `refuse-401`   | 401 `{ "message": "Bad credentials" }`, as GitHub refuses a bad token   |
 //! | `refuse-<n>`   | `n` `{ "message": "Refused by the stand-in" }`                          |
+//! | any, a GET     | 404 `{ "message": "Not Found" }`, as GitHub says of what isn't there    |
+//! | any, `POST /graphql` | 200 `{ "data": { "asked": <the body> }, "errors": [] }`           |
 //!
 //! Each test gives its org a token of its own, and reads back only what was asked with it
-//! ([`Github::asked_with`]). A test that needs GitHub's own answers (the pull requests',
-//! api/tests/pulls.rs) gives them for its token: `github.answer(&token, "search(", page)`.
+//! ([`Github::asked_with`]). A test that needs GitHub's own answers gives them for its token:
+//! `github.answer(&token, "search(", page)`, `github.answer(&token, "GET /repos/acme/app/pulls/118",
+//! pull)`.
 
 use std::io::{BufRead, BufReader, Read, Write};
 use std::net::{TcpListener, TcpStream};
@@ -79,9 +81,11 @@ impl Github {
         format!("http://127.0.0.1:{}", self.state.port)
     }
 
-    /// Answers `body` (200) to each query asked with `token` whose text holds `words`, as GitHub
-    /// would: `answer(&token, "search(", json!({ "data": { "search": { … } } }))`. The first
-    /// given whose words match answers; a query none matches is echoed back.
+    /// Answers `body` (200) to each GraphQL query asked with `token` whose text holds `words`, or
+    /// each REST request that is `words` exactly, as GitHub would:
+    /// `answer(&token, "search(", json!({ "data": { "search": { … } } }))`,
+    /// `answer(&token, "GET /repos/acme/app/pulls/118", json!({ "head": … }))`. The first given
+    /// whose words match answers; a query none matches is echoed back, a GET none matches is 404.
     pub fn answer(&self, token: &str, words: &str, body: Value) {
         self.state
             .answers
@@ -145,7 +149,7 @@ fn answer(stream: TcpStream, state: &State) {
     let body: Value = serde_json::from_slice(&body).unwrap_or(Value::Null);
 
     // Kept for the test to read back, then answered and the connection closed.
-    let (status, answer) = reply(state, &token, &body);
+    let (status, answer) = reply(state, &request, &token, &body);
     let asked = Asked {
         request,
         user_agent,
@@ -167,27 +171,32 @@ fn answer(stream: TcpStream, state: &State) {
 
 /// What GitHub answers `body` asked with `token`: refused for a token `refuse-<code>`, else the
 /// answer a test gave for its words, else the question echoed back as its data.
-fn reply(state: &State, token: &str, body: &Value) -> (u16, Value) {
-    // A test's answer, for its token and a query holding its words ("search(").
+fn reply(state: &State, request: &str, token: &str, body: &Value) -> (u16, Value) {
+    // A test's answer, for its token and a GraphQL query holding its words ("search("), or a
+    // REST request that is them exactly ("GET /repos/acme/app/pulls/118": not its files').
     let query = body["query"].as_str().unwrap_or_default();
     let given = state
         .answers
         .lock()
         .expect("the answers are readable")
         .iter()
-        .find(|answer| answer.token == token && query.contains(&answer.words))
+        .find(|answer| {
+            answer.token == token && (query.contains(&answer.words) || request == answer.words)
+        })
         .map(|answer| answer.body.clone());
     if let Some(given) = given {
         return (200, given);
     }
 
-    // A refusal its token asks for, or the question echoed back.
+    // A refusal its token asks for; nothing at a REST address no test answered, as GitHub says
+    // of what isn't there; or the GraphQL question echoed back.
     match token.strip_prefix("refuse-") {
         Some("401") => (401, json!({ "message": "Bad credentials" })),
         Some(code) => (
             code.parse().unwrap_or(500),
             json!({ "message": "Refused by the stand-in" }),
         ),
+        None if request.starts_with("GET ") => (404, json!({ "message": "Not Found" })),
         None => (200, json!({ "data": { "asked": body }, "errors": [] })),
     }
 }

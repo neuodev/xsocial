@@ -13,6 +13,7 @@ pub mod assets;
 pub mod blacklist;
 pub mod chats;
 pub mod content;
+pub mod diffs;
 pub mod drafts;
 pub mod engagements;
 pub mod imports;
@@ -92,6 +93,10 @@ impl Db {
 
     pub fn layers(&self) -> layers::Layers<'_> {
         layers::Layers { db: self }
+    }
+
+    pub fn diffs(&self) -> diffs::Diffs<'_> {
+        diffs::Diffs { db: self }
     }
 
     pub fn drafts(&self) -> drafts::Drafts<'_> {

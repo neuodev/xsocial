@@ -210,5 +210,9 @@ harness = false
 name = "pulls"
 harness = false
 
+[[test]]
+name = "diffs"
+harness = false
+
 # It is built with the `api` profile (size over speed, not stripped), in the workspace's
 # Cargo.toml at the root, where cargo reads profiles from.
