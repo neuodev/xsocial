@@ -144,9 +144,11 @@
 	--text-meta: calc(12px * var(--text-scale));
 	--text-meta--line-height: calc(16px * var(--text-scale));
 	/* Code's own size, picked apart from the text's (an app sets `--code-size`; 12px until it
-	   does), its line 5/3 of it: 12px on 20px, 15px on 25px. */
+	   does), its line 5/3 of it rounded to a whole pixel: 12px on 20px, 16px on 27px (26.67). A
+	   fractional line set a diff's rows at fractional offsets, and each row's edge, blended with
+	   the canvas behind, drew a dark seam between every two lines. */
 	--text-code: var(--code-size);
-	--text-code--line-height: calc(var(--code-size) * 5 / 3);
+	--text-code--line-height: round(calc(var(--code-size) * 5 / 3), 1px);
 	/* Inline code a touch smaller than the text around it, as DESIGN.md's (14.06px in 15px). */
 	--text-inline-code: 0.94em;
 

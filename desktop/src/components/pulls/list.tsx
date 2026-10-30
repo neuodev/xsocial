@@ -88,8 +88,9 @@ export function useFileList({
 	const [folds, setFolds] = useState<ReadonlyMap<string, boolean>>(new Map());
 	// Whether each picture switched shows as one (true) or raw (false); one not switched does.
 	const [renders, setRenders] = useState<ReadonlyMap<string, boolean>>(new Map());
-	// A line of code's height: 5/3 of its size, as styles.css's `text-code` sets it.
-	const line = (useCodeSize() * 5) / 3;
+	// A line of code's height: 5/3 of its size to a whole pixel, as styles.css's `text-code` sets
+	// it: 12px → 20, 16px → 27 (26.67).
+	const line = Math.round((useCodeSize() * 5) / 3);
 
 	// Each file's patch read into hunks, once per diff.
 	const hunks = useMemo(() => hunksByPath(laid ?? EMPTY), [laid]);
@@ -269,7 +270,9 @@ function viewing(
 }
 
 // The list: as tall as all its rows, the ones near the screen drawn where they fall, each placed
-// by its `top`; the pinned header over them, at the pane's top.
+// by its `top`, to a whole pixel (a header measured 96.5px tall would set every line after it
+// half a pixel off, and their edges blend into seams); the pinned header over them, at the
+// pane's top.
 export function FileList({ listing, viewed, onMark }: Showing) {
 	const { virtualizer } = listing;
 	return (
@@ -286,7 +289,7 @@ export function FileList({ listing, viewed, onMark }: Showing) {
 					data-index={item.index}
 					ref={virtualizer.measureElement}
 					className="absolute start-0 w-full"
-					style={{ top: item.start - listing.margin }}
+					style={{ top: Math.round(item.start - listing.margin) }}
 				>
 					<RowView
 						row={listing.rows.at(item.index)}
