@@ -23,6 +23,7 @@ mod commands;
 mod copies;
 mod coverage;
 mod db;
+mod differ;
 mod engagement;
 mod extension;
 mod github;
@@ -74,6 +75,7 @@ use crate::account::Account;
 use crate::backup::Backup;
 use crate::cloud::Cloud;
 use crate::db::Database;
+use crate::differ::run::Differ;
 use crate::extension::Extension;
 use crate::knowledge::Knowledge;
 use crate::live::{Heard, Live};
@@ -593,8 +595,19 @@ fn setup(app: &mut App) -> Result<(), Box<dyn std::error::Error>> {
     app.manage(monitor.clone());
     // Schedules are sent by the org's Durable Object on the API (api/src/publisher.rs), not here.
     let writing = writer.clone();
+
+    // The differ (differ/run.rs) builds the diffs this member started, its patches written into
+    // <app data>/diffs/ while it does; woken when the API says the diffs changed.
+    let changed = notify.clone();
+    let differ = Differ::start(
+        account.clone(),
+        dir.join("diffs"),
+        presence.clone(),
+        move || changed(&[Topic::Diffs]),
+    );
     let wake = Wake {
         writer: Arc::new(move || writer.wake()),
+        differ: Arc::new(move || differ.wake()),
     };
 
     // The login item follows the setting, which is on until the user turns it off. A failure

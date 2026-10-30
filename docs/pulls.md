@@ -28,8 +28,8 @@ agent-first: each action of the window is an `AppState` action with its MCP tool
 | **checkout** | The desktop's one clone of a repository, in the app's data, switched to the head of the PR being viewed: where ⌘-click is answered (docs/navigation.md). Never the member's own copy. |
 | **lease** | The building member's desktop's hold on a diff, until `lease_until`, pushed back by each heartbeat. |
 
-The code says `pull` (`issue_pulls`, `api/src/pulls.rs`), `diff` (`diffs`, `api/src/diffs.rs`, the
-desktop's `differ.rs`) and `checkout` (`checkouts.rs`). The window says "Pull request" and "Changed
+The code says `pull` (`issue_pulls`, `api/src/pulls.rs`), `diff` (`diffs`, `api/src/diffs/`, the
+desktop's `differ/`) and `checkout` (`checkouts.rs`). The window says "Pull request" and "Changed
 files", its button "Order files". "Review" names nothing here, so no one takes it for an AI review.
 
 ## 2. What is in, what waits
@@ -151,7 +151,7 @@ refused, and its work never lands on top of a newer build.
 `remote/pulls.rs`, `remote/diffs.rs`, actions on `AppState` (`state/pulls.rs`, `state/diffs.rs`),
 commands (`commands/pulls.rs`), MCP tools (`mcp/pulls.rs`), as every domain.
 
-### 6.1 The differ (`differ.rs`)
+### 6.1 The differ (`differ/`: `run.rs`, `build.rs`, `plan.rs`, `prompt.rs`, `answer.rs`)
 
 Built as `writer.rs`: one diff at a time, woken by "changed" on `Diffs` and every 5 minutes, idle
 while signed out or while the device is held. Under one lease, its heartbeat beside the rest
@@ -219,7 +219,8 @@ Each builds, passes its checks and is reviewed on its own; one too large splits 
 4. **Diffs, on the API.** Core's `diffs`, `0047_diffs.sql`, the snapshot, starting over (4a);
    the fenced lease (4b), tested with two desktops racing and a superseded answer refused. The
    object's alarm waits for a page that needs it (§5).
-5. **The differ.** The lease, heartbeat, working folder, Claude's prompt and answer, the tools.
+5. **The differ.** The actions, commands and tools (5a); the lease, heartbeat, working folder,
+   the passes, Claude's prompt and answer (5b; its pure part has no caller without the loop).
 6. **The PR's page.** The diff component, layers, Other and Tests, who builds it, outdated.
 7. **⌘-click.** docs/navigation.md's stages: checkouts, the language servers, the peek.
 8. **The agent at work.** The prompt's section; a pull request card in the panel.

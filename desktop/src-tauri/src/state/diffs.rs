@@ -4,8 +4,8 @@
 //! beside state.rs's, as remote/diffs.rs holds their routes. Building one is the differ's
 //! (differ.rs), never an action: only this member's desktops build what they started.
 //!
-//! Starting one tells the window at once (`notify`), as the API also tells every desktop of the
-//! org once it lands, which wakes the differ of the member who started it.
+//! Starting one tells the window and wakes this desktop's differ at once, as the API also tells
+//! every desktop of the org once it lands, which wakes the differ of each.
 
 use xsocial_core::diffs::{Diff, Diffs, File, Snapshot};
 
@@ -26,6 +26,7 @@ impl AppState {
             .start_diff(repository, number)
             .await?;
         (self.notify)(&[Topic::Diffs]);
+        (self.wake.differ)();
         Ok(diff)
     }
 

@@ -188,6 +188,8 @@ pub struct BackupView {
 pub struct Wake {
     /// The proposal writer (src/writer.rs), after a proposal is sent back to be written.
     pub writer: Nudge,
+    /// The differ (differ/run.rs), after a diff is started.
+    pub differ: Nudge,
 }
 
 impl Wake {
@@ -196,6 +198,7 @@ impl Wake {
     pub fn none() -> Self {
         Self {
             writer: Arc::new(|| {}),
+            differ: Arc::new(|| {}),
         }
     }
 }
@@ -755,15 +758,16 @@ impl AppState {
 
     /// Something of the org changed on the API (changes.rs), named by `topics`: the window
     /// fetches again what shows it; the leads are read again only when they or their tags
-    /// changed, and the writer looks for proposals to write only when activities or proposals
-    /// did.
+    /// changed, the writer looks for proposals to write only when activities or proposals did,
+    /// and the differ for diffs to build only when diffs did.
     ///
-    /// | topics             | leads read again | writer woken | window told        |
-    /// | ------------------ | ---------------- | ------------ | ------------------ |
-    /// | chats              | no               | no           | chats              |
-    /// | leads              | yes              | no           | leads              |
-    /// | activities         | no               | yes          | activities         |
-    /// | everything         | yes              | yes          | everything         |
+    /// | topics             | leads read again | writer woken | differ woken | window told  |
+    /// | ------------------ | ---------------- | ------------ | ------------ | ------------ |
+    /// | chats              | no               | no           | no           | chats        |
+    /// | leads              | yes              | no           | no           | leads        |
+    /// | activities         | no               | yes          | no           | activities   |
+    /// | diffs              | no               | no           | yes          | diffs        |
+    /// | everything         | yes              | yes          | yes          | everything   |
     pub fn changed_on_the_api(&self, topics: &[Topic]) {
         let any = |wanted: &[Topic]| {
             topics
@@ -776,6 +780,9 @@ impl AppState {
         (self.notify)(topics);
         if any(&[Topic::Activities, Topic::Proposals]) {
             (self.wake.writer)();
+        }
+        if any(&[Topic::Diffs]) {
+            (self.wake.differ)();
         }
     }
 
@@ -809,11 +816,12 @@ impl AppState {
         Ok(signed)
     }
 
-    // Someone just signed in: the window fetches again, and the writer, which waited while no
-    // one was, takes up what waits (the scheduler looks again within a minute).
+    // Someone just signed in: the window fetches again, and the writer and the differ, which
+    // waited while no one was, take up what waits (the scheduler looks again within a minute).
     fn after_sign_in(&self) {
         (self.notify)(&[Topic::Everything]);
         (self.wake.writer)();
+        (self.wake.differ)();
     }
 
     /// Tells the API this device's time zone, by its IANA name, as the user's in the org they
