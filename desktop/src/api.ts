@@ -1550,6 +1550,53 @@ export const ProgressSchema = z.strictObject({
 
 export type Progress = z.infer<typeof ProgressSchema>;
 
+// A reply under an annotation, in its thread (`annotations::Reply`).
+const AnnotationReplySchema = z.strictObject({
+	id: z.string(),
+	annotationId: z.string(),
+	body: z.string(),
+	createdBy: z.string(),
+	createdAt: z.number(),
+	updatedAt: z.number(),
+});
+
+export type AnnotationReply = z.infer<typeof AnnotationReplySchema>;
+
+// Lines of a pull request's changed file a member highlighted, with a comment (`body`) or none,
+// on one side, at the commit that side was at, with its thread's replies, oldest first
+// (`annotations::Annotation`, docs/pulls.md §6.5).
+const AnnotationSchema = z.strictObject({
+	id: z.string(),
+	repositoryId: z.string(),
+	number: z.number(),
+	path: z.string(),
+	side: z.enum(["head", "base"]),
+	startLine: z.number(),
+	endLine: z.number(),
+	commit: z.string(),
+	body: z.string().nullable(),
+	createdBy: z.string(),
+	createdAt: z.number(),
+	updatedAt: z.number(),
+	resolvedBy: z.string().nullable(),
+	resolvedAt: z.number().nullable(),
+	replies: z.array(AnnotationReplySchema),
+});
+
+export type Annotation = z.infer<typeof AnnotationSchema>;
+
+const AnnotationsSchema = z.strictObject({ annotations: z.array(AnnotationSchema) });
+
+// Lines to annotate, as the app takes them (`remote::annotations::NewAnnotation`).
+export type NewAnnotation = {
+	path: string;
+	side: Side;
+	startLine: number;
+	endLine: number;
+	commit: string;
+	body: string | null;
+};
+
 // How to connect Claude Desktop to the app's MCP server (src-tauri/src/mcp.rs).
 const ConnectionSchema = z.strictObject({
 	// The claude_desktop_config.json entry for Claude Desktop's chat and Cowork. It carries no
@@ -2106,6 +2153,23 @@ export const api = {
 		call(PullFilesSchema, "pull_files", pull),
 	// How far the diff this desktop builds is; null while it builds none.
 	diffProgress: () => call(ProgressSchema.nullable(), "diff_progress"),
+	// A pull request's annotations on its lines, oldest first, each with its replies; making one,
+	// its comment edited (null to only highlight), resolving it or opening it again, removing it;
+	// replying under it, a reply edited, and removed.
+	annotations: (pull: { repositoryId: string; number: number }) =>
+		call(AnnotationsSchema, "annotations", pull),
+	annotate: (made: { repositoryId: string; number: number; annotation: NewAnnotation }) =>
+		call(AnnotationSchema, "annotate", made),
+	editAnnotation: (edited: { id: string; body: string | null }) =>
+		call(AnnotationSchema, "edit_annotation", edited),
+	resolveAnnotation: (resolved: { id: string; resolved: boolean }) =>
+		call(AnnotationSchema, "resolve_annotation", resolved),
+	removeAnnotation: (id: string) => call(z.boolean(), "remove_annotation", { id }),
+	replyToAnnotation: (reply: { id: string; body: string }) =>
+		call(AnnotationReplySchema, "reply_to_annotation", reply),
+	editAnnotationReply: (reply: { id: string; body: string }) =>
+		call(AnnotationReplySchema, "edit_annotation_reply", reply),
+	removeAnnotationReply: (id: string) => call(z.boolean(), "remove_annotation_reply", { id }),
 	// The org's strategy and the member's own (docs/strategy.md), each as last saved; saved whole
 	// from the form (the org's by its admins only), a save of one unchanged keeping no version.
 	strategy: () => call(VersionedStrategySchema, "strategy"),

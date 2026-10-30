@@ -50,6 +50,8 @@ function named(rows: ReturnType<typeof rowsOf>): string[] {
 		if (row.kind === "file") return row.file.path;
 		if (row.kind === "note") return "(no patch)";
 		if (row.kind === "picture") return "(picture)";
+		if (row.kind === "thread") return `(thread ${row.annotation.id})`;
+		if (row.kind === "draft") return "(draft)";
 		const edges = [row.first ? "first" : "", row.gap ? "gap" : "", row.last ? "last" : ""];
 		return `  ${row.line.text} ${edges.filter(Boolean).join(" ")}`.trimEnd();
 	});

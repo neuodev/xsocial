@@ -94,29 +94,38 @@ function useHighlighted(
 	return colored.tokens;
 }
 
+// How a line is marked over its wash: selected (the accent, as a text selection), highlighted
+// (an annotation's, a highlighter's amber), or not.
+export type LineMark = "selected" | "highlighted" | null;
+
 // One line of a patch: its change's bar, its number after, its code (wrapping), washed by its
-// kind; a hairline above it when it opens a hunk after another (`gap`). Drawn again only when
-// its line, tokens or gap change, as a list scrolling around it redraws its rows each frame.
+// kind and marked over it (`mark`); a hairline above it when it opens a hunk after another
+// (`gap`). Its number presses (`onPress`: `LinePress`) where its lines can be selected; plain
+// text elsewhere. Drawn again only when its line, tokens, gap or mark change, as a list
+// scrolling around it redraws its rows each frame.
 export const LineRow = memo(function LineRow({
 	line,
 	tokens,
 	gap,
+	mark = null,
+	onPress,
 }: {
 	line: PatchLine;
 	tokens: Token[] | null;
 	gap: boolean;
+	mark?: LineMark;
+	onPress?: (press: LinePress) => void;
 }) {
 	return (
 		<div
 			data-gap={gap}
-			className={`flex font-mono text-code data-[gap=true]:border-code-edge data-[gap=true]:border-t ${WASH[line.kind]}`}
+			className={`relative flex font-mono text-code data-[gap=true]:border-code-edge data-[gap=true]:border-t ${WASH[line.kind]}`}
 		>
+			<Mark mark={mark} />
 			<span aria-hidden="true" className="w-1 shrink-0">
 				<Bar change={line.change} />
 			</span>
-			<span className="w-12 shrink-0 select-none px-3 text-end text-fg-quaternary tabular-nums">
-				{line.after}
-			</span>
+			<LineNumber line={line} onPress={onPress} />
 			<span className="min-w-0 flex-1 whitespace-pre-wrap break-words pe-3 text-fg-primary">
 				<span className="sr-only">{SPOKEN[line.kind]}</span>
 				<Code text={line.text} tokens={tokens} />
@@ -124,6 +133,49 @@ export const LineRow = memo(function LineRow({
 		</div>
 	);
 });
+
+// A line's mark, a tint laid over its wash, so a line put in or taken out still reads as one;
+// nothing unmarked.
+function Mark({ mark }: { mark: LineMark }) {
+	if (mark === null) return null;
+	return (
+		<span aria-hidden="true" className={`pointer-events-none absolute inset-0 ${MARK[mark]}`} />
+	);
+}
+
+const MARK: Record<Exclude<LineMark, null>, string> = {
+	selected: "bg-accent/20",
+	highlighted: "bg-warning/20",
+};
+
+// A press on a line's number: with shift held or not, and whether it is held (a mouse's, which a
+// drag may stretch) or done at once (a key's).
+export type LinePress = { shift: boolean; held: boolean };
+
+// A line's number after the change (none for one taken out); a button selecting it where lines
+// can be selected, pressed on the mouse going down, so a drag from it selects lines, never text;
+// Enter or Space press it from the keyboard.
+function LineNumber({ line, onPress }: { line: PatchLine; onPress?: (press: LinePress) => void }) {
+	const shown = "w-12 shrink-0 select-none px-3 text-end text-fg-quaternary tabular-nums";
+	if (onPress === undefined) return <span className={shown}>{line.after}</span>;
+	return (
+		<button
+			type="button"
+			aria-label={`Select line ${line.after ?? line.before ?? ""}`}
+			onMouseDown={(event) => {
+				event.preventDefault();
+				onPress({ shift: event.shiftKey, held: true });
+			}}
+			onClick={(event) => {
+				// A click's `detail` counts mouse presses: 0 for a key's, the mouse's done already.
+				if (event.detail === 0) onPress({ shift: event.shiftKey, held: false });
+			}}
+			className={`${shown} cursor-pointer hover:text-fg-primary`}
+		>
+			{line.after}
+		</button>
+	);
+}
 
 // The bar at a changed line's edge, in its run's colour, the line's full height; nothing for a
 // kept line.

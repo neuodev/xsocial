@@ -6,6 +6,8 @@ import {
 	highlightFromFiles,
 	highlightPatch,
 	hunksOf,
+	type LineMark,
+	type LinePress,
 	LineRow,
 	languageOf,
 	type PatchHunk,
@@ -14,10 +16,20 @@ import {
 	useLatest,
 } from "@xsocial/ui";
 import { ChevronRight } from "lucide-react";
-import { type RefObject, useEffect, useLayoutEffect, useMemo, useRef, useState } from "react";
+import {
+	memo,
+	type RefObject,
+	useCallback,
+	useEffect,
+	useLayoutEffect,
+	useMemo,
+	useRef,
+	useState,
+} from "react";
 
-import type { ChangedFile, Side } from "@/api";
+import type { Annotation, ChangedFile, Side } from "@/api";
 import { useCodeSize } from "@/code";
+import type { Annotating } from "@/components/pulls/annotating";
 import { fetchFile } from "@/components/pulls/contents";
 import { FileHeader } from "@/components/pulls/file";
 import type { Laid } from "@/components/pulls/order";
@@ -30,7 +42,17 @@ import {
 	type Row,
 	rowsOf,
 } from "@/components/pulls/rows";
+import {
+	dragged,
+	isSelected,
+	pressed,
+	rangeOf,
+	type Selection,
+	spanOf,
+} from "@/components/pulls/selection";
 import { type Commits, isPicture, whereOn } from "@/components/pulls/svg";
+import { type Draft, DraftRow, ThreadRow } from "@/components/pulls/thread";
+import { placed } from "@/components/pulls/threads";
 import type { Marking } from "@/components/pulls/viewed";
 import { plural } from "@/format";
 
@@ -49,8 +71,12 @@ import { plural } from "@/format";
 // shows its patch.
 //
 // What a row can't keep once unmounted, the list keeps for it: which files are folded, which
-// pictures show raw, and whether the tests are open. The file tree scrolls it to a file by its
-// header's row (`jump`).
+// pictures show raw, whether the tests are open, and the lines selected. The file tree scrolls it
+// to a file by its header's row (`jump`).
+//
+// A press on a line's number selects it; a drag or a shift-press stretches the selection over
+// the file's lines (selection.ts); let go, the box annotating them opens after the last
+// (thread.tsx), Esc closing it. The annotations' threads sit among the lines (threads.ts).
 
 // The list's state, made by `useFileList`, read by `FileList` and the tree.
 export type FileListing = {
@@ -70,23 +96,31 @@ export type FileListing = {
 	setTestsOpen: (open: boolean) => void;
 	// Scrolls the list to the file at `path`, opening the tests first for a test.
 	jump: (path: string) => void;
+	// The lines selected, and what annotating them makes (none while the press is held, or before
+	// the commits are known); pressing a line's number, and letting the selection go.
+	selection: Selection | null;
+	draft: Draft | null;
+	press: (path: string, ordinal: number, press: LinePress) => void;
+	clear: () => void;
 };
 
 // No files: the list before the diff's files load.
 const EMPTY: Laid = { sections: [], tests: [] };
 
 // The list of the files `laid`, listed at `commits`, scrolled by `pane`, `viewed` folding the
-// files viewed at first.
+// files viewed at first, `annotations` placed among their lines.
 export function useFileList({
 	commits,
 	laid,
 	viewed,
 	pane,
+	annotations,
 }: {
 	commits: Commits | null;
 	laid: Laid | null;
 	viewed: Set<string>;
 	pane: HTMLDivElement | null;
+	annotations: readonly Annotation[];
 }): FileListing {
 	const [testsOpen, setTestsOpen] = useState(false);
 	const [folds, setFolds] = useState<ReadonlyMap<string, boolean>>(new Map());
@@ -110,16 +144,28 @@ export function useFileList({
 
 	// The rows, laid out again only when what they show changes, so they keep their identity as
 	// the list scrolls (each line row is drawn again only when it changes).
-	const rows = useMemo(() => {
+	const lines = useMemo(() => {
 		const isOpen = (file: ChangedFile, test: boolean) => {
-			const pressed = folds.get(file.path);
-			if (pressed !== undefined) return pressed;
+			const folded = folds.get(file.path);
+			if (folded !== undefined) return folded;
 			const rendered = renderedOf(file) === true;
 			return openAtFirst({ file, viewed: viewed.has(file.path), test, rendered });
 		};
 		const hunksOf = (file: ChangedFile) => hunks.get(file.path) ?? [];
 		return rowsOf(laid ?? EMPTY, testsOpen, { isOpen, hunksOf, renderedOf });
 	}, [laid, testsOpen, folds, viewed, hunks, renderedOf]);
+
+	// The lines selected, and what annotating them makes once the press is let go.
+	const { selection, draft, press, clear } = useSelecting({ hunks, commits });
+
+	// The annotations' threads, and the box annotating the lines selected, placed among the lines:
+	// again only as they change, or the box moves.
+	const draftPath = draft?.path ?? null;
+	const draftTo = selection === null ? null : rangeOf(selection).to;
+	const rows = useMemo(() => {
+		const at = draftPath === null || draftTo === null ? null : { path: draftPath, to: draftTo };
+		return placed(lines, { annotations, commits, draft: at });
+	}, [lines, annotations, commits, draftPath, draftTo]);
 
 	// Where the list starts in the pane, under the page's header, measured once drawn.
 	const list = useRef<HTMLElement | null>(null);
@@ -185,7 +231,114 @@ export function useFileList({
 		testsOpen,
 		setTestsOpen,
 		jump,
+		selection,
+		draft,
+		press,
+		clear,
 	};
+}
+
+// The lines selected in the files `hunks` (each file's patch read into hunks), and the
+// annotation they make at `commits`: begun by a press on a line's number, stretched by a drag or a
+// shift-press (selection.ts), held until the mouse goes up anywhere, let go by Esc (before the
+// page's Esc goes back: a capture on the window, the page's listening after it), but not while
+// typing (the box's own Esc closes it). The handlers stay the same functions, so the lines drawn
+// with them aren't drawn again.
+function useSelecting({
+	hunks,
+	commits,
+}: {
+	hunks: Map<string, PatchHunk[]>;
+	commits: Commits | null;
+}) {
+	const [selection, setSelection] = useState<Selection | null>(null);
+	const dragging = selection?.dragging === true;
+	const selecting = selection !== null;
+
+	const press = useCallback((path: string, ordinal: number, { shift, held }: LinePress) => {
+		setSelection((before) => {
+			const next = pressed({ selection: before, path, ordinal, shift });
+			if (held) return next;
+			return { ...next, dragging: false };
+		});
+	}, []);
+	const clear = useCallback(() => setSelection(null), []);
+
+	// Held, it stretches to the line under the mouse as it moves (named by its `data-path` and
+	// `data-ordinal`), until the mouse goes up, wherever it is by then.
+	useEffect(() => {
+		if (!dragging) return;
+		function move(event: globalThis.MouseEvent) {
+			const over = lineAt(event.clientX, event.clientY);
+			if (over !== null) setSelection((before) => dragged(before, over.path, over.ordinal));
+		}
+		const letGo = () => setSelection((before) => before && { ...before, dragging: false });
+		window.addEventListener("mousemove", move);
+		window.addEventListener("mouseup", letGo);
+		return () => {
+			window.removeEventListener("mousemove", move);
+			window.removeEventListener("mouseup", letGo);
+		};
+	}, [dragging]);
+
+	// Esc lets it go, ahead of the page's Esc; a box typed in closes itself.
+	useEffect(() => {
+		if (!selecting) return;
+		function onKey(event: KeyboardEvent) {
+			if (event.key !== "Escape" || typedIn(event.target)) return;
+			event.preventDefault();
+			event.stopPropagation();
+			setSelection(null);
+		}
+		window.addEventListener("keydown", onKey, { capture: true });
+		return () => window.removeEventListener("keydown", onKey, { capture: true });
+	}, [selecting]);
+
+	const draft = useMemo(() => draftOf({ selection, hunks, commits }), [selection, hunks, commits]);
+	return { selection, draft, press, clear };
+}
+
+// The line drawn at the point `x`, `y` on screen, by the file and place named on it (`Line`);
+// none over anything else.
+function lineAt(x: number, y: number): { path: string; ordinal: number } | null {
+	const line = document.elementFromPoint(x, y)?.closest("[data-ordinal]");
+	if (!(line instanceof HTMLElement)) return null;
+	const path = line.dataset.path;
+	const ordinal = Number(line.dataset.ordinal);
+	if (path === undefined || !Number.isInteger(ordinal)) return null;
+	return { path, ordinal };
+}
+
+// Whether a key pressed on `target` is typed: in a field, an editor, a menu or a dialog, whose
+// own Esc it is.
+function typedIn(target: EventTarget | null): boolean {
+	if (!(target instanceof HTMLElement)) return false;
+	if (target.isContentEditable) return true;
+	return target.closest("input, textarea, select, [role=dialog], [role=menu]") !== null;
+}
+
+// What annotating the lines selected makes: their file, side, first and last numbers on it, and
+// the commit that side is at now; none while the press is held, before the commits are known,
+// or for no lines.
+//
+//   a.ts lines 3 to 5 selected (kept 10, added 11, added 12), head 9f3c1d2
+//     → { path: "a.ts", side: "head", startLine: 10, endLine: 12, commit: "9f3c1d2" }
+function draftOf({
+	selection,
+	hunks,
+	commits,
+}: {
+	selection: Selection | null;
+	hunks: Map<string, PatchHunk[]>;
+	commits: Commits | null;
+}): Draft | null {
+	if (selection === null || selection.dragging || commits === null) return null;
+	const { from, to } = rangeOf(selection);
+	const lines = (hunks.get(selection.path) ?? []).flatMap((hunk) => hunk.lines);
+	const span = spanOf(lines.slice(from, to + 1));
+	if (span === null) return null;
+	const commit = span.side === "head" ? commits.head : commits.base;
+	return { path: selection.path, ...span, commit };
 }
 
 // Every file's hunks, by its path: none for a file without a patch.
@@ -321,11 +474,12 @@ function colouringOf(
 }
 
 // What the rows need: the files viewed, how to mark some (null before the pull request is
-// prepared for review: no viewed boxes), and the list's state.
+// prepared for review: no viewed boxes), the list's state, and the annotations' actions.
 type Showing = {
 	listing: FileListing;
 	viewed: Set<string>;
 	onMark: ((marking: Marking) => void) | null;
+	annotating: Annotating;
 };
 
 // How a file's header marks it viewed, or not: none without marking.
@@ -341,7 +495,8 @@ function viewing(
 // by its `top`, to a whole pixel (a header measured 96.5px tall would set every line after it
 // half a pixel off, and their edges blend into seams); the pinned header over them, at the
 // pane's top.
-export function FileList({ listing, viewed, onMark }: Showing) {
+export function FileList(showing: Showing) {
+	const { listing } = showing;
 	const { virtualizer } = listing;
 	return (
 		<section
@@ -350,7 +505,7 @@ export function FileList({ listing, viewed, onMark }: Showing) {
 			className="relative w-full"
 			style={{ height: virtualizer.getTotalSize() }}
 		>
-			<Pinned listing={listing} viewed={viewed} onMark={onMark} />
+			<Pinned {...showing} />
 			{virtualizer.getVirtualItems().map((item) => (
 				<div
 					key={item.key}
@@ -359,12 +514,7 @@ export function FileList({ listing, viewed, onMark }: Showing) {
 					className="absolute start-0 w-full"
 					style={{ top: Math.round(item.start - listing.margin) }}
 				>
-					<RowView
-						row={listing.rows.at(item.index)}
-						listing={listing}
-						viewed={viewed}
-						onMark={onMark}
-					/>
+					<RowView row={listing.rows.at(item.index)} {...showing} />
 				</div>
 			))}
 		</section>
@@ -395,8 +545,9 @@ function Pinned({ listing, viewed, onMark }: Showing) {
 	);
 }
 
-// One row: a layer's heading, the tests' heading, a file's header, one of its lines, or its note.
-function RowView({ row, listing, viewed, onMark }: { row: Row | undefined } & Showing) {
+// One row: a layer's heading, the tests' heading, a file's header, one of its lines, its picture,
+// its note, an annotation's thread, or the box annotating the lines selected.
+function RowView({ row, listing, viewed, onMark, annotating }: { row: Row | undefined } & Showing) {
 	if (row === undefined) return null;
 	if (row.kind === "heading") {
 		return (
@@ -415,9 +566,24 @@ function RowView({ row, listing, viewed, onMark }: { row: Row | undefined } & Sh
 			/>
 		);
 	}
-	if (row.kind === "line") return <Line row={row} />;
+	if (row.kind === "line") {
+		return (
+			<Line
+				row={row}
+				tokens={tokensOf(row)}
+				selected={isSelected(listing.selection, row.file.path, row.ordinal)}
+				onPress={listing.press}
+			/>
+		);
+	}
 	if (row.kind === "picture") return <Drawing commits={listing.commits} file={row.file} />;
 	if (row.kind === "note") return <Note />;
+	if (row.kind === "thread") return <ThreadRow row={row} annotating={annotating} />;
+	if (row.kind === "draft") {
+		return (
+			<DraftRow row={row} draft={listing.draft} annotating={annotating} onDone={listing.clear} />
+		);
+	}
 	const path = row.file.path;
 	return (
 		<div className="pt-3">
@@ -447,17 +613,48 @@ function Drawing({ commits, file }: { commits: Commits | null; file: ChangedFile
 }
 
 // A line of an open file: the card's sides, its top edge under the header for the first line,
-// its foot for the last; the line itself coloured once its file is (`useColouring`).
-function Line({ row }: { row: Extract<Row, { kind: "line" }> }) {
+// its foot for the last; the line itself coloured once its file is (`useColouring`), marked
+// while selected or highlighted, its number pressed to select it; its file and place named on it
+// (`data-path`, `data-ordinal`) for a press held over it to stretch the selection to it
+// (`useSelecting`). Drawn again only when its row, colours (`tokens`, kept by highlight.ts, the
+// same once coloured) or selection change (the handler stays the same), as the list redraws its
+// rows each frame it scrolls.
+const Line = memo(function Line({
+	row,
+	tokens,
+	selected,
+	onPress,
+}: {
+	row: Extract<Row, { kind: "line" }>;
+	tokens: Token[] | null;
+	selected: boolean;
+	onPress: (path: string, ordinal: number, press: LinePress) => void;
+}) {
+	const { path } = row.file;
 	return (
 		<div
 			data-first={row.first}
 			data-last={row.last}
+			data-path={path}
+			data-ordinal={row.ordinal}
 			className="overflow-hidden border-code-edge border-x bg-raised data-[first=true]:border-t data-[last=true]:rounded-b-card data-[last=true]:border-b"
 		>
-			<LineRow line={row.line} tokens={tokensOf(row)} gap={row.gap} />
+			<LineRow
+				line={row.line}
+				tokens={tokens}
+				gap={row.gap}
+				mark={markOf(selected, row.tint)}
+				onPress={(press) => onPress(path, row.ordinal, press)}
+			/>
 		</div>
 	);
+});
+
+// How a line is marked: selected over highlighted, highlighted over nothing.
+function markOf(selected: boolean, tint: boolean): LineMark {
+	if (selected) return "selected";
+	if (tint) return "highlighted";
+	return null;
 }
 
 // A line's tokens, once its file is coloured; none before, or for a language not known.

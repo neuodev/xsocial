@@ -8,6 +8,7 @@ import { BarActions } from "@/components/frame";
 import type { Line } from "@/components/issues/linked";
 import { nameOf as memberName, memberOf, type Team } from "@/components/issues/people";
 import { bylineOf, nameOf, StateIcon, urlOf } from "@/components/issues/pulls";
+import { type Annotating, useAnnotating } from "@/components/pulls/annotating";
 import { LinesChanged } from "@/components/pulls/lines";
 import { FileList, type FileListing, useFileList } from "@/components/pulls/list";
 import { type Laid, laidOut, unordered } from "@/components/pulls/order";
@@ -95,9 +96,17 @@ export function PullPage({
 	const [viewedPaths, showMarked] = useOptimistic(viewedOf(views), marked);
 	// One set per change of the viewed files, so the list's rows aren't laid out again each render.
 	const viewed = useMemo(() => new Set(viewedPaths), [viewedPaths]);
+	// The lines the org's members highlighted, commented on and replied to (annotating.ts).
+	const annotating = useAnnotating({ pull: asked, key: nameOf(line), team });
 	// The code pane, which scrolls the files' virtual list (list.tsx), once mounted.
 	const [pane, setPane] = useState<HTMLDivElement | null>(null);
-	const listing = useFileList({ commits: commitsOf(shown), laid: readyOf(laid), viewed, pane });
+	const listing = useFileList({
+		commits: commitsOf(shown),
+		laid: readyOf(laid),
+		viewed,
+		pane,
+		annotations: annotating.annotations,
+	});
 
 	// Shows the diff waiting for the member's desktop at once, starts it, then holds it until
 	// the diffs load again.
@@ -140,7 +149,13 @@ export function PullPage({
 						<Header line={line} pull={pull} />
 						<Outdated latest={latest} pull={pull} />
 						<NoLayers diff={kept} />
-						<Files laid={laid} listing={listing} viewed={viewed} onMark={mark} />
+						<Files
+							laid={laid}
+							listing={listing}
+							viewed={viewed}
+							onMark={mark}
+							annotating={annotating}
+						/>
 					</article>
 				</div>
 			</div>
@@ -477,11 +492,12 @@ function nameFor(team: Team, id: string): string {
 function Files({
 	laid,
 	listing,
+	annotating,
 	...viewing
-}: { laid: Loaded<Laid | null>; listing: FileListing } & Viewing) {
+}: { laid: Loaded<Laid | null>; listing: FileListing; annotating: Annotating } & Viewing) {
 	if (laid.state === "loading") return <FilesSkeleton />;
 	if (laid.state === "failed" || laid.data === null) return null;
-	return <FileList listing={listing} {...viewing} />;
+	return <FileList listing={listing} annotating={annotating} {...viewing} />;
 }
 
 // Two cards in the shape of the files', while they load.

@@ -6,12 +6,12 @@ then opens one to see its **changed files in the order to read them**: grouped b
 repository's own layers (its admins define them, in their order), ordered within each layer by
 how the changes build on each other, each with a line on why it changed, the tests set apart.
 Any name in them **⌘-clicks to its definition**, as in Zed: each language's own server answers,
-on the member's own clone (docs/navigation.md).
+on the member's own clone (docs/navigation.md). Members **annotate lines**, in threads (§6.5).
 
 It is **not a review**: nothing judges the code. Claude orders the files and says why each
-changed; code checks Claude's answer. Claude runs on a member's own
-desktop, so **building a diff** is leased to one machine, with an expiry and a heartbeat. Who
-builds it shows on screen, and any other member can start over, fencing out the first build.
+changed; code checks Claude's answer. Claude runs on a member's own desktop, so **building a
+diff** is leased to one machine, with an expiry and a heartbeat. Who builds it shows on screen,
+and any other member can start over, fencing out the first build.
 
 Not a separate module: pull requests live on issues, as ideas do. As the rest of Work, it is
 agent-first: each action of the window is an `AppState` action with its MCP tool.
@@ -27,6 +27,7 @@ agent-first: each action of the window is an `AppState` action with its MCP tool
 | **why** | One line on why a file was created or changed: "Adds the `issue_pulls` table linking issues to PRs." Never a verdict. |
 | **checkout** | The desktop's one clone of a repository, in the app's data, switched to the head of the PR being viewed: where ⌘-click is answered (docs/navigation.md). Never the member's own copy. |
 | **lease** | The building member's desktop's hold on a diff, until `lease_until`, pushed back by each heartbeat. |
+| **annotation** | Lines of a changed file a member highlighted, with a comment or none, on one side (`head`: after the change; `base`: taken out) at that side's commit, with its thread of replies. Never sent to GitHub. |
 
 The code says `pull` (`issue_pulls`, `api/src/pulls.rs`), `diff` (`diffs`, `api/src/diffs/`, the
 desktop's `differ/`) and `checkout` (`checkouts.rs`). The window says "Pull request" and "Changed
@@ -39,20 +40,21 @@ reviews it itself.
 | --- | --- |
 | Linking an issue to PRs of the listed repositories, from a picker (search, latest updated first) | Linking automatically from "Fixes #42" |
 | Each repository's layers, named, described and ordered by its admins | An org-wide default to copy from |
-| A diff: the snapshot, tests set apart, files by layer and in order, a why per file | Comments on lines, verdicts, anything written back to GitHub |
+| A diff: the snapshot, tests set apart, files by layer and in order, a why per file | Verdicts, anything written back to GitHub |
+| Annotations: lines highlighted, commented or not, replied to, resolved by any member | Suggested changes; moving an outdated one onto the new lines |
 | ⌘-click to a definition, exact, by each language's server on the member's checkout | Find references, hover; the base side's definitions |
 | The build leased to the member's desktop, who builds it shown, anyone starting over | Building on whichever desktop is free |
 | A diff marked outdated once the PR moves on | Ordering only what changed since the last diff |
 
 ## 3. The data
 
-All of it the org's: any member links, reads and starts a diff, once in the org (`orgs::enter`).
-Only admins change a repository's layers, as they change the repository.
+All of it the org's: any member links, reads, annotates and starts a diff, once in the org
+(`orgs::enter`). Only admins change a repository's layers, as they change the repository.
 
-### 3.1 Enums and rules (`packages/core/src/diffs/`)
+### 3.1 Enums and rules (`packages/core/src/diffs/`, `annotations.rs`)
 
-`diffs::Status`: `waiting`, `building`, `built`, `failed`, `superseded`. The pure rules, tested
-natively, shared by the API and the desktop:
+`diffs::Status`: `waiting`, `building`, `built`, `failed`, `superseded`; `annotations::Side`:
+`head`, `base`. The pure rules, tested natively, shared by the API and the desktop:
 
 - **`is_test(path)`**: a test by path alone, in any language: `tests/`, `__tests__/`, `test/` and
   `spec/` folders; `*.test.*`, `*.spec.*`, `*_test.go`, `test_*.py`, `*Test.java`; `*.snap`.
@@ -60,17 +62,15 @@ natively, shared by the API and the desktop:
 - **`layers::check_layers`**: 0 to 12 layers, each with an id kept through renames and moves, a
   name trimmed, 1 to 40 characters, unique whatever its case, "Other" reserved; a description in
   markdown, 1 to 300 characters.
-- **`check(groups, layers, files)`**: Claude's answer, groups each naming a layer by id (null
-  for Other), places every file not a test exactly once, with a why of 1 to 200 characters on one
-  line, and names no other path; a problem sentence otherwise ("`api/src/lib.rs` is placed in no
-  layer"). `ordered` then puts the groups in the layers' order, Other last.
+- **`check(groups, layers, files)`**: Claude's answer places every file not a test once, in a
+  layer by id (null for Other, last: docs, CI, a lock file), with a why of 1 to 200 characters,
+  and no other path; else a problem ("`api/src/lib.rs` is placed in no layer"). `ordered` sorts.
 - **`claimable(status, lease_until, now)`**: `waiting`, or `building` with its lease run out.
-- **Other** comes after the repository's layers, for what fits none (docs, CI, a lock file). A
-  repository with no layers gets one group, Other, still ordered by Claude.
 - **Sizes:** every file GitHub lists, up to its 3,000 a PR (past that, the diff says GitHub
-  listed only the first 3,000); however many, all are ordered (§6.1, in passes).
+  listed only the first 3,000); however many, all are ordered (§6.1, in passes). An annotation
+  spans 1 to 1,000 lines (`lines_problem`); a PR holds 1,000, a thread 500 replies, read whole.
 
-### 3.2 Tables (`api/migrations/0045_pulls.sql` to `0048_views.sql`)
+### 3.2 Tables (`api/migrations/0045_pulls.sql` to `0049_annotations.sql`)
 
 - `issue_pulls`: `issue_id`, `repository_id`, `number`, `created_by`, `created_at`, keyed by the
   first three, cascading from the issue and the repository. Title and state are read live (§4).
@@ -82,17 +82,19 @@ natively, shared by the API and the desktop:
   leaves it as it was), `groups` (JSON, once built), `files`, `truncated`, `error`,
   `superseded_by`, timestamps. **One active** diff per PR: a unique index on `(org_id,
   repository_id, number)` where `status IN ('waiting', 'building')`.
-- R2 keeps the snapshot GitHub answered (path, status, +/−, patch, previous path), too big for a
-  D1 row, at `orgs/<org>/diffs/<id>.json`, as knowledge files are (api/src/knowledge.rs). It never
-  changes, so a diff reads the same once the branch is force-pushed; it goes with its repository.
+- R2 keeps the snapshot GitHub answered (path, status, +/−, patch), too big for a row, at
+  `orgs/<org>/diffs/<id>.json`, never changing (a force-push leaves it), gone with its repository.
 - `pull_views`: each member's files viewed, by the PR and path, with the SHA-256 of the change
   marked: viewed across starting over, unviewed once its change changes (`diffs/views.rs`).
+- `annotations`: the PR, `path`, `side`, `start_line`, `end_line`, `commit_sha`, `body` (null:
+  only highlighted), `resolved_by` and `resolved_at` (together); `annotation_replies` under each.
+  Kept by the PR, not a diff, so they outlive starting over; gone with the repository.
 
 ## 4. The API
 
-Routes under `/v1/orgs/<org>/…` (`api/src/pulls.rs`, `api/src/diffs.rs`; layers in
-`api/src/repositories.rs`), queries in `api/src/models/`. GitHub is asked only here, with the
-org's token (src/github.rs, `token`), which never leaves the API:
+Routes under `/v1/orgs/<org>/…` (`api/src/pulls.rs`, `diffs/`, `annotations.rs`; layers in
+`repositories.rs`), queries in `api/src/models/`. GitHub is asked only here, with the org's
+token (src/github.rs, `token`), which never leaves the API:
 
 ```text
 GET    pulls?search=&repository=&cursor=     the listed repositories' PRs, latest updated first
@@ -111,18 +113,20 @@ POST   diffs/<id>/fail       { "lease", "error" }
 GET    diffs/<id>/views      PUT { "paths", "viewed" }: the member's files viewed, a folder at once
 GET    repositories/<id>/pulls/<number>/files     its files now, GitHub's order, before any diff
 GET    repositories/<id>/contents?path=&ref=<sha> a file at a commit: { "text" } (null: not there)
+GET    repositories/<id>/pulls/<number>/annotations   POST { path, side, startLine, endLine,
+                                             commit, body }: any member's, with their replies
+PUT    annotations/<id> { body }  …/resolved { resolved }  DELETE   POST …/replies { body }
+PUT    annotation-replies/<id> { body }  DELETE   (its writer edits; its writer or an admin deletes)
 ```
 
-- **The picker:** GitHub's search (`is:pr repo:acme/app repo:acme/www <search> sort:updated-desc`)
-  over GraphQL, paged by GitHub's cursor. An issue's PRs come from one query, an alias each; one
-  GitHub can't see shows as "Not found on GitHub", its link kept.
+- **The picker:** GitHub's search (`is:pr repo:acme/app <search> sort:updated-desc`) over GraphQL,
+  paged by GitHub's cursor; an issue's PRs from one query, an alias each ("Not found on GitHub").
 - **Layers** are put whole, in order, in one batch: no reorder route, no half-saved order.
 - **Starting a diff** reads the PR's head and base, its files (100 a page), then the head again,
-  reading once more if it moved (a 409 after that). It puts `files.json` in R2, then one batch
-  marks the active diff `superseded` (`superseded_by` the new one) and makes the new one
-  `waiting`, `started_by` the member asking.
-- **Topics:** `changes::topics_of` gains `Diffs`; links are `Issues`, layers `Repositories`. The
-  org's object tells the desktops "changed" on each write, waking their differs.
+  reading once more if it moved (a 409 after). It puts `files.json` in R2, then one batch marks
+  the active diff `superseded` (`superseded_by` the new one) and makes the new one `waiting`.
+- **Topics:** `changes::topics_of` gains `Diffs` and `Annotations`; links are `Issues`, layers
+  `Repositories`. The org's object tells the desktops "changed" on each write, waking differs.
 
 ## 5. The lease, fenced
 
@@ -137,25 +141,21 @@ refused, and its work never lands on top of a newer build.
 | --- | --- | --- |
 | A desktop that slept or quit holds the diff up 2 minutes at most. | Four a lease: losing one or two to the network keeps it. | A diff whose lease ran out three times is `failed`, its reason shown. |
 
-1. **Lease.** A desktop asks for the oldest claimable diff its member started. One statement,
-   guarded by `claimable`, sets `building`, a new `lease_id`, `lease_until`, `heard_at`,
-   `leased_on`, `attempts + 1`: of two desktops asking at once, the second's guard fails.
+1. **Lease.** One statement, guarded by `claimable`, leases the oldest diff the member started
+   (`building`, a new `lease_id`, `lease_until`, `attempts + 1`): of two desktops, one wins.
 2. **Heartbeat, answer, fail:** each guarded by the lease, as the proposals' answers are.
-3. **Fenced.** A 409 says why ("Omar started over at 14:02"; "your other desktop took over"). The
-   desktop stops Claude at once, and drops its work.
-4. **Starting over** supersedes the active diff in the starting batch (§4), and removes its
-   snapshot (never built, never read: its files answer 410); its desktop is fenced on its next
-   heartbeat, within 30 seconds.
-5. **Expiry** is found when a lease is next asked for, and only the starter's desktops ask: the
-   same statement takes a lease run out as a waiting diff; the third run out fails it (`stuck`).
-   The window tells a lease run out from `lease_until` itself ("Waiting for Ahmed's desktop ·
-   6m"); anyone may start over. Should a page need it told, the org's object can ring at the
-   soonest `lease_until` (`object.rs`, `soonest`), as for runs: not built yet.
+3. **Fenced.** A 409 says why ("Omar started over at 14:02"); the desktop stops Claude at once.
+4. **Starting over** supersedes the active diff in the starting batch (§4) and removes its
+   snapshot (its files answer 410); its desktop is fenced on its next heartbeat, within 30 s.
+5. **Expiry** is found when a lease is next asked for (only the starter's desktops ask): the same
+   statement takes a lease run out as a waiting diff; the third run out fails it (`stuck`). The
+   window reads it from `lease_until` ("Waiting for Ahmed's desktop · 6m"). The org's object
+   could ring at the soonest `lease_until` (`object.rs`, `soonest`), should a page need it.
 
 ## 6. The desktop
 
-`remote/pulls.rs`, `remote/diffs.rs`, actions on `AppState` (`state/pulls.rs`, `state/diffs.rs`),
-commands (`commands/pulls.rs`), MCP tools (`mcp/pulls.rs`), as every domain.
+`remote/` (`pulls.rs`, `diffs.rs`, `annotations.rs`), actions on `AppState` (`state/…`),
+commands (`commands/…`), MCP tools (`mcp/…`), as every domain.
 
 ### 6.1 The differ (`differ/`: `run.rs`, `build.rs`, `plan.rs`, `prompt.rs`, `answer.rs`)
 
@@ -165,18 +165,14 @@ while signed out or while the device is held. Under one lease, its heartbeat bes
 
 1. Lease a diff; download its snapshot. The checkout (docs/navigation.md) stays out of it: it is
    on the PR the member is viewing, which may be another.
-2. **Order** (Claude): write each patch not a test (`is_test`) as a file, with an index of paths,
-   sizes, the layers in order with their descriptions, and the repository's context. Claude Code
-   (its system prompt in a file, as `claude.rs` passes it) reads the index, opens the patches it
-   needs, and answers JSON **keyed by file**: every path a required key, no other allowed (so
-   none is forgotten or made up), each its layer, its number in the layer's order (a helper
-   before its callers, a type before its users, an export or route table last; ties keep the
-   index's order) and its why. `check` reads it; a refused answer is retried once with the
-   problem, then fails. **A large PR** (over 150 files not tests) goes in passes, so no answer
-   outgrows Claude's context nor its schema the command line: placing passes of 300 files at
-   most, from the index; then one per layer orders its files and writes their whys, reading
-   only that layer's patches, a layer of over 150 split in turn by folder. Code checks each pass
-   and joins them in the layers' order.
+2. **Order** (Claude): each patch not a test (`is_test`) written as a file, with an index of
+   paths, sizes, the layers and the repository's context. Claude Code reads the index, opens the
+   patches it needs, and answers JSON **keyed by file** (every path required, no other allowed),
+   each its layer, its place in the layer (a helper before its callers, a type before its users,
+   a route table last) and its why. `check` reads it; refused, it is retried once with the
+   problem. **A large PR** (over 150 files) goes in passes, so no answer outgrows Claude's
+   context: placing passes of 300 files, then one per layer ordering it from its own patches (a
+   layer over 150 split by folder); code checks each and joins them in the layers' order.
 3. Answer, and delete the patches' folder; else fail, saying why.
 
 ### 6.2 ⌘-click (docs/navigation.md)
@@ -198,12 +194,10 @@ scrolls there; any other opens a peek beside it, ⌘-clickable in turn.
   review", is at the bar's end. Before it is prepared, its files show as any diff viewer's: as
   GitHub lists them now (`pulls/<n>/files`), one "Changed files" heading, no viewed boxes.
 - **Changed files:** each layer a heading (`Schema · 2 files`), its files in order, each a folding
-  card (path, +/−, why) over its patch as a unified diff; then Other; then **Tests** (12), folded.
-  A file tree down the side mirrors the order. The diff component is our own, in `@xsocial/ui`
-  (gutters, `+`/`−` tints from DESIGN.md's tokens), each name a ⌘-click target; colours wait.
-  An SVG shows drawn, before | after (`contents` at base and head; an `<img>` of a data URL, so
-  no script runs), its
-  header's "Raw | Rendered" showing its patch.
+  card (path, +/−, why) over its patch as a unified diff, coloured from the whole files; then
+  Other; then **Tests** (12), folded. A file tree down the side mirrors the order. The diff is
+  our own, in `@xsocial/ui`, each name a ⌘-click target. An SVG shows drawn, before | after
+  (`contents` at base and head; an `<img>` of a data URL, so no script runs), "Raw | Rendered".
 - **Who builds it**, in the bar with a spinner: on the building desktop, how far Claude is
   (`diff-progress`: "Ordering the files · read 23 of 57"); elsewhere "Ahmed is preparing it on
   Ahmed's MacBook", "Waiting for Ahmed's desktop", or the failure. Another member's "Prepare for
@@ -214,11 +208,20 @@ scrolls there; any other opens a peek beside it, ⌘-clickable in turn.
 `search_pull_requests`; `list_issue_pull_requests`, `link_pull_request`, `unlink_pull_request`
 (by `#42` and `acme/app#118` or a URL); `start_pull_request_diff`, `list_pull_request_diffs`,
 `read_diff` (its layers and whys), `read_diff_files` (every path, the patches asked for, 20 at
-most); `find_definition` (a name in a diff, as ⌘-click);
-`list_repository_layers`; by a layer's id, `add_`, `update_`, `edit_` (its description by
-pieces), `remove_repository_layer` (admins). Its prompt learns that
-ordering runs on the member's desktop and takes minutes, and never to stop another member's
-build without saying so.
+most); `find_definition` (a name in a diff, as ⌘-click); `list_repository_layers`; by a layer's
+id, `add_`, `update_`, `edit_` (its description by pieces), `remove_repository_layer` (admins).
+Its prompt learns that ordering runs on the member's desktop and takes minutes, and never to stop
+another member's build without saying so.
+
+### 6.5 Annotations (`pulls/selection.ts`, `threads.ts`, `thread.tsx`, `annotating.ts`)
+
+A press on a line's number selects it, a drag or shift-press more of its file (Esc lets go). The
+box after them comments (⌘↵) or **Highlight**s them alone: on the lines after the change when any
+is selected (`head`), else those taken out (`base`). An open one tints its lines, its thread
+after the last: replies, ✓ resolve (folding it), "…" edit or delete. One whose side moved on (a
+push) is **outdated**: untinted, at its file's end. All optimistic. Tools: `annotate_pull_request`,
+`list_pull_request_annotations`, `edit_`, `resolve_`, `remove_`, `reply_to_annotation`,
+`edit_`, `remove_annotation_reply`.
 
 ## 7. Stages
 
@@ -227,21 +230,21 @@ Each builds, passes its checks and is reviewed on its own; one too large splits 
 
 1. **This plan.**
 2. **Links.** 2a: core's PR names, `0045_pulls.sql`, the picker's search, link, unlink and live
-   details, tested on the GitHub stand-in (packages/testing). 2b: remote, actions, commands,
-   tools. 2c: the sidebar card and the picker.
+   details, on the GitHub stand-in (packages/testing). 2b: remote, actions, commands, tools. 2c:
+   the sidebar card and the picker.
 3. **Layers.** `check_layers`, `0046_layers.sql`, the routes, the tool, Settings' list.
 4. **Diffs, on the API.** Core's `diffs`, `0047_diffs.sql`, the snapshot, starting over (4a);
-   the fenced lease (4b), tested with two desktops racing and a superseded answer refused. The
-   object's alarm waits for a page that needs it (§5).
+   the fenced lease (4b), tested with two desktops racing and a superseded answer refused.
 5. **The differ.** The actions, commands and tools (5a); the lease, heartbeat, working folder,
    the passes, Claude's prompt and answer (5b; its pure part has no caller without the loop).
 6. **The PR's page.** The diff component, layers, Other and Tests, who builds it, outdated.
 7. **⌘-click.** docs/navigation.md's stages: checkouts, the language servers, the peek.
 8. **The agent at work.** The prompt's section; a pull request card in the panel.
+9. **Annotations.** Core's rules, `0049_annotations.sql`, the routes and tools (9a); the page (9b).
 
 ## 8. Settled
 
 Layers are per repository; tests are kept, folded at the end; a large PR is ordered whole, in
 passes (§6.1); any member may start over, after a confirmation; ⌘-click is exact, by each
 language's server on the member's checkout, for Rust, TS/JS/TSX, SQL, JSON and YAML. Links are
-made by hand only: reading "Fixes #42" from a PR waits (§2).
+made by hand only (§2). Annotations stay in Xsocial, the whole org seeing them.

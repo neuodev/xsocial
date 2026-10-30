@@ -1,6 +1,6 @@
 import type { PatchHunk, PatchLine } from "@xsocial/ui";
 
-import type { ChangedFile } from "@/api";
+import type { Annotation, ChangedFile } from "@/api";
 import type { Laid } from "@/components/pulls/order";
 
 // A pull request's page as the rows of its virtual list (list.tsx, @tanstack/react-virtual), a
@@ -9,14 +9,18 @@ import type { Laid } from "@/components/pulls/order";
 // while open, the tests. Only the rows near the screen are mounted, however large the pull
 // request, so it opens, scrolls and re-lays out (the agent's panel opening) at once, and the
 // rows know their heights before they are drawn (a line of code's), so a fast scroll never shows
-// a gap. Pure.
+// a gap. Pure. The annotations' threads, and the box annotating lines selected, are placed among
+// the lines after (threads.ts).
 
 // A row: a layer's heading; a file's header (why it changed once ordered; a test's folded at
 // first; `rendered` whether a picture shows as one, null for a file that can't), the card's last
-// row when folded; one line of an open file's patch (`gap` under a hairline when it opens a hunk
-// after another; `first` under the header's edge; `last` closing the card); an open picture
-// drawn before and after (picture.tsx) in place of its lines; the note of an open file GitHub
-// gave no patch; or the tests' heading.
+// row when folded; one line of an open file's patch (`ordinal` its place among the file's lines,
+// from 0; `gap` under a hairline when it opens a hunk after another; `first` under the header's
+// edge; `last` closing the card; `tint` highlighted by an open annotation); an open picture drawn
+// before and after (picture.tsx) in place of its lines; the note of an open file GitHub gave no
+// patch; an annotation's thread, after its last line (`outdated` once its side moved past the
+// commit it was made at); the box annotating the lines selected, after the last; or the tests'
+// heading.
 export type Row =
 	| { kind: "heading"; key: string; title: string; count: number; description: string | null }
 	| {
@@ -35,12 +39,23 @@ export type Row =
 			hunk: number;
 			at: number;
 			line: PatchLine;
+			ordinal: number;
 			gap: boolean;
 			first: boolean;
 			last: boolean;
+			tint: boolean;
 	  }
 	| { kind: "picture"; key: string; file: ChangedFile }
 	| { kind: "note"; key: string; file: ChangedFile }
+	| {
+			kind: "thread";
+			key: string;
+			file: ChangedFile;
+			annotation: Annotation;
+			outdated: boolean;
+			last: boolean;
+	  }
+	| { kind: "draft"; key: string; file: ChangedFile; last: boolean }
 	| { kind: "tests"; key: string; count: number };
 
 // What laying the rows out asks: whether a file is open, its patch read into hunks, and whether
@@ -95,9 +110,11 @@ function fileRows(file: ChangedFile, why: string | null, test: boolean, reading:
 				hunk: at,
 				at: index,
 				line,
+				ordinal: seen - 1,
 				gap: at > 0 && index === 0,
 				first: seen === 1,
 				last: seen === count,
+				tint: false,
 			};
 		}),
 	);
@@ -141,7 +158,7 @@ export function openAtFirst({
 // A row's height before it is drawn, in pixels: a line of code exactly `line` (the code's line
 // height; a long line wrapping is measured once drawn); a picture exactly `picture` (its fixed
 // height, picture.tsx); a heading 48; a file's header with its why and the gap above it 96; a
-// note 36.
+// note 36; a thread about 120 and the box annotating lines 160 (each measured once drawn).
 //
 //   a line at 12px code → 20; a picture → 278; a header → 96
 export function estimateOf(row: Row, { line, picture }: { line: number; picture: number }): number {
@@ -149,14 +166,16 @@ export function estimateOf(row: Row, { line, picture }: { line: number; picture:
 	if (row.kind === "picture") return picture;
 	if (row.kind === "file") return 96;
 	if (row.kind === "note") return 36;
+	if (row.kind === "thread") return 120;
+	if (row.kind === "draft") return 160;
 	return 48;
 }
 
 // The file whose code is at the top of the screen, given the first row showing there: its
-// header pinned over its lines or its picture (list.tsx), as Zed keeps it; none when a heading
-// or a header is at the top itself.
+// header pinned over its lines, its picture or its threads (list.tsx), as Zed keeps it; none
+// when a heading or a header is at the top itself.
 export function pinnedOf(row: Row | undefined): ChangedFile | null {
 	if (row === undefined) return null;
-	if (row.kind === "line" || row.kind === "picture" || row.kind === "note") return row.file;
-	return null;
+	if (row.kind === "heading" || row.kind === "file" || row.kind === "tests") return null;
+	return row.file;
 }

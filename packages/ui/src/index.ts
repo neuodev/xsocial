@@ -101,7 +101,7 @@ export {
 	type PaletteItem,
 	type PaletteSection,
 } from "@/palette";
-export { LineRow, Patch } from "@/patch";
+export { type LineMark, type LinePress, LineRow, Patch } from "@/patch";
 export { SidePeek } from "@/peek";
 export { Pill } from "@/pill";
 export { Popover } from "@/popover";
