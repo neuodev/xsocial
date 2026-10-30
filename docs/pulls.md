@@ -196,7 +196,7 @@ scrolls there; any other opens a peek beside it, ⌘-clickable in turn.
 `search_pull_requests`; `list_issue_pull_requests`, `link_pull_request`, `unlink_pull_request`
 (by `#42` and `acme/app#118` or a URL); `order_pull_request_files`, `get_pull_request_files` (its
 layers and whys, a file's patch on demand); `find_definition` (a name in a diff, as ⌘-click);
-`list_repository_layers` (changing them is window-only, for admins). Its Work prompt learns that
+`list_repository_layers`, `set_repository_layers` (admins only). Its prompt learns that
 ordering runs on the member's desktop and takes minutes, and never to stop another member's
 build without saying so.
 

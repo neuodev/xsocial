@@ -169,6 +169,7 @@ fn applies_every_migration_to_an_empty_database() {
         "issue_ideas",
         "idea_comments",
         "issue_pulls",
+        "repository_layers",
     ] {
         assert_eq!(count(&db, table), 0, "{table}");
     }
@@ -2782,6 +2783,54 @@ fn keeps_what_is_said_of_a_repository_trimmed_and_within_limits() {
     db.execute("DELETE FROM orgs WHERE id = 'acme'", [])
         .unwrap();
     assert_eq!(count(&db, "repositories"), 0);
+}
+
+#[test]
+fn keeps_a_repositorys_layers_in_order_until_the_repository_goes() {
+    let db = with_jane_at_acme();
+    add_repository(&db, "app", ("acme", "app"), "The app.", None);
+    add_org(&db, "globex", "Globex").unwrap();
+    // Adds to repository "app", as of `org`, the layer `name` at `position`.
+    let layer = |org: &str, position: i64, name: &str, description: &str| {
+        db.execute(
+            "INSERT INTO repository_layers (org_id, repository_id, position, name, description)
+             VALUES (?1, 'app', ?2, ?3, ?4)",
+            params![org, position, name, description],
+        )
+    };
+
+    assert!(layer("acme", 0, "Schema", "SQL migrations").is_ok());
+    assert!(layer("acme", 1, "Models", &"é".repeat(300)).is_ok());
+    assert!(layer("acme", 11, "UI", "React").is_ok(), "the 12th place");
+    assert!(layer("acme", 12, "Docs", "x").is_err(), "at most 12");
+    assert!(layer("acme", 0, "Docs", "x").is_err(), "one layer a place");
+    assert!(
+        layer("acme", 2, "schema", "x").is_err(),
+        "one of each name, whatever its case"
+    );
+    assert!(
+        layer("globex", 3, "Docs", "x").is_err(),
+        "Acme's repository"
+    );
+    for (position, name, description) in [
+        (3, "", "x"),
+        (4, " Docs", "x"),
+        (5, &"x".repeat(41) as &str, "x"),
+        (6, "Do\ncs", "x"),
+        (7, "other", "x"),
+        (8, "Docs", ""),
+        (9, "Docs", " x"),
+        (10, "Docs", &"x".repeat(301)),
+    ] {
+        assert!(
+            layer("acme", position, name, description).is_err(),
+            "{name:?}"
+        );
+    }
+
+    db.execute("DELETE FROM repositories WHERE id = 'app'", [])
+        .unwrap();
+    assert_eq!(count(&db, "repository_layers"), 0);
 }
 
 // --- paces ---------------------------------------------------------------------------------

@@ -13,11 +13,17 @@
 //! 201                                      { "id": "…", "owner": "acme", "name": "app", … }
 //! PUT    /v1/orgs/<org>/repositories/<id>  { "description": "…", "context": null }
 //! DELETE /v1/orgs/<org>/repositories/<id>
+//! GET    /v1/orgs/<org>/repositories/<id>/layers   { "layers": [ { "name": "Schema", … } ] }
+//! PUT    /v1/orgs/<org>/repositories/<id>/layers   the same, the whole list in its order
 //! ```
+//!
+//! A repository's layers (docs/pulls.md, §3) order its pull requests' changed files: any member
+//! reads them, its admins set them, the whole list at once (core's `layers`).
 
 use serde::Deserialize;
 use worker::{Request, Response};
-use xsocial_core::github::{MAX_REPOSITORIES, Name, Repositories, check_text};
+use xsocial_core::github::{MAX_REPOSITORIES, Name, Repositories, Repository, check_text};
+use xsocial_core::layers::{Layers, check_layers, tidied};
 
 use crate::Call;
 use crate::http::{self, Refusal, sentence};
@@ -60,6 +66,8 @@ pub async fn list(org: &str, request: &mut Request, call: &Call<'_>) -> Result<R
 pub async fn add(org: &str, request: &mut Request, call: &Call<'_>) -> Result<Response, Refusal> {
     let entered = orgs::enter(request, call, org).await?;
     admin(&entered)?;
+
+    // What was asked: a repository GitHub would name so, and what is said of it, trimmed.
     let NewRepository {
         repository,
         description,
@@ -77,6 +85,7 @@ pub async fn add(org: &str, request: &mut Request, call: &Call<'_>) -> Result<Re
         context: context.as_deref(),
     };
 
+    // Listed, unless it is already or the list is full, each said its own way.
     let id = random::id()?;
     let added = call
         .db
@@ -107,6 +116,8 @@ pub async fn update(
 ) -> Result<Response, Refusal> {
     let entered = orgs::enter(request, call, org).await?;
     admin(&entered)?;
+
+    // What is said of it now, checked and trimmed as when it was added.
     let body: Text = http::body(request).await?;
     let context = checked(&body)?;
     let said = Said {
@@ -139,6 +150,59 @@ pub async fn remove(
     Ok(http::done()?)
 }
 
+/// `GET /v1/orgs/<org>/repositories/<id>/layers`: the repository's layers, in their order, for
+/// any member; none until an admin sets them. A 404 for no such repository.
+pub async fn layers(
+    org: &str,
+    id: &str,
+    request: &mut Request,
+    call: &Call<'_>,
+) -> Result<Response, Refusal> {
+    orgs::enter(request, call, org).await?;
+    let repository = found(call, org, id).await?;
+    let layers = call.db.layers().list(org, &repository.id).await?;
+    Ok(http::json(200, &Layers { layers })?)
+}
+
+/// `PUT /v1/orgs/<org>/repositories/<id>/layers`: puts the list given in place of the
+/// repository's layers, whole and in its order, for the org's admins; the layers as kept,
+/// trimmed. A 400 for a list core's `check_layers` refuses, saying why; a 404 for no such
+/// repository.
+pub async fn set_layers(
+    org: &str,
+    id: &str,
+    request: &mut Request,
+    call: &Call<'_>,
+) -> Result<Response, Refusal> {
+    let entered = orgs::enter(request, call, org).await?;
+    admin(&entered)?;
+    let repository = found(call, org, id).await?;
+
+    // The list as it will be kept, trimmed, refused as a whole when one layer won't do.
+    let asked: Layers = http::body(request).await?;
+    let layers = tidied(&asked.layers);
+    if let Some(problem) = check_layers(&layers) {
+        return Err(Refusal::bad_request(sentence(&problem)));
+    }
+
+    call.db
+        .layers()
+        .replace(org, &repository.id, &layers)
+        .await?;
+    Ok(http::json(200, &Layers { layers })?)
+}
+
+/// `org`'s repository `id`; a 404 when it lists none so (at most 20: read from its list).
+async fn found(call: &Call<'_>, org: &str, id: &str) -> Result<Repository, Refusal> {
+    call.db
+        .repositories()
+        .list(org)
+        .await?
+        .into_iter()
+        .find(|repository| repository.id == id)
+        .ok_or_else(Refusal::not_found)
+}
+
 /// The context as kept (trimmed, `None` when blank), or a 400 saying why what is said of the
 /// repository won't do (packages/core, `github::check_text`).
 ///
@@ -151,6 +215,8 @@ fn checked(text: &Text) -> Result<Option<String>, Refusal> {
     if let Some(problem) = check_text(&text.description, text.context.as_deref()) {
         return Err(Refusal::bad_request(sentence(&problem)));
     }
+
+    // Trimmed, and blank taken as none.
     let context = text
         .context
         .as_deref()

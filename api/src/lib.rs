@@ -509,6 +509,12 @@ async fn answer(
         Route::RemoveRepository { org, repository } => {
             repositories::remove(org, repository, request, call).await
         }
+        Route::RepositoryLayers { org, repository } => {
+            repositories::layers(org, repository, request, call).await
+        }
+        Route::SetRepositoryLayers { org, repository } => {
+            repositories::set_layers(org, repository, request, call).await
+        }
         Route::QueryGithub(org) => github::query(org, request, call).await,
 
         Route::OrgStrategy(org) => strategy::org(org, request, call).await,

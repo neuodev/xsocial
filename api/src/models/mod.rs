@@ -19,6 +19,7 @@ pub mod imports;
 pub mod invitations;
 pub mod issues;
 pub mod knowledge;
+pub mod layers;
 pub mod leads;
 pub mod members;
 pub mod migrations;
@@ -87,6 +88,10 @@ impl Db {
 
     pub fn knowledge(&self) -> knowledge::Knowledge<'_> {
         knowledge::Knowledge { db: self }
+    }
+
+    pub fn layers(&self) -> layers::Layers<'_> {
+        layers::Layers { db: self }
     }
 
     pub fn drafts(&self) -> drafts::Drafts<'_> {

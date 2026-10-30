@@ -225,6 +225,8 @@
 //! POST   /v1/orgs/<org>/repositories          list one                           (admins)
 //! PUT    /v1/orgs/<org>/repositories/<id>     say anew what one is               (admins)
 //! DELETE /v1/orgs/<org>/repositories/<id>     take one off                       (admins)
+//! GET    /v1/orgs/<org>/repositories/<id>/layers   its layers, in their order
+//! PUT    /v1/orgs/<org>/repositories/<id>/layers   set them, the whole list         (admins)
 //! POST   /v1/orgs/<org>/github/graphql        ask GitHub a query with its token, only reading
 //!
 //! GET    /v1/orgs/<org>/strategy              its strategy
@@ -829,6 +831,14 @@ pub enum Route<'a> {
         org: &'a str,
         repository: &'a str,
     },
+    RepositoryLayers {
+        org: &'a str,
+        repository: &'a str,
+    },
+    SetRepositoryLayers {
+        org: &'a str,
+        repository: &'a str,
+    },
     QueryGithub(&'a str),
 
     OrgStrategy(&'a str),
@@ -1391,6 +1401,11 @@ pub fn route<'a>(method: &Method, path: &'a str) -> Routed<'a> {
         ["v1", "orgs", org, "repositories", repository] => to(&[
             (Method::Put, Route::UpdateRepository { org, repository }),
             (Method::Delete, Route::RemoveRepository { org, repository }),
+        ]),
+        // A repository's layers, read by any member, set whole by its admins.
+        ["v1", "orgs", org, "repositories", repository, "layers"] => to(&[
+            (Method::Get, Route::RepositoryLayers { org, repository }),
+            (Method::Put, Route::SetRepositoryLayers { org, repository }),
         ]),
         ["v1", "orgs", org, "github", "graphql"] => to(&[(Method::Post, Route::QueryGithub(org))]),
 
@@ -2317,6 +2332,22 @@ mod tests {
                 Method::Delete,
                 "/v1/orgs/o/repositories/r",
                 Route::RemoveRepository {
+                    org: "o",
+                    repository: "r",
+                },
+            ),
+            (
+                Method::Get,
+                "/v1/orgs/o/repositories/r/layers",
+                Route::RepositoryLayers {
+                    org: "o",
+                    repository: "r",
+                },
+            ),
+            (
+                Method::Put,
+                "/v1/orgs/o/repositories/r/layers",
+                Route::SetRepositoryLayers {
                     org: "o",
                     repository: "r",
                 },
