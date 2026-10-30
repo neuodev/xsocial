@@ -903,6 +903,42 @@ pub enum Route<'a> {
         repository: &'a str,
         number: &'a str,
     },
+    /// A pull request's annotations on its lines, and making one; one annotation, its comment,
+    /// resolving it, removing it and replying under it; one reply.
+    PullAnnotations {
+        org: &'a str,
+        repository: &'a str,
+        number: &'a str,
+    },
+    AddAnnotation {
+        org: &'a str,
+        repository: &'a str,
+        number: &'a str,
+    },
+    EditAnnotation {
+        org: &'a str,
+        annotation: &'a str,
+    },
+    ResolveAnnotation {
+        org: &'a str,
+        annotation: &'a str,
+    },
+    RemoveAnnotation {
+        org: &'a str,
+        annotation: &'a str,
+    },
+    ReplyToAnnotation {
+        org: &'a str,
+        annotation: &'a str,
+    },
+    EditAnnotationReply {
+        org: &'a str,
+        reply: &'a str,
+    },
+    RemoveAnnotationReply {
+        org: &'a str,
+        reply: &'a str,
+    },
     QueryGithub(&'a str),
 
     OrgStrategy(&'a str),
@@ -1539,6 +1575,48 @@ pub fn route<'a>(method: &Method, path: &'a str) -> Routed<'a> {
         ["v1", "orgs", org, "diffs", diff, "views"] => to(&[
             (Method::Get, Route::DiffViews { org, diff }),
             (Method::Put, Route::MarkDiffViews { org, diff }),
+        ]),
+        // A pull request's annotations: read, made, resolved and replied to by any member.
+        [
+            "v1",
+            "orgs",
+            org,
+            "repositories",
+            repository,
+            "pulls",
+            number,
+            "annotations",
+        ] => to(&[
+            (
+                Method::Get,
+                Route::PullAnnotations {
+                    org,
+                    repository,
+                    number,
+                },
+            ),
+            (
+                Method::Post,
+                Route::AddAnnotation {
+                    org,
+                    repository,
+                    number,
+                },
+            ),
+        ]),
+        ["v1", "orgs", org, "annotations", annotation] => to(&[
+            (Method::Put, Route::EditAnnotation { org, annotation }),
+            (Method::Delete, Route::RemoveAnnotation { org, annotation }),
+        ]),
+        ["v1", "orgs", org, "annotations", annotation, "resolved"] => {
+            to(&[(Method::Put, Route::ResolveAnnotation { org, annotation })])
+        }
+        ["v1", "orgs", org, "annotations", annotation, "replies"] => {
+            to(&[(Method::Post, Route::ReplyToAnnotation { org, annotation })])
+        }
+        ["v1", "orgs", org, "annotation-replies", reply] => to(&[
+            (Method::Put, Route::EditAnnotationReply { org, reply }),
+            (Method::Delete, Route::RemoveAnnotationReply { org, reply }),
         ]),
         ["v1", "orgs", org, "github", "graphql"] => to(&[(Method::Post, Route::QueryGithub(org))]),
 
@@ -2579,6 +2657,72 @@ mod tests {
                     org: "o",
                     repository: "r",
                     number: "118",
+                },
+            ),
+            (
+                Method::Get,
+                "/v1/orgs/o/repositories/r/pulls/118/annotations",
+                Route::PullAnnotations {
+                    org: "o",
+                    repository: "r",
+                    number: "118",
+                },
+            ),
+            (
+                Method::Post,
+                "/v1/orgs/o/repositories/r/pulls/118/annotations",
+                Route::AddAnnotation {
+                    org: "o",
+                    repository: "r",
+                    number: "118",
+                },
+            ),
+            (
+                Method::Put,
+                "/v1/orgs/o/annotations/a",
+                Route::EditAnnotation {
+                    org: "o",
+                    annotation: "a",
+                },
+            ),
+            (
+                Method::Delete,
+                "/v1/orgs/o/annotations/a",
+                Route::RemoveAnnotation {
+                    org: "o",
+                    annotation: "a",
+                },
+            ),
+            (
+                Method::Put,
+                "/v1/orgs/o/annotations/a/resolved",
+                Route::ResolveAnnotation {
+                    org: "o",
+                    annotation: "a",
+                },
+            ),
+            (
+                Method::Post,
+                "/v1/orgs/o/annotations/a/replies",
+                Route::ReplyToAnnotation {
+                    org: "o",
+                    annotation: "a",
+                },
+            ),
+            (
+                Method::Put,
+                "/v1/orgs/o/annotation-replies/p",
+                Route::EditAnnotationReply {
+                    org: "o",
+                    reply: "p",
+                },
+            ),
+            (
+                Method::Delete,
+                "/v1/orgs/o/annotation-replies/p",
+                Route::RemoveAnnotationReply {
+                    org: "o",
+                    reply: "p",
                 },
             ),
             (

@@ -28,6 +28,7 @@ export const TOPICS = [
 	"issue-labels",
 	"projects",
 	"diffs",
+	"annotations",
 	"update",
 	"everything",
 ] as const;
@@ -47,7 +48,7 @@ export const LEAD_TOPICS: readonly Topic[] = [
 ];
 
 // The org's content and work: ideas, posts, refs, the library, channels, the strategy, issues,
-// projects and their pull requests' diffs.
+// projects and their pull requests' diffs and annotations.
 export const CONTENT_TOPICS: readonly Topic[] = [
 	"ideas",
 	"content-tags",
@@ -60,6 +61,7 @@ export const CONTENT_TOPICS: readonly Topic[] = [
 	"issue-labels",
 	"projects",
 	"diffs",
+	"annotations",
 ];
 
 // Every topic but "everything": what a loader skips that loads again only when anything may have

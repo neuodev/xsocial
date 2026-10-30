@@ -171,6 +171,9 @@ fn applies_every_migration_to_an_empty_database() {
         "issue_pulls",
         "repository_layers",
         "diffs",
+        "pull_views",
+        "annotations",
+        "annotation_replies",
     ] {
         assert_eq!(count(&db, table), 0, "{table}");
     }
@@ -2878,6 +2881,106 @@ fn keeps_a_members_viewed_files_once_each_until_the_repository_goes() {
         count(&db, "pull_views"),
         0,
         "a repository goes with its views"
+    );
+}
+
+/// Adds to acme/app#118, by Jane, the annotation `id` on `side`, lines `lines`, its comment `body`
+/// and who resolved it and when (`resolved`); whether the table took it.
+fn add_annotation(
+    db: &Connection,
+    id: &str,
+    (side, lines): (&str, (i64, i64)),
+    body: Option<&str>,
+    resolved: (Option<&str>, Option<i64>),
+) -> bool {
+    db.execute(
+        "INSERT INTO annotations (id, org_id, repository_id, number, path, side, start_line,
+                                  end_line, commit_sha, body, created_by, created_at, updated_at,
+                                  resolved_by, resolved_at)
+         VALUES (?1, 'acme', 'app', 118, 'api/src/lib.rs', ?2, ?3, ?4, '9f3c1d2', ?5, 'jane', 5, 5,
+                 ?6, ?7)",
+        params![id, side, lines.0, lines.1, body, resolved.0, resolved.1],
+    )
+    .is_ok()
+}
+
+#[test]
+fn keeps_an_annotation_on_lines_of_one_side_with_or_without_a_comment() {
+    let db = with_jane_at_acme();
+    add_repository(&db, "app", ("acme", "app"), "The app.", None);
+    let open = (None, None);
+
+    // Lines highlighted, commented, one line, the most lines, resolved.
+    assert!(add_annotation(&db, "a1", ("head", (40, 42)), None, open));
+    assert!(add_annotation(
+        &db,
+        "a2",
+        ("base", (7, 7)),
+        Some("Why?"),
+        open
+    ));
+    assert!(add_annotation(&db, "a3", ("head", (1, 1000)), None, open));
+    assert!(add_annotation(
+        &db,
+        "a4",
+        ("head", (3, 4)),
+        None,
+        (Some("jane"), Some(9))
+    ));
+
+    for (id, side, lines, body, resolved) in [
+        ("e1", "left", (1, 1), None, open),
+        ("e2", "head", (0, 1), None, open),
+        ("e3", "head", (5, 4), None, open),
+        ("e4", "head", (1, 1001), None, open),
+        ("e5", "head", (1, 1), Some(""), open),
+        ("e6", "head", (1, 1), Some(" Why?"), open),
+        ("e7", "head", (1, 1), None, (Some("jane"), None)),
+        ("e8", "head", (1, 1), None, (None, Some(9))),
+        ("e9", "head", (1, 1), None, (Some("nobody"), Some(9))),
+    ] {
+        assert!(
+            !add_annotation(&db, id, (side, lines), body, resolved),
+            "{id}"
+        );
+    }
+
+    db.execute("DELETE FROM repositories WHERE id = 'app'", [])
+        .unwrap();
+    assert_eq!(
+        count(&db, "annotations"),
+        0,
+        "a repository goes with its annotations"
+    );
+}
+
+#[test]
+fn keeps_an_annotations_replies_until_it_goes() {
+    let db = with_jane_at_acme();
+    add_repository(&db, "app", ("acme", "app"), "The app.", None);
+    add_annotation(&db, "a1", ("head", (40, 42)), None, (None, None));
+    // Replies `body` to annotation `annotation`, as Jane, as the reply `id`.
+    let reply = |id: &str, annotation: &str, body: &str| {
+        db.execute(
+            "INSERT INTO annotation_replies (id, org_id, annotation_id, created_by, body,
+                                             created_at, updated_at)
+             VALUES (?1, 'acme', ?2, 'jane', ?3, 5, 5)",
+            params![id, annotation, body],
+        )
+        .is_ok()
+    };
+
+    assert!(reply("p1", "a1", "Fixed."));
+    assert!(!reply("p2", "a1", ""), "a few words");
+    assert!(!reply("p3", "a1", "Fixed. "), "trimmed");
+    assert!(!reply("p4", "a9", "Fixed."), "on an annotation");
+
+    db.execute("DELETE FROM annotations WHERE id = 'a1'", [])
+        .unwrap();
+    assert_eq!(
+        count(&db, "annotation_replies"),
+        0,
+        "an annotation goes with its replies"
     );
 }
 

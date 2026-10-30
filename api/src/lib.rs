@@ -15,6 +15,7 @@ use crate::routes::{Route, Routed, View};
 
 mod accounts;
 mod analytics;
+mod annotations;
 mod assets;
 mod auth;
 mod channels;
@@ -542,6 +543,34 @@ async fn answer(
             repository,
             number,
         } => diffs::current::files(org, (repository, number), request, call).await,
+        Route::PullAnnotations {
+            org,
+            repository,
+            number,
+        } => annotations::list(org, (repository, number), request, call).await,
+        Route::AddAnnotation {
+            org,
+            repository,
+            number,
+        } => annotations::add(org, (repository, number), request, call).await,
+        Route::EditAnnotation { org, annotation } => {
+            annotations::edit(org, annotation, request, call).await
+        }
+        Route::ResolveAnnotation { org, annotation } => {
+            annotations::resolve(org, annotation, request, call).await
+        }
+        Route::RemoveAnnotation { org, annotation } => {
+            annotations::remove(org, annotation, request, call).await
+        }
+        Route::ReplyToAnnotation { org, annotation } => {
+            annotations::reply(org, annotation, request, call).await
+        }
+        Route::EditAnnotationReply { org, reply } => {
+            annotations::edit_reply(org, reply, request, call).await
+        }
+        Route::RemoveAnnotationReply { org, reply } => {
+            annotations::remove_reply(org, reply, request, call).await
+        }
         Route::QueryGithub(org) => github::query(org, request, call).await,
 
         Route::OrgStrategy(org) => strategy::org(org, request, call).await,

@@ -4,6 +4,7 @@
 //! window is told to refresh. The content's actions (ideas, their groups, content tags) are on
 //! `AppState` too, in a module of their own (state/content.rs).
 
+pub mod annotations;
 pub mod assets;
 pub mod blocks;
 pub mod bulk;

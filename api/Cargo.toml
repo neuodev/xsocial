@@ -214,5 +214,9 @@ harness = false
 name = "diffs"
 harness = false
 
+[[test]]
+name = "annotations"
+harness = false
+
 # It is built with the `api` profile (size over speed, not stripped), in the workspace's
 # Cargo.toml at the root, where cargo reads profiles from.
