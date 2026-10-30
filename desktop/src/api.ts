@@ -1438,6 +1438,19 @@ const RepositorySchema = z.strictObject({
 
 export type Repository = z.infer<typeof RepositorySchema>;
 
+// One of a repository's layers (`Layer` in packages/core/src/layers.rs): its id, kept through
+// renames and moves, its one-line name, and its description of the files it holds, in markdown.
+const LayerSchema = z.strictObject({
+	id: z.string(),
+	name: z.string(),
+	description: z.string(),
+});
+
+export type Layer = z.infer<typeof LayerSchema>;
+
+// A layer as the list is saved whole (`NewLayer`): a kept one by its id, a new one without.
+export type NewLayer = { id?: string; name: string; description: string };
+
 // How to connect Claude Desktop to the app's MCP server (src-tauri/src/mcp.rs).
 const ConnectionSchema = z.strictObject({
 	// The claude_desktop_config.json entry for Claude Desktop's chat and Cowork. It carries no
@@ -2223,6 +2236,12 @@ export const api = {
 	updateRepository: (repository: { repository: string; description: string; context: string }) =>
 		call(RepositorySchema, "update_repository", repository),
 	removeRepository: (repository: string) => call(z.null(), "remove_repository", { repository }),
+	// The repository "acme/app"'s layers, in the order its pull requests' changed files are read.
+	repositoryLayers: (repository: string) =>
+		call(z.array(LayerSchema), "repository_layers", { repository }),
+	// Its layers saved whole, in their order, each kept one by its id: the layers as kept.
+	setRepositoryLayers: (set: { repository: string; layers: NewLayer[] }) =>
+		call(z.array(LayerSchema), "set_repository_layers", set),
 	// The token stays on Xsocial's server: only its hint comes back, in the status. An empty one
 	// clears it.
 	setGithubToken: (token: string) => call(z.null(), "set_github_token", { token }),
