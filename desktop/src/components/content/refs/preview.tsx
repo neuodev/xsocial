@@ -6,7 +6,7 @@ import { useState } from "react";
 import { api, assetUrl, type Ref, type RefFile } from "@/api";
 import { altOf, FileKindIcon } from "@/components/content/refs/row";
 import { type Loaded, useCommand } from "@/hooks/command";
-import { toast } from "@/toasts";
+import { toast, toastDone } from "@/toasts";
 
 // The most characters of a text file shown: the start of a long log or export.
 const MAX_TEXT = 200_000;
@@ -298,7 +298,7 @@ function DownloadAction({ assetId }: { assetId: string }) {
 export async function download(assetId: string) {
 	const saved = await safeAsync(() => api.downloadAsset(assetId));
 	if (saved.errored()) return toast(saved.error().message);
-	toast(`Saved ${fileName(saved.unwrap())} to Downloads.`);
+	toastDone(`Saved ${fileName(saved.unwrap())} to Downloads.`);
 }
 
 // A path's last part, on any system: "/Users/jane/Downloads/deck (1).pdf" → "deck (1).pdf";

@@ -11,7 +11,7 @@ import { useTeamContext } from "@/components/issues/team";
 import { MemberAvatar } from "@/components/org/avatar";
 import { useCommand } from "@/hooks/command";
 import { request } from "@/showing";
-import { toast } from "@/toasts";
+import { toastDone } from "@/toasts";
 
 // The issues that carry an idea out (docs/issues.md, §5.2), as Content shows them: on the idea's
 // card, who is on it and how far (`IssueBadges`); on its page, each opening in Work, with ways to
@@ -144,7 +144,7 @@ function CreateIssue({ idea }: { idea: Idea }) {
 				projectId: null,
 				ideaIds: [idea.id],
 			});
-			toast(`#${issue.number} created`);
+			toastDone(`#${issue.number} created`);
 		});
 	}
 	return (

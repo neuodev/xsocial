@@ -104,7 +104,7 @@ export { Skeleton } from "@/skeleton";
 export { Switch } from "@/switch";
 export { ago } from "@/time";
 export { tintColorOf } from "@/tint";
-export { Toasts, toast } from "@/toasts";
+export { Toasts, toast, toastDone } from "@/toasts";
 export { Tooltip } from "@/tooltip";
 export { Unavailable } from "@/unavailable";
 export { Viewer } from "@/viewer";

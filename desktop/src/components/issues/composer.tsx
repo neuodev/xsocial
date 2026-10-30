@@ -13,7 +13,7 @@ import {
 	ProjectPicker,
 	StatusPicker,
 } from "@/components/issues/pickers";
-import { toast } from "@/toasts";
+import { toast, toastDone } from "@/toasts";
 
 // Where a new issue starts: its status, priority and assignee, from the page and the group it is
 // made in, the issue it is a step of and the project it is in (grouping.ts, `seedOf`).
@@ -102,7 +102,7 @@ function Form({
 		const made = await madeOrToast(draft);
 		setBusy(false);
 		if (made === null) return;
-		toast(`#${made} created`);
+		toastDone(`#${made} created`);
 		onClose();
 	}
 

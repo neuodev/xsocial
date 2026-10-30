@@ -1,7 +1,9 @@
-import { toast as raise } from "@xsocial/ui";
+import { toast as raise, toastDone } from "@xsocial/ui";
 
-// The window's error toasts, shared with the extension's panel (@xsocial/ui): raise one with
-// `toast(message)`; the `Toasts` component in the app shell shows them.
+// The window's toasts, shared with the extension's panel (@xsocial/ui): an error with
+// `toast(message)`, something just done that shows nowhere else with `toastDone(message)`
+// ("#42 created"); the `Toasts` component in the app shell shows them.
+export { toastDone };
 //
 // Every failure to reach Xsocial's server, whatever it asked for, is one toast: when the
 // connection stalls, every call in flight fails at once (8 at a time, before), and a stack of

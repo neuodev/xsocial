@@ -1,17 +1,21 @@
-import { CircleAlert, X } from "lucide-react";
+import { CircleAlert, CircleCheck, X } from "lucide-react";
 import { useSyncExternalStore } from "react";
 
 import { IconButton } from "@/button";
 
-// Error toasts: failures not tied to one field (a command failing, a chat that could not load).
-// Any code can raise one with `toast(message)`; the `Toasts` component, placed once in each app's
-// shell (the desktop window, the extension's panel), shows them, newest last, each for a few
-// seconds.
+// Toasts, of two tones: errors, failures not tied to one field (a command failing, a chat that
+// could not load), raised with `toast(message)`; and confirmations of something just done that
+// shows nowhere else on screen ("#42 created", "Password changed"), raised with
+// `toastDone(message)`. The `Toasts` component, placed once in each app's shell (the desktop
+// window, the extension's panel), shows them, newest last, each for a few seconds.
+
+// Which a toast is: a failure, or something done.
+export type Tone = "error" | "done";
 
 // A toast: what it says, what it stands for (`key`: its message, unless the caller groups
-// several under one, as the desktop does every failure to reach its server), and how many times
-// it was raised while up.
-export type Toast = { id: number; message: string; key: string; times: number };
+// several under one, as the desktop does every failure to reach its server), its tone, and how
+// many times it was raised while up.
+export type Toast = { id: number; message: string; key: string; tone: Tone; times: number };
 
 // How long a toast stays up.
 const VISIBLE_MS = 6000;
@@ -32,9 +36,21 @@ function emit() {
 //   toast("cut short: …/leads/all", "connection")  → 1 toast
 //   toast("cut short: …/chats/c1", "connection")   → the same toast, its message the latest, 2×
 export function toast(message: string, key = message) {
+	raise({ message, key, tone: "error" });
+}
+
+// Shows `message` as something done, a check beside it rather than the error's mark:
+// `toastDone("#42 created")`. Raised again while up, it counts, as an error does.
+export function toastDone(message: string) {
+	raise({ message, key: message, tone: "done" });
+}
+
+// Puts up a toast of `key`, in place of one of the same key, counting how many came while it was
+// up, and takes it down after [`VISIBLE_MS`].
+function raise({ message, key, tone }: { message: string; key: string; tone: Tone }) {
 	const id = nextId++;
 	const times = (toasts.find((item) => item.key === key)?.times ?? 0) + 1;
-	toasts = [...toasts.filter((item) => item.key !== key), { id, message, key, times }];
+	toasts = [...toasts.filter((item) => item.key !== key), { id, message, key, tone, times }];
 	emit();
 	setTimeout(() => dismiss(id), VISIBLE_MS);
 }
@@ -57,14 +73,12 @@ export function useToasts(): Toast[] {
 }
 
 // The toasts, stacked at the bottom right over every screen, above the strip at the app's foot
-// that holds the agent's button (`AgentPanel`, 36px tall): 36 + 16 = 52px up.
+// that holds the agent's button (`AgentPanel`, 36px tall): 36 + 16 = 52px up. Each card says how
+// a screen reader reads it out (`ToastCard`'s role), so the stack itself says nothing.
 export function Toasts() {
 	const toasts = useToasts();
 	return (
-		<div
-			aria-live="assertive"
-			className="pointer-events-none fixed end-6 bottom-13 z-[70] flex w-96 max-w-[calc(100%-3rem)] flex-col gap-2"
-		>
+		<div className="pointer-events-none fixed end-6 bottom-13 z-[70] flex w-96 max-w-[calc(100%-3rem)] flex-col gap-2">
 			{toasts.map((item) => (
 				<ToastCard key={item.id} toast={item} />
 			))}
@@ -72,12 +86,14 @@ export function Toasts() {
 	);
 }
 
-// One toast, DESIGN.md's floating surface (white, hairline, layered soft shadow) with the error
-// colour kept to its icon: what went wrong as its title, the cause under it, quieter, and the
-// close button in its corner.
+// One toast, DESIGN.md's floating surface (white, hairline, layered soft shadow) with its tone's
+// colour kept to its icon: what went wrong (or was done) as its title, the cause under it,
+// quieter, and the close button in its corner. An error is an alert, read out at once; something
+// done a status, read out once the reader is free.
 //
 //   (!)  Could not reach Publora                           (×)
 //        error sending request for url (https://api.publora.com/…)
+//   (✓)  Password changed. Your other devices were signed out.   (×)
 //
 // The title is cut to two lines and the cause to three, each breaking anywhere, so no message (a
 // long address in it) runs out of the card. Its icon, title and close button each sit in a 20px
@@ -89,11 +105,11 @@ function ToastCard({ toast }: { toast: Toast }) {
 	const { title, detail } = parts(toast.message);
 	return (
 		<div
-			role="alert"
+			role={ROLES[toast.tone]}
 			className="pointer-events-auto flex items-start gap-3 rounded-md border border-hairline bg-canvas-elevated py-3 ps-4 pe-3 shadow-[0_2px_2px_rgba(0,0,0,0.04),0_8px_16px_-4px_rgba(0,0,0,0.08)]"
 		>
 			<span className="flex h-5 shrink-0 items-center">
-				<CircleAlert aria-hidden="true" className="size-4 text-error" />
+				<ToneIcon tone={toast.tone} />
 			</span>
 			<div className="flex min-w-0 flex-1 flex-col gap-0.5">
 				<p className="line-clamp-2 text-label-sm text-ink leading-5 wrap-anywhere">
@@ -112,6 +128,16 @@ function ToastCard({ toast }: { toast: Toast }) {
 			</span>
 		</div>
 	);
+}
+
+// How a screen reader reads each tone out: an error at once, something done when it is free.
+const ROLES: Record<Tone, "alert" | "status"> = { error: "alert", done: "status" };
+
+// A tone's mark: the error's in its red; something done a check in the link blue, which DESIGN.md
+// gives success.
+function ToneIcon({ tone }: { tone: Tone }) {
+	if (tone === "done") return <CircleCheck aria-hidden="true" className="size-4 text-link" />;
+	return <CircleAlert aria-hidden="true" className="size-4 text-error" />;
 }
 
 // How many times it came while up, after its title, in the muted grey: " 3×"; nothing once.

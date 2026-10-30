@@ -4,7 +4,7 @@ import { type FormEvent, useState } from "react";
 import { api, attempt } from "@/api";
 import { MIN_PASSWORD, NewPassword } from "@/components/account/entry";
 import { Field } from "@/components/account/field";
-import { toast } from "@/toasts";
+import { toastDone } from "@/toasts";
 
 // Changing the password: a button on the Password row (account.tsx) that opens a small dialog
 // with the current password, then the new one. Every other device is signed out by it; this one stays signed in,
@@ -23,7 +23,7 @@ export function ChangePassword() {
 
 	function changed() {
 		setOpen(false);
-		toast("Password changed. Your other devices were signed out.");
+		toastDone("Password changed. Your other devices were signed out.");
 	}
 
 	return (
