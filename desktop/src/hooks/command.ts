@@ -54,13 +54,20 @@ export function useCommand<T>(
 	const latest = useLatest(load);
 	const screen = useContext(UnshownContext);
 	const ignored = useLatest(unshown ?? screen);
+	// The key shown now, for a load to know whether its key still is once it answers.
+	const shown = useLatest(key);
 
 	// A failure is raised as a toast, where its message can be read in full; the screen itself only
 	// shows that its content is missing.
+	//
+	// A load answering once its key was left (a PR's page read GitHub for 3 s under "pull" while
+	// its diff loaded under its id in 10 ms) is dropped: kept, it took the new key's place, and the
+	// screen showed loading until some change loaded it again, minutes later.
 	const reload = useMemo(
 		() =>
 			coalesced(async () => {
 				const result = await safeAsync(() => latest.current());
+				if (shown.current !== key) return;
 				const error = result.error();
 				if (error && quiet) return setAnswer((before) => kept(before, key, error.message));
 				if (error) {
@@ -69,7 +76,7 @@ export function useCommand<T>(
 				}
 				setAnswer({ key, loaded: { state: "ready", data: result.unwrap() } });
 			}),
-		[key, latest, quiet],
+		[key, latest, shown, quiet],
 	);
 
 	// Whether the answer shown is a failure, for trying again: read as the press comes.

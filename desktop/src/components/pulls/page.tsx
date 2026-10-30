@@ -66,12 +66,16 @@ export function PullPage({
 	const [diffs, reload] = useCommand(() => api.pullDiffs(asked), nameOf(line));
 	const [latest, show] = useOptimistic(latestOf(diffs), shownPending);
 	const kept = keptOf(latest);
-	// The diff's files once it has some, else the pull request's as GitHub lists them now: read
-	// again only as the diff changes, or on a sign-in (each read of a PR's asks GitHub, page by
-	// page; its files at a commit never change).
-	const [shown] = useCommand(() => shownOf(kept, asked), kept?.id ?? "pull", {
-		unshown: ALL_BUT_EVERYTHING,
-	});
+	// The diff's files once it has some, else the pull request's as GitHub lists them now; nothing
+	// asked before its diffs answer, so GitHub isn't read for a PR that has a diff (3 s, wasted).
+	// Read again only as the diff changes, or on a sign-in (each read of a PR's asks GitHub, page
+	// by page; its files at a commit never change).
+	const waiting = latest.state === "loading";
+	const [shown] = useCommand(
+		() => shownOf({ waiting, diff: kept, pull: asked }),
+		sourceOf({ waiting, diff: kept }),
+		{ unshown: ALL_BUT_EVERYTHING },
+	);
 	// Laid out once per load, so its rows keep their identity as the list scrolls.
 	const laid = useMemo(() => laidOf(shown), [shown]);
 	const [views, reloadViews] = useCommand(() => viewsOf(kept), kept?.id ?? "none");
@@ -177,12 +181,26 @@ function keptOf(latest: Latest): Diff | null {
 // are read at).
 type Shown = { laid: Laid; commits: Commits };
 
+// Where the code's files come from, as the loader's key: nothing yet while the diffs load
+// ("waiting"), the kept diff (its id), or the pull request itself ("pull").
+function sourceOf({ waiting, diff }: { waiting: boolean; diff: Diff | null }): string {
+	if (waiting) return "waiting";
+	if (diff !== null) return diff.id;
+	return "pull";
+}
+
 // The kept diff's files, as GitHub listed them when it started, in its order once built; without
-// one, the pull request's as GitHub lists them now, in GitHub's order.
-async function shownOf(
-	diff: Diff | null,
-	pull: { repositoryId: string; number: number },
-): Promise<Shown> {
+// one, the pull request's as GitHub lists them now, in GitHub's order; none while the diffs load.
+async function shownOf({
+	waiting,
+	diff,
+	pull,
+}: {
+	waiting: boolean;
+	diff: Diff | null;
+	pull: { repositoryId: string; number: number };
+}): Promise<Shown | null> {
+	if (waiting) return null;
 	if (diff !== null) {
 		const snapshot = await api.diffFiles(diff.id);
 		const commits = { repositoryId: diff.repositoryId, head: diff.headSha, base: diff.baseSha };
@@ -193,15 +211,16 @@ async function shownOf(
 	return { laid: unordered(files.files), commits };
 }
 
-// The files laid out, once loaded.
-function laidOf(shown: Loaded<Shown>): Loaded<Laid | null> {
+// The files laid out, once loaded; loading still while the diffs load.
+function laidOf(shown: Loaded<Shown | null>): Loaded<Laid | null> {
 	if (shown.state !== "ready") return shown;
+	if (shown.data === null) return { state: "loading" };
 	return { state: "ready", data: shown.data.laid };
 }
 
 // The commits the files were listed at, once loaded; none before.
-function commitsOf(shown: Loaded<Shown>): Commits | null {
-	if (shown.state !== "ready") return null;
+function commitsOf(shown: Loaded<Shown | null>): Commits | null {
+	if (shown.state !== "ready" || shown.data === null) return null;
 	return shown.data.commits;
 }
 
