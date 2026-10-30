@@ -37,6 +37,8 @@
     "ref_tags",
     "idea_refs",
     "channel_owners",
+    "repositories",
+    "repository_layers",
     "issue_numbers",
     "issue_labels",
     "projects",

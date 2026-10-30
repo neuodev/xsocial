@@ -46,7 +46,10 @@ settings. `data/manifest.json` says when it was exported and at which migration.
 Its tasks (the `issue*.json` files and `projects.json`: 16 issues in 3 projects, with labels,
 sub-issues, comments and links to the ideas) were written by hand, in the export's form, as
 Xhire had none when it was exported. The next export, once the issues' migrations are deployed,
-takes Xhire's own in their place.
+takes Xhire's own in their place. So were its GitHub repository, `neuodev/xhire`, and its 12
+layers (`repositories.json`, `repository_layers.json`; docs/pulls.md), which order a pull
+request's changed files from Infrastructure to Web screens. The GitHub token isn't seeded: an
+admin adds one in Settings, under GitHub.
 
 What is never exported: the org's secrets, sessions, invitations, and what lives in R2 rather
 than rows (skills, files, images). What is changed on the way out (`src/scrub.rs`):
