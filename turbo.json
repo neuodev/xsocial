@@ -13,6 +13,10 @@
 		"test": {
 			"dependsOn": ["^build"]
 		},
+		"test:release": {
+			"dependsOn": ["^build"],
+			"cache": false
+		},
 		"dev": {
 			"dependsOn": ["^build"],
 			"cache": false,

@@ -11,7 +11,8 @@
 		"migrate:local": "wrangler d1 migrations apply xsocial --local",
 		"migrate:remote": "wrangler d1 migrations apply xsocial --remote",
 		"typecheck": "cargo check --target wasm32-unknown-unknown",
-		"test": "./tests.sh"
+		"test": "cargo test",
+		"test:release": "./tests.sh"
 	},
 	"devDependencies": {
 		"wrangler": "4.149.0"

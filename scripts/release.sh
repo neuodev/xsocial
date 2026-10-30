@@ -49,7 +49,7 @@
 #   Linux's GTK and WebKit, so it cannot be cross-compiled from macOS as Windows is. Signed here,
 #   it updates itself: the updater installs the next one with `pkexec dpkg -i`. No AppImage.
 #
-# The API (api/) is tested first (`pnpm api test`, before any build), then, once the installers
+# The API (api/) is tested first (`pnpm api test:release`, before any build), then, once the installers
 # are built, migrated (`pnpm api migrate:remote`) and deployed (`pnpm api deploy`) to
 # https://api.xsocial.ahmedghait.com, and asked for its /health.
 #
@@ -235,9 +235,9 @@ export TAURI_SIGNING_PRIVATE_KEY_PASSWORD=""
 
 # --- The API's tests --------------------------------------------------------------------
 
-# Every test of the API, its files side by side (api/tests.sh), about a minute: first, so a
+# Every test of the API, its files side by side, 4 at a time (api/tests.sh): first, so a
 # failing one stops the release before minutes of building, and before anything goes out.
-step "tested the API" pnpm api test
+step "tested the API" pnpm api test:release
 
 # --- Build ------------------------------------------------------------------------------
 
