@@ -147,6 +147,70 @@ export async function highlightPatch(
 // The patches being coloured now, so many rows of one file asking at once colour it once.
 const colouring = new Map<string, Promise<Token[][][]>>();
 
+// The patches coloured from their whole files (`highlightFromFiles`), by the cache's key: exact,
+// never coloured again.
+const exact = new Set<string>();
+
+// Whether `patch` in `language` was coloured from its whole files already.
+export function colouredExactly(patch: string, language: string): boolean {
+	return exact.has(keyOf(patch, language));
+}
+
+// A file's whole text before and after the change, null on a side it isn't (an added file's
+// before), to colour its patch as Zed does: in the context of the whole file.
+export type Sides = { before: string | null; after: string | null };
+
+// `patch`'s hunks' tokens in `language` from its whole files, each line taking its own from its
+// side's file by its number, kept for next time in place of its hunks' (`coloredOf`). A hunk
+// starting inside a comment (`@@ -18,6 +21,7 @@` on ` *   await getObject(…)`) is coloured as
+// the comment it is, which coloured alone it can't be: it never sees the comment's `/**`.
+export async function highlightFromFiles({
+	patch,
+	hunks,
+	language,
+	sides,
+}: {
+	patch: string;
+	hunks: PatchHunk[];
+	language: string;
+	sides: Sides;
+}): Promise<Token[][][]> {
+	const [before, after] = await Promise.all([
+		tokensOrNone(sides.before, language),
+		tokensOrNone(sides.after, language),
+	]);
+	const tokens = fromFiles(hunks, { before, after });
+	const key = keyOf(patch, language);
+	colored.set(key, tokens);
+	exact.add(key);
+	return tokens;
+}
+
+// The tokens of `code` in `language`; none without code.
+async function tokensOrNone(code: string | null, language: string): Promise<Token[][] | null> {
+	if (code === null) return null;
+	return tokensOf(code, language);
+}
+
+// Each hunk's lines' tokens from the whole files' lines: a line taken out from before's by its
+// number there, a line kept or put in from after's by its number there; a line its file has no
+// tokens for (the file missing, or shorter than the patch says) plainly.
+//
+//   "@@ -18 +21 @@", " *", "+ * await d()" with after's lines 21 and 22 → [after[20], after[21]]
+//   a line taken out at 7, before missing → [plain]
+export function fromFiles(
+	hunks: PatchHunk[],
+	{ before, after }: { before: Token[][] | null; after: Token[][] | null },
+): Token[][][] {
+	return hunks.map((hunk) =>
+		hunk.lines.map((line) => {
+			const [side, number] = line.kind === "removed" ? [before, line.before] : [after, line.after];
+			if (side === null || number === null) return plain(line.text);
+			return side.at(number - 1) ?? plain(line.text);
+		}),
+	);
+}
+
 // Each hunk's lines' tokens, in `language`: each hunk's sides tokenised as a whole, each line
 // taking its own (`sided`).
 export async function highlightHunks(hunks: PatchHunk[], language: string): Promise<Token[][][]> {

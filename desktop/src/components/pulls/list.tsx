@@ -2,19 +2,23 @@ import { useVirtualizer, type Virtualizer } from "@tanstack/react-virtual";
 import { safeAsync } from "@xsocial/common";
 import {
 	coloredOf,
+	colouredExactly,
+	highlightFromFiles,
 	highlightPatch,
 	hunksOf,
 	LineRow,
 	languageOf,
 	type PatchHunk,
+	type Sides,
 	type Token,
 	useLatest,
 } from "@xsocial/ui";
 import { ChevronRight } from "lucide-react";
 import { type RefObject, useEffect, useLayoutEffect, useMemo, useRef, useState } from "react";
 
-import type { ChangedFile } from "@/api";
+import type { ChangedFile, Side } from "@/api";
 import { useCodeSize } from "@/code";
+import { fetchFile } from "@/components/pulls/contents";
 import { FileHeader } from "@/components/pulls/file";
 import type { Laid } from "@/components/pulls/order";
 import { PICTURE_HEIGHT, Picture } from "@/components/pulls/picture";
@@ -26,7 +30,7 @@ import {
 	type Row,
 	rowsOf,
 } from "@/components/pulls/rows";
-import { type Commits, isPicture } from "@/components/pulls/svg";
+import { type Commits, isPicture, whereOn } from "@/components/pulls/svg";
 import type { Marking } from "@/components/pulls/viewed";
 import { plural } from "@/format";
 
@@ -134,7 +138,7 @@ export function useFileList({
 		overscan: 20,
 		scrollMargin: margin,
 	});
-	useColouring(rows, virtualizer, hunks);
+	useColouring({ rows, virtualizer, hunks, commits });
 
 	// A test asked for while the tests are folded: scrolled to once they open.
 	const [pending, setPending] = useState<string | null>(null);
@@ -204,30 +208,89 @@ function estimateRow(row: Row | undefined, heights: { line: number; picture: num
 const SETTLE_MS = 100;
 
 // Colours the files whose lines are on screen, once the scroll has rested SETTLE_MS, each once
-// (highlight.ts keeps them), drawing the list again as each is done so its rows take the colours.
-function useColouring(
-	rows: Row[],
-	virtualizer: Virtualizer<HTMLDivElement, Element>,
-	hunks: Map<string, PatchHunk[]>,
-) {
+// (highlight.ts keeps them), drawing the list again as each is done so its rows take the colours:
+// first hunk by hunk, at once; then again from its whole files at both commits once they come
+// (`colour`), as Zed does, so a hunk starting inside a comment is coloured as one.
+function useColouring({
+	rows,
+	virtualizer,
+	hunks,
+	commits,
+}: {
+	rows: Row[];
+	virtualizer: Virtualizer<HTMLDivElement, Element>;
+	hunks: Map<string, PatchHunk[]>;
+	commits: Commits | null;
+}) {
 	const [, setColoured] = useState(0);
 	const showing = filesShowing(rows, virtualizer);
 	const latest = useLatest(showing);
 	const key = showing.map((file) => file.path).join("\n");
 	useEffect(() => {
-		const waiting = latest.current.filter((file) => colouringOf(file) !== null);
+		const waiting = latest.current.filter((file) => colouringOf(file, commits) !== null);
 		if (key === "" || waiting.length === 0) return;
+		const redraw = () => setColoured((count) => count + 1);
 		const settled = setTimeout(() => {
 			for (const file of waiting) {
-				const asked = colouringOf(file);
+				const asked = colouringOf(file, commits);
 				if (asked === null) continue;
-				void safeAsync(() =>
-					highlightPatch(asked.patch, hunks.get(file.path) ?? [], asked.language),
-				).then(() => setColoured((count) => count + 1));
+				void colour({ file, asked, hunks: hunks.get(file.path) ?? [], commits, redraw });
 			}
 		}, SETTLE_MS);
 		return () => clearTimeout(settled);
-	}, [key, latest, hunks]);
+	}, [key, latest, hunks, commits]);
+}
+
+// Colours one file's patch: hunk by hunk unless it was already, drawing it again; then from its
+// whole files at `commits`, unless it was already or a side can't be read (over 1 MB, not text,
+// GitHub unreachable: its hunks' colours stay), drawing it again.
+async function colour({
+	file,
+	asked,
+	hunks,
+	commits,
+	redraw,
+}: {
+	file: ChangedFile;
+	asked: { patch: string; language: string };
+	hunks: PatchHunk[];
+	commits: Commits | null;
+	redraw: () => void;
+}) {
+	const { patch, language } = asked;
+	if (coloredOf(patch, language) === null) {
+		await safeAsync(() => highlightPatch(patch, hunks, language));
+		redraw();
+	}
+	if (commits === null || colouredExactly(patch, language)) return;
+	const sides = await sidesOf(file, commits);
+	if (sides === null) return;
+	await safeAsync(() => highlightFromFiles({ patch, hunks, language, sides }));
+	redraw();
+}
+
+// A file's whole text at each commit, null on a side it isn't; none when a side it is on can't
+// be read.
+async function sidesOf(file: ChangedFile, commits: Commits): Promise<Sides | null> {
+	const [before, after] = await Promise.all([
+		textOn(file, "base", commits),
+		textOn(file, "head", commits),
+	]);
+	if (before === undefined || after === undefined) return null;
+	return { before, after };
+}
+
+// A file's text on `side`: null where it isn't; undefined when it couldn't be read.
+async function textOn(
+	file: ChangedFile,
+	side: Side,
+	commits: Commits,
+): Promise<string | null | undefined> {
+	const where = whereOn(file, side, commits);
+	if (where === null) return null;
+	const fetched = await fetchFile(where);
+	if (fetched.state === "failed") return undefined;
+	return fetched.text;
 }
 
 // The distinct files whose lines are drawn now, in order.
@@ -243,12 +306,17 @@ function filesShowing(
 	return [...files.values()];
 }
 
-// What colouring a file asks: its patch and its language; none for one already coloured, one
-// without a patch, or one in a language it doesn't know.
-function colouringOf(file: ChangedFile): { patch: string; language: string } | null {
+// What colouring a file asks: its patch and its language; none for one without a patch, in a
+// language it doesn't know, or coloured as well as it can be (from its whole files, or hunk by
+// hunk while the commits to read them at aren't known).
+function colouringOf(
+	file: ChangedFile,
+	commits: Commits | null,
+): { patch: string; language: string } | null {
 	const language = languageOf(file.path);
 	if (file.patch === null || language === null) return null;
-	if (coloredOf(file.patch, language) !== null) return null;
+	if (colouredExactly(file.patch, language)) return null;
+	if (commits === null && coloredOf(file.patch, language) !== null) return null;
 	return { patch: file.patch, language };
 }
 

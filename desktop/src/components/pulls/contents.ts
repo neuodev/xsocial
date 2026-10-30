@@ -24,8 +24,9 @@ function keyOf({ repositoryId, path, commit }: Asked): string {
 	return `${repositoryId}\n${commit}\n${path}`;
 }
 
-// The file asked, fetched once however many pictures ask it at once.
-function fetchFile(asked: Asked): Promise<Fetched> {
+// The file asked, fetched once however many ask it at once: its pictures, and its patch coloured
+// from the whole file (list.tsx).
+export function fetchFile(asked: Asked): Promise<Fetched> {
 	const key = keyOf(asked);
 	const known = fetched.get(key);
 	if (known !== undefined) return Promise.resolve(known);
