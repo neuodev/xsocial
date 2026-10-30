@@ -198,8 +198,9 @@ scrolls there; any other opens a peek beside it, ⌘-clickable in turn.
 ### 6.4 The agent
 
 `search_pull_requests`; `list_issue_pull_requests`, `link_pull_request`, `unlink_pull_request`
-(by `#42` and `acme/app#118` or a URL); `order_pull_request_files`, `get_pull_request_files` (its
-layers and whys, a file's patch on demand); `find_definition` (a name in a diff, as ⌘-click);
+(by `#42` and `acme/app#118` or a URL); `start_pull_request_diff`, `list_pull_request_diffs`,
+`read_diff` (its layers and whys), `read_diff_files` (every path, the patches asked for, 20 at
+most); `find_definition` (a name in a diff, as ⌘-click);
 `list_repository_layers`; by a layer's id, `add_`, `update_`, `edit_` (its description by
 pieces), `remove_repository_layer` (admins). Its prompt learns that
 ordering runs on the member's desktop and takes minutes, and never to stop another member's

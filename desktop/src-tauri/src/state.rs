@@ -8,6 +8,7 @@ pub mod assets;
 pub mod blocks;
 pub mod bulk;
 pub mod content;
+pub mod diffs;
 pub mod drafting;
 pub mod github;
 pub mod issues;

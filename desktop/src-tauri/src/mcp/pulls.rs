@@ -1,16 +1,19 @@
-//! The MCP tools on the pull requests carrying out the org's issues (docs/pulls.md, §6.4): one tool
-//! per `AppState` action (state/pulls.rs), as the window's commands are (commands/pulls.rs), so
-//! Claude can link an issue to its PRs as the user does. A table of tools of its own,
-//! `pulls_router()`, which mcp.rs joins to the app's.
+//! The MCP tools on the pull requests carrying out the org's issues, and their diffs
+//! (docs/pulls.md, §6.4): one tool per `AppState` action (state/pulls.rs, state/diffs.rs), as the
+//! window's commands are (commands/pulls.rs), so Claude can link an issue to its PRs, and start
+//! and read their diffs, as the user does. A table of tools of its own, `pulls_router()`, which
+//! mcp.rs joins to the app's.
 
 use rmcp::handler::server::wrapper::Parameters;
 use rmcp::{Json, tool, tool_router};
 use schemars::JsonSchema;
 use serde::Deserialize;
+use xsocial_core::diffs::{Diff, Diffs, Snapshot};
 use xsocial_core::pulls::{Linked, Links, Pulls};
 
 use super::{Removed, Server, message};
 use crate::remote::pulls::{PullFilter, PullNamed};
+use crate::state::diffs::with_patches;
 
 /// How many PRs a page holds when Claude asks for none.
 const PULLS_PAGE: u32 = 20;
@@ -55,6 +58,32 @@ pub struct UnlinkArgs {
     pub repository_id: String,
     /// The PR's number: 118 for acme/app#118.
     pub number: u32,
+}
+
+#[derive(Debug, Deserialize, JsonSchema)]
+#[serde(rename_all = "camelCase", deny_unknown_fields)]
+pub struct PullArgs {
+    /// The repository the PR is on, its id as search_pull_requests gives it.
+    pub repository_id: String,
+    /// The PR's number: 118 for acme/app#118.
+    pub number: u32,
+}
+
+#[derive(Debug, Deserialize, JsonSchema)]
+#[serde(rename_all = "camelCase", deny_unknown_fields)]
+pub struct DiffArgs {
+    /// The diff's id, as list_pull_request_diffs gives it.
+    pub diff: String,
+}
+
+#[derive(Debug, Deserialize, JsonSchema)]
+#[serde(rename_all = "camelCase", deny_unknown_fields)]
+pub struct DiffFilesArgs {
+    /// The diff's id, as list_pull_request_diffs gives it.
+    pub diff: String,
+    /// The files whose patches to read, by path, at most 20; none to list every file without one.
+    #[serde(default)]
+    pub paths: Vec<String>,
 }
 
 #[tool_router(router = pulls_router, vis = "pub(super)")]
@@ -115,6 +144,58 @@ impl Server {
             .map_err(message)?;
         Ok(Json(Removed { removed }))
     }
+
+    #[tool(
+        description = "Starts building a pull request's changed files in the order to read them (a diff), by its `repositoryId` and `number`: at its head commit now, its files placed in the repository's layers (list_repository_layers), one of the user's desktops then has Claude order them and say why each changed. A diff already under way on the PR is superseded, its build stopped: only when the user asks, and after they confirm starting over. Returns the diff, waiting."
+    )]
+    async fn start_pull_request_diff(
+        &self,
+        Parameters(args): Parameters<PullArgs>,
+    ) -> Result<Json<Diff>, String> {
+        let diff = self
+            .state
+            .start_diff(&args.repository_id, args.number)
+            .await
+            .map_err(message)?;
+        Ok(Json(diff))
+    }
+
+    #[tool(
+        description = "A pull request's latest diffs (by its `repositoryId` and `number`), newest first: each its `id`, the commits it read (`headSha` into `baseSha`), its `status` (waiting, building, built, failed, superseded), who started it (`startedBy`), the device building it (`leasedOn`) and until when (`leaseUntil`), the repository's `layers` it copied, and once built its `groups`: each layer's files (by its id; null for Other, last) in the order to read them, each with why it changed. Tests are left out of the groups. A diff whose `headSha` isn't the PR's now is outdated."
+    )]
+    async fn list_pull_request_diffs(
+        &self,
+        Parameters(args): Parameters<PullArgs>,
+    ) -> Result<Json<Diffs>, String> {
+        let diffs = self
+            .state
+            .pull_diffs(&args.repository_id, args.number)
+            .await
+            .map_err(message)?;
+        Ok(Json(diffs))
+    }
+
+    #[tool(
+        description = "One diff, by its id, as list_pull_request_diffs gives each: where it stands, who builds it, its layers and, once built, its groups of files with why each changed."
+    )]
+    async fn read_diff(
+        &self,
+        Parameters(args): Parameters<DiffArgs>,
+    ) -> Result<Json<Diff>, String> {
+        let diff = self.state.diff(&args.diff).await.map_err(message)?;
+        Ok(Json(diff))
+    }
+
+    #[tool(
+        description = "A diff's changed files, as GitHub listed them when it started: each its `path`, `status` (added, modified, removed, renamed), `additions`, `deletions` and `previous` path when renamed; `truncated` when GitHub listed only the first 3,000. Each file's `patch` (its unified diff) only for the `paths` asked for, at most 20 at a time: list the files first, then read the patches needed. Not for a superseded diff."
+    )]
+    async fn read_diff_files(
+        &self,
+        Parameters(args): Parameters<DiffFilesArgs>,
+    ) -> Result<Json<Snapshot>, String> {
+        let snapshot = self.state.diff_files(&args.diff).await.map_err(message)?;
+        Ok(Json(with_patches(snapshot, &args.paths)))
+    }
 }
 
 #[cfg(test)]
@@ -137,6 +218,18 @@ mod tests {
             read(json!({ "issue": "42", "url": "acme/app#118" })).is_err(),
             "in `pull`"
         );
+    }
+
+    #[test]
+    fn lists_a_diffs_files_without_patches_unless_asked() {
+        let read = |args| serde_json::from_value::<DiffFilesArgs>(args);
+
+        let listed = read(json!({ "diff": "d1" })).unwrap();
+        let asked = read(json!({ "diff": "d1", "paths": ["api/src/lib.rs"] })).unwrap();
+
+        assert!(listed.paths.is_empty());
+        assert_eq!(asked.paths, ["api/src/lib.rs"]);
+        assert!(read(json!({ "id": "d1" })).is_err(), "by `diff`");
     }
 
     #[test]

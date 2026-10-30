@@ -13,6 +13,7 @@ pub mod assets;
 pub mod channels;
 pub mod chats;
 pub mod collection;
+pub mod diffs;
 pub mod engagements;
 pub mod github;
 pub mod ideas;

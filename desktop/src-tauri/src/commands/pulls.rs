@@ -1,10 +1,12 @@
-//! The window's commands on the pull requests carrying out the org's issues: thin wrappers over
-//! `AppState`'s actions (state/pulls.rs), which the MCP tools wrap too (mcp/pulls.rs). The window
-//! calls them through `api.ts`: the picker's search, and an issue's Pull requests card.
+//! The window's commands on the pull requests carrying out the org's issues, and their diffs:
+//! thin wrappers over `AppState`'s actions (state/pulls.rs, state/diffs.rs), which the MCP tools
+//! wrap too (mcp/pulls.rs). The window calls them through `api.ts`: the picker's search, an
+//! issue's PRs, and a PR's page.
 
 use std::sync::Arc;
 
 use tauri::State;
+use xsocial_core::diffs::{Diff, Diffs, Snapshot};
 use xsocial_core::pulls::{Linked, Links, Pulls};
 
 use super::Result;
@@ -49,4 +51,36 @@ pub async fn unlink_pull(
     number: u32,
 ) -> Result<bool> {
     state.unlink_pull(&key, &repository_id, number).await
+}
+
+/// Starts a diff of a PR (its repository's id and its number), superseding the one under way:
+/// the PR's page, after the member confirms starting over.
+#[tauri::command]
+pub async fn start_diff(
+    state: State<'_, Arc<AppState>>,
+    repository_id: String,
+    number: u32,
+) -> Result<Diff> {
+    state.start_diff(&repository_id, number).await
+}
+
+/// A PR's latest diffs, newest first: the PR's page shows the first, and whether it is outdated.
+#[tauri::command]
+pub async fn pull_diffs(
+    state: State<'_, Arc<AppState>>,
+    repository_id: String,
+    number: u32,
+) -> Result<Diffs> {
+    state.pull_diffs(&repository_id, number).await
+}
+
+#[tauri::command]
+pub async fn diff(state: State<'_, Arc<AppState>>, id: String) -> Result<Diff> {
+    state.diff(&id).await
+}
+
+/// A diff's files, each with its patch, as the PR's page shows them in its groups' order.
+#[tauri::command]
+pub async fn diff_files(state: State<'_, Arc<AppState>>, id: String) -> Result<Snapshot> {
+    state.diff_files(&id).await
 }
