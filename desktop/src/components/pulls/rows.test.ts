@@ -115,7 +115,8 @@ describe("pinnedOf", () => {
 		expect(pinnedOf(rows.at(7))?.path).toBe("logo.png");
 		expect(pinnedOf(rows.at(1))).toBe(null);
 		expect(pinnedOf(rows.at(0))).toBe(null);
-		expect(pinnedOf({ kind: "picture", key: "a.svg#picture", file: sql })?.path).toBe("b.sql");
+		const picture = { kind: "picture" as const, key: "a.svg#picture", file: sql, last: true };
+		expect(pinnedOf(picture)?.path).toBe("b.sql");
 	});
 });
 
@@ -143,7 +144,7 @@ describe("estimateOf", () => {
 		const heights = { line: 20, picture: 278 };
 
 		expect(estimateOf(line, heights)).toBe(20);
-		expect(estimateOf({ kind: "picture", key: "p", file: sql }, heights)).toBe(278);
+		expect(estimateOf({ kind: "picture", key: "p", file: sql, last: true }, heights)).toBe(278);
 		expect(estimateOf(header, heights)).toBe(96);
 		expect(estimateOf(heading, heights)).toBe(48);
 	});

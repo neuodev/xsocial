@@ -17,10 +17,11 @@ import type { Laid } from "@/components/pulls/order";
 // row when folded; one line of an open file's patch (`ordinal` its place among the file's lines,
 // from 0; `gap` under a hairline when it opens a hunk after another; `first` under the header's
 // edge; `last` closing the card; `tint` highlighted by an open annotation); an open picture drawn
-// before and after (picture.tsx) in place of its lines; the note of an open file GitHub gave no
-// patch; an annotation's thread, after its last line (`outdated` once its side moved past the
-// commit it was made at); the box annotating the lines selected, after the last; or the tests'
-// heading.
+// before and after (picture.tsx) in place of its lines, the card's last row unless threads follow
+// it; the note of an open file GitHub gave no patch; an annotation's thread, after its last line
+// (`lines` where it shows; `moved` onto them from an earlier commit's; `outdated` once its side
+// moved past its commit and its lines were found nowhere); the box annotating the lines selected
+// (or a picture), after them; or the tests' heading.
 export type Row =
 	| { kind: "heading"; key: string; title: string; count: number; description: string | null }
 	| {
@@ -45,7 +46,7 @@ export type Row =
 			last: boolean;
 			tint: boolean;
 	  }
-	| { kind: "picture"; key: string; file: ChangedFile }
+	| { kind: "picture"; key: string; file: ChangedFile; last: boolean }
 	| { kind: "note"; key: string; file: ChangedFile }
 	| {
 			kind: "thread";
@@ -53,6 +54,8 @@ export type Row =
 			file: ChangedFile;
 			annotation: Annotation;
 			outdated: boolean;
+			moved: boolean;
+			lines: { startLine: number; endLine: number };
 			last: boolean;
 	  }
 	| { kind: "draft"; key: string; file: ChangedFile; last: boolean }
@@ -95,7 +98,9 @@ function fileRows(file: ChangedFile, why: string | null, test: boolean, reading:
 	const rendered = reading.renderedOf(file);
 	const header: Row = { kind: "file", key: file.path, file, why, test, open, rendered };
 	if (!open) return [header];
-	if (rendered === true) return [header, { kind: "picture", key: `${file.path}#picture`, file }];
+	if (rendered === true) {
+		return [header, { kind: "picture", key: `${file.path}#picture`, file, last: true }];
+	}
 	if (file.patch === null) return [header, { kind: "note", key: `${file.path}#note`, file }];
 	const hunks = reading.hunksOf(file);
 	const count = hunks.reduce((sum, hunk) => sum + hunk.lines.length, 0);

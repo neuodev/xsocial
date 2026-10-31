@@ -47,30 +47,76 @@ function annotation(id: string, change: Partial<Annotation>): Annotation {
 	};
 }
 
-// Each row as a line: a line's text with its tint ("▌") and whether it closes the card.
+// Each row as a line: a line's text with its tint ("▌") and whether it closes the card; a
+// thread's id, whether outdated or moved, and the lines it sits on.
 function named(placedRows: Row[]): string[] {
 	return placedRows.map((row) => {
-		if (row.kind === "line")
-			return `${row.tint ? "▌" : " "}${row.line.text}${row.last ? " last" : ""}`;
-		if (row.kind === "thread")
-			return `(${row.annotation.id}${row.outdated ? " outdated" : ""}${row.last ? " last" : ""})`;
-		if (row.kind === "draft") return `(draft${row.last ? " last" : ""})`;
-		return row.kind;
+		const last = "last" in row && row.last ? " last" : "";
+		if (row.kind === "line") return `${row.tint ? "▌" : " "}${row.line.text}${last}`;
+		if (row.kind === "thread") return `(${row.annotation.id}${threadFlags(row)}${last})`;
+		if (row.kind === "draft") return `(draft${last})`;
+		return `${row.kind}${last}`;
 	});
 }
 
+// A thread's flags: " outdated", " moved 1–2", or none.
+function threadFlags(row: Extract<Row, { kind: "thread" }>): string {
+	if (row.outdated) return " outdated";
+	if (row.moved) return ` moved ${row.lines.startLine}–${row.lines.endLine}`;
+	return "";
+}
+
+// No outdated annotation found anywhere now.
+const NONE = new Map<string, { startLine: number; endLine: number }>();
+
 describe("placed", () => {
 	it("tints an open annotation's lines and sets its thread after the last", () => {
-		const shown = placed(rows, { annotations: [annotation("a1", {})], commits, draft: null });
+		const annotations = [annotation("a1", {})];
+		const shown = placed(rows, { annotations, commits, anchors: NONE, draft: null });
 
 		expect(named(shown)).toEqual(["heading", "file", " a", " b", "▌c", "▌d", "(a1 last)"]);
 	});
 
 	it("keeps lines taken out between those of the head tinted, as one block", () => {
 		const across = annotation("a1", { startLine: 1, endLine: 2 });
-		const shown = placed(rows, { annotations: [across], commits, draft: null });
+		const shown = placed(rows, { annotations: [across], commits, anchors: NONE, draft: null });
 
 		expect(named(shown)).toEqual(["heading", "file", "▌a", "▌b", "▌c", "(a1)", " d last"]);
+	});
+
+	it("sets an outdated one on the lines its text reads at now, from an earlier commit", () => {
+		const earlier = annotation("a1", { commit: "0000000", startLine: 7, endLine: 8 });
+		const anchors = new Map([["a1", { startLine: 1, endLine: 2 }]]);
+		const shown = placed(rows, { annotations: [earlier], commits, anchors, draft: null });
+
+		expect(named(shown)).toEqual([
+			"heading",
+			"file",
+			"▌a",
+			"▌b",
+			"▌c",
+			"(a1 moved 1–2)",
+			" d last",
+		]);
+	});
+
+	it("sets a picture's threads, and the box annotating it, after the picture", () => {
+		const svg: ChangedFile = { ...sql, path: "a.svg" };
+		const drawn = rowsOf(
+			{
+				sections: [
+					{ key: "l1", title: "UI", description: null, files: [{ file: svg, why: null }] },
+				],
+				tests: [],
+			},
+			false,
+			{ isOpen: () => true, hunksOf: () => [], renderedOf: () => true },
+		);
+		const whole = annotation("a1", { path: "a.svg", startLine: 1, endLine: 24 });
+		const draft = { path: "a.svg", to: null };
+		const shown = placed(drawn, { annotations: [whole], commits, anchors: NONE, draft });
+
+		expect(named(shown)).toEqual(["heading", "file", "picture", "(a1)", "(draft last)"]);
 	});
 
 	it("tints none of a resolved one, and sets an outdated one at the file's end", () => {
@@ -82,7 +128,8 @@ describe("placed", () => {
 			resolvedAt: 5,
 		});
 		const outdated = annotation("a2", { commit: "0000000" });
-		const shown = placed(rows, { annotations: [resolved, outdated], commits, draft: null });
+		const annotations = [resolved, outdated];
+		const shown = placed(rows, { annotations, commits, anchors: NONE, draft: null });
 
 		expect(named(shown)).toEqual([
 			"heading",
@@ -97,13 +144,14 @@ describe("placed", () => {
 	});
 
 	it("sets the draft's box after the last line selected", () => {
-		const shown = placed(rows, { annotations: [], commits, draft: { path: "b.sql", to: 1 } });
+		const draft = { path: "b.sql", to: 1 };
+		const shown = placed(rows, { annotations: [], commits, anchors: NONE, draft });
 
 		expect(named(shown)).toEqual(["heading", "file", " a", " b", "(draft)", " c", " d last"]);
 	});
 
 	it("keeps a row unchanged when nothing is placed by it", () => {
-		const shown = placed(rows, { annotations: [], commits: null, draft: null });
+		const shown = placed(rows, { annotations: [], commits: null, anchors: NONE, draft: null });
 
 		expect(shown.at(2)).toBe(rows.at(2));
 	});

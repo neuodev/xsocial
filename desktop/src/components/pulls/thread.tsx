@@ -26,7 +26,8 @@ import { useNow } from "@/hooks/now";
 // issue's (comments/thread.tsx): who highlighted the lines, which, how long ago, its comment (or
 // that there is none), its replies, then the box to reply. Any member resolves it (✓), folding it
 // to a line, or opens it again; its maker edits its comment, its maker or an admin deletes it
-// (its "…"). One made at a commit its side moved past says it is outdated. Every action is
+// (its "…"). One made at a commit its side moved past names the lines it sits on now and says it
+// comes from an earlier commit, or, its lines found nowhere, that it is outdated. Every action is
 // optimistic (annotating.ts).
 //
 //   ┌──────────────────────────────────────────────────────────┐
@@ -60,33 +61,43 @@ export function ThreadRow({
 	row: Extract<Row, { kind: "thread" }>;
 	annotating: Annotating;
 }) {
+	const sits = { outdated: row.outdated, moved: row.moved, lines: row.lines };
 	return (
 		<CardRow last={row.last}>
-			<ThreadCard annotation={row.annotation} outdated={row.outdated} annotating={annotating} />
+			<ThreadCard annotation={row.annotation} sits={sits} annotating={annotating} />
 		</CardRow>
 	);
+}
+
+// Where a thread sits: the lines it is shown on, whether it moved onto them from an earlier
+// commit's, or whether it is outdated (its lines found nowhere now).
+type Sits = { outdated: boolean; moved: boolean; lines: { startLine: number; endLine: number } };
+
+// The lines a thread sits on, as said: "lines 43–44", "removed line 7".
+function sitsSaid(annotation: Annotation, sits: Sits): string {
+	return linesSaid({ side: annotation.side, ...sits.lines });
 }
 
 // The thread: folded to a line once resolved, until unfolded; else its card.
 function ThreadCard({
 	annotation,
-	outdated,
+	sits,
 	annotating,
 }: {
 	annotation: Annotation;
-	outdated: boolean;
+	sits: Sits;
 	annotating: Annotating;
 }) {
 	const resolved = annotation.resolvedBy !== null;
 	if (resolved && !annotating.unfolded.has(annotation.id)) {
-		return <Folded annotation={annotation} annotating={annotating} />;
+		return <Folded annotation={annotation} sits={sits} annotating={annotating} />;
 	}
 	return (
 		<article
-			aria-label={`Annotation on ${linesSaid(annotation)}`}
+			aria-label={`Annotation on ${sitsSaid(annotation, sits)}`}
 			className="flex max-w-3xl flex-col rounded-md border border-hairline bg-canvas"
 		>
-			<Opening annotation={annotation} outdated={outdated} annotating={annotating} />
+			<Opening annotation={annotation} sits={sits} annotating={annotating} />
 			<Replies annotation={annotation} annotating={annotating} />
 			<ReplyBox annotation={annotation} annotating={annotating} />
 		</article>
@@ -95,7 +106,15 @@ function ThreadCard({
 
 // A resolved thread as one quiet line, a press unfolding it: "✓ Resolved by jane · lines 7–9 ·
 // Why twice?".
-function Folded({ annotation, annotating }: { annotation: Annotation; annotating: Annotating }) {
+function Folded({
+	annotation,
+	sits,
+	annotating,
+}: {
+	annotation: Annotation;
+	sits: Sits;
+	annotating: Annotating;
+}) {
 	const by = nameFor(annotating.team, annotation.resolvedBy);
 	return (
 		<button
@@ -105,7 +124,7 @@ function Folded({ annotation, annotating }: { annotation: Annotation; annotating
 		>
 			<Check aria-hidden="true" className="size-3.5 shrink-0 text-success" />
 			<span className="shrink-0">
-				Resolved by {by} · {linesSaid(annotation)}
+				Resolved by {by} · {sitsSaid(annotation, sits)}
 			</span>
 			<Snippet body={annotation.body} />
 		</button>
@@ -120,15 +139,15 @@ function Snippet({ body }: { body: string | null }) {
 	return <span className="min-w-0 truncate">· {first}</span>;
 }
 
-// Who highlighted the lines, which, how long ago, whether outdated or edited, then resolving and
-// its "…"; under them its comment, or, editing, a field in its place.
+// Who highlighted the lines, which, how long ago, whether from an earlier commit, outdated or
+// edited, then resolving and its "…"; under them its comment, or, editing, a field in its place.
 function Opening({
 	annotation,
-	outdated,
+	sits,
 	annotating,
 }: {
 	annotation: Annotation;
-	outdated: boolean;
+	sits: Sits;
 	annotating: Annotating;
 }) {
 	const now = useNow(60_000);
@@ -146,9 +165,10 @@ function Opening({
 			<div className="flex min-h-6 items-center gap-2 text-body-sm text-mute">
 				<MemberAvatar member={maker} size="xs" />
 				<span className="text-label-sm text-ink">{nameOf(emailOf(maker))}</span>
-				<span>· {linesSaid(annotation)}</span>
+				<span>· {sitsSaid(annotation, sits)}</span>
 				<span>· {ago(annotation.createdAt, now)}</span>
-				<Flag shown={outdated}>Outdated</Flag>
+				<Flag shown={sits.moved}>· From an earlier commit</Flag>
+				<Flag shown={sits.outdated}>· Outdated</Flag>
 				<Flag shown={annotation.updatedAt > annotation.createdAt}>(edited)</Flag>
 				<span className="ms-auto flex items-center gap-1">
 					<Fold annotation={annotation} annotating={annotating} />

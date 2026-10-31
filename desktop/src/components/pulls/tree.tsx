@@ -3,6 +3,7 @@ import { FileDiff, FileMinus, FilePlus, Folder, FolderOpen } from "lucide-react"
 import { useState } from "react";
 
 import type { ChangedFile } from "@/api";
+import { ThreadCount } from "@/components/pulls/file";
 import { type Node, pathsUnder, treeOf } from "@/components/pulls/folders";
 import { LinesChanged } from "@/components/pulls/lines";
 import type { Laid } from "@/components/pulls/order";
@@ -11,8 +12,8 @@ import { count, plural } from "@/format";
 
 // The changed files beside the code, as Zed's git panel lists them: how many the member viewed;
 // each layer in the order the page reads them (its name and how many files it holds), its files
-// as a folder tree under it (folders.ts), each file its change's icon, its name and its lines
-// added and removed; the tests last. Every row ends in its viewed box (viewed.ts): a file's
+// as a folder tree under it (folders.ts), each file its change's icon, its name, its open threads
+// (file.tsx, `ThreadCount`) and its lines added and removed; the tests last. Every row ends in its viewed box (viewed.ts): a file's
 // ticked once viewed, a folder's or a layer's once all under it are, a dash while some are;
 // ticking one marks all under it; no box at all before the pull request is prepared for review
 // (`onMark` null), as viewed marks are a diff's. A press on a file scrolls the code to it.
@@ -20,7 +21,7 @@ import { count, plural } from "@/format";
 //   12 of 50 viewed
 //   Schema · 1 file                          ☐
 //     ▢ api/migrations                       ☐
-//         ⊞ 0047_diffs.sql          +40 −0   ☐
+//         ⊞ 0047_diffs.sql     💬 2 +40 −0   ☐
 //   Other · 2 files                          ⊟
 //     ▢ desktop/src                          ⊟
 //         ⊡ api.ts                  +77 −0   ☑
@@ -29,14 +30,17 @@ export function FileTree({
 	viewed,
 	onMark,
 	onJump,
+	threadsOf,
 }: {
 	laid: Laid;
 	viewed: Set<string>;
 	onMark: ((marking: Marking) => void) | null;
 	// Scrolls the code to the file at a path (list.tsx, `jump`).
 	onJump: (path: string) => void;
+	// How many open threads the file at a path has (list.tsx, `threadsOf`).
+	threadsOf: (path: string) => number;
 }) {
-	const marking = { viewed, onMark, onJump };
+	const marking = { viewed, onMark, onJump, threadsOf };
 	return (
 		<nav
 			aria-label="The changed files"
@@ -56,11 +60,13 @@ export function FileTree({
 	);
 }
 
-// What a row needs: the files viewed, how to mark some, and how to scroll the code to one.
+// What a row needs: the files viewed, how to mark some, how to scroll the code to one, and how
+// many open threads one has.
 type Marks = {
 	viewed: Set<string>;
 	onMark: ((marking: Marking) => void) | null;
 	onJump: (path: string) => void;
+	threadsOf: (path: string) => number;
 };
 
 // How many of the files the member viewed: "12 of 50 viewed"; nothing before it is prepared.
@@ -169,8 +175,8 @@ function Contents({
 	return <Rows nodes={nodes} depth={depth} {...marking} />;
 }
 
-// A file: its change's icon, its name (its whole path on hover), and its lines added and
-// removed, a press scrolling the code to it; then its box.
+// A file: its change's icon, its name (its whole path on hover), its open threads, and its lines
+// added and removed, a press scrolling the code to it; then its box.
 function Leaf({
 	file,
 	name,
@@ -188,6 +194,7 @@ function Leaf({
 			>
 				<ChangeIcon status={file.status} />
 				<span className="min-w-0 flex-1 truncate">{name}</span>
+				<ThreadCount count={marking.threadsOf(file.path)} />
 				<span className="shrink-0 text-meta">
 					<LinesChanged additions={file.additions} deletions={file.deletions} />
 				</span>

@@ -213,15 +213,15 @@ id, `add_`, `update_`, `edit_` (its description by pieces), `remove_repository_l
 Its prompt learns that ordering runs on the member's desktop and takes minutes, and never to stop
 another member's build without saying so.
 
-### 6.5 Annotations (`pulls/selection.ts`, `threads.ts`, `thread.tsx`, `annotating.ts`)
+### 6.5 Annotations (`pulls/selection.ts`, `threads.ts`, `thread.tsx`, `anchors.ts`)
 
-A press on a line's number selects it, a drag or shift-press more of its file (Esc lets go). The
-box after them comments (⌘↵) or **Highlight**s them alone: on the lines after the change when any
-is selected (`head`), else those taken out (`base`). An open one tints its lines, its thread
-after the last: replies, ✓ resolve (folding it), "…" edit or delete. One whose side moved on (a
-push) is **outdated**: untinted, at its file's end. All optimistic. Tools: `annotate_pull_request`,
-`list_pull_request_annotations`, `edit_`, `resolve_`, `remove_`, `reply_to_annotation`,
-`edit_`, `remove_annotation_reply`.
+A press on a line's number selects it, a drag or shift-press more (Esc lets go); an SVG's side is
+annotated whole (💬). The box comments (⌘↵) or **Highlight**s alone: lines after the change when
+any is selected (`head`), else those taken out (`base`). An open one tints its lines, its thread
+after the last: replies, ✓ resolve, "…" edit or delete; headers and the tree count open ones. One
+whose side moved on (a push) sits where its lines' text reads now, else is **outdated**, at its
+file's end. Optimistic. Tools: `annotate_pull_request`, `list_pull_request_annotations`, `edit_`,
+`resolve_`, `remove_`, `reply_to_annotation`, `edit_`, `remove_annotation_reply`.
 
 ## 7. Stages
 

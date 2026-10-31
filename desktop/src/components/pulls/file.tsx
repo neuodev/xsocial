@@ -68,7 +68,7 @@ export function FileHeader({
 					<Renamed previous={file.previous} />
 				</button>
 				<Rendering path={file.path} rendered={rendered} onRender={onRender} />
-				<Threads count={threads} />
+				<ThreadCount count={threads} />
 				<span className="shrink-0 text-meta">
 					<LinesChanged additions={file.additions} deletions={file.deletions} />
 				</span>
@@ -135,9 +135,9 @@ function Rendering({
 	);
 }
 
-// How many open threads the file's lines have, a speech mark and the count, quiet as its other
-// facts; nothing for none.
-function Threads({ count }: { count: number }) {
+// How many open threads a file's lines have, a speech mark and the count, quiet as its other
+// facts, in its header and its row of the tree (tree.tsx); nothing for none.
+export function ThreadCount({ count }: { count: number }) {
 	if (count === 0) return null;
 	return (
 		<span className="flex shrink-0 items-center gap-1 text-fg-tertiary text-meta tabular-nums">

@@ -29,6 +29,7 @@ import {
 
 import type { Annotation, ChangedFile, Side } from "@/api";
 import { useCodeSize } from "@/code";
+import { useAnchors } from "@/components/pulls/anchors";
 import type { Annotating } from "@/components/pulls/annotating";
 import { fetchFile } from "@/components/pulls/contents";
 import { FileHeader } from "@/components/pulls/file";
@@ -98,11 +99,13 @@ export type FileListing = {
 	jump: (path: string) => void;
 	// How many open threads the file at `path` has, for its header.
 	threadsOf: (path: string) => number;
-	// The lines selected, and what annotating them makes (none while the press is held, or before
-	// the commits are known); pressing a line's number, and letting the selection go.
+	// The lines selected, and what annotating them (or a picture) makes (none while the press is
+	// held, or before the commits are known); pressing a line's number, annotating a picture's side
+	// whole (with how many lines its file has), and letting the selection go.
 	selection: Selection | null;
 	draft: Draft | null;
 	press: (path: string, ordinal: number, press: LinePress) => void;
+	annotatePicture: (file: ChangedFile, side: Side, lines: number) => void;
 	clear: () => void;
 };
 
@@ -157,17 +160,24 @@ export function useFileList({
 		return rowsOf(laid ?? EMPTY, testsOpen, { isOpen, hunksOf, renderedOf });
 	}, [laid, testsOpen, folds, viewed, hunks, renderedOf]);
 
-	// The lines selected, and what annotating them makes once the press is let go.
-	const { selection, draft, press, clear } = useSelecting({ hunks, commits });
+	// The lines selected (or a picture annotated), and what annotating them makes.
+	const { selection, draft, boxAt, press, annotatePicture, clear } = useSelecting({
+		hunks,
+		commits,
+	});
 
-	// The annotations' threads, and the box annotating the lines selected, placed among the lines:
-	// again only as they change, or the box moves.
-	const draftPath = draft?.path ?? null;
-	const draftTo = selection === null ? null : rangeOf(selection).to;
+	// Where each outdated annotation's lines are now, found in its file at the commit shown.
+	const files = useMemo(() => filesByPath(laid ?? EMPTY), [laid]);
+	const anchors = useAnchors({ annotations, files, commits });
+
+	// The annotations' threads, and the box annotating, placed among the lines: again only as
+	// they change, or the box moves.
+	const boxPath = boxAt?.path ?? null;
+	const boxTo = boxAt?.to ?? null;
 	const rows = useMemo(() => {
-		const at = draftPath === null || draftTo === null ? null : { path: draftPath, to: draftTo };
-		return placed(lines, { annotations, commits, draft: at });
-	}, [lines, annotations, commits, draftPath, draftTo]);
+		const at = boxPath === null ? null : { path: boxPath, to: boxTo };
+		return placed(lines, { annotations, commits, anchors, draft: at });
+	}, [lines, annotations, commits, anchors, boxPath, boxTo]);
 
 	// How many open threads each file has, for its header, counted once per change of them.
 	const counts = useMemo(() => openThreads(annotations), [annotations]);
@@ -241,6 +251,7 @@ export function useFileList({
 		selection,
 		draft,
 		press,
+		annotatePicture,
 		clear,
 	};
 }
@@ -249,8 +260,9 @@ export function useFileList({
 // annotation they make at `commits`: begun by a press on a line's number, stretched by a drag or a
 // shift-press (selection.ts), held until the mouse goes up anywhere, let go by Esc (before the
 // page's Esc goes back: a capture on the window, the page's listening after it), but not while
-// typing (the box's own Esc closes it). The handlers stay the same functions, so the lines drawn
-// with them aren't drawn again.
+// typing (the box's own Esc closes it). Or a picture's side annotated whole (`annotatePicture`),
+// in the selection's place. The handlers stay the same functions, so the lines drawn with them
+// aren't drawn again.
 function useSelecting({
 	hunks,
 	commits,
@@ -259,17 +271,35 @@ function useSelecting({
 	commits: Commits | null;
 }) {
 	const [selection, setSelection] = useState<Selection | null>(null);
+	const [picture, setPicture] = useState<Draft | null>(null);
 	const dragging = selection?.dragging === true;
-	const selecting = selection !== null;
+	const selecting = selection !== null || picture !== null;
 
 	const press = useCallback((path: string, ordinal: number, { shift, held }: LinePress) => {
+		setPicture(null);
 		setSelection((before) => {
 			const next = pressed({ selection: before, path, ordinal, shift });
 			if (held) return next;
 			return { ...next, dragging: false };
 		});
 	}, []);
-	const clear = useCallback(() => setSelection(null), []);
+	const clear = useCallback(() => {
+		setSelection(null);
+		setPicture(null);
+	}, []);
+
+	// A picture's side annotated whole: its every line (at most an annotation's 1,000) on that side,
+	// at that side's commit; nothing before the commits are known.
+	const annotatePicture = useCallback(
+		(file: ChangedFile, side: Side, lines: number) => {
+			if (commits === null) return;
+			const commit = side === "head" ? commits.head : commits.base;
+			const endLine = Math.min(Math.max(lines, 1), MAX_LINES);
+			setSelection(null);
+			setPicture({ path: file.path, side, startLine: 1, endLine, commit });
+		},
+		[commits],
+	);
 
 	// Held, it stretches to the line under the mouse as it moves (named by its `data-path` and
 	// `data-ordinal`), until the mouse goes up, wherever it is by then.
@@ -296,14 +326,38 @@ function useSelecting({
 			event.preventDefault();
 			event.stopPropagation();
 			setSelection(null);
+			setPicture(null);
 		}
 		window.addEventListener("keydown", onKey, { capture: true });
 		return () => window.removeEventListener("keydown", onKey, { capture: true });
 	}, [selecting]);
 
-	const draft = useMemo(() => draftOf({ selection, hunks, commits }), [selection, hunks, commits]);
-	return { selection, draft, press, clear };
+	// What the box annotates: the lines selected, once let go, or the picture; and the row it
+	// follows: the last line selected, or the picture (`to` null).
+	const lined = useMemo(() => draftOf({ selection, hunks, commits }), [selection, hunks, commits]);
+	const draft = lined ?? picture;
+	const boxAt = boxAtOf({ lined, selection, picture });
+	return { selection, draft, boxAt, press, annotatePicture, clear };
 }
+
+// The row the box annotating follows: the last line selected, once let go; the picture annotated
+// (`to` null); none without either.
+function boxAtOf({
+	lined,
+	selection,
+	picture,
+}: {
+	lined: Draft | null;
+	selection: Selection | null;
+	picture: Draft | null;
+}): { path: string; to: number | null } | null {
+	if (lined !== null && selection !== null) return { path: lined.path, to: rangeOf(selection).to };
+	if (picture !== null) return { path: picture.path, to: null };
+	return null;
+}
+
+// The most lines an annotation spans (core's `annotations::MAX_LINES`).
+const MAX_LINES = 1000;
 
 // The line drawn at the point `x`, `y` on screen, by the file and place named on it (`Line`);
 // none over anything else.
@@ -350,11 +404,20 @@ function draftOf({
 
 // Every file's hunks, by its path: none for a file without a patch.
 function hunksByPath(laid: Laid): Map<string, PatchHunk[]> {
-	const files = [
+	return new Map(allFiles(laid).map((file) => [file.path, hunksOf(file.patch ?? "")]));
+}
+
+// Every file, by its path.
+function filesByPath(laid: Laid): Map<string, ChangedFile> {
+	return new Map(allFiles(laid).map((file) => [file.path, file]));
+}
+
+// Every file laid out, the layers' then the tests'.
+function allFiles(laid: Laid): ChangedFile[] {
+	return [
 		...laid.sections.flatMap((section) => section.files.map((shown) => shown.file)),
 		...laid.tests,
 	];
-	return new Map(files.map((file) => [file.path, hunksOf(file.patch ?? "")]));
 }
 
 // A row's height before it is drawn; a heading's for one past the end (none is asked for).
@@ -584,7 +647,7 @@ function RowView({ row, listing, viewed, onMark, annotating }: { row: Row | unde
 			/>
 		);
 	}
-	if (row.kind === "picture") return <Drawing commits={listing.commits} file={row.file} />;
+	if (row.kind === "picture") return <Drawing row={row} listing={listing} />;
 	if (row.kind === "note") return <Note />;
 	if (row.kind === "thread") return <ThreadRow row={row} annotating={annotating} />;
 	if (row.kind === "draft") {
@@ -615,10 +678,24 @@ function RowView({ row, listing, viewed, onMark, annotating }: { row: Row | unde
 	);
 }
 
-// An open picture, before and after, at the commits listed; nothing before they are known.
-function Drawing({ commits, file }: { commits: Commits | null; file: ChangedFile }) {
-	if (commits === null) return null;
-	return <Picture commits={commits} file={file} />;
+// An open picture, before and after, at the commits listed, each side annotated whole by its
+// speech mark; the card's foot unless threads follow it; nothing before the commits are known.
+function Drawing({
+	row,
+	listing,
+}: {
+	row: Extract<Row, { kind: "picture" }>;
+	listing: FileListing;
+}) {
+	if (listing.commits === null) return null;
+	return (
+		<Picture
+			commits={listing.commits}
+			file={row.file}
+			last={row.last}
+			onAnnotate={(side, lines) => listing.annotatePicture(row.file, side, lines)}
+		/>
+	);
 }
 
 // A line of an open file: the card's sides, its top edge under the header for the first line,

@@ -150,7 +150,13 @@ export function PullPage({
 	return (
 		<>
 			<div className="flex h-full">
-				<Tree laid={laid} viewed={viewed} onMark={mark} onJump={listing.jump} />
+				<Tree
+					laid={laid}
+					viewed={viewed}
+					onMark={mark}
+					onJump={listing.jump}
+					threadsOf={listing.threadsOf}
+				/>
 				<div ref={setPane} className="relative min-w-0 flex-1 overflow-y-auto">
 					<article className="flex flex-col gap-6 px-6 pt-6 pb-16">
 						<Header line={line} pull={pull} />
@@ -314,10 +320,15 @@ function readyOf(laid: Loaded<Laid | null>): Laid | null {
 function Tree({
 	laid,
 	onJump,
+	threadsOf,
 	...viewing
-}: { laid: Loaded<Laid | null>; onJump: (path: string) => void } & Viewing) {
+}: {
+	laid: Loaded<Laid | null>;
+	onJump: (path: string) => void;
+	threadsOf: (path: string) => number;
+} & Viewing) {
 	if (laid.state !== "ready" || laid.data === null) return null;
-	return <FileTree laid={laid.data} onJump={onJump} {...viewing} />;
+	return <FileTree laid={laid.data} onJump={onJump} threadsOf={threadsOf} {...viewing} />;
 }
 
 // Its title, then its branches, who opened it and when it was updated, and its size; its full

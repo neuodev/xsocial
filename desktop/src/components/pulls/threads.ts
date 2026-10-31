@@ -1,29 +1,33 @@
 import type { Annotation, AnnotationReply } from "@/api";
+import type { Lines } from "@/components/pulls/anchors";
 import type { Row } from "@/components/pulls/rows";
 import type { Commits } from "@/components/pulls/svg";
 
 // A pull request's annotations among its rows (rows.ts), as GitHub and Zed set comments in a
 // diff: each annotation's lines tinted while its thread is open, and its thread after its last
-// line, in the file's card; one made at a commit its side has moved past since (a push) is
-// outdated, its lines no longer the ones it was about: untinted, its thread at the file's end,
-// as is one whose lines this patch doesn't show. The box annotating the lines selected comes
-// after the last of them. A folded file, a picture or a file without a patch shows none of its
-// own. Pure.
+// line, in the file's card. One made at a commit its side has moved past since (a push) sits on
+// the lines its text reads at now (`anchors`, anchors.ts), said to come from an earlier commit;
+// found nowhere, it is outdated: untinted, its thread at the file's end, as is one whose lines
+// this patch doesn't show. A picture's threads follow the picture. The box annotating the lines
+// selected (or a picture) comes after them. A folded file, or one without a patch, shows none.
+// Pure.
 //
 //   38   fn a() {
 //   40 ▌   let x = 1;     ← tinted: lines 40–41, open
 //   41 ▌   let x = 1;
 //   ┌ (o) omar · lines 40–41 · Why twice? ┐   ← its thread
 //   42   }
-//   ┌ (j) jane · line 3 · Outdated ┐          ← at the file's end, its commit gone
+//   ┌ (j) jane · line 3 · Outdated ┐          ← at the file's end, its lines gone
 
 // What is placed among the rows: the annotations, the commits the files were listed at (their
-// sides' current commits, to tell an outdated one; null before they are known: none is), and the
-// lines selected, by their file and the place of the last of them, if any are.
+// sides' current commits, to tell an outdated one; null before they are known: none is), where
+// the outdated ones' lines are now (by id; anchors.ts), and the box annotating lines: by its file
+// and the place of the last line selected, or null for its picture.
 export type Placing = {
 	annotations: readonly Annotation[];
 	commits: Commits | null;
-	draft: { path: string; to: number } | null;
+	anchors: ReadonlyMap<string, Lines>;
+	draft: { path: string; to: number | null } | null;
 };
 
 // Whether two commits are one, however long either is written: "9f3c1d2" and its 40 digits are.
@@ -46,53 +50,118 @@ export function placed(rows: readonly Row[], placing: Placing): Row[] {
 	const after = new Map<number, Row[]>();
 	const tinted = new Set<number>();
 	const lines = linesByPath(rows);
+	const pictures = picturesByPath(rows);
+	const follow = (index: number, row: Row) => after.set(index, [...(after.get(index) ?? []), row]);
 
-	// Each annotation after its last line, its lines tinted while open; at its file's end when
-	// outdated or not shown; nowhere for a file showing no lines.
+	// Each annotation after its picture; else after its last line, its lines tinted while open; at
+	// its file's end when outdated or not shown; nowhere for a file showing neither.
 	for (const annotation of placing.annotations) {
+		const picture = pictures.get(annotation.path);
+		if (picture !== undefined) {
+			const shown = { moved: false, lines: annotation };
+			follow(picture.index, threadOf(annotation, picture.row.file, shown, placing.commits));
+			continue;
+		}
 		const own = lines.get(annotation.path);
 		if (own === undefined) continue;
-		const outdated = isOutdated(annotation, placing.commits);
-		const covered = outdated ? [] : coveredBy(annotation, own, rows);
+		const where = whereNow(annotation, placing);
+		const covered = where === null ? [] : coveredBy(annotation.side, where.lines, own, rows);
 		const last = covered.at(-1) ?? own.at(-1);
 		if (last === undefined) continue;
 		const row = rows.at(last);
 		if (row === undefined || row.kind !== "line") continue;
 		if (annotation.resolvedAt === null) tintBetween(covered, own, tinted);
-		const thread: Row = {
-			kind: "thread",
-			key: `thread:${annotation.id}`,
-			file: row.file,
-			annotation,
-			outdated,
-			last: false,
+		const shown = {
+			moved: where?.moved === true && covered.length > 0,
+			lines: where?.lines ?? annotation,
 		};
-		after.set(last, [...(after.get(last) ?? []), thread]);
+		follow(last, threadOf(annotation, row.file, shown, placing.commits));
 	}
 
-	// The draft's box after the last line selected.
-	const draft = placing.draft;
-	if (draft !== null) {
-		const at = (lines.get(draft.path) ?? []).find((index) => ordinalAt(rows, index) === draft.to);
-		const row = at === undefined ? undefined : rows.at(at);
-		if (at !== undefined && row?.kind === "line") {
-			const box: Row = { kind: "draft", key: "draft", file: row.file, last: false };
-			after.set(at, [...(after.get(at) ?? []), box]);
-		}
+	// The draft's box after the last line selected, or after the picture annotated.
+	const at = draftAt(placing.draft, { rows, lines, pictures });
+	const row = at === null ? undefined : rows.at(at);
+	if (at !== null && (row?.kind === "line" || row?.kind === "picture")) {
+		follow(at, { kind: "draft", key: "draft", file: row.file, last: false });
 	}
 
-	return rows.flatMap((row, index) => laidWith(row, tinted.has(index), after.get(index) ?? []));
+	return rows.flatMap((each, index) => laidWith(each, tinted.has(index), after.get(index) ?? []));
 }
 
-// A row as placed: tinted or not (the same row when unchanged, so it isn't drawn again), then
-// the rows after it, the last of them closing the card in its place when it closed it.
+// Where an annotation's lines are shown: its own while current; where its text reads now (`moved`)
+// once its side moved on and the text was found; none when it wasn't (outdated).
+function whereNow(
+	annotation: Annotation,
+	placing: Placing,
+): { lines: Lines; moved: boolean } | null {
+	if (!isOutdated(annotation, placing.commits)) return { lines: annotation, moved: false };
+	const anchor = placing.anchors.get(annotation.id);
+	if (anchor === undefined) return null;
+	return { lines: anchor, moved: true };
+}
+
+// An annotation's thread row, in its file's card: outdated unless current or moved onto lines
+// shown, its lines as shown.
+function threadOf(
+	annotation: Annotation,
+	file: Extract<Row, { kind: "thread" }>["file"],
+	shown: { moved: boolean; lines: Lines },
+	commits: Commits | null,
+): Row {
+	const { startLine, endLine } = shown.lines;
+	return {
+		kind: "thread",
+		key: `thread:${annotation.id}`,
+		file,
+		annotation,
+		outdated: isOutdated(annotation, commits) && !shown.moved,
+		moved: shown.moved,
+		lines: { startLine, endLine },
+		last: false,
+	};
+}
+
+// The row the draft's box follows: the line selected last, or the picture annotated; none for no
+// draft, or one whose row isn't shown.
+function draftAt(
+	draft: Placing["draft"],
+	{
+		rows,
+		lines,
+		pictures,
+	}: {
+		rows: readonly Row[];
+		lines: Map<string, number[]>;
+		pictures: Map<string, { index: number }>;
+	},
+): number | null {
+	if (draft === null) return null;
+	if (draft.to === null) return pictures.get(draft.path)?.index ?? null;
+	const at = (lines.get(draft.path) ?? []).find((index) => ordinalAt(rows, index) === draft.to);
+	return at ?? null;
+}
+
+// A row as placed: a line tinted or not (the same row when unchanged, so it isn't drawn again),
+// then the rows after it, the last of them closing the card in its place when it closed it.
 function laidWith(row: Row, tint: boolean, following: Row[]): Row[] {
-	if (row.kind !== "line") return [row];
+	if (row.kind !== "line" && row.kind !== "picture") return [row];
 	const closes = row.last && following.length > 0;
-	const own = row.tint === tint && !closes ? row : { ...row, tint, last: row.last && !closes };
+	const own = sameOrChanged(row, tint, closes);
 	if (following.length === 0) return [own];
 	const lastOne = following.length - 1;
 	return [own, ...following.map((next, at) => closing(next, closes && at === lastOne))];
+}
+
+// A line or a picture, tinted as asked (a line) and handing on its place as the card's last row
+// (`closes`); itself when nothing changes.
+function sameOrChanged(
+	row: Extract<Row, { kind: "line" | "picture" }>,
+	tint: boolean,
+	closes: boolean,
+): Row {
+	if (row.kind === "picture") return closes ? { ...row, last: false } : row;
+	if (row.tint === tint && !closes) return row;
+	return { ...row, tint, last: row.last && !closes };
 }
 
 // A thread's or the draft's row, closing the card or not.
@@ -111,14 +180,30 @@ function linesByPath(rows: readonly Row[]): Map<string, number[]> {
 	return lines;
 }
 
-// The line rows (of `own`, the file's) whose number on the annotation's side is among its lines:
-// head 40–42 covers the lines numbered 40 to 42 after the change, not those taken out.
-function coveredBy(annotation: Annotation, own: number[], rows: readonly Row[]): number[] {
+// Where each picture's row is, by its file's path.
+function picturesByPath(
+	rows: readonly Row[],
+): Map<string, { index: number; row: Extract<Row, { kind: "picture" }> }> {
+	const pictures = new Map<string, { index: number; row: Extract<Row, { kind: "picture" }> }>();
+	rows.forEach((row, index) => {
+		if (row.kind === "picture") pictures.set(row.file.path, { index, row });
+	});
+	return pictures;
+}
+
+// The line rows (of `own`, the file's) whose number on `side` is among `lines`: head 40–42
+// covers the lines numbered 40 to 42 after the change, not those taken out.
+function coveredBy(
+	side: Annotation["side"],
+	lines: Lines,
+	own: number[],
+	rows: readonly Row[],
+): number[] {
 	return own.filter((index) => {
 		const row = rows.at(index);
 		if (row === undefined || row.kind !== "line") return false;
-		const number = annotation.side === "head" ? row.line.after : row.line.before;
-		return number !== null && number >= annotation.startLine && number <= annotation.endLine;
+		const number = side === "head" ? row.line.after : row.line.before;
+		return number !== null && number >= lines.startLine && number <= lines.endLine;
 	});
 }
 
