@@ -52,7 +52,7 @@ import {
 } from "@/components/pulls/selection";
 import { type Commits, isPicture, whereOn } from "@/components/pulls/svg";
 import { type Draft, DraftRow, ThreadRow } from "@/components/pulls/thread";
-import { placed } from "@/components/pulls/threads";
+import { openThreads, placed } from "@/components/pulls/threads";
 import type { Marking } from "@/components/pulls/viewed";
 import { plural } from "@/format";
 
@@ -96,6 +96,8 @@ export type FileListing = {
 	setTestsOpen: (open: boolean) => void;
 	// Scrolls the list to the file at `path`, opening the tests first for a test.
 	jump: (path: string) => void;
+	// How many open threads the file at `path` has, for its header.
+	threadsOf: (path: string) => number;
 	// The lines selected, and what annotating them makes (none while the press is held, or before
 	// the commits are known); pressing a line's number, and letting the selection go.
 	selection: Selection | null;
@@ -167,6 +169,10 @@ export function useFileList({
 		return placed(lines, { annotations, commits, draft: at });
 	}, [lines, annotations, commits, draftPath, draftTo]);
 
+	// How many open threads each file has, for its header, counted once per change of them.
+	const counts = useMemo(() => openThreads(annotations), [annotations]);
+	const threadsOf = (path: string) => counts.get(path) ?? 0;
+
 	// Where the list starts in the pane, under the page's header, measured once drawn.
 	const list = useRef<HTMLElement | null>(null);
 	const [margin, setMargin] = useState(0);
@@ -231,6 +237,7 @@ export function useFileList({
 		testsOpen,
 		setTestsOpen,
 		jump,
+		threadsOf,
 		selection,
 		draft,
 		press,
@@ -539,6 +546,7 @@ function Pinned({ listing, viewed, onMark }: Showing) {
 					onFold={(open) => listing.fold(path, open)}
 					rendered={listing.renderedOf(file)}
 					onRender={(rendered) => listing.render(path, rendered)}
+					threads={listing.threadsOf(path)}
 				/>
 			</div>
 		</div>
@@ -600,6 +608,7 @@ function RowView({ row, listing, viewed, onMark, annotating }: { row: Row | unde
 					onFold={(open) => listing.fold(path, open)}
 					rendered={row.rendered}
 					onRender={(rendered) => listing.render(path, rendered)}
+					threads={listing.threadsOf(path)}
 				/>
 			</div>
 		</div>

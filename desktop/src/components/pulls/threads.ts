@@ -140,6 +140,19 @@ function ordinalAt(rows: readonly Row[], index: number): number | null {
 	return row.ordinal;
 }
 
+// How many open threads each file has, by its path, for its header to say so, folded or not (a
+// file viewed folds, its threads out of sight): resolved ones aren't counted.
+//
+//   a.ts open, a.ts open, a.ts resolved, b.ts open → a.ts 2, b.ts 1
+export function openThreads(annotations: readonly Annotation[]): Map<string, number> {
+	const counts = new Map<string, number>();
+	for (const annotation of annotations) {
+		if (annotation.resolvedBy !== null) continue;
+		counts.set(annotation.path, (counts.get(annotation.path) ?? 0) + 1);
+	}
+	return counts;
+}
+
 // A change made to the annotations before the app answers, shown at once (page.tsx's
 // `useOptimistic`): one made (with a stand-in id), its comment edited, resolved (`by` a member,
 // at `at`) or opened again (`by` null), removed; a reply made, edited, removed.

@@ -4,7 +4,7 @@ import { describe, expect, it } from "vitest";
 import type { Annotation, ChangedFile } from "@/api";
 import type { Laid } from "@/components/pulls/order";
 import { type Row, rowsOf } from "@/components/pulls/rows";
-import { changed, isOutdated, placed, sameCommit } from "@/components/pulls/threads";
+import { changed, isOutdated, openThreads, placed, sameCommit } from "@/components/pulls/threads";
 
 // b.sql: kept 1 (a), removed 2 (b), added 2 (c), kept 3 (d).
 const sql: ChangedFile = {
@@ -106,6 +106,22 @@ describe("placed", () => {
 		const shown = placed(rows, { annotations: [], commits: null, draft: null });
 
 		expect(shown.at(2)).toBe(rows.at(2));
+	});
+});
+
+describe("openThreads", () => {
+	it("counts each file's open threads, not its resolved ones", () => {
+		const counts = openThreads([
+			annotation("a1", {}),
+			annotation("a2", {}),
+			annotation("a3", { resolvedBy: "jane", resolvedAt: 5 }),
+			annotation("a4", { path: "c.ts" }),
+		]);
+
+		expect([...counts]).toEqual([
+			["b.sql", 2],
+			["c.ts", 1],
+		]);
 	});
 });
 

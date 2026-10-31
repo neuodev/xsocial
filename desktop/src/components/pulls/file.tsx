@@ -1,20 +1,22 @@
 import { Checkbox, MarkdownLine, Segmented } from "@xsocial/ui";
-import { ChevronRight } from "lucide-react";
+import { ChevronRight, MessageSquare } from "lucide-react";
 
 import { api, attempt, type ChangedFile } from "@/api";
 import { folderOf } from "@/components/pulls/folders";
 import { LinesChanged } from "@/components/pulls/lines";
 import { baseName } from "@/components/pulls/order";
+import { plural } from "@/format";
 
 // A changed file's header in the code, as Zed's diff shows one: the fold's caret, its name, then
 // its folder dimmed, where it was renamed from, its lines added and removed, and its "Viewed"
 // box; for a picture (an SVG), a switch between it drawn and its patch, "Raw | Rendered"; why it
-// changed under it (`why`, left out when pinned). The page's virtual list draws it as the first
-// row of the file's card, its lines the rows after (list.tsx), and pins it over them while they
-// scroll past. A press folds or unfolds the file; ticking "Viewed" folds it (unticking opens
-// it), as GitHub does.
+// changed under it (`why`, left out when pinned); how many open threads its lines have (`threads`,
+// threads.ts), so one folded (viewed) still says it is talked about. The page's virtual list draws
+// it as the first row of the file's card, its lines the rows after (list.tsx), and pins it over
+// them while they scroll past. A press folds or unfolds the file; ticking "Viewed" folds it
+// (unticking opens it), as GitHub does.
 //
-//   ▾ 0047_diffs.sql api/migrations/                          +40 −0   ☐ Viewed
+//   ▾ 0047_diffs.sql api/migrations/                    💬 2   +40 −0   ☐ Viewed
 //     Adds the diffs table, one row per build of a PR's files.
 //   ▾ access.svg web/…/rtl/                  [Raw|Rendered]   +1 −0    ☐ Viewed
 export function FileHeader({
@@ -26,8 +28,11 @@ export function FileHeader({
 	onFold,
 	rendered,
 	onRender,
+	threads,
 }: {
 	file: ChangedFile;
+	// How many open threads its lines have.
+	threads: number;
 	// Why it changed, once ordered; none before, or when pinned over its lines.
 	why: string | null;
 	// Whether the member marked it viewed, and marking it, or not; no box before the pull request
@@ -63,6 +68,7 @@ export function FileHeader({
 					<Renamed previous={file.previous} />
 				</button>
 				<Rendering path={file.path} rendered={rendered} onRender={onRender} />
+				<Threads count={threads} />
 				<span className="shrink-0 text-meta">
 					<LinesChanged additions={file.additions} deletions={file.deletions} />
 				</span>
@@ -126,6 +132,19 @@ function Rendering({
 			value={rendered ? "rendered" : "raw"}
 			onChange={(value) => onRender(value === "rendered")}
 		/>
+	);
+}
+
+// How many open threads the file's lines have, a speech mark and the count, quiet as its other
+// facts; nothing for none.
+function Threads({ count }: { count: number }) {
+	if (count === 0) return null;
+	return (
+		<span className="flex shrink-0 items-center gap-1 text-fg-tertiary text-meta tabular-nums">
+			<MessageSquare aria-hidden="true" className="size-3.5" />
+			<span className="sr-only">{plural(count, "open thread", "open threads")}</span>
+			<span aria-hidden="true">{count}</span>
+		</span>
 	);
 }
 
