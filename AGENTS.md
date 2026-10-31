@@ -247,4 +247,4 @@ on this project are not experienced Rust programmers. When writing or changing R
 - Never commit to `main`. Before a change's first commit, branch off `main`, named
   `<type>/<short-kebab-summary>` after its commit type (`git switch -c feat/post-composer`).
 - Commit after every meaningful change once the user has seen it (see Working in stages). Never
-  push; pushing is the user's call.
+  push unasked; merge a PR by rebase (`gh pr merge --rebase`), never with a merge commit.
