@@ -1,6 +1,6 @@
 import { Button, IconButton, Skeleton } from "@xsocial/ui";
 import { FileText, Folder as FolderIcon, Link2, RefreshCw, X } from "lucide-react";
-import { type FormEvent, type ReactNode, useState } from "react";
+import { type FormEvent, type ReactNode, startTransition, useOptimistic, useState } from "react";
 
 import {
 	api,
@@ -12,13 +12,17 @@ import {
 } from "@/api";
 import { Unavailable } from "@/components/common/unavailable";
 import { Block, Group } from "@/components/settings/card";
+import { type Change, changed, newLink, pending } from "@/components/settings/known";
 import { ago, fileSize, plural } from "@/format";
 import type { Loaded } from "@/hooks/command";
 
 // What the AI engine searches and reads about the user while it writes for them: their own
 // folders, read where they are and never changed; files uploaded into Xsocial; and links, each
 // page saved once. Text files and PDFs. One group, each kind a block of it, its button beside its
-// name.
+// name. Removing anything, and adding a link, is optimistic (AGENTS.md, React; known.ts): it shows
+// at once, and holds until what Xsocial knows loads again; a refusal toasts, and the reload puts
+// back what is true. A folder or files are picked in the system's own dialog, so they show once
+// the app answers.
 //
 //   What Xsocial knows about you
 //   Your bio, talks, articles and notes, which Xsocial searches while it writes for you, …
@@ -31,18 +35,48 @@ import type { Loaded } from "@/hooks/command";
 //   │ Links                                                         │
 //   │ [https://jane.example/about                    ] (Add link)   │
 //   └──────────────────────────────────────────────────────────────┘
-export function Knowledge({ knowledge }: { knowledge: Loaded<KnowledgeData> }) {
+export function Knowledge({
+	knowledge,
+	reload,
+}: {
+	knowledge: Loaded<KnowledgeData>;
+	reload: () => Promise<void>;
+}) {
+	const [shown, change] = useOptimistic(knowledge, changed);
+
+	// Runs `command` (a refusal a toast, then `onRefused`), showing `made` and `meanwhile` at once
+	// if given, held until what Xsocial knows has loaded again.
+	const act: Act = ({ made, meanwhile, command, onRefused }) => {
+		startTransition(async () => {
+			if (made !== undefined) change(made);
+			meanwhile?.();
+			if (!(await attempt(command))) onRefused?.();
+			await reload();
+		});
+	};
+
 	return (
 		<Group
 			title="What Xsocial knows about you"
 			help="Your bio, talks, articles and notes, which Xsocial searches while it writes for you, to sound like you and mention what you have really done. It reads text files and PDFs. Your folders are only read, never changed."
 		>
-			<KnowledgeBody knowledge={knowledge} />
+			<KnowledgeBody knowledge={shown} act={act} />
 		</Group>
 	);
 }
 
-function KnowledgeBody({ knowledge }: { knowledge: Loaded<KnowledgeData> }) {
+// Runs an action on what Xsocial knows: `made`, what it changes on screen at once (none for a
+// pick in the system's dialog, whose outcome only the app knows); `meanwhile`, a row's own
+// optimistic state to set in the same transition (a link "saving again…"); `onRefused`, called if
+// the app refuses it.
+type Act = (action: {
+	made?: Change;
+	meanwhile?: () => void;
+	command: () => Promise<unknown>;
+	onRefused?: () => void;
+}) => void;
+
+function KnowledgeBody({ knowledge, act }: { knowledge: Loaded<KnowledgeData>; act: Act }) {
 	if (knowledge.state === "loading") {
 		return (
 			<Block>
@@ -59,9 +93,9 @@ function KnowledgeBody({ knowledge }: { knowledge: Loaded<KnowledgeData> }) {
 	}
 	return (
 		<>
-			<Folders folders={knowledge.data.folders} />
-			<Files files={knowledge.data.files} />
-			<Links links={knowledge.data.links} />
+			<Folders folders={knowledge.data.folders} act={act} />
+			<Files files={knowledge.data.files} act={act} />
+			<Links links={knowledge.data.links} act={act} />
 		</>
 	);
 }
@@ -121,27 +155,33 @@ function Row({
 
 const ICON = "size-4";
 
-function Folders({ folders }: { folders: Folder[] }) {
+function Folders({ folders, act }: { folders: Folder[]; act: Act }) {
 	return (
 		<Part
 			title="Your folders"
 			action={
-				<Button variant="ghost" onClick={() => attempt(api.chooseFolder)}>
+				<Button variant="ghost" onClick={() => act({ command: api.chooseFolder })}>
 					Add folder
 				</Button>
 			}
 		>
 			<Rows empty="No folder yet: add one that holds what Xsocial may read about you.">
 				{folders.map((folder) => (
-					<FolderRow key={folder.path} folder={folder} />
+					<FolderRow key={folder.path} folder={folder} act={act} />
 				))}
 			</Rows>
 		</Part>
 	);
 }
 
-// "[folder] About me / /Users/jane/Notes/About me · 12 files   [×]".
-function FolderRow({ folder }: { folder: Folder }) {
+// "[folder] About me / /Users/jane/Notes/About me · 12 files   [×]", gone at once once removed.
+function FolderRow({ folder, act }: { folder: Folder; act: Act }) {
+	function remove() {
+		act({
+			made: { kind: "remove-folder", path: folder.path },
+			command: () => api.removeFolder(folder.path),
+		});
+	}
 	return (
 		<Row
 			icon={<FolderIcon className={ICON} aria-hidden="true" />}
@@ -151,7 +191,7 @@ function FolderRow({ folder }: { folder: Folder }) {
 				<IconButton
 					label="Stop reading this folder"
 					icon={<X className={ICON} aria-hidden="true" />}
-					onClick={() => attempt(() => api.removeFolder(folder.path))}
+					onClick={remove}
 				/>
 			}
 		/>
@@ -183,26 +223,33 @@ function FolderDetail({ folder }: { folder: Folder }) {
 	);
 }
 
-function Files({ files }: { files: KnowledgeFile[] }) {
+function Files({ files, act }: { files: KnowledgeFile[]; act: Act }) {
 	return (
 		<Part
 			title="Uploaded files"
 			action={
-				<Button variant="ghost" onClick={() => attempt(api.chooseFiles)}>
+				<Button variant="ghost" onClick={() => act({ command: api.chooseFiles })}>
 					Upload files
 				</Button>
 			}
 		>
 			<Rows empty="No file yet: upload your CV, a bio or notes, as text or PDF.">
 				{files.map((file) => (
-					<FileRow key={file.name} file={file} />
+					<FileRow key={file.name} file={file} act={act} />
 				))}
 			</Rows>
 		</Part>
 	);
 }
 
-function FileRow({ file }: { file: KnowledgeFile }) {
+// "[file] cv.pdf / 2 KB   [×]", gone at once once deleted.
+function FileRow({ file, act }: { file: KnowledgeFile; act: Act }) {
+	function remove() {
+		act({
+			made: { kind: "remove-file", name: file.name },
+			command: () => api.removeFile(file.name),
+		});
+	}
 	return (
 		<Row
 			icon={<FileText className={ICON} aria-hidden="true" />}
@@ -212,34 +259,38 @@ function FileRow({ file }: { file: KnowledgeFile }) {
 				<IconButton
 					label="Delete from Xsocial"
 					icon={<X className={ICON} aria-hidden="true" />}
-					onClick={() => attempt(() => api.removeFile(file.name))}
+					onClick={remove}
 				/>
 			}
 		/>
 	);
 }
 
-function Links({ links }: { links: Link[] }) {
+function Links({ links, act }: { links: Link[]; act: Act }) {
 	return (
 		<Part title="Links" action={null}>
 			<Rows empty="No link yet: add your website, an interview or a talk's page.">
 				{links.map((link) => (
-					<LinkRow key={link.id} link={link} />
+					<LinkRow key={link.id} link={link} act={act} />
 				))}
 			</Rows>
-			<AddLink />
+			<AddLink act={act} />
 		</Part>
 	);
 }
 
 // "[link] About | Jane Doe / jane.example · saved 3 days ago   [↻] [×]". The name opens the page.
-// Refreshing fetches it again, which takes a few seconds, so its button holds still meanwhile.
-function LinkRow({ link }: { link: Link }) {
-	const [refreshing, setRefreshing] = useState(false);
-	async function refresh() {
-		setRefreshing(true);
-		await attempt(() => api.refreshLink(link.id));
-		setRefreshing(false);
+// Refreshing fetches it again, which takes a few seconds, so it says "saving again…" and its
+// button holds still meanwhile, until the link loads again with its new page; removing it takes
+// it away at once. A link just added, still fetched, holds both buttons still.
+function LinkRow({ link, act }: { link: Link; act: Act }) {
+	const [refreshing, setRefreshing] = useOptimistic(false);
+	const still = refreshing || pending(link);
+	function refresh() {
+		act({ meanwhile: () => setRefreshing(true), command: () => api.refreshLink(link.id) });
+	}
+	function remove() {
+		act({ made: { kind: "remove-link", id: link.id }, command: () => api.removeLink(link.id) });
 	}
 	return (
 		<Row
@@ -260,13 +311,14 @@ function LinkRow({ link }: { link: Link }) {
 					<IconButton
 						label="Fetch the page again"
 						icon={<RefreshCw className={ICON} aria-hidden="true" />}
-						disabled={refreshing}
+						disabled={still}
 						onClick={refresh}
 					/>
 					<IconButton
 						label="Remove this link"
 						icon={<X className={ICON} aria-hidden="true" />}
-						onClick={() => attempt(() => api.removeLink(link.id))}
+						disabled={still}
+						onClick={remove}
 					/>
 				</>
 			}
@@ -274,8 +326,10 @@ function LinkRow({ link }: { link: Link }) {
 	);
 }
 
-// "jane.example · saved 3 days ago", or "jane.example · saving again…" while it is fetched.
+// "jane.example · saved 3 days ago"; "jane.example · saving…" while one just added is fetched,
+// and "jane.example · saving again…" while it is fetched again.
 function LinkDetail({ link, refreshing }: { link: Link; refreshing: boolean }) {
+	if (pending(link)) return <span>{host(link.url)} · saving…</span>;
 	if (refreshing) return <span>{host(link.url)} · saving again…</span>;
 	return (
 		<span>
@@ -296,17 +350,24 @@ function host(url: string): string {
 	return new URL(url).hostname.replace(/^www\./, "");
 }
 
-// The field for a new link. Adding fetches the page first, so the button says so meanwhile; a
-// page Xsocial cannot read stays in the field, with a toast saying why.
-function AddLink() {
+// The field for a new link. Added, it shows last in the list at once, "saving…" while the app
+// fetches its page, and the field empties; a page Xsocial cannot read comes back into the field,
+// with a toast saying why.
+function AddLink({ act }: { act: Act }) {
 	const [url, setUrl] = useState("");
-	const [adding, setAdding] = useState(false);
 
-	async function submit(event: FormEvent) {
+	function submit(event: FormEvent) {
 		event.preventDefault();
-		setAdding(true);
-		if (await attempt(() => api.addLink(url))) setUrl("");
-		setAdding(false);
+		const typed = url;
+		act({
+			made: {
+				kind: "add-link",
+				link: newLink({ url: typed, id: crypto.randomUUID(), now: Date.now() }),
+			},
+			command: () => api.addLink(typed),
+			onRefused: () => setUrl(typed),
+		});
+		setUrl("");
 	}
 
 	return (
@@ -321,14 +382,9 @@ function AddLink() {
 				placeholder="https://jane.example/about"
 				className="h-8 min-w-0 flex-1 rounded-sm border border-hairline bg-canvas-elevated px-3 text-body-md text-ink placeholder:text-faint"
 			/>
-			<Button variant="ghost" type="submit" disabled={url.trim() === "" || adding}>
-				<AddLabel adding={adding} />
+			<Button variant="ghost" type="submit" disabled={url.trim() === ""}>
+				Add link
 			</Button>
 		</form>
 	);
-}
-
-function AddLabel({ adding }: { adding: boolean }) {
-	if (adding) return "Saving…";
-	return "Add link";
 }

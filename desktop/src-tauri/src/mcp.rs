@@ -9,6 +9,7 @@
 //! Claude changes shows in the window at once. The content's tools (ideas, their groups, content
 //! tags) are in mcp/content.rs, the library's (assets) in mcp/assets.rs.
 
+mod annotations;
 mod assets;
 mod content;
 mod fit;
@@ -16,6 +17,7 @@ mod github;
 mod issues;
 mod projects;
 mod publications;
+mod pulls;
 mod refs;
 mod skills;
 mod strategy;
@@ -190,6 +192,8 @@ const BACK_UP_FIRST: &str = "Xsocial is moving this computer's data to the cloud
 /// | `github_router()`  | the org's GitHub repositories, listed and queried (mcp/github.rs) |
 /// | `issues_router()`  | the org's issues, their labels and comments (mcp/issues.rs) |
 /// | `projects_router()` | the projects the org's issues belong to (mcp/projects.rs)  |
+/// | `pulls_router()`   | the pull requests carrying out the org's issues (mcp/pulls.rs) |
+/// | `annotations_router()` | the highlights and comments on PRs' lines (mcp/annotations.rs) |
 /// | `page_router()`   | reading the page the user shared from Chrome (src/page.rs)  |
 /// | `chat_router()`    | chatting with the Xsocial agent (src/assistant.rs)          |
 ///
@@ -1113,6 +1117,8 @@ impl Server {
                 + Self::github_router()
                 + Self::issues_router()
                 + Self::projects_router()
+                + Self::pulls_router()
+                + Self::annotations_router()
                 + Self::page_router(),
             extension_router: Self::tool_router()
                 + Self::content_router()
@@ -1124,6 +1130,8 @@ impl Server {
                 + Self::github_router()
                 + Self::issues_router()
                 + Self::projects_router()
+                + Self::pulls_router()
+                + Self::annotations_router()
                 + Self::page_router()
                 + Self::chat_router(),
         }
@@ -3251,7 +3259,9 @@ mod tests {
             + Server::strategy_router()
             + Server::skills_router()
             + Server::issues_router()
-            + Server::projects_router())
+            + Server::projects_router()
+            + Server::pulls_router()
+            + Server::annotations_router())
         .list_all()
         .into_iter()
         .map(|tool| tool.name.to_string())
@@ -3336,6 +3346,27 @@ mod tests {
             "add_issue_label",
             "rename_issue_label",
             "remove_issue_label",
+            "search_pull_requests",
+            "list_issue_pull_requests",
+            "link_pull_request",
+            "unlink_pull_request",
+            "start_pull_request_diff",
+            "list_pull_request_diffs",
+            "read_diff",
+            "read_diff_files",
+            "list_viewed_diff_files",
+            "mark_diff_files_viewed",
+            "read_repository_file",
+            "list_pull_request_files",
+            "read_diff_progress",
+            "list_pull_request_annotations",
+            "annotate_pull_request",
+            "edit_annotation",
+            "resolve_annotation",
+            "remove_annotation",
+            "reply_to_annotation",
+            "edit_annotation_reply",
+            "remove_annotation_reply",
             "list_assets",
             "get_asset",
             "view_asset",
@@ -3474,6 +3505,8 @@ mod tests {
             + Server::github_router()
             + Server::issues_router()
             + Server::projects_router()
+            + Server::pulls_router()
+            + Server::annotations_router()
             + Server::page_router()
             + Server::chat_router();
 

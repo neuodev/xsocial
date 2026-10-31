@@ -9,10 +9,12 @@
 //! window then shows the user signed out.
 
 pub mod analytics;
+pub mod annotations;
 pub mod assets;
 pub mod channels;
 pub mod chats;
 pub mod collection;
+pub mod diffs;
 pub mod engagements;
 pub mod github;
 pub mod ideas;
@@ -23,6 +25,7 @@ pub mod notes;
 pub mod projects;
 pub mod proposals;
 pub mod publications;
+pub mod pulls;
 pub mod refs;
 pub mod review;
 pub mod schedules;

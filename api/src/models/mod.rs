@@ -9,16 +9,19 @@
 //! so a timestamp in milliseconds is bound as [`ms`], exact up to 2^53 (the year 287,396).
 
 pub mod activities;
+pub mod annotations;
 pub mod assets;
 pub mod blacklist;
 pub mod chats;
 pub mod content;
+pub mod diffs;
 pub mod drafts;
 pub mod engagements;
 pub mod imports;
 pub mod invitations;
 pub mod issues;
 pub mod knowledge;
+pub mod layers;
 pub mod leads;
 pub mod members;
 pub mod migrations;
@@ -42,6 +45,7 @@ pub mod strategies;
 pub mod tags;
 pub mod throttles;
 pub mod users;
+pub mod viewed;
 pub mod views;
 pub mod webhooks;
 
@@ -87,6 +91,26 @@ impl Db {
 
     pub fn knowledge(&self) -> knowledge::Knowledge<'_> {
         knowledge::Knowledge { db: self }
+    }
+
+    pub fn layers(&self) -> layers::Layers<'_> {
+        layers::Layers { db: self }
+    }
+
+    pub fn diffs(&self) -> diffs::Diffs<'_> {
+        diffs::Diffs { db: self }
+    }
+
+    pub fn annotations(&self) -> annotations::annotation::Annotations<'_> {
+        annotations::annotation::Annotations { db: self }
+    }
+
+    pub fn annotation_replies(&self) -> annotations::replies::AnnotationReplies<'_> {
+        annotations::replies::AnnotationReplies { db: self }
+    }
+
+    pub fn viewed(&self) -> viewed::Viewed<'_> {
+        viewed::Viewed { db: self }
     }
 
     pub fn drafts(&self) -> drafts::Drafts<'_> {
@@ -171,6 +195,10 @@ impl Db {
 
     pub fn issue_comments(&self) -> issues::comments::IssueComments<'_> {
         issues::comments::IssueComments { db: self }
+    }
+
+    pub fn issue_pulls(&self) -> issues::pulls::IssuePulls<'_> {
+        issues::pulls::IssuePulls { db: self }
     }
 
     pub fn projects(&self) -> issues::projects::Projects<'_> {

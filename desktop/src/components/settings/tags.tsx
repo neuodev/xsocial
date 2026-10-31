@@ -1,10 +1,11 @@
 import { Button, IconButton, Skeleton } from "@xsocial/ui";
 import { Pencil, Trash2 } from "lucide-react";
-import { type FormEvent, useState } from "react";
+import { type FormEvent, startTransition, useOptimistic, useState } from "react";
 
 import { api, attempt, type Tag } from "@/api";
 import { Unavailable } from "@/components/common/unavailable";
 import { Block, Group, Row } from "@/components/settings/card";
+import { type Change, changed, newTag, pending } from "@/components/settings/tagged";
 import { type Loaded, useCommand } from "@/hooks/command";
 
 // The longest tag name the app takes (MAX_NAME_CHARS in src-tauri/src/models/tags.rs): it shows
@@ -14,7 +15,9 @@ const MAX_NAME = 40;
 // The user's tags, each a name and what it means, which Xsocial attaches to every new post and
 // comment its description fits, with its suggestion. Each is a row of the group, edited (a block
 // in its place) or removed (which takes it off every activity) from its buttons; a new one is
-// added in the last block.
+// added in the last block. Every change is optimistic (AGENTS.md, React; tagged.ts): it shows at
+// once, and holds until the tags load again; a refusal (a name taken) toasts, and the reload puts
+// back what is true, a tag refused coming back into the form that added it.
 //
 //   Tags
 //   Xsocial tags every new post and comment with each tag whose description fits it. …
@@ -28,19 +31,35 @@ const MAX_NAME = 40;
 //   │ (Add tag)                                                     │
 //   └──────────────────────────────────────────────────────────────┘
 export function Tags() {
-	const [tags] = useCommand(api.tags);
+	const [tags, reload] = useCommand(api.tags);
+	const [shown, change] = useOptimistic(tags, changed);
+
+	// Shows `made` at once, runs `command` (a refusal a toast, then `onRefused`), then holds
+	// `made` until the tags have loaded again with what is true.
+	const act: Act = (made, command, onRefused) => {
+		startTransition(async () => {
+			change(made);
+			if (!(await attempt(command))) onRefused?.();
+			await reload();
+		});
+	};
+
 	return (
 		<Group
 			title="Tags"
 			help="Xsocial tags every new post and comment with each tag whose description fits it. Describe a tag as a test: what is in, and what is not."
 		>
-			<TagList tags={tags} />
-			<AddTag />
+			<TagList tags={shown} act={act} />
+			<AddTag act={act} />
 		</Group>
 	);
 }
 
-function TagList({ tags }: { tags: Loaded<Tag[]> }) {
+// Shows a change to the tags at once and runs its command, `onRefused` called if the app
+// refuses it.
+type Act = (made: Change, command: () => Promise<unknown>, onRefused?: () => void) => void;
+
+function TagList({ tags, act }: { tags: Loaded<Tag[]>; act: Act }) {
 	if (tags.state === "loading") {
 		return (
 			<Block>
@@ -67,41 +86,47 @@ function TagList({ tags }: { tags: Loaded<Tag[]> }) {
 	return (
 		<>
 			{tags.data.map((tag) => (
-				<TagItem key={tag.id} tag={tag} />
+				<TagItem key={tag.id} tag={tag} act={act} />
 			))}
 		</>
 	);
 }
 
-// A tag as a row, its name and description, with edit and delete buttons; while editing, its
-// form, as a block in its place.
-function TagItem({ tag }: { tag: Tag }) {
+// A tag as a row, its name and description, with edit and delete buttons, held still while a
+// tag just added waits for the app's answer (its id); while editing, its form, as a block in its
+// place.
+function TagItem({ tag, act }: { tag: Tag; act: Act }) {
 	const [editing, setEditing] = useState(false);
-	if (editing) return <EditTag tag={tag} onDone={() => setEditing(false)} />;
+	if (editing) return <EditTag tag={tag} act={act} onDone={() => setEditing(false)} />;
 	return (
 		<Row label={tag.name} help={tag.description}>
 			<IconButton
 				label={`Edit ${tag.name}`}
 				icon={<Pencil aria-hidden="true" className="size-4" />}
+				disabled={pending(tag)}
 				onClick={() => setEditing(true)}
 			/>
 			<IconButton
 				label={`Remove ${tag.name}`}
 				hint="Also takes it off every post and comment that has it."
 				icon={<Trash2 aria-hidden="true" className="size-4" />}
-				onClick={() => attempt(() => api.removeTag(tag.id))}
+				disabled={pending(tag)}
+				onClick={() => act({ kind: "remove", id: tag.id }, () => api.removeTag(tag.id))}
 			/>
 		</Row>
 	);
 }
 
-function EditTag({ tag, onDone }: { tag: Tag; onDone: () => void }) {
+// The tag's form: saving closes it at once, the row showing the edit.
+function EditTag({ tag, act, onDone }: { tag: Tag; act: Act; onDone: () => void }) {
 	const [name, setName] = useState(tag.name);
 	const [description, setDescription] = useState(tag.description);
 
-	async function save(event: FormEvent) {
+	function save(event: FormEvent) {
 		event.preventDefault();
-		if (await attempt(() => api.updateTag({ id: tag.id, name, description }))) onDone();
+		const edit = { id: tag.id, name, description };
+		act({ kind: "update", ...edit }, () => api.updateTag(edit));
+		onDone();
 	}
 
 	return (
@@ -126,15 +151,28 @@ function EditTag({ tag, onDone }: { tag: Tag; onDone: () => void }) {
 	);
 }
 
-function AddTag() {
+// The form adding a tag: added, it shows last in the list at once and the form empties; refused,
+// what was typed comes back into it to fix.
+function AddTag({ act }: { act: Act }) {
 	const [name, setName] = useState("");
 	const [description, setDescription] = useState("");
 
-	async function add(event: FormEvent) {
+	function add(event: FormEvent) {
 		event.preventDefault();
-		if (!(await attempt(() => api.addTag({ name, description })))) return;
-		setName("");
-		setDescription("");
+		const typed = { name, description };
+		const tag = newTag({ ...typed, id: crypto.randomUUID(), now: Date.now() });
+		act(
+			{ kind: "add", tag },
+			() => api.addTag(typed),
+			() => typedBack(typed),
+		);
+		typedBack({ name: "", description: "" });
+	}
+
+	// Puts a name and description into the form: emptied once added, or back as typed once refused.
+	function typedBack(typed: { name: string; description: string }) {
+		setName(typed.name);
+		setDescription(typed.description);
 	}
 
 	return (

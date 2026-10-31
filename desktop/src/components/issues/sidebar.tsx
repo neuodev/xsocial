@@ -62,11 +62,28 @@ export function SidebarSkeleton() {
 	);
 }
 
-// A field of a card: its name in a column of its own, so the values line up, then the value.
-export function Field({ name, children }: { name: string; children: ReactNode }) {
+// A field of a card: its name in a column of its own, so the values line up, then the value. A
+// value of several lines (an issue's pull requests) sets `align` "top": the name then sits on
+// its first line, a line's height (32px) tall, rather than in the middle of them all.
+//
+//   Status   ◔ In Progress          PRs   ⎇ neuodev/xhire#75
+//                                         ⎇ neuodev/xhire#69
+//                                         ⎇ Add pull request
+export function Field({
+	name,
+	align = "center",
+	children,
+}: {
+	name: string;
+	align?: "center" | "top";
+	children: ReactNode;
+}) {
 	return (
-		<div className="grid grid-cols-[5.5rem_minmax(0,1fr)] items-center">
-			<span className="px-2 text-body-sm text-mute">{name}</span>
+		<div
+			data-align={align}
+			className="grid grid-cols-[5.5rem_minmax(0,1fr)] items-center data-[align=top]:items-start"
+		>
+			<span className="flex h-8 items-center px-2 text-body-sm text-mute">{name}</span>
 			<div className="flex min-w-0 items-center gap-1">{children}</div>
 		</div>
 	);

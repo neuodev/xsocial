@@ -1,8 +1,9 @@
 import { Button, Switch } from "@xsocial/ui";
 import { type FormEvent, useState } from "react";
 
-import { api, attempt } from "@/api";
+import { api } from "@/api";
 import { Row } from "@/components/settings/card";
+import { useSaved } from "@/components/settings/saved";
 import { monthlyCeiling, quietChecks } from "@/cost";
 import { count, dollars } from "@/format";
 
@@ -13,27 +14,33 @@ import { count, dollars } from "@/format";
 
 // The run budget in dollars, editable, with Save; under its name, what one run can check and the
 // most the scheduled runs can cost a month. The draft is kept as typed text, so clearing the
-// field to retype does not snap back to a number.
+// field to retype does not snap back to a number. Saving is optimistic (saved.ts): the line
+// under its name counts with the new budget at once, and Save turns off; a refusal puts the
+// line back, and Save on again, the draft left as typed to fix.
 //
 //   Budget per run                                        $ [ 1.00 ] (Save)
 //   Up to 950 leads with nothing new a run · at most $60.00 a month (2 runs a day)
 export function RunBudget({
-	cents,
+	cents: saved,
 	runsADay,
 	onChanged,
 }: {
 	cents: number;
 	runsADay: number;
-	onChanged: () => void;
+	onChanged: () => Promise<void>;
 }) {
-	const [draft, setDraft] = useState((cents / 100).toFixed(2));
+	const [cents, change] = useSaved({ saved, save: api.setRunBudget, reload: onChanged });
+	const [draft, setDraft] = useState((saved / 100).toFixed(2));
+
+	// What the field holds in cents, and whether it differs from the budget shown: "2.50" over a
+	// budget of 100 cents → 250, changed.
 	const typed = toCents(draft);
 	const changed = typed !== null && typed !== cents;
 
-	async function save(event: FormEvent) {
+	function save(event: FormEvent) {
 		event.preventDefault();
 		if (typed === null) return;
-		if (await attempt(() => api.setRunBudget(typed))) onChanged();
+		change(typed);
 	}
 
 	return (
@@ -83,22 +90,19 @@ export function toCents(typed: string): number | null {
 	return Math.round(amount * 100);
 }
 
-// Turns collecting comments on or off, from the next run on.
+// Turns collecting comments on or off, from the next run on; the switch turns at once
+// (saved.ts).
 //
 //   Collect comments                                             [ ●]
 //   What your leads write under other people's posts. …
 export function CollectComments({
-	enabled,
+	enabled: saved,
 	onChanged,
 }: {
 	enabled: boolean;
-	onChanged: () => void;
+	onChanged: () => Promise<void>;
 }) {
-	async function change(next: boolean) {
-		await attempt(() => api.setCollectComments(next));
-		onChanged();
-	}
-
+	const [enabled, change] = useSaved({ saved, save: api.setCollectComments, reload: onChanged });
 	return (
 		<Row
 			label="Collect comments"

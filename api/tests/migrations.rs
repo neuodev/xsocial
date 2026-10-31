@@ -168,6 +168,12 @@ fn applies_every_migration_to_an_empty_database() {
         "projects",
         "issue_ideas",
         "idea_comments",
+        "issue_pulls",
+        "repository_layers",
+        "diffs",
+        "pull_views",
+        "annotations",
+        "annotation_replies",
     ] {
         assert_eq!(count(&db, table), 0, "{table}");
     }
@@ -2783,6 +2789,257 @@ fn keeps_what_is_said_of_a_repository_trimmed_and_within_limits() {
     assert_eq!(count(&db, "repositories"), 0);
 }
 
+/// Adds to Acme's repository "app" the diff `id` of PR `number`, by Jane, its status and the
+/// columns that go with it given as SQL (`"'building', 'lease-1', NULL, NULL, NULL"`: status,
+/// lease_id, groups, error, superseded_by); whether the table took it.
+fn add_diff(db: &Connection, id: &str, number: i64, state: &str) -> bool {
+    db.execute(
+        &format!(
+            "INSERT INTO diffs (id, org_id, repository_id, number, head_sha, base_sha, status,
+                                lease_id, groups, error, superseded_by, started_by, layers, files,
+                                created_at, updated_at)
+             VALUES (?1, 'acme', 'app', ?2, '9f3c1d2', '1d5fe91', {state}, 'jane', '[]', 3, 5, 5)"
+        ),
+        params![id, number],
+    )
+    .is_ok()
+}
+
+#[test]
+fn keeps_a_diff_whole_as_it_stands_and_one_under_way_per_pull_request() {
+    let db = with_jane_at_acme();
+    add_repository(&db, "app", ("acme", "app"), "The app.", None);
+    let waiting = "'waiting', NULL, NULL, NULL, NULL";
+    let building = "'building', 'lease-1', NULL, NULL, NULL";
+
+    // What goes with each status, and nothing else.
+    assert!(add_diff(&db, "d1", 118, waiting));
+    assert!(add_diff(&db, "d2", 117, building));
+    assert!(add_diff(&db, "d3", 116, "'built', NULL, '[]', NULL, NULL"));
+    assert!(add_diff(
+        &db,
+        "d4",
+        115,
+        "'failed', NULL, NULL, 'Claude timed out', NULL"
+    ));
+    assert!(add_diff(
+        &db,
+        "d5",
+        118,
+        "'superseded', NULL, NULL, NULL, 'd1'"
+    ));
+    for (id, state) in [
+        ("e1", "'building', NULL, NULL, NULL, NULL"),
+        ("e2", "'waiting', 'lease-1', NULL, NULL, NULL"),
+        ("e3", "'built', NULL, NULL, NULL, NULL"),
+        ("e4", "'waiting', NULL, '[]', NULL, NULL"),
+        ("e5", "'failed', NULL, NULL, NULL, NULL"),
+        ("e6", "'superseded', NULL, NULL, NULL, NULL"),
+        ("e7", "'built', NULL, '{}', NULL, NULL"),
+        ("e8", "'done', NULL, NULL, NULL, NULL"),
+    ] {
+        assert!(!add_diff(&db, id, 200, state), "{id}: {state}");
+    }
+
+    // One under way per pull request: a second waiting or building one of #118 is refused.
+    assert!(!add_diff(&db, "f1", 118, waiting), "one under way");
+    assert!(!add_diff(&db, "f2", 118, building), "one under way");
+    assert!(
+        add_diff(&db, "f3", 116, waiting),
+        "#116's last is built: one may start"
+    );
+
+    db.execute("DELETE FROM repositories WHERE id = 'app'", [])
+        .unwrap();
+    assert_eq!(count(&db, "diffs"), 0, "a repository goes with its diffs");
+}
+
+#[test]
+fn keeps_a_members_viewed_files_once_each_until_the_repository_goes() {
+    let db = with_jane_at_acme();
+    add_repository(&db, "app", ("acme", "app"), "The app.", None);
+    // Marks `path` of acme/app#118 viewed by jane, its change's hash `change`.
+    let view = |path: &str, change: &str| {
+        db.execute(
+            "INSERT INTO pull_views (org_id, repository_id, number, user_id, path, change,
+                                     viewed_at)
+             VALUES ('acme', 'app', 118, 'jane', ?1, ?2, 0)",
+            params![path, change],
+        )
+        .is_ok()
+    };
+    let hash = "a".repeat(64);
+
+    assert!(view("api/src/lib.rs", &hash));
+    assert!(!view("api/src/lib.rs", &hash), "once per file");
+    assert!(!view("api/src/main.rs", "abc"), "a SHA-256 in hex");
+    assert!(!view("", &hash), "a path");
+
+    db.execute("DELETE FROM repositories WHERE id = 'app'", [])
+        .unwrap();
+    assert_eq!(
+        count(&db, "pull_views"),
+        0,
+        "a repository goes with its views"
+    );
+}
+
+/// Adds to acme/app#118, by Jane, the annotation `id` on `side`, lines `lines`, its comment `body`
+/// and who resolved it and when (`resolved`); whether the table took it.
+fn add_annotation(
+    db: &Connection,
+    id: &str,
+    (side, lines): (&str, (i64, i64)),
+    body: Option<&str>,
+    resolved: (Option<&str>, Option<i64>),
+) -> bool {
+    db.execute(
+        "INSERT INTO annotations (id, org_id, repository_id, number, path, side, start_line,
+                                  end_line, commit_sha, body, created_by, created_at, updated_at,
+                                  resolved_by, resolved_at)
+         VALUES (?1, 'acme', 'app', 118, 'api/src/lib.rs', ?2, ?3, ?4, '9f3c1d2', ?5, 'jane', 5, 5,
+                 ?6, ?7)",
+        params![id, side, lines.0, lines.1, body, resolved.0, resolved.1],
+    )
+    .is_ok()
+}
+
+#[test]
+fn keeps_an_annotation_on_lines_of_one_side_with_or_without_a_comment() {
+    let db = with_jane_at_acme();
+    add_repository(&db, "app", ("acme", "app"), "The app.", None);
+    let open = (None, None);
+
+    // Lines highlighted, commented, one line, the most lines, resolved.
+    assert!(add_annotation(&db, "a1", ("head", (40, 42)), None, open));
+    assert!(add_annotation(
+        &db,
+        "a2",
+        ("base", (7, 7)),
+        Some("Why?"),
+        open
+    ));
+    assert!(add_annotation(&db, "a3", ("head", (1, 1000)), None, open));
+    assert!(add_annotation(
+        &db,
+        "a4",
+        ("head", (3, 4)),
+        None,
+        (Some("jane"), Some(9))
+    ));
+
+    for (id, side, lines, body, resolved) in [
+        ("e1", "left", (1, 1), None, open),
+        ("e2", "head", (0, 1), None, open),
+        ("e3", "head", (5, 4), None, open),
+        ("e4", "head", (1, 1001), None, open),
+        ("e5", "head", (1, 1), Some(""), open),
+        ("e6", "head", (1, 1), Some(" Why?"), open),
+        ("e7", "head", (1, 1), None, (Some("jane"), None)),
+        ("e8", "head", (1, 1), None, (None, Some(9))),
+        ("e9", "head", (1, 1), None, (Some("nobody"), Some(9))),
+    ] {
+        assert!(
+            !add_annotation(&db, id, (side, lines), body, resolved),
+            "{id}"
+        );
+    }
+
+    db.execute("DELETE FROM repositories WHERE id = 'app'", [])
+        .unwrap();
+    assert_eq!(
+        count(&db, "annotations"),
+        0,
+        "a repository goes with its annotations"
+    );
+}
+
+#[test]
+fn keeps_an_annotations_replies_until_it_goes() {
+    let db = with_jane_at_acme();
+    add_repository(&db, "app", ("acme", "app"), "The app.", None);
+    add_annotation(&db, "a1", ("head", (40, 42)), None, (None, None));
+    // Replies `body` to annotation `annotation`, as Jane, as the reply `id`.
+    let reply = |id: &str, annotation: &str, body: &str| {
+        db.execute(
+            "INSERT INTO annotation_replies (id, org_id, annotation_id, created_by, body,
+                                             created_at, updated_at)
+             VALUES (?1, 'acme', ?2, 'jane', ?3, 5, 5)",
+            params![id, annotation, body],
+        )
+        .is_ok()
+    };
+
+    assert!(reply("p1", "a1", "Fixed."));
+    assert!(!reply("p2", "a1", ""), "a few words");
+    assert!(!reply("p3", "a1", "Fixed. "), "trimmed");
+    assert!(!reply("p4", "a9", "Fixed."), "on an annotation");
+
+    db.execute("DELETE FROM annotations WHERE id = 'a1'", [])
+        .unwrap();
+    assert_eq!(
+        count(&db, "annotation_replies"),
+        0,
+        "an annotation goes with its replies"
+    );
+}
+
+#[test]
+fn keeps_a_repositorys_layers_in_order_until_the_repository_goes() {
+    let db = with_jane_at_acme();
+    add_repository(&db, "app", ("acme", "app"), "The app.", None);
+    add_org(&db, "globex", "Globex").unwrap();
+    // Adds to repository "app", as of `org`, the layer `name` at `position`, its id made of both
+    // ("0 Schema"), so each try is a layer of its own.
+    let layer =
+        |org: &str, position: i64, name: &str, description: &str| {
+            db.execute(
+            "INSERT INTO repository_layers (id, org_id, repository_id, position, name, description)
+             VALUES (?1, ?2, 'app', ?3, ?4, ?5)",
+            params![format!("{position} {name}"), org, position, name, description],
+        )
+        };
+
+    assert!(layer("acme", 0, "Schema", "SQL migrations").is_ok());
+    let again = db.execute(
+        "INSERT INTO repository_layers (id, org_id, repository_id, position, name, description)
+         VALUES ('0 Schema', 'acme', 'app', 5, 'Docs', 'x')",
+        [],
+    );
+    assert!(again.is_err(), "each id once");
+    assert!(layer("acme", 1, "Models", &"é".repeat(300)).is_ok());
+    assert!(layer("acme", 11, "UI", "React").is_ok(), "the 12th place");
+    assert!(layer("acme", 12, "Docs", "x").is_err(), "at most 12");
+    assert!(layer("acme", 0, "Docs", "x").is_err(), "one layer a place");
+    assert!(
+        layer("acme", 2, "schema", "x").is_err(),
+        "one of each name, whatever its case"
+    );
+    assert!(
+        layer("globex", 3, "Docs", "x").is_err(),
+        "Acme's repository"
+    );
+    for (position, name, description) in [
+        (3, "", "x"),
+        (4, " Docs", "x"),
+        (5, &"x".repeat(41) as &str, "x"),
+        (6, "Do\ncs", "x"),
+        (7, "other", "x"),
+        (8, "Docs", ""),
+        (9, "Docs", " x"),
+        (10, "Docs", &"x".repeat(301)),
+    ] {
+        assert!(
+            layer("acme", position, name, description).is_err(),
+            "{name:?}"
+        );
+    }
+
+    db.execute("DELETE FROM repositories WHERE id = 'app'", [])
+        .unwrap();
+    assert_eq!(count(&db, "repository_layers"), 0);
+}
+
 // --- paces ---------------------------------------------------------------------------------
 
 #[test]
@@ -3021,6 +3278,53 @@ fn takes_replies_in_a_comments_thread_until_the_comment_goes() {
     db.execute("DELETE FROM issue_comments WHERE id = 'c1'", [])
         .unwrap();
     assert_eq!(count(&db, "issue_comments"), 0, "the thread goes whole");
+}
+
+#[test]
+fn links_an_issue_to_its_orgs_pull_requests_until_either_end_goes() {
+    let db = with_an_issue();
+    add_repository(&db, "app", ("acme", "app"), "The app.", None);
+    add_repository(&db, "www", ("acme", "www"), "The site.", None);
+    db.execute(
+        "INSERT INTO repositories (id, org_id, owner, name, description, created_by,
+                                   created_at, updated_at)
+         VALUES ('theirs', 'globex', 'globex', 'app', 'Theirs.', 'jane', 1, 1)",
+        [],
+    )
+    .unwrap();
+    // Links issue "a" (Acme's) to PR `number` of `repository`, as of `org`.
+    let link = |org: &str, repository: &str, number: i64| {
+        db.execute(
+            "INSERT INTO issue_pulls (org_id, issue_id, repository_id, number, created_by,
+                                      created_at)
+             VALUES (?1, 'a', ?2, ?3, 'jane', 5)",
+            params![org, repository, number],
+        )
+    };
+
+    assert!(link("acme", "app", 118).is_ok());
+    assert!(link("acme", "app", 119).is_ok(), "another PR of it");
+    assert!(
+        link("acme", "www", 118).is_ok(),
+        "the same number elsewhere"
+    );
+    assert!(link("acme", "app", 118).is_err(), "each once");
+    assert!(link("acme", "app", 0).is_err(), "numbers start at 1");
+    assert!(link("acme", "theirs", 1).is_err(), "Globex's repository");
+    assert!(link("globex", "theirs", 1).is_err(), "Acme's issue");
+    assert!(link("acme", "nothing", 1).is_err(), "no such repository");
+
+    db.execute("DELETE FROM repositories WHERE id = 'app'", [])
+        .unwrap();
+    assert_eq!(
+        count(&db, "issue_pulls"),
+        1,
+        "a repository goes with its links"
+    );
+    assert_eq!(count(&db, "issues"), 1);
+    db.execute("DELETE FROM issues WHERE id = 'a'", []).unwrap();
+    assert_eq!(count(&db, "issue_pulls"), 0, "an issue goes with its links");
+    assert_eq!(count(&db, "repositories"), 2);
 }
 
 /// Adds Acme's project `id`, named `name`, planned, with no priority.

@@ -2,15 +2,15 @@
 
 ## Working in stages
 
-- Split any change larger than a single focused edit into stages, each one a coherent step
-  that builds and passes its checks on its own.
-- Before each stage, brief the user: what you are about to do, and what you deliberately will
-  not do in it. Then start at once; do not wait for feedback on the brief.
+- Split any change larger than one focused edit into stages, each building and passing alone.
+- Before each stage, brief the user on what you'll do and deliberately won't; then start at once.
 - Once a stage is done, neither commit nor stage it (`git add`, only right before a commit the
   user asked for). Stop, brief the user on what you did (what changed, what was checked, what is
   left open), and wait for their feedback before committing or starting the next stage.
 - Never start the desktop app's or the extension's servers yourself (`pnpm dev`, `tauri dev`,
   Vite): the user runs them, and checks the screens.
+- Run what takes a while (tests, typechecks, lints, builds) in the background, and keep working
+  or take the user's next message meanwhile: never sit waiting on it; read its result once done.
 
 ## Workspaces
 
@@ -113,10 +113,10 @@ on this project are not experienced Rust programmers. When writing or changing R
   `api` and `core`, also `cargo clippy --lib --target wasm32-unknown-unknown -- -D warnings` in
   their folder (only the library is built for wasm). Tests through the API run on its real build
   in `wrangler dev` (`xsocial_testing::shared`, `remote::tests::Test`): `pnpm install` first.
-- Check only what you changed, never the whole workspace: the desktop's tests you wrote or touched
-  by name (`cargo test -p xsocial --lib remote::strategy::tests::drafts_…`); the API's all at once,
-  `pnpm api test` (api/tests.sh, ~40 s; `-- drafts` keeps names holding it), never one `--test`
-  file after another; clippy on the crate changed, and Biome, `tsc` and vitest on files touched.
+- Check only what you changed, never a whole workspace or package: the API's test files touched,
+  through cargo (`pnpm api test -- --test diffs reads_a`, `-- --lib` for src/; api/tests.sh is the
+  release's); the desktop's by name (`cargo test -p xsocial --lib remote::…::drafts_…`); clippy
+  on the crate changed; Biome and vitest on the files touched; `tsc` only in the workspaces touched.
 
 ## Editing files
 
@@ -141,15 +141,16 @@ on this project are not experienced Rust programmers. When writing or changing R
 
 ## React
 
-- Compose declaratively: a component reads as its parts (`<Header />`, `<Messages />`,
-  `<Composer />`), and each part decides itself whether to render.
+- Compose declaratively: a component reads as its parts (`<Header />`, `<Messages />`), each
+  deciding itself whether to render; shared UI takes what varies as props and embeds anywhere.
 - No `&&` or ternaries in JSX; branch with flat early-return `if`s. A `.map` renders one
   component per item (`items.map((item) => <Item key={…} item={item} />)`), never inline markup.
-- Shared UI takes what varies as props and embeds anywhere.
-- Loading is a skeleton in the content's shape, never a spinner or "Loading…" (that text for
-  screen readers only, `sr-only`); the one spinner is a `Button` waiting on its submit (`busy`).
-- No `{/* … */}` comments in JSX. Explain markup in a comment above the component, or move
-  the commented part into a small component whose name says it.
+- Loading: a skeleton in the content's shape at first (never "Loading…", but `sr-only`); after,
+  the last answer (`useCommand`'s `cache`), reloaded behind a bar `Spinner` (or `Button`'s `busy`).
+- Every action is optimistic: its outcome shows at once (React's `useOptimistic`, set in a
+  `startTransition`), the command runs, then the action awaits the reload (`await reload()`), so
+  the change holds until the truth replaces it; a failure toasts, the reload undoes it.
+- No `{/* … */}` in JSX: explain markup above the component, or in a small component's name.
 
 ## Desktop
 
@@ -186,8 +187,8 @@ on this project are not experienced Rust programmers. When writing or changing R
   and the tool (`models/proposals/read.rs`, `page`). The window and the panel load it with
   `usePages` (`@xsocial/ui`; the window's `hooks/pages.ts` reloads on `monitor-changed`), ending
   it with `More`, which asks for the next page as it scrolls near.
-- Errors not tied to one field show as toasts (`toast()` in `desktop/src/toasts.ts`);
-  `useCommand` and `attempt` raise them for you.
+- Errors not tied to one field show as toasts (`toast()` in `desktop/src/toasts.ts`, which
+  `useCommand` and `attempt` raise for you); something done that shows nowhere else, `toastDone()`.
 - The app bundles its channel's built extension (`bundle.resources` in `tauri.conf.json` and
   `tauri.dev.conf.json`), so `extension/dist` and `extension/dist-dev` must exist before any
   `cargo` command: turbo builds them for `pnpm desktop …`; else run `pnpm extension build`.

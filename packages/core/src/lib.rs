@@ -10,18 +10,22 @@
 //! One module per table, as the desktop's `models/` are: `xsocial_core::runs::Status`.
 
 pub mod activities;
+pub mod annotations;
 pub mod assets;
 pub mod changes;
 pub mod channels;
 pub mod comments;
+pub mod diffs;
 pub mod edits;
 pub mod engagements;
 pub mod github;
 pub mod given;
+pub mod graphql;
 pub mod ideas;
 pub mod imports;
 pub mod insights;
 pub mod issues;
+pub mod layers;
 pub mod leads;
 pub mod limits;
 pub mod live;
@@ -33,6 +37,7 @@ pub mod priority;
 pub mod proposals;
 pub mod publications;
 pub mod publora;
+pub mod pulls;
 pub mod refs;
 pub mod runs;
 pub mod schedules;

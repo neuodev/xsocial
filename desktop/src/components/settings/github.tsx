@@ -1,10 +1,12 @@
-import { Button, IconButton, Skeleton } from "@xsocial/ui";
+import { Button, IconButton, Menu, Patch, Skeleton } from "@xsocial/ui";
 import { Pencil, Trash2 } from "lucide-react";
 import { type FormEvent, useState } from "react";
 
 import { api, attempt, type Repository, type Status } from "@/api";
+import { SIZES, setCodeSize, useCodeSize } from "@/code";
 import { Unavailable } from "@/components/common/unavailable";
 import { Block, Group, Row } from "@/components/settings/card";
+import { RepositoryLayers } from "@/components/settings/layers";
 import { Secret } from "@/components/settings/secret";
 import { type Loaded, useCommand } from "@/hooks/command";
 
@@ -15,7 +17,8 @@ const MAX_CONTEXT = 4000;
 
 // The GitHub page: the token the agent reads the org's repositories with, which stays on
 // Xsocial's server, and the repositories it reads, each a row with what it is, edited (a block in
-// its place) or taken off from its buttons; a new one is added in the last block. Both are the
+// its place) or taken off from its buttons, its layers under it (the order its pull requests'
+// changed files are read in: layers.tsx); a new one is added in the last block. All of it the
 // admins' to change: the API refuses a member, with a toast.
 //
 //   Token
@@ -30,12 +33,27 @@ const MAX_CONTEXT = 4000;
 //   │ acme/app                                               ✎ 🗑   │
 //   │ The desktop app and API                                       │
 //   ├──────────────────────────────────────────────────────────────┤
+//   │ Layers                                                        │
+//   │ ⠿ 1  Schema  SQL migrations under `api/migrations`        🗑   │
+//   │ [Name] [Which files it holds] (Add layer)                     │
+//   ├──────────────────────────────────────────────────────────────┤
 //   │ Add a repository                                              │
 //   │ [acme/app, or its address on github.com                     ] │
 //   │ [What it is                                                 ] │
 //   │ [What to know reading it                                    ] │
 //   │ (Add repository)                                              │
 //   └──────────────────────────────────────────────────────────────┘
+//   Pull requests
+//   ┌──────────────────────────────────────────────────────────────┐
+//   │ Code font size                                       (12px ▾) │
+//   │ ┌──────────────────────────────────────────────────────────┐ │
+//   │ │ 1  const config = {                                       │ │
+//   │ │ ▌  debug: true,                     (a sample change, at  │ │
+//   │ │ ▌4 headers: { … },                   the size picked)     │ │
+//   │ └──────────────────────────────────────────────────────────┘ │
+//   └──────────────────────────────────────────────────────────────┘
+//
+// The code font size is this window's alone (code.ts), like its theme.
 export function Github({ status, onChanged }: { status: Status; onChanged: () => void }) {
 	const [repositories] = useCommand(api.repositories);
 	return (
@@ -61,7 +79,52 @@ export function Github({ status, onChanged }: { status: Status; onChanged: () =>
 				<RepositoryList repositories={repositories} />
 				<AddRepository />
 			</Group>
+			<Group title="Pull requests">
+				<Row label="Code font size" help="How big a pull request's code is, in pixels.">
+					<CodeSize />
+				</Row>
+				<Block>
+					<div className="overflow-hidden rounded-card border border-code-edge">
+						<Patch patch={SAMPLE} language="typescript" />
+					</div>
+				</Block>
+			</Group>
 		</>
+	);
+}
+
+// A change shown under the code font size, as Linear's settings show one, for the size picked to
+// be seen on real code: a pull request's patch, drawn as a pull request's page draws it.
+const SAMPLE = [
+	"@@ -1,8 +1,9 @@",
+	" const config = {",
+	'   apiUrl: "https://api.example.com",',
+	"   timeout: 5000,",
+	"-  debug: true,",
+	'+  headers: { "Content-Type": "application/json" },',
+	" };",
+	"-async function fetchUser(id: string): Promise<User> {",
+	"-  const url = `${config.apiUrl}/users/${id}`;",
+	"+async function fetchUser(id: string): Promise<User | null> {",
+	"+  const url = `${config.apiUrl}/v2/users/${id}`;",
+	"   const res = await fetch(url);",
+	"+  return res.ok ? res.json() : null;",
+].join("\n");
+
+// Each code font size offered, Linear's: "10px" to "24px".
+const SIZE_OPTIONS = SIZES.map((size) => ({ value: String(size), label: `${size}px` }));
+
+// The code's font size as a menu of every size, the chosen one checked; it applies at once and
+// holds for the next launch (code.ts). Only this window's.
+function CodeSize() {
+	const size = useCodeSize();
+	return (
+		<Menu
+			aria-label="Code font size"
+			value={String(size)}
+			options={SIZE_OPTIONS}
+			onChange={(picked) => setCodeSize(Number(picked))}
+		/>
 	);
 }
 
@@ -104,26 +167,29 @@ function fullName(repository: Repository): string {
 	return `${repository.owner}/${repository.name}`;
 }
 
-// A repository as a row, its name and what it is, with edit and remove buttons; while editing,
-// its form, as a block in its place.
+// A repository as a row, its name and what it is, with edit and remove buttons, its layers in a
+// block under it (layers.tsx); while editing, its form, as a block in its place.
 function RepositoryItem({ repository }: { repository: Repository }) {
 	const [editing, setEditing] = useState(false);
 	const name = fullName(repository);
 	if (editing) return <EditRepository repository={repository} onDone={() => setEditing(false)} />;
 	return (
-		<Row label={name} help={repository.description}>
-			<IconButton
-				label={`Edit ${name}`}
-				icon={<Pencil aria-hidden="true" className="size-4" />}
-				onClick={() => setEditing(true)}
-			/>
-			<IconButton
-				label={`Remove ${name}`}
-				hint="The agent no longer reads it. Nothing changes on GitHub."
-				icon={<Trash2 aria-hidden="true" className="size-4" />}
-				onClick={() => attempt(() => api.removeRepository(name))}
-			/>
-		</Row>
+		<>
+			<Row label={name} help={repository.description}>
+				<IconButton
+					label={`Edit ${name}`}
+					icon={<Pencil aria-hidden="true" className="size-4" />}
+					onClick={() => setEditing(true)}
+				/>
+				<IconButton
+					label={`Remove ${name}`}
+					hint="The agent no longer reads it. Nothing changes on GitHub."
+					icon={<Trash2 aria-hidden="true" className="size-4" />}
+					onClick={() => attempt(() => api.removeRepository(name))}
+				/>
+			</Row>
+			<RepositoryLayers repository={name} />
+		</>
 	);
 }
 

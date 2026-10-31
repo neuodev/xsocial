@@ -16,6 +16,7 @@ import type * as Y from "yjs";
 import { DrawnCaret } from "@/editor/caret";
 import { Directions } from "@/editor/direction";
 import { tidy } from "@/editor/editor";
+import { Fences } from "@/editor/fences";
 import { lineDoc, lineText, postDoc, postText } from "@/editor/plain";
 import { fillWith, replaceWith, type Shared, sharing } from "@/editor/shared";
 import { useLatest } from "@/latest";
@@ -141,10 +142,11 @@ export function TextEditor({
 
 	// A field of its own shows a new `value`, unless typed in, when it takes it in around the
 	// caret if it `follows` and the value isn't its own edit back; a shared one shows its copy.
+	// Emptied by its screen (`isCleared`: a comment sent with ⌘↵), it shows so even typed in.
 	useEffect(() => {
 		if (editor === null || shared !== undefined) return;
 		if (textOf(format, editor) === value) return;
-		if (!editor.isFocused) return show(editor, format, value);
+		if (!editor.isFocused || isCleared(told.current, value)) return show(editor, format, value);
 		if (follows && format !== "markdown" && !isEcho(told.current, value)) {
 			followed(editor, format, value);
 		}
@@ -203,6 +205,18 @@ export function isEcho(told: readonly string[], value: string): boolean {
 	if (told.includes(value)) return true;
 	const last = told.at(-1);
 	return value.trim() === "" && last !== undefined && last.trim() === "";
+}
+
+// Whether `value` empties the field from its screen, not its own edit back: a text sent (a
+// comment's box, ⌘↵ pressed in it) is cleared while the field still has the caret.
+//
+// | told              | value | cleared |
+// | ----------------- | ----- | ------- |
+// | ["Fixed", "Fixed."] | ""  | yes: sent |
+// | ["Fixed", ""]     | ""    | no: typed away |
+// | ["Fixed"]         | "Fix" | no: not empty |
+export function isCleared(told: readonly string[], value: string): boolean {
+	return value === "" && !isEcho(told, value);
 }
 
 // Takes `value` into a plain field being typed in: only the span between what stayed at its
@@ -268,6 +282,7 @@ function extensionsOf(
 				...undo,
 			}),
 			Markdown,
+			Fences,
 			...common,
 		];
 	}

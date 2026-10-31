@@ -5,13 +5,15 @@ import { StrictMode } from "react";
 import { createRoot } from "react-dom/client";
 
 import { App } from "@/app";
+import { startCodeSize } from "@/code";
 import { startSize } from "@/size";
 import { startTheme } from "@/theme";
 
 // What the window does before the app draws: follow the system's light or dark, keep its text
-// size, and never let a file dropped where nothing takes it replace the app.
+// and code sizes, and never let a file dropped where nothing takes it replace the app.
 startTheme();
 startSize();
+startCodeSize();
 startDrops();
 
 // The app, drawn into index.html's one element.

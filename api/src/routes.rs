@@ -140,6 +140,10 @@
 //! POST   /v1/orgs/<org>/issues/<id or number>/comments  comment on it
 //! PUT    /v1/orgs/<org>/issue-comments/<id>   edit one                           (its writer)
 //! DELETE /v1/orgs/<org>/issue-comments/<id>   remove one                  (its writer, admins)
+//! GET    /v1/orgs/<org>/issues/<id or number>/pulls     its pull requests, live from GitHub
+//! POST   /v1/orgs/<org>/issues/<id or number>/pulls     link one
+//! DELETE /v1/orgs/<org>/issues/<id or number>/pulls/<repository>/<number>   unlink one
+//! GET    /v1/orgs/<org>/pulls                 a page of its repositories' pull requests (?search=)
 //! GET    /v1/orgs/<org>/projects              a page of its projects (?status=)
 //! POST   /v1/orgs/<org>/projects              add one
 //! GET    /v1/orgs/<org>/projects/<id>         one project
@@ -221,6 +225,18 @@
 //! POST   /v1/orgs/<org>/repositories          list one                           (admins)
 //! PUT    /v1/orgs/<org>/repositories/<id>     say anew what one is               (admins)
 //! DELETE /v1/orgs/<org>/repositories/<id>     take one off                       (admins)
+//! GET    /v1/orgs/<org>/repositories/<id>/layers   its layers, in their order
+//! PUT    /v1/orgs/<org>/repositories/<id>/layers   set them, the whole list         (admins)
+//! GET    /v1/orgs/<org>/repositories/<id>/pulls/<number>/diffs   a PR's diffs, newest first
+//! POST   /v1/orgs/<org>/repositories/<id>/pulls/<number>/diffs   start one, superseding
+//! GET    /v1/orgs/<org>/diffs/<id>            one diff
+//! GET    /v1/orgs/<org>/diffs/<id>/files      its snapshot of the changed files
+//! POST   /v1/orgs/<org>/diffs/lease           the oldest of mine to build, with a lease
+//! POST   /v1/orgs/<org>/diffs/<id>/lease      its heartbeat, under the lease
+//! POST   /v1/orgs/<org>/diffs/<id>/answer     its groups, under the lease
+//! POST   /v1/orgs/<org>/diffs/<id>/fail       why it couldn't be built, under the lease
+//! GET    /v1/orgs/<org>/diffs/<id>/views      its files the member marked viewed
+//! PUT    /v1/orgs/<org>/diffs/<id>/views      mark them viewed, or not
 //! POST   /v1/orgs/<org>/github/graphql        ask GitHub a query with its token, only reading
 //!
 //! GET    /v1/orgs/<org>/strategy              its strategy
@@ -645,6 +661,22 @@ pub enum Route<'a> {
         org: &'a str,
         comment: &'a str,
     },
+    IssuePulls {
+        org: &'a str,
+        issue: &'a str,
+    },
+    LinkPull {
+        org: &'a str,
+        issue: &'a str,
+    },
+    /// The PR `number` of the org's repository `repository` (its id).
+    UnlinkPull {
+        org: &'a str,
+        issue: &'a str,
+        repository: &'a str,
+        number: &'a str,
+    },
+    Pulls(&'a str),
     Projects(&'a str),
     AddProject(&'a str),
     Project {
@@ -808,6 +840,104 @@ pub enum Route<'a> {
     RemoveRepository {
         org: &'a str,
         repository: &'a str,
+    },
+    RepositoryLayers {
+        org: &'a str,
+        repository: &'a str,
+    },
+    SetRepositoryLayers {
+        org: &'a str,
+        repository: &'a str,
+    },
+    /// The PR `number` of the org's repository `repository` (its id).
+    PullDiffs {
+        org: &'a str,
+        repository: &'a str,
+        number: &'a str,
+    },
+    StartDiff {
+        org: &'a str,
+        repository: &'a str,
+        number: &'a str,
+    },
+    Diff {
+        org: &'a str,
+        diff: &'a str,
+    },
+    DiffFiles {
+        org: &'a str,
+        diff: &'a str,
+    },
+    /// Building a diff, by a desktop of the member who started it: its lease, its heartbeat, its
+    /// answer, or why it failed.
+    LeaseDiff(&'a str),
+    RenewDiff {
+        org: &'a str,
+        diff: &'a str,
+    },
+    AnswerDiff {
+        org: &'a str,
+        diff: &'a str,
+    },
+    FailDiff {
+        org: &'a str,
+        diff: &'a str,
+    },
+    /// The diff's files the member marked viewed, and marking them.
+    DiffViews {
+        org: &'a str,
+        diff: &'a str,
+    },
+    MarkDiffViews {
+        org: &'a str,
+        diff: &'a str,
+    },
+    /// A repository's file at a commit (`?path=…&ref=<sha>`): a PR's SVG before and after.
+    RepositoryContent {
+        org: &'a str,
+        repository: &'a str,
+    },
+    /// A pull request's files as GitHub lists them now, before any diff.
+    PullFiles {
+        org: &'a str,
+        repository: &'a str,
+        number: &'a str,
+    },
+    /// A pull request's annotations on its lines, and making one; one annotation, its comment,
+    /// resolving it, removing it and replying under it; one reply.
+    PullAnnotations {
+        org: &'a str,
+        repository: &'a str,
+        number: &'a str,
+    },
+    AddAnnotation {
+        org: &'a str,
+        repository: &'a str,
+        number: &'a str,
+    },
+    EditAnnotation {
+        org: &'a str,
+        annotation: &'a str,
+    },
+    ResolveAnnotation {
+        org: &'a str,
+        annotation: &'a str,
+    },
+    RemoveAnnotation {
+        org: &'a str,
+        annotation: &'a str,
+    },
+    ReplyToAnnotation {
+        org: &'a str,
+        annotation: &'a str,
+    },
+    EditAnnotationReply {
+        org: &'a str,
+        reply: &'a str,
+    },
+    RemoveAnnotationReply {
+        org: &'a str,
+        reply: &'a str,
     },
     QueryGithub(&'a str),
 
@@ -1203,6 +1333,30 @@ pub fn route<'a>(method: &Method, path: &'a str) -> Routed<'a> {
             (Method::Put, Route::EditIssueComment { org, comment }),
             (Method::Delete, Route::RemoveIssueComment { org, comment }),
         ]),
+        // An issue's pull requests, and the picker's search of the org's.
+        ["v1", "orgs", org, "issues", issue, "pulls"] => to(&[
+            (Method::Get, Route::IssuePulls { org, issue }),
+            (Method::Post, Route::LinkPull { org, issue }),
+        ]),
+        [
+            "v1",
+            "orgs",
+            org,
+            "issues",
+            issue,
+            "pulls",
+            repository,
+            number,
+        ] => to(&[(
+            Method::Delete,
+            Route::UnlinkPull {
+                org,
+                issue,
+                repository,
+                number,
+            },
+        )]),
+        ["v1", "orgs", org, "pulls"] => to(&[(Method::Get, Route::Pulls(org))]),
         ["v1", "orgs", org, "projects"] => to(&[
             (Method::Get, Route::Projects(org)),
             (Method::Post, Route::AddProject(org)),
@@ -1347,6 +1501,122 @@ pub fn route<'a>(method: &Method, path: &'a str) -> Routed<'a> {
         ["v1", "orgs", org, "repositories", repository] => to(&[
             (Method::Put, Route::UpdateRepository { org, repository }),
             (Method::Delete, Route::RemoveRepository { org, repository }),
+        ]),
+        // A repository's layers, read by any member, set whole by its admins.
+        ["v1", "orgs", org, "repositories", repository, "layers"] => to(&[
+            (Method::Get, Route::RepositoryLayers { org, repository }),
+            (Method::Put, Route::SetRepositoryLayers { org, repository }),
+        ]),
+        // A repository's file at a commit, read by any member.
+        ["v1", "orgs", org, "repositories", repository, "contents"] => {
+            to(&[(Method::Get, Route::RepositoryContent { org, repository })])
+        }
+        // A pull request's files as GitHub lists them now, before any diff orders them.
+        [
+            "v1",
+            "orgs",
+            org,
+            "repositories",
+            repository,
+            "pulls",
+            number,
+            "files",
+        ] => to(&[(
+            Method::Get,
+            Route::PullFiles {
+                org,
+                repository,
+                number,
+            },
+        )]),
+        // A pull request's diffs: read by any member, started by any; one diff, and its files.
+        [
+            "v1",
+            "orgs",
+            org,
+            "repositories",
+            repository,
+            "pulls",
+            number,
+            "diffs",
+        ] => to(&[
+            (
+                Method::Get,
+                Route::PullDiffs {
+                    org,
+                    repository,
+                    number,
+                },
+            ),
+            (
+                Method::Post,
+                Route::StartDiff {
+                    org,
+                    repository,
+                    number,
+                },
+            ),
+        ]),
+        // Building one, by the desktop of the member who started it: `lease` before any id.
+        ["v1", "orgs", org, "diffs", "lease"] => to(&[(Method::Post, Route::LeaseDiff(org))]),
+        ["v1", "orgs", org, "diffs", diff] => to(&[(Method::Get, Route::Diff { org, diff })]),
+        ["v1", "orgs", org, "diffs", diff, "files"] => {
+            to(&[(Method::Get, Route::DiffFiles { org, diff })])
+        }
+        ["v1", "orgs", org, "diffs", diff, "lease"] => {
+            to(&[(Method::Post, Route::RenewDiff { org, diff })])
+        }
+        ["v1", "orgs", org, "diffs", diff, "answer"] => {
+            to(&[(Method::Post, Route::AnswerDiff { org, diff })])
+        }
+        ["v1", "orgs", org, "diffs", diff, "fail"] => {
+            to(&[(Method::Post, Route::FailDiff { org, diff })])
+        }
+        ["v1", "orgs", org, "diffs", diff, "views"] => to(&[
+            (Method::Get, Route::DiffViews { org, diff }),
+            (Method::Put, Route::MarkDiffViews { org, diff }),
+        ]),
+        // A pull request's annotations: read, made, resolved and replied to by any member.
+        [
+            "v1",
+            "orgs",
+            org,
+            "repositories",
+            repository,
+            "pulls",
+            number,
+            "annotations",
+        ] => to(&[
+            (
+                Method::Get,
+                Route::PullAnnotations {
+                    org,
+                    repository,
+                    number,
+                },
+            ),
+            (
+                Method::Post,
+                Route::AddAnnotation {
+                    org,
+                    repository,
+                    number,
+                },
+            ),
+        ]),
+        ["v1", "orgs", org, "annotations", annotation] => to(&[
+            (Method::Put, Route::EditAnnotation { org, annotation }),
+            (Method::Delete, Route::RemoveAnnotation { org, annotation }),
+        ]),
+        ["v1", "orgs", org, "annotations", annotation, "resolved"] => {
+            to(&[(Method::Put, Route::ResolveAnnotation { org, annotation })])
+        }
+        ["v1", "orgs", org, "annotations", annotation, "replies"] => {
+            to(&[(Method::Post, Route::ReplyToAnnotation { org, annotation })])
+        }
+        ["v1", "orgs", org, "annotation-replies", reply] => to(&[
+            (Method::Put, Route::EditAnnotationReply { org, reply }),
+            (Method::Delete, Route::RemoveAnnotationReply { org, reply }),
         ]),
         ["v1", "orgs", org, "github", "graphql"] => to(&[(Method::Post, Route::QueryGithub(org))]),
 
@@ -2278,6 +2548,184 @@ mod tests {
                 },
             ),
             (
+                Method::Get,
+                "/v1/orgs/o/repositories/r/layers",
+                Route::RepositoryLayers {
+                    org: "o",
+                    repository: "r",
+                },
+            ),
+            (
+                Method::Put,
+                "/v1/orgs/o/repositories/r/layers",
+                Route::SetRepositoryLayers {
+                    org: "o",
+                    repository: "r",
+                },
+            ),
+            (
+                Method::Get,
+                "/v1/orgs/o/repositories/r/pulls/118/diffs",
+                Route::PullDiffs {
+                    org: "o",
+                    repository: "r",
+                    number: "118",
+                },
+            ),
+            (
+                Method::Post,
+                "/v1/orgs/o/repositories/r/pulls/118/diffs",
+                Route::StartDiff {
+                    org: "o",
+                    repository: "r",
+                    number: "118",
+                },
+            ),
+            (
+                Method::Get,
+                "/v1/orgs/o/diffs/d",
+                Route::Diff {
+                    org: "o",
+                    diff: "d",
+                },
+            ),
+            (
+                Method::Get,
+                "/v1/orgs/o/diffs/d/files",
+                Route::DiffFiles {
+                    org: "o",
+                    diff: "d",
+                },
+            ),
+            (
+                Method::Post,
+                "/v1/orgs/o/diffs/lease",
+                Route::LeaseDiff("o"),
+            ),
+            (
+                Method::Post,
+                "/v1/orgs/o/diffs/d/lease",
+                Route::RenewDiff {
+                    org: "o",
+                    diff: "d",
+                },
+            ),
+            (
+                Method::Post,
+                "/v1/orgs/o/diffs/d/answer",
+                Route::AnswerDiff {
+                    org: "o",
+                    diff: "d",
+                },
+            ),
+            (
+                Method::Post,
+                "/v1/orgs/o/diffs/d/fail",
+                Route::FailDiff {
+                    org: "o",
+                    diff: "d",
+                },
+            ),
+            (
+                Method::Get,
+                "/v1/orgs/o/diffs/d/views",
+                Route::DiffViews {
+                    org: "o",
+                    diff: "d",
+                },
+            ),
+            (
+                Method::Put,
+                "/v1/orgs/o/diffs/d/views",
+                Route::MarkDiffViews {
+                    org: "o",
+                    diff: "d",
+                },
+            ),
+            (
+                Method::Get,
+                "/v1/orgs/o/repositories/r/contents",
+                Route::RepositoryContent {
+                    org: "o",
+                    repository: "r",
+                },
+            ),
+            (
+                Method::Get,
+                "/v1/orgs/o/repositories/r/pulls/118/files",
+                Route::PullFiles {
+                    org: "o",
+                    repository: "r",
+                    number: "118",
+                },
+            ),
+            (
+                Method::Get,
+                "/v1/orgs/o/repositories/r/pulls/118/annotations",
+                Route::PullAnnotations {
+                    org: "o",
+                    repository: "r",
+                    number: "118",
+                },
+            ),
+            (
+                Method::Post,
+                "/v1/orgs/o/repositories/r/pulls/118/annotations",
+                Route::AddAnnotation {
+                    org: "o",
+                    repository: "r",
+                    number: "118",
+                },
+            ),
+            (
+                Method::Put,
+                "/v1/orgs/o/annotations/a",
+                Route::EditAnnotation {
+                    org: "o",
+                    annotation: "a",
+                },
+            ),
+            (
+                Method::Delete,
+                "/v1/orgs/o/annotations/a",
+                Route::RemoveAnnotation {
+                    org: "o",
+                    annotation: "a",
+                },
+            ),
+            (
+                Method::Put,
+                "/v1/orgs/o/annotations/a/resolved",
+                Route::ResolveAnnotation {
+                    org: "o",
+                    annotation: "a",
+                },
+            ),
+            (
+                Method::Post,
+                "/v1/orgs/o/annotations/a/replies",
+                Route::ReplyToAnnotation {
+                    org: "o",
+                    annotation: "a",
+                },
+            ),
+            (
+                Method::Put,
+                "/v1/orgs/o/annotation-replies/p",
+                Route::EditAnnotationReply {
+                    org: "o",
+                    reply: "p",
+                },
+            ),
+            (
+                Method::Delete,
+                "/v1/orgs/o/annotation-replies/p",
+                Route::RemoveAnnotationReply {
+                    org: "o",
+                    reply: "p",
+                },
+            ),
+            (
                 Method::Post,
                 "/v1/orgs/o/github/graphql",
                 Route::QueryGithub("o"),
@@ -2487,6 +2935,33 @@ mod tests {
                     comment: "c",
                 },
             ),
+            (
+                Method::Get,
+                "/v1/orgs/o/issues/42/pulls",
+                Route::IssuePulls {
+                    org: "o",
+                    issue: "42",
+                },
+            ),
+            (
+                Method::Post,
+                "/v1/orgs/o/issues/42/pulls",
+                Route::LinkPull {
+                    org: "o",
+                    issue: "42",
+                },
+            ),
+            (
+                Method::Delete,
+                "/v1/orgs/o/issues/42/pulls/r/118",
+                Route::UnlinkPull {
+                    org: "o",
+                    issue: "42",
+                    repository: "r",
+                    number: "118",
+                },
+            ),
+            (Method::Get, "/v1/orgs/o/pulls", Route::Pulls("o")),
             (Method::Get, "/v1/orgs/o/projects", Route::Projects("o")),
             (
                 Method::Put,

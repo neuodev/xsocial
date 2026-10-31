@@ -11,6 +11,7 @@
 //!
 //! The content's commands (ideas, their groups, content tags) are in commands/content.rs.
 
+pub mod annotations;
 pub mod assets;
 pub mod content;
 pub mod github;
@@ -19,6 +20,7 @@ pub mod live;
 pub mod metrics;
 pub mod projects;
 pub mod publications;
+pub mod pulls;
 pub mod refs;
 pub mod skills;
 pub mod strategy;

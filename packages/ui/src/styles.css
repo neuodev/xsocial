@@ -37,6 +37,41 @@
 	   reads on both. */
 	--color-removed: #ffe9e9;
 	--color-added: #e3f6e8;
+	/* A pull request's state, in GitHub's own colours, so it reads as it does there
+	   (issues/pulls.tsx): open green, merged purple; closed is `error`, a draft `mute`. */
+	--color-pull-open: #1a7f37;
+	--color-pull-merged: #8250df;
+
+	/* The Linear design DESIGN.md moves to (its migration note), verbatim from it, named apart
+	   from the tokens above while both live: new UI uses these. Text by rank (§2 Text): titles
+	   `fg-primary`, body `fg-secondary`, meta `fg-tertiary`, line numbers `fg-quaternary`; the
+	   raised surface of cards and code blocks; a code block's edge and a card's row divider
+	   (§2 Borders); a diff's lines added and removed (§2 Accent & semantic); and the two hues
+	   meaning good and bad, as "+412 −37" reads. */
+	--color-fg-primary: lch(9.794 0 282);
+	--color-fg-secondary: lch(19.588 1.25 282);
+	--color-fg-tertiary: lch(39.176 1.25 282);
+	--color-fg-quaternary: lch(64.64 1.25 282);
+	--color-raised: lch(100 0 282);
+	--color-code-edge: lch(91.9 0 282);
+	--color-divider: lch(0 0 0 / 0.088);
+	--color-diff-add: lch(94.733 9.903 148.136);
+	--color-diff-remove: lch(97.112 3.635 17.957);
+	--color-success: lch(60 64.37 141.95);
+	--color-danger: lch(58 73 29);
+	/* What was there changed, as a diff's gutter marks it: DESIGN.md's warning hue (§2). */
+	--color-modified: lch(80 90 85);
+	/* Inline code's faint wash and ring (§8). */
+	--color-code-inline: lch(20 50 286.91 / 0.05);
+	--color-code-ring: lch(86.5 0 282);
+	/* The one accent and the text on it (§2), and a checkbox's edge (§7). */
+	--color-accent: lch(53 52.26 286.91);
+	--color-on-accent: lch(100 5 286.91);
+	--color-check-edge: lch(66 1 282);
+	/* A menu's surface, its edge and its highlighted option (§2 Surfaces, Borders). */
+	--color-popover: lch(100 0 282);
+	--color-popover-edge: lch(91.9 0 282);
+	--color-menu-highlight: lch(95 0 282);
 	/* What dims the window behind a dialog: dark in both themes, so the dialog stands out (an
 	   ink-based veil turns near-white in dark mode and washes the window out instead). */
 	--color-scrim: rgba(10, 10, 10, 0.35);
@@ -61,6 +96,10 @@
 
 	--radius-*: initial;
 	--radius-sm: 6px;
+	/* The Linear design's inline code (DESIGN.md §8), and its rows, inputs and cards (§4), for
+	   new UI. */
+	--radius-code: 3px;
+	--radius-card: 8px;
 	--radius-md: 12px;
 	--radius-lg: 16px;
 	--radius-pill: 100px;
@@ -94,8 +133,29 @@
 	--text-button-md: calc(14px * var(--text-scale));
 	--text-button-md--line-height: calc(20px * var(--text-scale));
 	--text-button-md--font-weight: 500;
+	/* The Linear design's (DESIGN.md §3), for new UI: 15/600 section heads, 13px the default UI
+	   text (labels at 500), 12px meta, and code 12px on a 20px line, as its code blocks set it
+	   (§8). */
+	--text-section: calc(15px * var(--text-scale));
+	--text-section--line-height: calc(22px * var(--text-scale));
+	--text-section--font-weight: 600;
+	--text-ui: calc(13px * var(--text-scale));
+	--text-ui--line-height: calc(20px * var(--text-scale));
+	--text-meta: calc(12px * var(--text-scale));
+	--text-meta--line-height: calc(16px * var(--text-scale));
+	/* Code's own size, picked apart from the text's (an app sets `--code-size`; 12px until it
+	   does), its line 5/3 of it rounded to a whole pixel: 12px on 20px, 16px on 27px (26.67). A
+	   fractional line set a diff's rows at fractional offsets, and each row's edge, blended with
+	   the canvas behind, drew a dark seam between every two lines. */
+	--text-code: var(--code-size);
+	--text-code--line-height: round(calc(var(--code-size) * 5 / 3), 1px);
+	/* Inline code a touch smaller than the text around it, as DESIGN.md's (14.06px in 15px). */
+	--text-inline-code: 0.94em;
 
 	--shadow-whisper: 0px 1px 1px rgba(0, 0, 0, 0.04);
+	/* A menu's lift (DESIGN.md §4, `--shadow-menu`), for new UI. */
+	--shadow-menu:
+		lch(0 0 0 / 0.02) 0 6px 18px 0, lch(0 0 0 / 0.04) 0 3px 9px 0, lch(0 0 0 / 0.04) 0 1px 1px 0;
 
 	/* The agent's panel coming and going (agent/panel.tsx): floating, it rises 8px into place from
 	   its corner as it fades in, and sinks back as it fades out; docked, its column widens from
@@ -156,6 +216,29 @@
 	--color-warning-deep: #ffb84d;
 	--color-removed: #3a1616;
 	--color-added: #10301c;
+	--color-pull-open: #3fb950;
+	--color-pull-merged: #a371f7;
+	--color-fg-primary: lch(100 0 272);
+	--color-fg-secondary: lch(90.451 1.2 272);
+	--color-fg-tertiary: lch(61.803 1.2 272);
+	--color-fg-quaternary: lch(36.975 1.2 272);
+	--color-raised: lch(9.232 0.85 272);
+	--color-code-edge: lch(16.793 1.93 272);
+	--color-divider: lch(100 0 0 / 0.083);
+	--color-diff-add: lch(17.332 7.346 156.658);
+	--color-diff-remove: lch(17.128 8.229 12.377);
+	--color-success: lch(67.2 64.37 141.95);
+	--color-danger: lch(58 73 29);
+	--color-code-inline: rgba(255, 255, 255, 0.075);
+	--color-code-ring: lch(30.833 1.93 272);
+	--color-accent: lch(47.918 59.303 288.421);
+	--color-on-accent: lch(100 5 288.421);
+	--color-check-edge: lch(39.452 1.425 272);
+	--color-popover: lch(12.72 0.85 272);
+	--color-popover-edge: lch(25.68 1.93 272);
+	--color-menu-highlight: lch(20.82 1.3 272);
+	--shadow-menu:
+		lch(0 0 0 / 0.125) 0 3px 8px 0, lch(0 0 0 / 0.125) 0 2px 5px 0, lch(0 0 0 / 0.125) 0 1px 1px 0;
 	--color-scrim: rgba(0, 0, 0, 0.6);
 	--shadow-whisper: 0px 1px 1px rgba(0, 0, 0, 0.4);
 	color-scheme: dark;
@@ -165,11 +248,53 @@
    utility. An app overrides it inline on <html>. */
 :root {
 	--text-scale: 1;
+	--code-size: 12px;
 }
 
 /* Native controls (checkboxes, scroll bars) follow the theme too. */
 :root[data-theme="light"] {
 	color-scheme: light;
+}
+
+/* A menu opening, Linear's (DESIGN.md §5): it fades in over 40ms and grows from 98% over 150ms,
+   decelerating, from where it opens (Base UI's `--transform-origin`); it closes at once, as it
+   has no transition then and Base UI unmounts it straight away. */
+.menu-pop {
+	transform-origin: var(--transform-origin);
+	transition:
+		opacity 40ms ease-out,
+		transform 150ms cubic-bezier(0.215, 0.61, 0.355, 1);
+}
+.menu-pop[data-starting-style] {
+	opacity: 0;
+	transform: scale(0.98);
+}
+.menu-pop[data-ending-style] {
+	transition: none;
+}
+
+/* What a picture is drawn over (a diff's SVG, pulls/picture.tsx), Zed's image viewer's: a
+   checkerboard of 8px squares in the code's surface and its dividers, so its transparent parts
+   read as such, in either theme. */
+.checker {
+	background-color: var(--color-raised);
+	background-image: conic-gradient(
+		var(--color-divider) 25%,
+		transparent 0 50%,
+		var(--color-divider) 0 75%,
+		transparent 0
+	);
+	background-size: 16px 16px;
+}
+
+/* Code's colours (highlight.ts, patch.tsx), Zed's Ayu themes: each token carries its Ayu Light
+   and its Ayu Dark colour, and shows the one of the app's theme; a token with none keeps the
+   code's own colour. */
+.code-token {
+	color: var(--token-light, inherit);
+}
+:root[data-theme="dark"] .code-token {
+	color: var(--token-dark, inherit);
 }
 
 body {

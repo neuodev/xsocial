@@ -23,6 +23,7 @@ mod commands;
 mod copies;
 mod coverage;
 mod db;
+mod differ;
 mod engagement;
 mod extension;
 mod github;
@@ -74,12 +75,14 @@ use crate::account::Account;
 use crate::backup::Backup;
 use crate::cloud::Cloud;
 use crate::db::Database;
+use crate::differ::progress::Progress;
+use crate::differ::run::Differ;
 use crate::extension::Extension;
 use crate::knowledge::Knowledge;
 use crate::live::{Heard, Live};
 use crate::monitor::Monitor;
 use crate::skills::mirror::Mirror;
-use crate::state::{AppState, LoginItem, Moving, Notify, Wake};
+use crate::state::{AppState, Building, LoginItem, Moving, Notify, Wake};
 use crate::unfinished::Unfinished;
 use crate::updates::Updates;
 use crate::writer::Writer;
@@ -115,6 +118,10 @@ const CHANGED: &str = "monitor-changed";
 const PRESENCE: &str = "monitor-presence";
 const LIVE: &str = "monitor-live";
 const LIVE_RESET: &str = "monitor-live-reset";
+
+/// How far the diff this desktop builds is (differ/progress.rs), as it changes; null once the
+/// build ends.
+const DIFF_PROGRESS: &str = "diff-progress";
 
 /// The tray icon's id, to find it again when the theme changes.
 const TRAY: &str = "main";
@@ -266,6 +273,27 @@ pub fn run() {
             commands::issues::add_issue_label,
             commands::issues::rename_issue_label,
             commands::issues::remove_issue_label,
+            commands::pulls::search_pulls,
+            commands::pulls::issue_pulls,
+            commands::pulls::link_pull,
+            commands::pulls::unlink_pull,
+            commands::pulls::start_diff,
+            commands::pulls::pull_diffs,
+            commands::pulls::diff,
+            commands::pulls::diff_files,
+            commands::pulls::diff_views,
+            commands::pulls::mark_diff_views,
+            commands::pulls::repository_content,
+            commands::pulls::pull_files,
+            commands::pulls::diff_progress,
+            commands::annotations::annotations,
+            commands::annotations::annotate,
+            commands::annotations::edit_annotation,
+            commands::annotations::resolve_annotation,
+            commands::annotations::remove_annotation,
+            commands::annotations::reply_to_annotation,
+            commands::annotations::edit_annotation_reply,
+            commands::annotations::remove_annotation_reply,
             commands::assets::assets,
             commands::assets::asset,
             commands::assets::pick_assets,
@@ -329,6 +357,8 @@ pub fn run() {
             commands::github::add_repository,
             commands::github::update_repository,
             commands::github::remove_repository,
+            commands::github::repository_layers,
+            commands::github::set_repository_layers,
             commands::github::set_github_token,
             commands::feed,
             commands::count_feed,
@@ -583,8 +613,30 @@ fn setup(app: &mut App) -> Result<(), Box<dyn std::error::Error>> {
     app.manage(monitor.clone());
     // Schedules are sent by the org's Durable Object on the API (api/src/publisher.rs), not here.
     let writing = writer.clone();
+
+    // The differ (differ/run.rs) builds the diffs this member started, its patches written into
+    // <app data>/diffs/ while it does; woken when the API says the diffs changed. How far the
+    // build is goes to the window as it changes (`diff-progress`, null once it ends), and is kept
+    // for the state to answer a window opened meanwhile (`diff_progress`).
+    let changed = notify.clone();
+    let building = Building::default();
+    let progressing = building.clone();
+    let handle = app.handle().clone();
+    let differ = Differ::start(
+        account.clone(),
+        dir.join("diffs"),
+        presence.clone(),
+        move || changed(&[Topic::Diffs]),
+        move |progress: Option<Progress>| {
+            let _ = handle.emit(DIFF_PROGRESS, &progress);
+            *progressing
+                .lock()
+                .unwrap_or_else(|poisoned| poisoned.into_inner()) = progress;
+        },
+    );
     let wake = Wake {
         writer: Arc::new(move || writer.wake()),
+        differ: Arc::new(move || differ.wake()),
     };
 
     // The login item follows the setting, which is on until the user turns it off. A failure
@@ -638,7 +690,8 @@ fn setup(app: &mut App) -> Result<(), Box<dyn std::error::Error>> {
             backup: Arc::new(backup),
             writer: writing,
         })
-        .live(live.clone()),
+        .live(live.clone())
+        .building(building),
     );
     // The updater asks the state whether the app is quiet before installing on its own. A weak
     // reference, since the state holds the updater: the two would otherwise keep each other.

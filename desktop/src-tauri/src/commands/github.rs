@@ -6,6 +6,7 @@ use std::sync::Arc;
 
 use tauri::State;
 use xsocial_core::github::Repository;
+use xsocial_core::layers::{Layer, NewLayer};
 
 use super::Result;
 use crate::state::AppState;
@@ -51,6 +52,26 @@ pub async fn update_repository(
 #[tauri::command]
 pub async fn remove_repository(state: State<'_, Arc<AppState>>, repository: String) -> Result<()> {
     state.remove_repository(&repository).await
+}
+
+/// The repository "acme/app"'s layers, in their order: Settings › GitHub's list.
+#[tauri::command]
+pub async fn repository_layers(
+    state: State<'_, Arc<AppState>>,
+    repository: String,
+) -> Result<Vec<Layer>> {
+    state.repository_layers(&repository).await
+}
+
+/// Puts `layers` in place of the repository "acme/app"'s, whole and in their order, a kept layer
+/// by its id, a new one without: Settings' list, saved.
+#[tauri::command]
+pub async fn set_repository_layers(
+    state: State<'_, Arc<AppState>>,
+    repository: String,
+    layers: Vec<NewLayer>,
+) -> Result<Vec<Layer>> {
+    state.set_repository_layers(&repository, &layers).await
 }
 
 /// Saves the org's GitHub token; an empty one clears it.

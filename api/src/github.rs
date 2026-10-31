@@ -11,11 +11,13 @@
 //! ```
 //!
 //! It only reads: a document defining a mutation or a subscription is refused before GitHub is
-//! asked (src/graphql.rs). What it may read is what the token may: the org's admins give it only
+//! asked (src/graphql.rs). The pull requests linked to issues are read through the same door
+//! ([`ask`], src/issues/pulls.rs). What it may read is what the token may: the org's admins give it only
 //! the repositories they list (a fine-grained token, read-only, on those repositories).
 //!
 //! GitHub is at `GITHUB_URL` (wrangler.jsonc's vars): its real address, and the tests' own
-//! stand-in when they run (packages/testing/src/github.rs).
+//! stand-in when they run (packages/testing/src/github.rs). Its REST API is read too ([`get`]),
+//! for a pull request's changed files and their patches, which GraphQL doesn't give.
 
 use serde::Deserialize;
 use serde_json::{Map, Value, json};
@@ -56,28 +58,80 @@ struct Question {
 /// a 502 when GitHub refused (a token it doesn't take, a limit reached) or couldn't be reached.
 pub async fn query(org: &str, request: &mut Request, call: &Call<'_>) -> Result<Response, Refusal> {
     orgs::enter(request, call, org).await?;
+
+    // The question, refused before the token is even unsealed when it would change anything.
     let question: Question = http::body(request).await?;
     if let Some(problem) = read_only_problem(&question.query) {
         return Err(Refusal::bad_request(sentence(&problem)));
     }
-    let token = token(call, org).await?;
 
+    // Asked as it came, its variables an empty object when none were given.
     let body = json!({
         "query": question.query,
         "variables": question.variables.unwrap_or_default(),
         "operationName": question.operation_name,
     });
-    let (status, text) = post(&call.github_url, &token, &body).await?;
-    if !(200..300).contains(&status) {
-        return Err(Refusal::new(502, refused(status, &text)));
-    }
-    let answer: Value = serde_json::from_str(&text)
-        .map_err(|_| Refusal::new(502, "GitHub answered something that isn't JSON."))?;
+    let answer = ask(call, org, &body).await?;
     Ok(http::json(200, &answer)?)
 }
 
+/// Asks GitHub's GraphQL endpoint `body` (`{ "query", "variables" }`) with `org`'s token: its
+/// answer, `{ "data": { … }, "errors": [ … ] }`, as it came. For the agent's questions here, and
+/// the pull requests' (src/issues/pulls.rs). A 409 while the org has no token; a 502 when GitHub
+/// refused, couldn't be reached, or answered something that isn't JSON.
+pub async fn ask(call: &Call<'_>, org: &str, body: &Value) -> Result<Value, Refusal> {
+    let token = token(call, org).await?;
+    let (status, text) = post(&call.github_url, &token, body).await?;
+
+    // A refusal says GitHub's reason (a bad token, a limit reached); a 2xx must be JSON.
+    if !(200..300).contains(&status) {
+        return Err(Refusal::new(502, refused(status, &text)));
+    }
+    serde_json::from_str(&text)
+        .map_err(|_| Refusal::new(502, "GitHub answered something that isn't JSON."))
+}
+
+/// Asks GitHub's REST API for `path` ("/repos/acme/app/pulls/118/files?per_page=100&page=1")
+/// with `org`'s token: its answer as JSON, or `None` when GitHub has nothing there (404, which is
+/// also what it answers for a repository the token can't see). For what GraphQL doesn't give: a
+/// pull request's files with their patches (src/diffs/start.rs). A 409 while the org has no
+/// token; a 502 when GitHub refused otherwise, couldn't be reached, or answered no JSON.
+pub async fn get(call: &Call<'_>, org: &str, path: &str) -> Result<Option<Value>, Refusal> {
+    let token = token(call, org).await?;
+
+    // The token as a bearer, who asks, and the version of the API the answer is read as.
+    let headers = Headers::new();
+    headers.set("Authorization", &format!("Bearer {token}"))?;
+    headers.set("User-Agent", USER_AGENT)?;
+    headers.set("Accept", "application/vnd.github+json")?;
+    headers.set("X-GitHub-Api-Version", REST_VERSION)?;
+    let mut init = RequestInit::new();
+    init.with_method(Method::Get).with_headers(headers);
+    let request = Request::new_with_init(&format!("{}{path}", call.github_url), &init)?;
+    let mut response = Fetch::Request(request)
+        .send()
+        .await
+        .map_err(|error| Refusal::new(502, format!("GitHub couldn't be reached: {error}.")))?;
+    let (status, text) = (response.status_code(), response.text().await?);
+
+    // Nothing there; refused; or its answer, which must be JSON.
+    if status == 404 {
+        return Ok(None);
+    }
+    if !(200..300).contains(&status) {
+        return Err(Refusal::new(502, refused(status, &text)));
+    }
+    let answer = serde_json::from_str(&text)
+        .map_err(|_| Refusal::new(502, "GitHub answered something that isn't JSON."))?;
+    Ok(Some(answer))
+}
+
+/// The version of GitHub's REST API [`get`] reads its answers as.
+const REST_VERSION: &str = "2022-11-28";
+
 /// The org's GitHub token, unsealed; a 409 while an admin hasn't set one.
 async fn token(call: &Call<'_>, org: &str) -> Result<String, Refusal> {
+    // Kept sealed under the org's place (src/settings.rs), opened only for this request.
     let sealed = call
         .db
         .settings()
@@ -97,6 +151,7 @@ async fn token(call: &Call<'_>, org: &str) -> Result<String, Refusal> {
 /// Posts `body` to GitHub's GraphQL endpoint at `url` with `token`; its status and body as text,
 /// whatever the status. A 502 when GitHub couldn't be reached at all.
 async fn post(url: &str, token: &str, body: &Value) -> Result<(u16, String), Refusal> {
+    // The token as a bearer, and who asks: GitHub refuses a request without a User-Agent.
     let headers = Headers::new();
     headers.set("Authorization", &format!("Bearer {token}"))?;
     headers.set("User-Agent", USER_AGENT)?;
@@ -105,6 +160,9 @@ async fn post(url: &str, token: &str, body: &Value) -> Result<(u16, String), Ref
     init.with_method(Method::Post)
         .with_headers(headers)
         .with_body(Some(JsValue::from_str(&body.to_string())));
+
+    // Sent to `<url>/graphql`; only not reaching GitHub at all is a refusal here, any status
+    // GitHub answers is the caller's to read.
     let request = Request::new_with_init(&format!("{url}/graphql"), &init)?;
     let mut response = Fetch::Request(request)
         .send()
@@ -128,10 +186,15 @@ fn refused(status: u16, body: &str) -> String {
     struct Said {
         message: String,
     }
+
+    // GitHub's message, without its last full stop ("Bad credentials."), or none when the body
+    // isn't GitHub's JSON or says nothing.
     let message = serde_json::from_str::<Said>(body)
         .ok()
         .map(|said| said.message.trim().trim_end_matches('.').to_string())
         .filter(|message| !message.is_empty());
+
+    // A 401 is the token's fault, so it says what to do about it; any other says GitHub's reason.
     match (status, message) {
         (401, message) => format!(
             "GitHub refused the org's token ({}): an admin sets a working one in Settings, under \

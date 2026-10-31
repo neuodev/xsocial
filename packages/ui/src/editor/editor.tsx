@@ -12,6 +12,7 @@ import { Bubble } from "@/editor/bubble";
 import { DrawnCaret } from "@/editor/caret";
 import { Directions } from "@/editor/direction";
 import type { Library } from "@/editor/embed";
+import { Fences } from "@/editor/fences";
 import { Picker } from "@/editor/picker";
 import { fillWith, replaceWith, type Shared, sharing } from "@/editor/shared";
 import { type Browse, SlashMenu } from "@/editor/slash";
@@ -143,6 +144,7 @@ function pageBlocks(library: Library | null, shared: boolean): Extensions {
 			...(shared ? { undoRedo: false as const } : {}),
 		}),
 		Markdown,
+		Fences,
 		TaskList,
 		TaskItem.configure({ nested: true }),
 		AssetBlock.configure({ library }),

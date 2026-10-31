@@ -15,6 +15,7 @@
 //! | chats, and their messages              | the latest [`CHATS`]                                   |
 //! | the org, its members and their users, settings, tags, blocklist, notes, views, researches, usage, strategies, ideas, refs, channel owners | all |
 //! | issues, their labels, comments and ideas, projects | all                                  |
+//! | GitHub repositories, and their layers  | all                                                    |
 //!
 //! What it never keeps: the org's secrets, sessions, invitations, throttles, imports, webhooks,
 //! and what is kept in R2 rather than rows (skills, assets, knowledge files, message files).
@@ -113,6 +114,9 @@ pub fn tables() -> Vec<Table> {
         org("ref_tags"),
         org("idea_refs"),
         org("channel_owners"),
+        // The org's GitHub repositories, and each one's layers after it (docs/pulls.md).
+        org("repositories"),
+        org("repository_layers"),
         // The org's tasks, whole: each issue after its project and labels, its links and
         // comments after it. A sub-issue may come before its parent (moved under a later
         // issue): the load defers foreign keys to the end of its batch.
@@ -237,6 +241,8 @@ mod tests {
             ("proposals", "schedules"),
             ("engagements", "schedules"),
             ("refs", "idea_refs"),
+            ("users", "repositories"),
+            ("repositories", "repository_layers"),
             ("projects", "issues"),
             ("issue_labels", "issue_label_links"),
             ("issues", "issue_label_links"),

@@ -1,6 +1,6 @@
 import { describe, expect, it } from "vitest";
 
-import { isEcho } from "@/editor/field";
+import { isCleared, isEcho } from "@/editor/field";
 
 describe("isEcho", () => {
 	it("knows the field's own edit coming back, even a keystroke late", () => {
@@ -16,5 +16,16 @@ describe("isEcho", () => {
 		expect(isEcho(["Payroll"], "Fast Payroll")).toBe(false);
 		expect(isEcho([], "Payroll")).toBe(false);
 		expect(isEcho(["Payroll"], "")).toBe(false);
+	});
+});
+
+describe("isCleared", () => {
+	it("knows a text sent, emptied by its screen while typed in", () => {
+		expect(isCleared(["Fixed", "Fixed."], "")).toBe(true);
+	});
+
+	it("leaves the field's own emptying, and any other text, to typing", () => {
+		expect(isCleared(["Fixed", ""], "")).toBe(false);
+		expect(isCleared(["Fixed"], "Fix")).toBe(false);
 	});
 });

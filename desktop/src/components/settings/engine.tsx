@@ -1,7 +1,8 @@
 import { Menu } from "@xsocial/ui";
 
-import { api, attempt, EFFORTS, type Effort, MODELS, type Model, type Status } from "@/api";
+import { api, EFFORTS, type Effort, MODELS, type Model, type Status } from "@/api";
 import { Row } from "@/components/settings/card";
+import { useSaved } from "@/components/settings/saved";
 
 // What each model is, as its select and the line under its name say it.
 const MODEL_LOOKS: Record<Model, { label: string; help: string }> = {
@@ -31,7 +32,7 @@ const EFFORT_OPTIONS = EFFORTS.map((effort) => ({ value: effort, label: EFFORT_L
 // Which model the AI engine answers with and how hard it thinks, each a row of the AI engine's
 // group with its select on the right, Sonnet 5.5 and High until the user picks others. Applies to
 // the suggestions written and the agent's answers from then on, as one under way finishes as it
-// started.
+// started. Each pick is optimistic (saved.ts): the select, and the model's line, show it at once.
 //
 //   ├──────────────────────────────────────────────────────────────┤
 //   │ Model                                        (Sonnet 5.5 ▾)  │
@@ -39,37 +40,44 @@ const EFFORT_OPTIONS = EFFORTS.map((effort) => ({ value: effort, label: EFFORT_L
 //   ├──────────────────────────────────────────────────────────────┤
 //   │ Thinking                                           (High ▾)  │
 //   │ More thinking writes better suggestions, …                    │
-export function EngineChoice({ status, onChanged }: { status: Status; onChanged: () => void }) {
-	async function pickModel(picked: string) {
-		const model = MODELS.find((each) => each === picked);
-		if (model === undefined) return;
-		if (await attempt(() => api.setModel(model))) onChanged();
+export function EngineChoice({
+	status,
+	onChanged,
+}: {
+	status: Status;
+	onChanged: () => Promise<void>;
+}) {
+	const [model, changeModel] = useSaved({
+		saved: status.model,
+		save: api.setModel,
+		reload: onChanged,
+	});
+	const [effort, changeEffort] = useSaved({
+		saved: status.effort,
+		save: api.setEffort,
+		reload: onChanged,
+	});
+
+	// The option picked, as one of the models or levels; the select offers no other.
+	function pickModel(picked: string) {
+		const found = MODELS.find((each) => each === picked);
+		if (found !== undefined) changeModel(found);
 	}
-	async function pickEffort(picked: string) {
-		const effort = EFFORTS.find((each) => each === picked);
-		if (effort === undefined) return;
-		if (await attempt(() => api.setEffort(effort))) onChanged();
+	function pickEffort(picked: string) {
+		const found = EFFORTS.find((each) => each === picked);
+		if (found !== undefined) changeEffort(found);
 	}
+
 	return (
 		<>
-			<Row label="Model" help={MODEL_LOOKS[status.model].help}>
-				<Menu
-					aria-label="Model"
-					value={status.model}
-					options={MODEL_OPTIONS}
-					onChange={pickModel}
-				/>
+			<Row label="Model" help={MODEL_LOOKS[model].help}>
+				<Menu aria-label="Model" value={model} options={MODEL_OPTIONS} onChange={pickModel} />
 			</Row>
 			<Row
 				label="Thinking"
 				help="More thinking writes better suggestions, slower and heavier on your plan."
 			>
-				<Menu
-					aria-label="Thinking"
-					value={status.effort}
-					options={EFFORT_OPTIONS}
-					onChange={pickEffort}
-				/>
+				<Menu aria-label="Thinking" value={effort} options={EFFORT_OPTIONS} onChange={pickEffort} />
 			</Row>
 		</>
 	);

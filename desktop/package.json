@@ -1,7 +1,7 @@
 {
 	"name": "@xsocial/desktop",
 	"private": true,
-	"version": "2.5.2",
+	"version": "2.6.0",
 	"type": "module",
 	"scripts": {
 		"dev": "tauri dev --config src-tauri/tauri.dev.conf.json",
@@ -16,6 +16,7 @@
 		"@dnd-kit/core": "6.3.1",
 		"@dnd-kit/sortable": "10.0.0",
 		"@dnd-kit/utilities": "3.2.2",
+		"@tanstack/react-virtual": "3.14.24",
 		"@tauri-apps/api": "2.12.2",
 		"@xsocial/common": "workspace:*",
 		"@xsocial/ui": "workspace:*",

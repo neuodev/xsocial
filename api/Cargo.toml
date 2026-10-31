@@ -1,6 +1,6 @@
 [package]
 name = "xsocial-api"
-version = "1.5.0"
+version = "1.6.0"
 description = "xsocial's API, its backend, run as a Cloudflare Worker"
 edition = "2024"
 publish = false
@@ -204,6 +204,18 @@ harness = false
 
 [[test]]
 name = "issues"
+harness = false
+
+[[test]]
+name = "pulls"
+harness = false
+
+[[test]]
+name = "diffs"
+harness = false
+
+[[test]]
+name = "annotations"
 harness = false
 
 # It is built with the `api` profile (size over speed, not stripped), in the workspace's

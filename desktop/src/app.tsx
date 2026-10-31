@@ -289,7 +289,8 @@ function Screen({
 	agent: AgentView;
 	onTab: (tab: Tab, page: string | null) => void;
 	onChat: (view: AgentView) => void;
-	onSettingsChanged: () => void;
+	// Reloads the status, settling once it has, for Settings' optimistic actions to await.
+	onSettingsChanged: () => Promise<void>;
 	onAccountRetry: () => void;
 }) {
 	if (tab === "agent") return <AgentScreen view={agent} onChange={onChat} />;

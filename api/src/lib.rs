@@ -15,6 +15,7 @@ use crate::routes::{Route, Routed, View};
 
 mod accounts;
 mod analytics;
+mod annotations;
 mod assets;
 mod auth;
 mod channels;
@@ -22,6 +23,7 @@ mod chats;
 mod cipher;
 mod collection;
 mod content;
+mod diffs;
 mod email;
 mod engagements;
 mod events;
@@ -402,6 +404,15 @@ async fn answer(
         Route::RemoveIssueComment { org, comment } => {
             issues::comments::remove(org, comment, request, call).await
         }
+        Route::IssuePulls { org, issue } => issues::pulls::list(org, issue, request, call).await,
+        Route::LinkPull { org, issue } => issues::pulls::link(org, issue, request, call).await,
+        Route::UnlinkPull {
+            org,
+            issue,
+            repository,
+            number,
+        } => issues::pulls::unlink(org, issue, (repository, number), request, call).await,
+        Route::Pulls(org) => issues::pulls::search(org, request, call).await,
         Route::Projects(org) => issues::projects::list(org, request, call).await,
         Route::AddProject(org) => issues::projects::add(org, request, call).await,
         Route::Project { org, project } => issues::projects::get(org, project, request, call).await,
@@ -499,6 +510,66 @@ async fn answer(
         }
         Route::RemoveRepository { org, repository } => {
             repositories::remove(org, repository, request, call).await
+        }
+        Route::RepositoryLayers { org, repository } => {
+            repositories::layers(org, repository, request, call).await
+        }
+        Route::SetRepositoryLayers { org, repository } => {
+            repositories::set_layers(org, repository, request, call).await
+        }
+        Route::PullDiffs {
+            org,
+            repository,
+            number,
+        } => diffs::read::of_pull(org, (repository, number), request, call).await,
+        Route::StartDiff {
+            org,
+            repository,
+            number,
+        } => diffs::start::start(org, (repository, number), request, call).await,
+        Route::Diff { org, diff } => diffs::read::show(org, diff, request, call).await,
+        Route::DiffFiles { org, diff } => diffs::read::files(org, diff, request, call).await,
+        Route::LeaseDiff(org) => diffs::build::lease(org, request, call).await,
+        Route::RenewDiff { org, diff } => diffs::build::renew(org, diff, request, call).await,
+        Route::AnswerDiff { org, diff } => diffs::build::answer(org, diff, request, call).await,
+        Route::FailDiff { org, diff } => diffs::build::fail(org, diff, request, call).await,
+        Route::DiffViews { org, diff } => diffs::views::of_diff(org, diff, request, call).await,
+        Route::MarkDiffViews { org, diff } => diffs::views::mark(org, diff, request, call).await,
+        Route::RepositoryContent { org, repository } => {
+            diffs::content::content(org, repository, request, call).await
+        }
+        Route::PullFiles {
+            org,
+            repository,
+            number,
+        } => diffs::current::files(org, (repository, number), request, call).await,
+        Route::PullAnnotations {
+            org,
+            repository,
+            number,
+        } => annotations::list(org, (repository, number), request, call).await,
+        Route::AddAnnotation {
+            org,
+            repository,
+            number,
+        } => annotations::add(org, (repository, number), request, call).await,
+        Route::EditAnnotation { org, annotation } => {
+            annotations::edit(org, annotation, request, call).await
+        }
+        Route::ResolveAnnotation { org, annotation } => {
+            annotations::resolve(org, annotation, request, call).await
+        }
+        Route::RemoveAnnotation { org, annotation } => {
+            annotations::remove(org, annotation, request, call).await
+        }
+        Route::ReplyToAnnotation { org, annotation } => {
+            annotations::reply(org, annotation, request, call).await
+        }
+        Route::EditAnnotationReply { org, reply } => {
+            annotations::edit_reply(org, reply, request, call).await
+        }
+        Route::RemoveAnnotationReply { org, reply } => {
+            annotations::remove_reply(org, reply, request, call).await
         }
         Route::QueryGithub(org) => github::query(org, request, call).await,
 

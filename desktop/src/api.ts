@@ -894,6 +894,65 @@ export type IssueChange = {
 	ideaIds?: string[];
 };
 
+// Where a pull request stands (`State` in packages/core/src/pulls.rs): GitHub's open, told apart
+// from a draft.
+export const PULL_STATES = ["open", "draft", "merged", "closed"] as const;
+export type PullState = (typeof PULL_STATES)[number];
+
+// A pull request as GitHub has it now, on one of the org's repositories (`Pull` in
+// packages/core/src/pulls.rs): "acme/app#118", its title and state, who opened it (null once
+// their account is gone), its branches and head commit, and its size.
+const PullSchema = z.strictObject({
+	repositoryId: z.string(),
+	owner: z.string(),
+	name: z.string(),
+	number: z.int(),
+	title: z.string(),
+	state: z.enum(PULL_STATES),
+	url: z.string(),
+	author: z.strictObject({ login: z.string(), avatarUrl: z.string() }).nullable(),
+	headRef: z.string(),
+	baseRef: z.string(),
+	headSha: z.string(),
+	additions: z.int(),
+	deletions: z.int(),
+	changedFiles: z.int(),
+	createdAt: z.number(),
+	updatedAt: z.number(),
+});
+
+export type Pull = z.infer<typeof PullSchema>;
+
+// A page of the picker's pull requests, and GitHub's cursor for the next (`Pulls`).
+const PullsSchema = z.strictObject({ pulls: z.array(PullSchema), next: z.string().nullable() });
+
+// An issue's link to a pull request (`Linked`): which, who linked it and when, and the PR now,
+// null when GitHub can't see it.
+const LinkedPullSchema = z.strictObject({
+	repositoryId: z.string(),
+	owner: z.string(),
+	name: z.string(),
+	number: z.int(),
+	linkedBy: z.string(),
+	linkedAt: z.number(),
+	pull: PullSchema.nullable(),
+});
+
+export type LinkedPull = z.infer<typeof LinkedPullSchema>;
+
+// An issue's pull requests in the order linked, and why GitHub couldn't be asked, if it couldn't
+// (`Links`): the links show either way, each without its PR then.
+const PullLinksSchema = z.strictObject({
+	pulls: z.array(LinkedPullSchema),
+	problem: z.string().nullable(),
+});
+
+export type PullLinks = z.infer<typeof PullLinksSchema>;
+
+// Which pull requests the picker searches (`PullFilter` in src-tauri/src/remote/pulls.rs): the
+// words they hold, and one repository's only; every listed repository's for null.
+export type PullFilter = { search: string | null; repositoryId: string | null };
+
 // What an asset is for (`Purpose` in packages/core/src/assets.rs): the org's own, to post; its
 // brand, to follow; or someone else's, to learn from, never posted.
 export const PURPOSES = ["content", "design-system", "reference"] as const;
@@ -1378,6 +1437,165 @@ const RepositorySchema = z.strictObject({
 });
 
 export type Repository = z.infer<typeof RepositorySchema>;
+
+// One of a repository's layers (`Layer` in packages/core/src/layers.rs): its id, kept through
+// renames and moves, its one-line name, and its description of the files it holds, in markdown.
+const LayerSchema = z.strictObject({
+	id: z.string(),
+	name: z.string(),
+	description: z.string(),
+});
+
+export type Layer = z.infer<typeof LayerSchema>;
+
+// A layer as the list is saved whole (`NewLayer`): a kept one by its id, a new one without.
+export type NewLayer = { id?: string; name: string; description: string };
+
+// Where a diff stands (`Status` in packages/core/src/diffs.rs).
+export const DIFF_STATUSES = ["waiting", "building", "built", "failed", "superseded"] as const;
+
+// A changed file placed in a layer, and why it changed: "Adds the diffs table." (`Placed`).
+const PlacedSchema = z.strictObject({ path: z.string(), why: z.string() });
+
+// One layer's files in the order to read them (`Group`): a layer by its id, or Other (null).
+const LayerFilesSchema = z.strictObject({
+	layer: z.string().nullable(),
+	files: z.array(PlacedSchema),
+});
+
+export type LayerFiles = z.infer<typeof LayerFilesSchema>;
+
+// One build of a pull request's changed files at one head commit (`Diff`): where it stands, who
+// started it, the device building it and until when, the layers it copied and, once built, its
+// groups; how many files it read, and whether GitHub listed only its first 3,000.
+const DiffSchema = z.strictObject({
+	id: z.string(),
+	repositoryId: z.string(),
+	number: z.int(),
+	headSha: z.string(),
+	baseSha: z.string(),
+	status: z.enum(DIFF_STATUSES),
+	startedBy: z.string(),
+	leasedOn: z.string().nullable(),
+	heardAt: z.number().nullable(),
+	leaseUntil: z.number().nullable(),
+	attempts: z.int(),
+	layers: z.array(LayerSchema),
+	groups: z.array(LayerFilesSchema).nullable(),
+	files: z.int(),
+	truncated: z.boolean(),
+	error: z.string().nullable(),
+	supersededBy: z.string().nullable(),
+	createdAt: z.number(),
+	updatedAt: z.number(),
+});
+
+export type Diff = z.infer<typeof DiffSchema>;
+
+// A pull request's latest diffs, newest first (`Diffs`).
+const DiffsSchema = z.strictObject({ diffs: z.array(DiffSchema) });
+
+export type Diffs = z.infer<typeof DiffsSchema>;
+
+// A changed file as GitHub listed it (`File`): its patch, a unified diff's hunks, none for a
+// binary file or one too large; its path before, for one renamed.
+const ChangedFileSchema = z.strictObject({
+	path: z.string(),
+	status: z.string(),
+	additions: z.int(),
+	deletions: z.int(),
+	patch: z.string().nullable(),
+	previous: z.string().nullable(),
+});
+
+export type ChangedFile = z.infer<typeof ChangedFileSchema>;
+
+// The files a diff reads, as GitHub listed them when it started (`Snapshot`).
+const SnapshotSchema = z.strictObject({
+	files: z.array(ChangedFileSchema),
+	truncated: z.boolean(),
+});
+
+export type Snapshot = z.infer<typeof SnapshotSchema>;
+
+// The files of a diff the member marked viewed, still as marked (`Viewed`).
+const ViewedSchema = z.strictObject({ paths: z.array(z.string()) });
+
+// Which side of a pull request a file is read at: before the change (`base`) or after (`head`).
+export type Side = "base" | "head";
+
+// A repository's file at a commit (`Content`): its text, null where the commit has no such file.
+const ContentSchema = z.strictObject({ text: z.string().nullable() });
+
+export type Content = z.infer<typeof ContentSchema>;
+
+// A pull request's files as GitHub lists them now, before any diff orders them (`PullFiles`).
+const PullFilesSchema = z.strictObject({
+	headSha: z.string(),
+	baseSha: z.string(),
+	files: z.array(ChangedFileSchema),
+	truncated: z.boolean(),
+});
+
+export type PullFiles = z.infer<typeof PullFilesSchema>;
+
+// How far the diff this desktop builds is (differ/progress.rs, `Progress`): the step under way
+// and how many of its patches Claude has read. Also the `diff-progress` event's payload.
+export const ProgressSchema = z.strictObject({
+	diff: z.string(),
+	step: z.string(),
+	read: z.number(),
+	patches: z.number(),
+});
+
+export type Progress = z.infer<typeof ProgressSchema>;
+
+// A reply under an annotation, in its thread (`annotations::Reply`).
+const AnnotationReplySchema = z.strictObject({
+	id: z.string(),
+	annotationId: z.string(),
+	body: z.string(),
+	createdBy: z.string(),
+	createdAt: z.number(),
+	updatedAt: z.number(),
+});
+
+export type AnnotationReply = z.infer<typeof AnnotationReplySchema>;
+
+// Lines of a pull request's changed file a member highlighted, with a comment (`body`) or none,
+// on one side, at the commit that side was at, with its thread's replies, oldest first
+// (`annotations::Annotation`, docs/pulls.md §6.5).
+const AnnotationSchema = z.strictObject({
+	id: z.string(),
+	repositoryId: z.string(),
+	number: z.number(),
+	path: z.string(),
+	side: z.enum(["head", "base"]),
+	startLine: z.number(),
+	endLine: z.number(),
+	commit: z.string(),
+	body: z.string().nullable(),
+	createdBy: z.string(),
+	createdAt: z.number(),
+	updatedAt: z.number(),
+	resolvedBy: z.string().nullable(),
+	resolvedAt: z.number().nullable(),
+	replies: z.array(AnnotationReplySchema),
+});
+
+export type Annotation = z.infer<typeof AnnotationSchema>;
+
+const AnnotationsSchema = z.strictObject({ annotations: z.array(AnnotationSchema) });
+
+// Lines to annotate, as the app takes them (`remote::annotations::NewAnnotation`).
+export type NewAnnotation = {
+	path: string;
+	side: Side;
+	startLine: number;
+	endLine: number;
+	commit: string;
+	body: string | null;
+};
 
 // How to connect Claude Desktop to the app's MCP server (src-tauri/src/mcp.rs).
 const ConnectionSchema = z.strictObject({
@@ -1896,6 +2114,62 @@ export const api = {
 	renameIssueLabel: (label: { id: string; name: string }) =>
 		call(IssueLabelSchema, "rename_issue_label", label),
 	removeIssueLabel: (id: string) => call(z.boolean(), "remove_issue_label", { id }),
+	// A page of the listed repositories' pull requests `filter` keeps, latest updated first, from
+	// GitHub's cursor, for `usePages`.
+	searchPulls: async (filter: PullFilter, cursor: string | null) => {
+		const page = await call(PullsSchema, "search_pulls", { filter, cursor });
+		return { items: page.pulls, next: page.next, total: null };
+	},
+	// An issue's pull requests, by its id or its number, each read live from GitHub.
+	issuePulls: (key: string) => call(PullLinksSchema, "issue_pulls", { key }),
+	// Links the pull request of `repositoryId` numbered `number` to the issue `key`.
+	linkPull: (link: { key: string; repositoryId: string; number: number }) =>
+		call(LinkedPullSchema, "link_pull", {
+			key: link.key,
+			pull: { repositoryId: link.repositoryId, number: link.number },
+		}),
+	unlinkPull: (link: { key: string; repositoryId: string; number: number }) =>
+		call(z.boolean(), "unlink_pull", link),
+	// Starts ordering a pull request's changed files at its head now, superseding the diff under
+	// way: one of the member's desktops then builds it.
+	startDiff: (pull: { repositoryId: string; number: number }) =>
+		call(DiffSchema, "start_diff", pull),
+	// A pull request's latest diffs, newest first.
+	pullDiffs: (pull: { repositoryId: string; number: number }) =>
+		call(DiffsSchema, "pull_diffs", pull),
+	diff: (id: string) => call(DiffSchema, "diff", { id }),
+	// A diff's files, each with its patch, as GitHub listed them when it started.
+	diffFiles: (id: string) => call(SnapshotSchema, "diff_files", { id }),
+	// The diff's files the member marked viewed; and marking files viewed, or not (a folder's,
+	// all at once): what reads viewed after.
+	diffViews: (id: string) => call(ViewedSchema, "diff_views", { id }),
+	markDiffViews: (marking: { id: string; paths: string[]; viewed: boolean }) =>
+		call(ViewedSchema, "mark_diff_views", marking),
+	// A repository's file at a commit: a pull request's SVG drawn at its base and its head.
+	repositoryContent: (asked: { repositoryId: string; path: string; commit: string }) =>
+		call(ContentSchema, "repository_content", asked),
+	// A pull request's files as GitHub lists them now: its page before it is prepared for review.
+	pullFiles: (pull: { repositoryId: string; number: number }) =>
+		call(PullFilesSchema, "pull_files", pull),
+	// How far the diff this desktop builds is; null while it builds none.
+	diffProgress: () => call(ProgressSchema.nullable(), "diff_progress"),
+	// A pull request's annotations on its lines, oldest first, each with its replies; making one,
+	// its comment edited (null to only highlight), resolving it or opening it again, removing it;
+	// replying under it, a reply edited, and removed.
+	annotations: (pull: { repositoryId: string; number: number }) =>
+		call(AnnotationsSchema, "annotations", pull),
+	annotate: (made: { repositoryId: string; number: number; annotation: NewAnnotation }) =>
+		call(AnnotationSchema, "annotate", made),
+	editAnnotation: (edited: { id: string; body: string | null }) =>
+		call(AnnotationSchema, "edit_annotation", edited),
+	resolveAnnotation: (resolved: { id: string; resolved: boolean }) =>
+		call(AnnotationSchema, "resolve_annotation", resolved),
+	removeAnnotation: (id: string) => call(z.boolean(), "remove_annotation", { id }),
+	replyToAnnotation: (reply: { id: string; body: string }) =>
+		call(AnnotationReplySchema, "reply_to_annotation", reply),
+	editAnnotationReply: (reply: { id: string; body: string }) =>
+		call(AnnotationReplySchema, "edit_annotation_reply", reply),
+	removeAnnotationReply: (id: string) => call(z.boolean(), "remove_annotation_reply", { id }),
 	// The org's strategy and the member's own (docs/strategy.md), each as last saved; saved whole
 	// from the form (the org's by its admins only), a save of one unchanged keeping no version.
 	strategy: () => call(VersionedStrategySchema, "strategy"),
@@ -2148,6 +2422,12 @@ export const api = {
 	updateRepository: (repository: { repository: string; description: string; context: string }) =>
 		call(RepositorySchema, "update_repository", repository),
 	removeRepository: (repository: string) => call(z.null(), "remove_repository", { repository }),
+	// The repository "acme/app"'s layers, in the order its pull requests' changed files are read.
+	repositoryLayers: (repository: string) =>
+		call(z.array(LayerSchema), "repository_layers", { repository }),
+	// Its layers saved whole, in their order, each kept one by its id: the layers as kept.
+	setRepositoryLayers: (set: { repository: string; layers: NewLayer[] }) =>
+		call(z.array(LayerSchema), "set_repository_layers", set),
 	// The token stays on Xsocial's server: only its hint comes back, in the status. An empty one
 	// clears it.
 	setGithubToken: (token: string) => call(z.null(), "set_github_token", { token }),

@@ -2,12 +2,13 @@ import { safeAsync } from "@xsocial/common";
 import { Avatar, Button, Skeleton, Switch } from "@xsocial/ui";
 import { useEffect, useState } from "react";
 
-import { api, attempt, type Linkedin, type Status } from "@/api";
+import { api, type Linkedin, type Status } from "@/api";
 import { connectionName } from "@/components/common/connection";
 import { Unavailable } from "@/components/common/unavailable";
 import { Block, Group, Row } from "@/components/settings/card";
 import { DailyLimit } from "@/components/settings/limit";
 import { PaceLine } from "@/components/settings/pace";
+import { useSaved } from "@/components/settings/saved";
 import { Secret } from "@/components/settings/secret";
 import { plural } from "@/format";
 import type { Loaded } from "@/hooks/command";
@@ -19,7 +20,10 @@ import { toast } from "@/toasts";
 // LinkedIn's limits pace the account, only after one (PaceLine, pace.tsx); whether it schedules
 // at all (off, the user engages by hand), and only while it does, the
 // reactions and reposts the app may make on its own, each with its own switch, and last the
-// most of one person's posts and comments engaged with a day.
+// most of one person's posts and comments engaged with a day. Every switch, and the account
+// chosen, is optimistic (saved.ts): it shows at once, and holds until the status loads again;
+// turning scheduling off hides the rows that need it at once too. The API key is a secret,
+// only ever shown as the app's hint of it, so it shows once the app has saved it.
 //
 //   Publora
 //   Approved comments are posted through Publora, one at a time, …
@@ -38,7 +42,18 @@ import { toast } from "@/toasts";
 //   │ React on its own                                         [● ] │
 //   │ Limit per person a day                                   [ ●] │
 //   └──────────────────────────────────────────────────────────────┘
-export function Publishing({ status, onChanged }: { status: Status; onChanged: () => void }) {
+export function Publishing({
+	status,
+	onChanged,
+}: {
+	status: Status;
+	onChanged: () => Promise<void>;
+}) {
+	const [scheduling, schedule] = useSaved({
+		saved: status.scheduling,
+		save: api.setScheduling,
+		reload: onChanged,
+	});
 	return (
 		<>
 			<Group
@@ -63,20 +78,22 @@ export function Publishing({ status, onChanged }: { status: Status; onChanged: (
 				<Auto
 					title="Schedule through Publora"
 					help="The reactions, reposts and comments you schedule go out on LinkedIn through Publora, paced in the queue. Turn this off to react, repost and comment on LinkedIn yourself: nothing can be scheduled, and the queue pauses until you turn it back on."
-					enabled={status.scheduling}
-					change={api.setScheduling}
-					onChanged={onChanged}
+					enabled={scheduling}
+					onChange={schedule}
 				/>
-				<OnItsOwn status={status} onChanged={onChanged} />
-				<DailyLimit status={status} onChanged={onChanged} />
+				<OnItsOwn status={status} scheduling={scheduling} onChanged={onChanged} />
+				<DailyLimit status={status} scheduling={scheduling} onChanged={onChanged} />
 			</Group>
 		</>
 	);
 }
 
+// What the rows that save a setting of the status take: the status, and its reload to await.
+type Saving = { status: Status; onChanged: () => Promise<void> };
+
 // The LinkedIn account that comments, to choose among those on the Publora account: once a key
 // is saved, or the mocked Publora is on.
-function AccountsBlock({ status, onChanged }: { status: Status; onChanged: () => void }) {
+function AccountsBlock({ status, onChanged }: Saving) {
 	if (publoraSource(status) === null) return null;
 	return (
 		<Block label="LinkedIn account" help="The account that comments, among those on Publora.">
@@ -86,24 +103,33 @@ function AccountsBlock({ status, onChanged }: { status: Status; onChanged: () =>
 }
 
 // The reactions and reposts the app may make on its own, through the queue; only while it
-// schedules, as nothing goes out through Publora otherwise.
-function OnItsOwn({ status, onChanged }: { status: Status; onChanged: () => void }) {
-	if (!status.scheduling) return null;
+// schedules (`scheduling`, as its switch shows it), as nothing goes out through Publora otherwise.
+function OnItsOwn({ status, scheduling, onChanged }: Saving & { scheduling: boolean }) {
+	const [autoReact, react] = useSaved({
+		saved: status.autoReact,
+		save: api.setAutoReact,
+		reload: onChanged,
+	});
+	const [autoRepost, repost] = useSaved({
+		saved: status.autoRepost,
+		save: api.setAutoRepost,
+		reload: onChanged,
+	});
+
+	if (!scheduling) return null;
 	return (
 		<>
 			<Auto
 				title="React on its own"
 				help="Every post gets a reaction. With this on, the one Xsocial suggests is scheduled as soon as it suggests it, without waiting for you; a suggested comment still waits for you. Turning this off stops scheduling new ones; those scheduled already still go out, unless you cancel them in Schedules."
-				enabled={status.autoReact}
-				change={api.setAutoReact}
-				onChanged={onChanged}
+				enabled={autoReact}
+				onChange={react}
 			/>
 			<Auto
 				title="Repost on its own"
 				help="When Xsocial suggests reposting a post, the repost is scheduled at once, without waiting for you. Turning this off stops scheduling new ones; those scheduled already still go out, unless you cancel them in Schedules."
-				enabled={status.autoRepost}
-				change={api.setAutoRepost}
-				onChanged={onChanged}
+				enabled={autoRepost}
+				onChange={repost}
 			/>
 		</>
 	);
@@ -111,15 +137,19 @@ function OnItsOwn({ status, onChanged }: { status: Status; onChanged: () => void
 
 // The mocked Publora's switch, in the dev build only (the status says null elsewhere): on, the
 // local API answers in Publora's place, for developing without a key or touching LinkedIn.
-function Mock({ status, onChanged }: { status: Status; onChanged: () => void }) {
+function Mock({ status, onChanged }: Saving) {
 	if (status.mockPublora === null) return null;
+	return <MockSwitch saved={status.mockPublora} onChanged={onChanged} />;
+}
+
+function MockSwitch({ saved, onChanged }: { saved: boolean; onChanged: () => Promise<void> }) {
+	const [mock, change] = useSaved({ saved, save: api.setMockPublora, reload: onChanged });
 	return (
 		<Auto
 			title="Use a mocked Publora"
 			help="For developing: the local API answers in Publora's place, with pretend channels and LinkedIn accounts, and what you schedule is recorded as done without reaching Publora or LinkedIn. Switching forgets the LinkedIn account you chose."
-			enabled={status.mockPublora}
-			change={api.setMockPublora}
-			onChanged={onChanged}
+			enabled={mock}
+			onChange={change}
 		/>
 	);
 }
@@ -131,30 +161,28 @@ function Auto({
 	title,
 	help,
 	enabled,
-	change,
-	onChanged,
+	onChange,
 }: {
 	title: string;
 	help: string;
 	enabled: boolean;
-	change: (enabled: boolean) => Promise<null>;
-	onChanged: () => void;
+	onChange: (enabled: boolean) => void;
 }) {
-	async function toggle(next: boolean) {
-		await attempt(() => change(next));
-		onChanged();
-	}
-
 	return (
 		<Row label={title} help={help}>
-			<Switch checked={enabled} onChange={toggle} label={title} />
+			<Switch checked={enabled} onChange={onChange} label={title} />
 		</Row>
 	);
 }
 
 // The LinkedIn accounts on the Publora account, to choose the one that comments. Shown once a
-// key is saved, or the mocked Publora is on (AccountsBlock).
-function Accounts({ status, onChanged }: { status: Status; onChanged: () => void }) {
+// key is saved, or the mocked Publora is on (AccountsBlock). Choosing one shows it chosen at once.
+function Accounts({ status, onChanged }: Saving) {
+	const [platform, choose] = useSaved({
+		saved: status.publoraPlatform,
+		save: savePlatform,
+		reload: onChanged,
+	});
 	const source = publoraSource(status);
 	const accounts = useAccounts(source);
 	if (source === null) return null;
@@ -174,12 +202,19 @@ function Accounts({ status, onChanged }: { status: Status; onChanged: () => void
 				<Account
 					key={account.platformId}
 					account={account}
-					chosen={account.platformId === status.publoraPlatform}
-					onChanged={onChanged}
+					chosen={account.platformId === platform}
+					onChoose={() => choose(account.platformId)}
 				/>
 			))}
 		</ul>
 	);
+}
+
+// Saves the account that comments, by its platform id. Accounts only ever chooses one, so there
+// is no asking for none (`null`, the status's before any is chosen).
+function savePlatform(platformId: string | null): Promise<unknown> {
+	if (platformId === null) return Promise.resolve(null);
+	return api.setPubloraPlatform(platformId);
 }
 
 // Which Publora the accounts come from: the mocked one while it is on, else the one of the saved
@@ -229,11 +264,11 @@ async function loadAccounts(): Promise<Loaded<Linkedin[]>> {
 function Account({
 	account,
 	chosen,
-	onChanged,
+	onChoose,
 }: {
 	account: Linkedin;
 	chosen: boolean;
-	onChanged: () => void;
+	onChoose: () => void;
 }) {
 	const name = connectionName(account);
 	return (
@@ -245,12 +280,7 @@ function Account({
 				</p>
 				<Reconnect account={account} />
 			</div>
-			<Choose
-				chosen={chosen}
-				onChoose={async () => {
-					if (await attempt(() => api.setPubloraPlatform(account.platformId))) onChanged();
-				}}
-			/>
+			<Choose chosen={chosen} onChoose={onChoose} />
 		</li>
 	);
 }

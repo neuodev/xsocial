@@ -44,7 +44,7 @@ export function ClaudeCode({
 	onChanged,
 }: {
 	status: Loaded<Status>;
-	onChanged: () => void;
+	onChanged: () => Promise<void>;
 }) {
 	const [setup, check] = useCommand(api.claudeCode);
 	const [preview, setPreview] = useState<PreviewCase>("real");
@@ -78,7 +78,7 @@ function Body({
 	platform: Platform;
 	onCheck: () => void;
 	status: Loaded<Status>;
-	onChanged: () => void;
+	onChanged: () => Promise<void>;
 }) {
 	if (setup.state === "loading") {
 		return (
@@ -120,7 +120,7 @@ function Body({
 
 // The model and thinking level, once the app's settings have loaded; the status row covers the
 // wait before that.
-function Choice({ status, onChanged }: { status: Loaded<Status>; onChanged: () => void }) {
+function Choice({ status, onChanged }: { status: Loaded<Status>; onChanged: () => Promise<void> }) {
 	if (status.state !== "ready") return null;
 	return <EngineChoice status={status.data} onChanged={onChanged} />;
 }

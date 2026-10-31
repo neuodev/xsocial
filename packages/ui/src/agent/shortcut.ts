@@ -1,6 +1,7 @@
 // The window's shortcuts, Linear's: a letter with ⌘ on a Mac, with Ctrl elsewhere. ⌘J opens the
-// agent from anywhere and closes it again; ⌘K, the spotlight; ⌘N, in the agent, a new chat. Pure,
-// so they are tested without a keyboard: the platform is passed in.
+// agent from anywhere and closes it again; ⌘K, the spotlight; ⌘B, the sidebar, collapsed or not;
+// ⌘N, in the agent, a new chat. Pure, so they are tested without a keyboard: the platform is
+// passed in.
 
 // Whether the computer is a Mac, by its browser's user agent: macOS's WebKit (the desktop window)
 // and Chrome on a Mac both say "Macintosh".

@@ -59,6 +59,10 @@ pub enum Topic {
     IssueLabels,
     /// The projects issues belong to.
     Projects,
+    /// A pull request's changed files, ordered by layer: a diff started, built or failed.
+    Diffs,
+    /// The highlights and comments on a pull request's lines, and their replies.
+    Annotations,
     /// The desktop app's own update, downloading or ready to install: told by the desktop to its
     /// window alone, never by the API.
     Update,
@@ -89,12 +93,14 @@ text_enum!(Topic {
     Issues => "issues",
     IssueLabels => "issue-labels",
     Projects => "projects",
+    Diffs => "diffs",
+    Annotations => "annotations",
     Update => "update",
     Everything => "everything",
 });
 
 /// Every topic, to read one back from its text.
-pub const TOPICS: [Topic; 24] = [
+pub const TOPICS: [Topic; 26] = [
     Topic::Leads,
     Topic::Tags,
     Topic::Activities,
@@ -117,6 +123,8 @@ pub const TOPICS: [Topic; 24] = [
     Topic::Issues,
     Topic::IssueLabels,
     Topic::Projects,
+    Topic::Diffs,
+    Topic::Annotations,
     Topic::Update,
     Topic::Everything,
 ];
@@ -148,11 +156,21 @@ impl Topic {
 /// | `issues/i1`, `issue-comments/c1` | issues, ideas            |
 /// | `issue-labels`                  | issue-labels              |
 /// | `projects/p1`                   | projects                  |
+/// | `repositories/r1/pulls/118/diffs`, `diffs/d1/lease` | diffs |
+/// | `repositories/r1/pulls/118/annotations`, `annotations/a1`, `annotation-replies/p1` | annotations |
 /// | `imports/i1/rows`               | everything                |
 pub fn topics_of(segments: &[&str]) -> Vec<Topic> {
     // A lead off the list (or back on it) takes its activities out of the review (or back).
     if let ["leads", "archive" | "unarchive" | "remove"] = segments {
         return vec![Topic::Leads, Topic::Activities];
+    }
+    // A diff started on a repository's pull request is the diffs', not the settings'; an
+    // annotation made on one, the annotations'.
+    if let ["repositories", _, "pulls", _, "diffs", ..] = segments {
+        return vec![Topic::Diffs];
+    }
+    if let ["repositories", _, "pulls", _, "annotations", ..] = segments {
+        return vec![Topic::Annotations];
     }
     let (first, second) = match segments {
         ["me", second, ..] => ("me", *second),
@@ -188,6 +206,8 @@ pub fn topics_of(segments: &[&str]) -> Vec<Topic> {
         ("issues" | "issue-comments", _) => Topic::Issues,
         ("issue-labels", _) => Topic::IssueLabels,
         ("projects", _) => Topic::Projects,
+        ("diffs", _) => Topic::Diffs,
+        ("annotations" | "annotation-replies", _) => Topic::Annotations,
         _ => Topic::Everything,
     };
     with_shown(topic)
@@ -263,6 +283,23 @@ mod tests {
         );
         assert_eq!(topics_of(&["ideas", "d1"]), [Topic::Ideas, Topic::Issues]);
         assert_eq!(topics_of(&["issue-labels", "l1"]), [Topic::IssueLabels]);
+        assert_eq!(
+            topics_of(&["repositories", "r1", "pulls", "118", "diffs"]),
+            [Topic::Diffs]
+        );
+        assert_eq!(topics_of(&["diffs", "d1", "answer"]), [Topic::Diffs]);
+        assert_eq!(
+            topics_of(&["repositories", "r1", "pulls", "118", "annotations"]),
+            [Topic::Annotations]
+        );
+        assert_eq!(
+            topics_of(&["annotations", "a1", "replies"]),
+            [Topic::Annotations]
+        );
+        assert_eq!(
+            topics_of(&["annotation-replies", "p1"]),
+            [Topic::Annotations]
+        );
         assert_eq!(topics_of(&["imports", "i1", "rows"]), [Topic::Everything]);
         assert_eq!(topics_of(&[]), [Topic::Everything]);
     }

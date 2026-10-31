@@ -1,5 +1,5 @@
 import { Button, Skeleton } from "@xsocial/ui";
-import { useState } from "react";
+import { startTransition, useOptimistic, useState } from "react";
 
 import { api, attempt, type ImportanceLevels } from "@/api";
 import { Unavailable } from "@/components/common/unavailable";
@@ -25,18 +25,24 @@ import { type Loaded, useCommand } from "@/hooks/command";
 //   │                                              (Save) (Cancel)  │
 //   └──────────────────────────────────────────────────────────────┘
 export function Importance() {
-	const [levels] = useCommand(api.importanceLevels);
+	const [levels, reload] = useCommand(api.importanceLevels);
 	return (
 		<Group
 			title="Importance"
 			help="Xsocial ranks every new post and comment high, medium or low by what you write here, and lists the most important first. Say what makes one matter, or not; whatever fits neither high nor low is medium."
 		>
-			<ImportanceBody levels={levels} />
+			<ImportanceBody levels={levels} reload={reload} />
 		</Group>
 	);
 }
 
-function ImportanceBody({ levels }: { levels: Loaded<ImportanceLevels> }) {
+function ImportanceBody({
+	levels,
+	reload,
+}: {
+	levels: Loaded<ImportanceLevels>;
+	reload: () => Promise<void>;
+}) {
 	if (levels.state === "loading") {
 		return (
 			<Block>
@@ -51,7 +57,7 @@ function ImportanceBody({ levels }: { levels: Loaded<ImportanceLevels> }) {
 			</Block>
 		);
 	}
-	return <ImportanceForm saved={levels.data} />;
+	return <ImportanceForm loaded={levels.data} reload={reload} />;
 }
 
 type Level = keyof ImportanceLevels;
@@ -74,15 +80,34 @@ const LEVELS: { level: Level; label: string; placeholder: string }[] = [
 	},
 ];
 
-// The three boxes, each a block, saved with Save; Cancel goes back to what is saved.
-function ImportanceForm({ saved }: { saved: ImportanceLevels }) {
+// The three boxes, each a block, saved with Save; Cancel goes back to what is saved. Saving is
+// optimistic (AGENTS.md, React): the edit shows as saved at once, Save and Cancel gone, and holds
+// until the levels load again; a refusal toasts, the reload puts back what was saved, and the
+// edit comes back into the boxes to fix.
+function ImportanceForm({
+	loaded,
+	reload,
+}: {
+	loaded: ImportanceLevels;
+	reload: () => Promise<void>;
+}) {
+	const [saved, show] = useOptimistic(loaded);
+
 	// The user's edit; null while they have not changed what is saved.
 	const [draft, setDraft] = useState<ImportanceLevels | null>(null);
 	const shown = draft ?? saved;
 	const changed = draft !== null && !same(draft, saved);
 
-	async function save() {
-		if (await attempt(() => api.setImportanceLevels(shown))) setDraft(null);
+	// Shows the edit as saved at once, asks the app, then holds it until the levels have loaded
+	// again; refused, the edit goes back into the boxes.
+	function save() {
+		const edit = shown;
+		startTransition(async () => {
+			show(edit);
+			setDraft(null);
+			if (!(await attempt(() => api.setImportanceLevels(edit)))) setDraft(edit);
+			await reload();
+		});
 	}
 
 	return (

@@ -292,6 +292,144 @@ fn says_why_github_was_not_asked_or_refused(test: &Test) {
     assert_eq!(outside.status, StatusCode::NOT_FOUND);
 }
 
+/// Lists acme/app for Jane's org; its id.
+fn add_app(test: &Test, jane: &Person, org: &str) -> String {
+    let added = test.by(jane).post(
+        &format!("/v1/orgs/{org}/repositories"),
+        json!({ "repository": "acme/app", "description": "The app" }),
+    );
+    assert_eq!(added.status, StatusCode::CREATED, "{added:?}");
+    added.body["id"].as_str().unwrap().to_string()
+}
+
+/// An admin sets a repository's layers, the whole list in its order, trimmed; a member reads
+/// them but changes none; a new list replaces the old, and none clears them.
+fn sets_a_repositorys_layers_whole_by_its_admins(test: &Test) {
+    let (jane, omar, org) = jane_and_omar(test);
+    let app = add_app(test, &jane, &org);
+    let path = format!("/v1/orgs/{org}/repositories/{app}/layers");
+
+    assert_eq!(test.by(&omar).get(&path).body, json!({ "layers": [] }));
+    let set = test.by(&jane).put(
+        &path,
+        json!({ "layers": [
+            { "name": " Schema ", "description": "SQL migrations under api/migrations " },
+            { "name": "Models", "description": "Queries under api/src/models" },
+            { "name": "UI", "description": "React under desktop/src" },
+        ] }),
+    );
+    assert_eq!(set.status, StatusCode::OK, "{set:?}");
+    assert_eq!(set.body["layers"][0]["name"], "Schema", "trimmed");
+    let names = |body: &Value| -> Vec<String> {
+        body["layers"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .map(|layer| layer["name"].as_str().unwrap().to_string())
+            .collect()
+    };
+    assert_eq!(
+        names(&test.by(&omar).get(&path).body),
+        ["Schema", "Models", "UI"]
+    );
+
+    // Each kept layer has an id, and keeps it renamed and moved; one left out goes.
+    let id_of = |body: &Value, at: usize| body["layers"][at]["id"].as_str().unwrap().to_string();
+    let (schema, ui) = (id_of(&set.body, 0), id_of(&set.body, 2));
+    assert_ne!(schema, ui);
+    let reordered = test.by(&jane).put(
+        &path,
+        json!({ "layers": [
+            { "id": ui, "name": "Web", "description": "React under desktop/src" },
+            { "id": schema, "name": "Schema", "description": "SQL migrations" },
+            { "name": "Docs", "description": "The docs folder" },
+        ] }),
+    );
+    assert_eq!(reordered.status, StatusCode::OK, "{reordered:?}");
+    let read = test.by(&omar).get(&path).body;
+    assert_eq!(names(&read), ["Web", "Schema", "Docs"], "replaced whole");
+    assert_eq!(id_of(&read, 0), ui, "renamed and moved, its id kept");
+    assert_eq!(id_of(&read, 1), schema);
+    let stranger = test.by(&jane).put(
+        &path,
+        json!({ "layers": [ { "id": "nothing", "name": "UI", "description": "x" } ] }),
+    );
+    assert_eq!(stranger.status, StatusCode::BAD_REQUEST);
+    assert!(
+        stranger
+            .error()
+            .starts_with("No layer nothing in this repository")
+    );
+
+    let by_omar = test.by(&omar).put(&path, json!({ "layers": [] }));
+    assert_eq!(by_omar.status, StatusCode::FORBIDDEN);
+    assert_eq!(
+        test.by(&jane).put(&path, json!({ "layers": [] })).status,
+        StatusCode::OK
+    );
+    assert_eq!(test.by(&omar).get(&path).body, json!({ "layers": [] }));
+
+    let gone = format!("/v1/orgs/{org}/repositories/nothing/layers");
+    assert_eq!(test.by(&omar).get(&gone).status, StatusCode::NOT_FOUND);
+    assert_eq!(
+        test.by(&jane).put(&gone, json!({ "layers": [] })).status,
+        StatusCode::NOT_FOUND
+    );
+}
+
+/// A list is refused whole, saying why, when one layer won't do, and the layers kept stay.
+fn refuses_layers_it_cannot_keep(test: &Test) {
+    let (jane, _, org) = jane_and_omar(test);
+    let app = add_app(test, &jane, &org);
+    let path = format!("/v1/orgs/{org}/repositories/{app}/layers");
+    let first = json!({ "layers": [ { "name": "Schema", "description": "SQL migrations" } ] });
+    let kept = test.by(&jane).put(&path, first);
+    assert_eq!(kept.status, StatusCode::OK, "{kept:?}");
+    let set = |layers: Value| test.by(&jane).put(&path, json!({ "layers": layers }));
+
+    let twice = set(json!([
+        { "name": "Schema", "description": "x" },
+        { "name": "schema", "description": "y" },
+    ]));
+    assert_eq!(twice.status, StatusCode::BAD_REQUEST);
+    assert_eq!(
+        twice.error(),
+        "Two layers are named \"schema\"; give each its own name."
+    );
+    let many: Vec<Value> = (0..13)
+        .map(|n| json!({ "name": format!("L{n}"), "description": "x" }))
+        .collect();
+    for layers in [
+        json!(many),
+        json!([{ "name": "  ", "description": "x" }]),
+        json!([{ "name": "Other", "description": "x" }]),
+        json!([{ "name": "Schema", "description": " " }]),
+        json!([{ "name": "Schema", "description": "x", "order": 1 }]),
+    ] {
+        let refused = set(layers.clone());
+        assert_eq!(refused.status, StatusCode::BAD_REQUEST, "{layers}");
+    }
+    assert_eq!(
+        test.by(&jane).get(&path).body,
+        kept.body,
+        "the layers kept stay"
+    );
+}
+
+/// Someone outside the org reads and sets none of its repositories' layers.
+fn hides_the_layers_from_outside_the_org(test: &Test) {
+    let (jane, _, org) = jane_and_omar(test);
+    let app = add_app(test, &jane, &org);
+    let path = format!("/v1/orgs/{org}/repositories/{app}/layers");
+    let lina = test.person("lina");
+
+    assert_eq!(test.by(&lina).get(&path).status, StatusCode::NOT_FOUND);
+    assert_eq!(
+        test.by(&lina).put(&path, json!({ "layers": [] })).status,
+        StatusCode::NOT_FOUND
+    );
+}
+
 fn main() {
     support::people::run(
         25,
@@ -302,6 +440,9 @@ fn main() {
             hides_the_repositories_from_outside_the_org,
             asks_github_a_query_with_the_orgs_token,
             says_why_github_was_not_asked_or_refused,
+            sets_a_repositorys_layers_whole_by_its_admins,
+            refuses_layers_it_cannot_keep,
+            hides_the_layers_from_outside_the_org,
         ],
     );
 }

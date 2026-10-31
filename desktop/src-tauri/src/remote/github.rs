@@ -1,11 +1,13 @@
 //! The org's GitHub repositories on the API (api/src/repositories.rs), which its agent reads as
-//! the source of truth on its product, and the agent's questions of GitHub (api/src/github.rs),
-//! which the API asks with the org's token: the token never reaches this desktop. Any member
-//! reads the list and asks; only an admin changes the list (the API's 403 otherwise). The answers
-//! are packages/core's (`github`).
+//! the source of truth on its product, with each one's layers, which order its pull requests'
+//! changed files (docs/pulls.md), and the agent's questions of GitHub (api/src/github.rs), which
+//! the API asks with the org's token: the token never reaches this desktop. Any member reads the
+//! list, the layers, and asks; only an admin changes the list or the layers (the API's 403
+//! otherwise). The answers are packages/core's (`github`, `layers`).
 
 use serde_json::{Map, Value, json};
 use xsocial_core::github::{Repositories, Repository};
+use xsocial_core::layers::{Layer, Layers, NewLayer};
 
 use crate::cloud::segment;
 use crate::remote::Remote;
@@ -55,6 +57,29 @@ impl Remote {
     pub async fn remove_repository(&self, id: &str) -> Result<bool, Error> {
         self.removed(&format!("/repositories/{}", segment(id)))
             .await
+    }
+
+    /// The org's repository `id`'s layers, in their order; `None` when it has no such repository.
+    pub async fn repository_layers(&self, id: &str) -> Result<Option<Vec<Layer>>, Error> {
+        let path = format!("/repositories/{}/layers", segment(id));
+        let read: Option<Layers> = self.maybe(&path).await?;
+        Ok(read.map(|read| read.layers))
+    }
+
+    /// Puts `layers` in place of the org's repository `id`'s, whole and in their order, a kept
+    /// layer by its id, a new one without; the layers as kept, trimmed, with their ids, or `None`
+    /// when it has no such repository. Refused for a list core's `check_layers` refuses, saying
+    /// why, or an id the repository has no layer of.
+    pub async fn set_repository_layers(
+        &self,
+        id: &str,
+        layers: &[NewLayer],
+    ) -> Result<Option<Vec<Layer>>, Error> {
+        let path = format!("/repositories/{}/layers", segment(id));
+        let kept: Option<Layers> = self
+            .put_or_missing(&path, json!({ "layers": layers }))
+            .await?;
+        Ok(kept.map(|kept| kept.layers))
     }
 
     /// Asks GitHub the GraphQL `query`, with its `variables`, through the API; GitHub's answer as

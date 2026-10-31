@@ -4,10 +4,12 @@
 //! window is told to refresh. The content's actions (ideas, their groups, content tags) are on
 //! `AppState` too, in a module of their own (state/content.rs).
 
+pub mod annotations;
 pub mod assets;
 pub mod blocks;
 pub mod bulk;
 pub mod content;
+pub mod diffs;
 pub mod drafting;
 pub mod github;
 pub mod issues;
@@ -16,6 +18,7 @@ pub mod logs;
 pub mod metrics;
 pub mod projects;
 pub mod publications;
+pub mod pulls;
 pub mod recent;
 pub mod referable;
 pub mod references;
@@ -45,6 +48,7 @@ use crate::budget::{self, ResearchDay, RunSpend};
 use crate::cloud::{Invitation, Invited, Made, Member, Role as OrgRole, Session};
 use crate::coverage::{self, BudgetCoverage};
 use crate::db::{self, Database};
+use crate::differ::progress::Progress;
 use crate::engagement::{self, Revision};
 use crate::extension::{Extension, Versions};
 use crate::images::{self, Picture, Sent};
@@ -149,7 +153,14 @@ pub struct AppState {
     /// Live editing's pipe to the org's socket (src/live.rs); one that tells no window until
     /// lib.rs gives the app's (`live`), as in tests.
     live: Arc<Live>,
+    /// How far the diff this desktop builds is (differ/progress.rs), as the differ last told it;
+    /// none while it builds none. lib.rs gives the differ's (`building`); none in tests.
+    building: Building,
 }
+
+/// How far the diff this desktop builds is, shared by the differ, which writes it as it goes,
+/// and the state, which reads it for the window and MCP.
+pub type Building = Arc<Mutex<Option<Progress>>>;
 
 /// The leads on the org's list, and their places in the order a run checks them, as read from
 /// the API at `read_at`, for searching and counting them (src/search.rs).
@@ -186,6 +197,8 @@ pub struct BackupView {
 pub struct Wake {
     /// The proposal writer (src/writer.rs), after a proposal is sent back to be written.
     pub writer: Nudge,
+    /// The differ (differ/run.rs), after a diff is started.
+    pub differ: Nudge,
 }
 
 impl Wake {
@@ -194,6 +207,7 @@ impl Wake {
     pub fn none() -> Self {
         Self {
             writer: Arc::new(|| {}),
+            differ: Arc::new(|| {}),
         }
     }
 }
@@ -713,7 +727,13 @@ impl AppState {
             recent: references::Searched::default(),
             blocks: blocks::Blocks::default(),
             live: Arc::new(Live::new(Arc::new(|_| {}))),
+            building: Building::default(),
         }
+    }
+
+    /// The state with the differ's progress (src/lib.rs, `setup`).
+    pub fn building(self, building: Building) -> Self {
+        Self { building, ..self }
     }
 
     /// The state with this device's move to the cloud (src/lib.rs, `setup`).
@@ -753,15 +773,16 @@ impl AppState {
 
     /// Something of the org changed on the API (changes.rs), named by `topics`: the window
     /// fetches again what shows it; the leads are read again only when they or their tags
-    /// changed, and the writer looks for proposals to write only when activities or proposals
-    /// did.
+    /// changed, the writer looks for proposals to write only when activities or proposals did,
+    /// and the differ for diffs to build only when diffs did.
     ///
-    /// | topics             | leads read again | writer woken | window told        |
-    /// | ------------------ | ---------------- | ------------ | ------------------ |
-    /// | chats              | no               | no           | chats              |
-    /// | leads              | yes              | no           | leads              |
-    /// | activities         | no               | yes          | activities         |
-    /// | everything         | yes              | yes          | everything         |
+    /// | topics             | leads read again | writer woken | differ woken | window told  |
+    /// | ------------------ | ---------------- | ------------ | ------------ | ------------ |
+    /// | chats              | no               | no           | no           | chats        |
+    /// | leads              | yes              | no           | no           | leads        |
+    /// | activities         | no               | yes          | no           | activities   |
+    /// | diffs              | no               | no           | yes          | diffs        |
+    /// | everything         | yes              | yes          | yes          | everything   |
     pub fn changed_on_the_api(&self, topics: &[Topic]) {
         let any = |wanted: &[Topic]| {
             topics
@@ -774,6 +795,9 @@ impl AppState {
         (self.notify)(topics);
         if any(&[Topic::Activities, Topic::Proposals]) {
             (self.wake.writer)();
+        }
+        if any(&[Topic::Diffs]) {
+            (self.wake.differ)();
         }
     }
 
@@ -807,11 +831,12 @@ impl AppState {
         Ok(signed)
     }
 
-    // Someone just signed in: the window fetches again, and the writer, which waited while no
-    // one was, takes up what waits (the scheduler looks again within a minute).
+    // Someone just signed in: the window fetches again, and the writer and the differ, which
+    // waited while no one was, take up what waits (the scheduler looks again within a minute).
     fn after_sign_in(&self) {
         (self.notify)(&[Topic::Everything]);
         (self.wake.writer)();
+        (self.wake.differ)();
     }
 
     /// Tells the API this device's time zone, by its IANA name, as the user's in the org they

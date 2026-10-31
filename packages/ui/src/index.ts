@@ -40,6 +40,7 @@ export { Bars, type Column } from "@/bars";
 export { Button, IconButton, ModeButton } from "@/button";
 export { Calendar, type CalendarDay } from "@/calendar";
 export { Chart, type Series } from "@/chart";
+export { Checkbox } from "@/checkbox";
 export { Chip } from "@/chip";
 export { ChoiceList, Choices } from "@/choices";
 export { Clamped } from "@/clamped";
@@ -57,6 +58,15 @@ export type { Shared, Writer } from "@/editor/shared";
 export { EmptyState } from "@/empty";
 export { Flow, type FlowLink, type FlowNode } from "@/flow";
 export { GithubIcon } from "@/github";
+export {
+	coloredOf,
+	colouredExactly,
+	highlightFromFiles,
+	highlightPatch,
+	languageOf,
+	type Sides,
+	type Token,
+} from "@/highlight";
 export { type ImportanceCounts, ImportanceTabs, type ShelfTab } from "@/importance";
 export { initials } from "@/initials";
 export { Json } from "@/json";
@@ -67,7 +77,8 @@ export { type Fill, Room, type Wire } from "@/live/room";
 export { changeOf, fillTree, treeOf, writeTree } from "@/live/tree";
 export { takingTurns } from "@/live/turns";
 export { GhostMark, Logo, Mark } from "@/logo";
-export { Markdown } from "@/markdown";
+export { type Found, Lookup } from "@/lookup";
+export { Markdown, MarkdownLine } from "@/markdown";
 export { Menu, type MenuAction } from "@/menu";
 export {
 	dayOf,
@@ -90,6 +101,7 @@ export {
 	type PaletteItem,
 	type PaletteSection,
 } from "@/palette";
+export { type LineMark, type LinePress, LineRow, Patch } from "@/patch";
 export { SidePeek } from "@/peek";
 export { Pill } from "@/pill";
 export { Popover } from "@/popover";
@@ -97,15 +109,19 @@ export { countsLine, PostCard, type ShownPost } from "@/post";
 export { type Choice, Property, type PropertyLook, PropertySet } from "@/property";
 export { REACTION_LOOKS, ReactionPicker } from "@/reaction";
 export { onRetry, retryFailed } from "@/retry";
+export { Segmented } from "@/segmented";
 export { type Option, Select } from "@/select";
 export { SendButton } from "@/send";
 export { Sentinel } from "@/sentinel";
+export { useSettled } from "@/settled";
 export { Skeleton } from "@/skeleton";
+export { Spinner } from "@/spinner";
 export { Switch } from "@/switch";
 export { ago } from "@/time";
 export { tintColorOf } from "@/tint";
-export { Toasts, toast } from "@/toasts";
+export { Toasts, toast, toastDone } from "@/toasts";
 export { Tooltip } from "@/tooltip";
 export { Unavailable } from "@/unavailable";
+export { hunksOf, type PatchHunk, type PatchLine } from "@/unified";
 export { Viewer } from "@/viewer";
 export { WhenPicker } from "@/when";

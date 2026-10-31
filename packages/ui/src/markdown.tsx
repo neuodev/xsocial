@@ -147,3 +147,46 @@ export function Markdown({ text, openLink }: { text: string; openLink: (url: str
 		</div>
 	);
 }
+
+// The Markdown a single line may hold, inline: code, bold, italics, struck text and links;
+// anything else (a heading, a list) kept as its text. It takes its size and colour from where it
+// sits; its code is DESIGN.md's rich-text inline code (§8): Geist Mono, a faint wash and ring,
+// rounded 3px. A changed file's why, as Claude writes it: "Adds `pauseWithoutCamera`, which…".
+const INLINE: Components = {
+	p: ({ children }) => <>{children}</>,
+	code: ({ children }) => (
+		<code className="rounded-code bg-code-inline px-1 py-px font-mono text-inline-code ring-1 ring-code-ring ring-inset">
+			{children}
+		</code>
+	),
+	strong: ({ children }) => <strong className="font-semibold">{children}</strong>,
+};
+
+// A line written in Markdown, inline: `MarkdownLine text="Adds \`Preview\`."` shows `Preview` as
+// code. `openLink` opens a link the user pressed.
+export function MarkdownLine({
+	text,
+	openLink,
+}: {
+	text: string;
+	openLink: (url: string) => void;
+}) {
+	const components: Components = {
+		...INLINE,
+		a: ({ href, children }) => (
+			<Link href={href} openLink={openLink}>
+				{children}
+			</Link>
+		),
+	};
+	return (
+		<ReactMarkdown
+			components={components}
+			remarkPlugins={[remarkGfm]}
+			allowedElements={["p", "code", "strong", "em", "del", "a"]}
+			unwrapDisallowed
+		>
+			{text}
+		</ReactMarkdown>
+	);
+}
