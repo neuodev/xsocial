@@ -11,23 +11,23 @@ export type { Pages };
 // A list of the window paged by cursor (@xsocial/ui's `usePages`): loaded again whenever the
 // native side says something changed, unless only about topics its screen doesn't show
 // (`UnshownContext`, changes.ts), its failures raised as toasts. `key` names the list's inputs: a
-// new key loads afresh from its first page.
+// new key loads afresh from its first page. `reload` loads it again and settles once it has, for
+// an optimistic change to a row to hold until then (settings/saved.ts, `useSaved`).
 //
-//   const [writing, more] = usePages((from) => loadWriting(from), "writing", byId);
+//   const [writing, more, reload] = usePages((from) => loadWriting(from), "writing", byId);
 export function usePages<T>(
 	load: (from: string | null) => Promise<CursorPage<T>>,
 	key: string,
 	id: (item: T) => string,
-): [Loaded<Pages<T>>, (from: string) => void] {
+): [Loaded<Pages<T>>, (from: string) => void, () => Promise<void>] {
 	const unshown = useContext(UnshownContext);
-	const [pages, more] = usePaged({
+	return usePaged({
 		load,
 		key,
 		id,
 		onChange: (changed) => onChanged(changed, unshown),
 		report: toast,
 	});
-	return [pages, more];
 }
 
 // Calls `changed` each time the native side says something changed, but for a change only about

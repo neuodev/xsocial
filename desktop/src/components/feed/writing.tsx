@@ -42,7 +42,7 @@ export function Writing() {
 // The proposals in `status`, a page at a time.
 function useProposals(
 	status: ProposalStatus,
-): [Loaded<Pages<ProposalCard>>, (from: string) => void] {
+): [Loaded<Pages<ProposalCard>>, (from: string) => void, () => Promise<void>] {
 	return usePages(
 		async (from) => {
 			const page = await api.proposals(status, from);

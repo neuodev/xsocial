@@ -1,19 +1,39 @@
-import { Menu } from "@xsocial/ui";
+import { Menu, Property } from "@xsocial/ui";
 
-import type { Member, Org } from "@/api";
+import { api, type Member, type Org } from "@/api";
+import { memberOf, nameOf, ordered } from "@/components/issues/people";
 import { MemberAvatar } from "@/components/org/avatar";
+import { useSaved } from "@/components/settings/saved";
 import type { Loaded } from "@/hooks/command";
 
-// Who owns a lead: whose review its activities go to and whose desktop writes its proposals. An
-// avatar of their initials, their email on hover and for screen readers; nothing until the
-// members load, or for an owner no longer in the org.
+// Who owns a lead: whose review its activities go to and whose desktop writes its proposals.
+// Their disc, their name on hover and for screen readers; nothing until the members load. For an
+// admin, the disc opens a menu of the org's members to give the lead to (`Reassign`); for anyone
+// else it only shows who.
 //
-//   (OM)   title "Owned by omar@acme.com"
-export function Owner({ ownerId, members }: { ownerId: string; members: Loaded<Member[]> }) {
+//   (OA)   title "Owned by Omar Ali"
+export function Owner({
+	leadId,
+	ownerId,
+	members,
+	admin,
+	reload,
+}: {
+	leadId: string;
+	ownerId: string;
+	members: Loaded<Member[]>;
+	// Whether the user is one of the org's admins, who alone may give a lead to another member.
+	admin: boolean;
+	// Loads the leads again, settling once it has: what a new owner's disc holds out for.
+	reload: () => Promise<void>;
+}) {
 	if (members.state !== "ready") return null;
+	if (admin) {
+		return <Reassign leadId={leadId} ownerId={ownerId} members={members.data} reload={reload} />;
+	}
 	const owner = members.data.find((member) => member.userId === ownerId);
 	if (owner === undefined) return null;
-	const owned = `Owned by ${owner.email}`;
+	const owned = `Owned by ${owner.name}`;
 	return (
 		<span title={owned} className="shrink-0">
 			<MemberAvatar member={owner} size="sm" />
@@ -22,12 +42,60 @@ export function Owner({ ownerId, members }: { ownerId: string; members: Loaded<M
 	);
 }
 
+// The owner's disc as a menu of the org's members by name, the owner checked: picking another
+// gives them the lead. Optimistic (settings/saved.ts, `useSaved`): their disc shows at once and
+// holds until the leads load again; a refusal toasts, and the reload puts the owner back.
+//
+//   (OA) ← click
+//   ┌──────────────────────┐
+//   │ Give to…             │
+//   │ (JD) Jane Doe        │
+//   │ (OA) Omar Ali     ✓  │
+//   └──────────────────────┘
+function Reassign({
+	leadId,
+	ownerId,
+	members,
+	reload,
+}: {
+	leadId: string;
+	ownerId: string;
+	members: Member[];
+	reload: () => Promise<void>;
+}) {
+	const [shown, give] = useSaved({
+		saved: ownerId,
+		save: (owner) => api.assignLeads({ ids: [leadId], owner }),
+		reload,
+	});
+	const owner = memberOf(members, shown);
+
+	const choices = ordered(members, null).map((member) => ({
+		value: member.userId,
+		label: member.name,
+		icon: <MemberAvatar member={member} size="xs" />,
+	}));
+	return (
+		<span className="shrink-0">
+			<Property
+				aria-label={`Owned by ${nameOf(owner)}: give to…`}
+				placeholder="Give to…"
+				look="bare"
+				choices={choices}
+				value={shown}
+				onChange={give}
+				trigger={<MemberAvatar member={owner} size="sm" />}
+			/>
+		</span>
+	);
+}
+
 // For an admin, once leads are picked: a menu of the org's members to give them all to.
 //
 //   (Assign to… ▾)
 //   ┌──────────────────┐
-//   │ jane@acme.com    │
-//   │ omar@acme.com    │
+//   │ Jane Doe         │
+//   │ Omar Ali         │
 //   └──────────────────┘
 export function AssignTo({
 	org,
@@ -42,7 +110,7 @@ export function AssignTo({
 }) {
 	if (org === null || org.role !== "admin") return null;
 	if (picked === 0 || members.state !== "ready") return null;
-	const options = members.data.map((member) => ({ value: member.userId, label: member.email }));
+	const options = members.data.map((member) => ({ value: member.userId, label: member.name }));
 	return (
 		<Menu
 			aria-label="Assign the picked leads to"
