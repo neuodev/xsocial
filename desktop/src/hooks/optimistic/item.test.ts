@@ -1,7 +1,7 @@
 import { describe, expect, it } from "vitest";
 
 import type { Loaded } from "@/hooks/command";
-import { without } from "@/hooks/item";
+import { without } from "@/hooks/optimistic/item";
 import type { Pages } from "@/hooks/pages";
 
 // A ready list of the items `ids`, more to load from "d".

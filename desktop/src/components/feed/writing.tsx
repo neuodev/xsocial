@@ -6,7 +6,7 @@ import { Unavailable } from "@/components/common/unavailable";
 import { CoffeeArt } from "@/components/content/art";
 import { Proposal } from "@/components/proposals/proposal";
 import type { Loaded } from "@/hooks/command";
-import { type Item, ItemContext, useLeaving } from "@/hooks/item";
+import { type Item, ItemContext, useLeaving } from "@/hooks/optimistic/item";
 import { type Pages, usePages } from "@/hooks/pages";
 
 // Writing: the activities Xsocial is writing its suggestion for, each with the skeleton of what is
@@ -15,7 +15,7 @@ import { type Pages, usePages } from "@/hooks/pages";
 // the failed ones only once every one being written is loaded, so they stay at the end.
 //
 // Settling a failed one takes it off at once, and Retry shows its skeleton at once, each held
-// until both lists load again (hooks/item.ts): retried, it moves up among those being written.
+// until both lists load again (hooks/optimistic/item.ts): retried, it moves up among those being written.
 export function Writing() {
 	const [writing, moreWriting, reloadWriting] = useProposals("writing");
 	const [loadedFailed, moreFailed, reloadFailed] = useProposals("failed");
@@ -86,7 +86,7 @@ function Failed({
 	);
 }
 
-// A failed one, its Retry and Settled acting on it in the list (`item`, hooks/item.ts).
+// A failed one, its Retry and Settled acting on it in the list (`item`, hooks/optimistic/item.ts).
 function FailedCard({ card, item }: { card: ProposalCard; item: Item }) {
 	return (
 		<ItemContext value={item}>

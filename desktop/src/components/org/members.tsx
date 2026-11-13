@@ -6,9 +6,9 @@ import { api, attempt, type Member, ORG_ROLES, type Org, type OrgRole } from "@/
 import { Unavailable } from "@/components/common/unavailable";
 import { MemberAvatar } from "@/components/org/avatar";
 import { Block, Group } from "@/components/settings/card";
-import { useSaved } from "@/components/settings/saved";
 import { date } from "@/format";
 import { type Loaded, useCommand } from "@/hooks/command";
+import { useSaved } from "@/hooks/optimistic/saved";
 
 export const ROLE_LABELS: Record<OrgRole, string> = { admin: "Admin", member: "Member" };
 
@@ -139,7 +139,7 @@ function RoleOf({
 	return <RoleMenu member={member} org={org} reload={reload} />;
 }
 
-// An admin's menu of a member's role. Optimistic (settings/saved.ts): the role picked shows at
+// An admin's menu of a member's role. Optimistic (hooks/optimistic/saved.ts): the role picked shows at
 // once and holds until the members load again; refused (the org's last admin), it goes back.
 function RoleMenu({
 	member,

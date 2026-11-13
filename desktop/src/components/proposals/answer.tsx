@@ -4,7 +4,7 @@ import { type Activity, api } from "@/api";
 import { Unavailable } from "@/components/common/unavailable";
 import { Outcome } from "@/components/proposals/proposal";
 import { useCommand } from "@/hooks/command";
-import { ItemContext, stayingOf } from "@/hooks/item";
+import { ItemContext, stayingOf } from "@/hooks/optimistic/item";
 
 // The proposal answering an activity, as the card's footer: a band across the card's whole
 // width, a step down to the canvas, as Linear sets its comment box apart from the issue above.
@@ -21,7 +21,7 @@ import { ItemContext, stayingOf } from "@/hooks/item";
 // 16px foot), so it must be the card's last part.
 //
 // `onChanged` loads the feed again, settling once it has: what an action on the suggestion holds
-// out for, with the suggestion's own reload (hooks/item.ts, `stayingOf`).
+// out for, with the suggestion's own reload (hooks/optimistic/item.ts, `stayingOf`).
 export function Answer({
 	activity,
 	onChanged,

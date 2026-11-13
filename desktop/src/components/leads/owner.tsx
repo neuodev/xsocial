@@ -3,8 +3,8 @@ import { Menu, Property } from "@xsocial/ui";
 import { api, type Member, type Org } from "@/api";
 import { memberOf, nameOf, ordered } from "@/components/issues/people";
 import { MemberAvatar } from "@/components/org/avatar";
-import { useSaved } from "@/components/settings/saved";
 import type { Loaded } from "@/hooks/command";
+import { useSaved } from "@/hooks/optimistic/saved";
 
 // Who owns a lead: whose review its activities go to and whose desktop writes its proposals.
 // Their disc, their name on hover and for screen readers; nothing until the members load. For an
@@ -43,7 +43,7 @@ export function Owner({
 }
 
 // The owner's disc as a menu of the org's members by name, the owner checked: picking another
-// gives them the lead. Optimistic (settings/saved.ts, `useSaved`): their disc shows at once and
+// gives them the lead. Optimistic (hooks/optimistic/saved.ts, `useSaved`): their disc shows at once and
 // holds until the leads load again; a refusal toasts, and the reload puts the owner back.
 //
 //   (OA) ← click

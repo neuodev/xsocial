@@ -8,10 +8,10 @@ import { Unavailable } from "@/components/common/unavailable";
 import { Block, Group, Row } from "@/components/settings/card";
 import { DailyLimit } from "@/components/settings/limit";
 import { PaceLine } from "@/components/settings/pace";
-import { useSaved } from "@/components/settings/saved";
 import { Secret } from "@/components/settings/secret";
 import { plural } from "@/format";
 import type { Loaded } from "@/hooks/command";
+import { useSaved } from "@/hooks/optimistic/saved";
 import { toast } from "@/toasts";
 
 // Publishing approved comments on LinkedIn through Publora, in two groups. Publora: in the dev

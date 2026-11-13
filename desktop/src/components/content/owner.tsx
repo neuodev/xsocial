@@ -2,8 +2,8 @@ import { Menu } from "@xsocial/ui";
 
 import { api, type Channel, type Member, type Owner } from "@/api";
 import { connectionName } from "@/components/common/connection";
-import { useSaved } from "@/components/settings/saved";
 import type { Loaded } from "@/hooks/command";
+import { useSaved } from "@/hooks/optimistic/saved";
 
 // Whose a channel is, at the end of its row on Channels, as a ghost pill naming its owner: the
 // org (its own page: posts there are the org's, as "we") or a member (their own account: posts
@@ -26,7 +26,7 @@ export function ChannelOwner({
 	return <OwnerMenu channel={channel} members={members.data} reload={onChanged} />;
 }
 
-// The menu, once the members are loaded. Optimistic (settings/saved.ts): the owner picked shows
+// The menu, once the members are loaded. Optimistic (hooks/optimistic/saved.ts): the owner picked shows
 // at once and holds until the channels load again; a refusal toasts and the reload puts back
 // whose it was.
 function OwnerMenu({

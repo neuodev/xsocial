@@ -11,7 +11,7 @@ import type { Dragged } from "@/components/content/drag";
 import { IssueBadges } from "@/components/content/issues";
 import { TagLabel, TagMenu } from "@/components/content/tags";
 import { date, shortDate } from "@/format";
-import { useItem } from "@/hooks/item";
+import { useItem } from "@/hooks/optimistic/item";
 
 // An idea on the board, as a card, Notion- and Linear-style:
 //
@@ -115,7 +115,7 @@ function Tags({ tags }: { tags: ContentTag[] }) {
 // The card's buttons, floating over its top-right corner, so they take no room of their own:
 // shown while the pointer is over the card or the keyboard is in it, and while its tags'
 // popover is open (it holds the focus); hidden, they can't be pressed. Removing it is optimistic
-// (hooks/item.ts): the card leaves its lane at once, held out until the lane loads again.
+// (hooks/optimistic/item.ts): the card leaves its lane at once, held out until the lane loads again.
 function Actions({ idea, tags }: { idea: Idea; tags: ContentTag[] }) {
 	const { leave } = useItem();
 	return (

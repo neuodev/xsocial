@@ -2,7 +2,7 @@ import { Menu } from "@xsocial/ui";
 
 import { api, EFFORTS, type Effort, MODELS, type Model, type Status } from "@/api";
 import { Row } from "@/components/settings/card";
-import { useSaved } from "@/components/settings/saved";
+import { useSaved } from "@/hooks/optimistic/saved";
 
 // What each model is, as its select and the line under its name say it.
 const MODEL_LOOKS: Record<Model, { label: string; help: string }> = {

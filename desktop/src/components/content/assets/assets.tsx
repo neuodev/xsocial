@@ -18,7 +18,7 @@ import { FileViewer } from "@/components/content/refs/preview";
 import { SearchBox, TagFilter } from "@/components/content/refs/refs";
 import { count } from "@/format";
 import { type Loaded, useCommand } from "@/hooks/command";
-import { type Item, ItemContext, useLeaving } from "@/hooks/item";
+import { type Item, ItemContext, useLeaving } from "@/hooks/optimistic/item";
 import { type Pages, usePages } from "@/hooks/pages";
 import { useRemembered } from "@/hooks/remembered";
 import { useSettled } from "@/hooks/settled";
@@ -66,7 +66,7 @@ export function Assets() {
 		`${kind}:${tag}:${search}`,
 		idOf,
 	);
-	// A file deleted leaves the list at once (hooks/item.ts, the row's Delete).
+	// A file deleted leaves the list at once (hooks/optimistic/item.ts, the row's Delete).
 	const [assets, itemOf] = useLeaving(loaded, idOf, reload);
 	const known = loadedTags(tags);
 	return (
@@ -186,7 +186,7 @@ function DayGroup({
 	);
 }
 
-// One file's row, its actions acting on it in the list (`item`, hooks/item.ts).
+// One file's row, its actions acting on it in the list (`item`, hooks/optimistic/item.ts).
 function Row({
 	asset,
 	tags,

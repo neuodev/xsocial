@@ -2,8 +2,8 @@ import { Menu, Skeleton } from "@xsocial/ui";
 
 import { api, type Member, type Org, type Status } from "@/api";
 import { Row } from "@/components/settings/card";
-import { useSaved } from "@/components/settings/saved";
 import { type Loaded, useCommand } from "@/hooks/command";
+import { useSaved } from "@/hooks/optimistic/saved";
 
 // The option that gives each new lead to whoever adds it, as no member is named.
 const ADDER = "";
@@ -68,7 +68,7 @@ function Choice({
 }
 
 // The menu, once the status and members are loaded: whoever adds them, or each member by name.
-// Optimistic (settings/saved.ts): the one picked shows at once and holds until the status loads
+// Optimistic (hooks/optimistic/saved.ts): the one picked shows at once and holds until the status loads
 // again; a refusal toasts and the reload puts back who was named.
 function OwnerMenu({
 	saved,

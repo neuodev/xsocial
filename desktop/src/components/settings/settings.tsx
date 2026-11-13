@@ -27,13 +27,13 @@ import { Knowledge } from "@/components/settings/knowledge";
 import { Logs } from "@/components/settings/logs";
 import { Priority } from "@/components/settings/priority";
 import { Publishing } from "@/components/settings/publishing";
-import { useSaved } from "@/components/settings/saved";
 import { Secret } from "@/components/settings/secret";
 import { Section } from "@/components/settings/sections";
 import { Skills } from "@/components/settings/skills/skills";
 import { Tags } from "@/components/settings/tags";
 import { Updates } from "@/components/settings/updates";
 import { type Loaded, useCommand } from "@/hooks/command";
+import { useSaved } from "@/hooks/optimistic/saved";
 
 // The Settings screen, its pages nested under it in the sidebar (navigation.ts), opening on
 // Account the first time:

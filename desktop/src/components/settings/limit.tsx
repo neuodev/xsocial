@@ -3,7 +3,7 @@ import { type FormEvent, useState } from "react";
 
 import { api, type Status } from "@/api";
 import { Row } from "@/components/settings/card";
-import { useSaved } from "@/components/settings/saved";
+import { useSaved } from "@/hooks/optimistic/saved";
 
 // What a lead gets a day when the limit is first turned on.
 const FIRST_LIMIT = 3;
