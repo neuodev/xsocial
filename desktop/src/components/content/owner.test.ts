@@ -6,7 +6,14 @@ import { optionOf, ownerOf, ownerOptions } from "@/components/content/owner";
 describe("whose a channel is", () => {
 	it("offers nobody, the org, then each member", () => {
 		const members: Member[] = [
-			{ userId: "u1", email: "jane@acme.com", role: "admin", createdAt: 0 },
+			{
+				userId: "u1",
+				email: "jane@acme.com",
+				name: "Jane Doe",
+				pictureAt: null,
+				role: "admin",
+				createdAt: 0,
+			},
 		];
 		expect(ownerOptions(members).map((option) => option.label)).toEqual([
 			"Nobody yet",

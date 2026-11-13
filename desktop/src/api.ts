@@ -1790,10 +1790,22 @@ const OrgSchema = z.strictObject({
 
 export type Org = z.infer<typeof OrgSchema>;
 
+// An account (cloud.rs, `User`): `name` is what the org sees them by ("Jane Doe"; their email's
+// local part until they change it), `pictureAt` when their picture was set, null when their
+// initials show; it is the `v` of the picture's address (`pictureOf`).
+const UserSchema = z.strictObject({
+	id: z.string(),
+	email: z.string(),
+	name: z.string(),
+	pictureAt: z.int().nullable(),
+});
+
+export type User = z.infer<typeof UserSchema>;
+
 // Who is signed in on this device (src-tauri/src/account.rs, `Signed`): the user, their orgs,
 // and the id of the one this device works in, null until they create or join one.
 const SignedSchema = z.strictObject({
-	user: z.strictObject({ id: z.string(), email: z.string() }),
+	user: UserSchema,
 	orgs: z.array(OrgSchema),
 	org: z.string().nullable(),
 });
@@ -1898,10 +1910,13 @@ const SessionSchema = z.strictObject({
 
 export type Session = z.infer<typeof SessionSchema>;
 
-// A member of an org (cloud.rs, `Member`); `createdAt` is when they joined.
+// A member of an org (cloud.rs, `Member`): `name` and `pictureAt` as the `User`'s; `createdAt` is
+// when they joined.
 const MemberSchema = z.strictObject({
 	userId: z.string(),
 	email: z.string(),
+	name: z.string(),
+	pictureAt: z.int().nullable(),
 	role: z.enum(ORG_ROLES),
 	createdAt: z.int(),
 });
@@ -2582,7 +2597,24 @@ export const api = {
 	// Signs every other device out.
 	changePassword: (change: { current: string; password: string }) =>
 		call(z.null(), "change_password", change),
+	// Changes the user's details, each left out kept: `{ name: "Jane Doe" }`.
+	updateAccount: (change: { name?: string }) => call(UserSchema, "update_account", { change }),
+	// Opens the system's picker and makes the image chosen the user's picture, cropped square;
+	// null when cancelled.
+	pickPicture: () => call(UserSchema.nullable(), "pick_picture"),
+	// Takes the user's picture off: their initials show.
+	removePicture: () => call(UserSchema, "remove_picture"),
 };
+
+// The address of the picture of a member of the org this device works in, set at `pictureAt`:
+// `xsocial://localhost/pictures/u-1?v=1767225600000` (`http://xsocial.localhost/…` on Windows),
+// whose bytes never change, so the webview keeps them; null when they have none. The id goes
+// after `convertFileSrc`'s address, as it would encode the `/` before it (`pictures%2Fu-1`); an
+// id is letters, digits and `-` only, which need no encoding.
+export function pictureOf(user: { id: string; pictureAt: number | null }): string | null {
+	if (user.pictureAt === null) return null;
+	return `${convertFileSrc("pictures", "xsocial")}/${user.id}?v=${user.pictureAt}`;
+}
 
 // Runs a command for a button and shows any failure as a toast, e.g. "add your Apify API token in
 // Settings first". True when it worked, so the caller can move on (close a form, clear a field).

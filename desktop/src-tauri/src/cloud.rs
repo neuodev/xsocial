@@ -92,9 +92,24 @@ pub struct Started {
 
 /// An account, as the API shows it.
 #[derive(Debug, Clone, PartialEq, Eq, Deserialize, Serialize, schemars::JsonSchema)]
+#[serde(rename_all = "camelCase")]
 pub struct User {
     pub id: String,
     pub email: String,
+    /// What the org sees them by: "Jane Doe"; their email's local part until they change it.
+    pub name: String,
+    /// When their picture was last set (`xsocial://localhost/pictures/<id>?v=<pictureAt>`);
+    /// null when they have none, and their initials show.
+    pub picture_at: Option<i64>,
+}
+
+/// What `PUT /v1/me` changes of the account, each field left out (`None`) kept.
+#[derive(Debug, Default, Clone, Deserialize, Serialize, schemars::JsonSchema)]
+#[serde(rename_all = "camelCase", deny_unknown_fields)]
+pub struct AccountChange {
+    /// Their new name, trimmed, 1 to 100 characters.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub name: Option<String>,
 }
 
 /// One of the user's sessions: a device signed in.
@@ -132,6 +147,10 @@ pub struct Org {
 pub struct Member {
     pub user_id: String,
     pub email: String,
+    /// What the org sees them by: "Jane Doe".
+    pub name: String,
+    /// When their picture was last set; null when their initials show.
+    pub picture_at: Option<i64>,
     pub role: Role,
     /// When they joined.
     pub created_at: i64,
@@ -376,6 +395,42 @@ impl Cloud {
             .await
     }
 
+    /// `PUT /v1/me`: changes what `change` gives of the account (its name), and the account.
+    pub async fn update_me(&self, token: &str, change: &AccountChange) -> Result<User, Refused> {
+        let body = serde_json::to_value(change)
+            .map_err(|error| unavailable(format!("the change couldn't be written: {error}")))?;
+        self.send(Method::PUT, "/v1/me", Some(token), Some(body))
+            .await
+    }
+
+    /// `PUT /v1/me/picture`: sets the account's picture to `jpeg` (pictures.rs, `square`), and
+    /// the account, its `pictureAt` now.
+    pub async fn set_picture(&self, token: &str, jpeg: Vec<u8>) -> Result<User, Refused> {
+        self.upload(Method::PUT, "/v1/me/picture", token, "image/jpeg", jpeg)
+            .await
+    }
+
+    /// `DELETE /v1/me/picture`: takes the account's picture off, and the account.
+    pub async fn remove_picture(&self, token: &str) -> Result<User, Refused> {
+        self.send(Method::DELETE, "/v1/me/picture", Some(token), None)
+            .await
+    }
+
+    /// `GET /v1/orgs/<org>/members/<user>/picture`: a member's picture, its bytes and type.
+    pub async fn member_picture(
+        &self,
+        token: &str,
+        org: &str,
+        user: &str,
+    ) -> Result<Fetched, Refused> {
+        let path = format!(
+            "/v1/orgs/{}/members/{}/picture",
+            segment(org),
+            segment(user)
+        );
+        self.file(&path, token, None).await
+    }
+
     // --- Orgs -----------------------------------------------------------------------------------
 
     /// `POST /v1/orgs`: creates an org, whose admin the user becomes.
@@ -593,25 +648,30 @@ impl Cloud {
         self.done(method, path, token, body).await
     }
 
-    /// Posts a file's `bytes` of type `mime` to `path`, signed in with `token`, and reads the
-    /// answer's JSON as `T`: an asset's upload (`POST /v1/orgs/<org>/assets?…`). Given up on
-    /// after [`FILE_TIMEOUT`], room for 100 MB over a slow connection.
+    /// Sends a file's `bytes` of type `mime` to `path` with `method`, signed in with `token`,
+    /// and reads the answer's JSON as `T`: an asset's upload (`POST /v1/orgs/<org>/assets?…`),
+    /// a picture's (`PUT /v1/me/picture`). Given up on after [`FILE_TIMEOUT`], room for 100 MB
+    /// over a slow connection.
     pub async fn upload<T: DeserializeOwned>(
         &self,
+        method: Method,
         path: &str,
         token: &str,
         mime: &str,
         bytes: Vec<u8>,
     ) -> Result<T, Refused> {
         let started = Instant::now();
-        let answer = self.try_upload(path, token, mime, bytes).await;
-        let (status, text) = noted(&Method::POST, path, started, answer)?;
-        misread(&Method::POST, path, started, read(status, &text))
+        let answer = self
+            .try_upload(method.clone(), path, token, mime, bytes)
+            .await;
+        let (status, text) = noted(&method, path, started, answer)?;
+        misread(&method, path, started, read(status, &text))
     }
 
     /// [`Cloud::upload`]'s status and body, not yet noted nor read.
     async fn try_upload(
         &self,
+        method: Method,
         path: &str,
         token: &str,
         mime: &str,
@@ -619,7 +679,7 @@ impl Cloud {
     ) -> Result<(StatusCode, String), Refused> {
         let request = self
             .http
-            .post(format!("{}{path}", self.base))
+            .request(method, format!("{}{path}", self.base))
             .timeout(FILE_TIMEOUT)
             .bearer_auth(token)
             .header(reqwest::header::CONTENT_TYPE, mime)
