@@ -1,5 +1,6 @@
 import { Button, Chip, IconButton, MarkdownEditor, quoteSource, Skeleton } from "@xsocial/ui";
 import { ArrowRight, Box, Plus, Trash2 } from "lucide-react";
+import { startTransition, useOptimistic } from "react";
 import { z } from "zod";
 
 import {
@@ -284,7 +285,10 @@ function useLiveProject(loaded: Project): LiveProject {
 		fillText(doc, SUMMARY, "line", summaryOf(loaded.summary));
 		fillText(doc, PAGE, "page", descriptionOf(loaded.description));
 	});
-	const [project, answered] = useFresh(live, loaded, ProjectSchema);
+	const [fresh, answered] = useFresh(live, loaded, ProjectSchema);
+	// What is changed shows at once, held until the app's answer, shared, replaces it; a refusal
+	// toasts and shows the project as it was.
+	const [project, show] = useOptimistic(fresh, changedProject);
 	const name = useLiveText(live, { part: TITLE, format: "line", saved: project.name });
 	const summary = useLiveText(live, {
 		part: SUMMARY,
@@ -299,9 +303,20 @@ function useLiveProject(loaded: Project): LiveProject {
 	const send = async (change: ProjectChange) =>
 		answered(await api.updateProject({ id: project.id, change }));
 	const save = (change: ProjectChange) => {
-		attempt(() => send(change));
+		startTransition(async () => {
+			show(change);
+			await attempt(() => send(change));
+		});
 	};
 	return { project, send, save, name, summary, description };
+}
+
+// A project as `change` leaves it: each part given replaces what it had, every part being the
+// project's own.
+//
+//   status planned, lead none + { status: "started" } → status started, lead none
+function changedProject(project: Project, change: ProjectChange): Project {
+	return { ...project, ...change };
 }
 
 // The overview, a reading column: the project's mark, its name and summary, then its

@@ -32,6 +32,7 @@ import {
 import { memberOf, nameOf, ordered } from "@/components/issues/people";
 import { MemberAvatar } from "@/components/org/avatar";
 import { useCommand } from "@/hooks/command";
+import { useHeld } from "@/hooks/optimistic/held";
 
 // An issue's properties, each picked from its Linear menu (@xsocial/ui's `Property`): in the new
 // issue's dialog as chips naming what is picked, in an issue's page as its sidebar's rows (`row`),
@@ -169,7 +170,9 @@ export function AssigneePicker({
 	);
 }
 
-// Its labels: any of the org's, a new one created from what is typed.
+// Its labels: any of the org's, a new one created from what is typed. A label created shows on it,
+// checked, at once (hooks/optimistic/held.ts), until the labels load again; the app makes it,
+// then it goes on with the ones it has. A refusal toasts and takes it off.
 export function LabelsPicker({
 	has,
 	labels,
@@ -181,29 +184,39 @@ export function LabelsPicker({
 	onChange: (labelIds: string[]) => void;
 	look?: PropertyLook;
 }) {
+	const [shownHas, holdHas, dropHas] = useHeld(has);
+	const [shownLabels, holdLabels, dropLabels] = useHeld(labels);
 	const chosen = has.map((label) => label.id);
-	const choices: Choice[] = labels.map((label) => ({
+	const choices: Choice[] = shownLabels.map((label) => ({
 		value: label.id,
 		label: label.name,
 		icon: <Dot />,
 	}));
-	// The label made, then put on with the ones it has.
-	function create(name: string) {
-		attempt(async () => {
-			const label = await api.addIssueLabel(name);
-			onChange([...chosen, label.id]);
+
+	// Shows the label `name` made and checked at once; then makes it and puts it on.
+	async function create(name: string) {
+		const label: IssueLabel = { id: `pending:${name}`, name, createdAt: Date.now() };
+		holdLabels([...labels, label]);
+		holdHas([...has, label]);
+		const made = await attempt(async () => {
+			const { id } = await api.addIssueLabel(name);
+			onChange([...chosen, id]);
 		});
+		if (made) return;
+		dropLabels();
+		dropHas();
 	}
+
 	return (
 		<PropertySet
 			aria-label="Labels"
 			placeholder="Add labels…"
 			look={look}
 			choices={choices}
-			values={chosen}
+			values={shownHas.map((label) => label.id)}
 			onChange={onChange}
 			create={create}
-			trigger={<LabelsNamed has={has} empty={emptyOf(look, "Labels")} />}
+			trigger={<LabelsNamed has={shownHas} empty={emptyOf(look, "Labels")} />}
 		/>
 	);
 }

@@ -1,7 +1,7 @@
 import type { LiveItem } from "@xsocial/common";
 import { IconButton, MarkdownEditor, More, quoteSource, Skeleton } from "@xsocial/ui";
 import { Lightbulb, Plus, Trash2 } from "lucide-react";
-import { useState } from "react";
+import { startTransition, useOptimistic, useState } from "react";
 
 import { api, attempt, type Issue, type IssueBrief, type IssueChange, IssueSchema } from "@/api";
 import { issueTalk, Thread } from "@/components/comments/thread";
@@ -11,6 +11,7 @@ import { Unavailable } from "@/components/common/unavailable";
 import { Viewers } from "@/components/common/viewers";
 import { library } from "@/components/content/library";
 import { BarActions } from "@/components/frame";
+import { changedIssue } from "@/components/issues/changed";
 import { stepsOf } from "@/components/issues/grouping";
 import { StatusIcon } from "@/components/issues/icons";
 import { useKey } from "@/components/issues/keys";
@@ -128,16 +129,19 @@ function nameOf(issue: Loaded<Issue>): string | null {
 	return `#${issue.data.number} ${issue.data.title}`;
 }
 
-// Deletes the issue, its sub-issues staying as top-level ones, and goes back to the list.
+// Deletes the issue, its sub-issues staying as top-level ones, optimistically: back to the list
+// at once, which loads again without it; a refusal toasts, and the list shows it still there.
 function Remove({ id, onRemoved }: { id: string; onRemoved: () => void }) {
+	function remove() {
+		onRemoved();
+		attempt(() => api.removeIssue(id));
+	}
 	return (
 		<IconButton
 			label="Delete this issue"
 			hint="Its number is never given again. To give up on it, cancel it instead."
 			icon={<Trash2 aria-hidden="true" className="size-4" />}
-			onClick={async () => {
-				if (await attempt(() => api.removeIssue(id))) onRemoved();
-			}}
+			onClick={remove}
 		/>
 	);
 }
@@ -187,7 +191,12 @@ function Sheet({
 		fillText(doc, TITLE, "line", loaded.title);
 		fillText(doc, PAGE, "page", shownOf(loaded.description));
 	});
-	const [issue, answered] = useFresh(live, loaded, IssueSchema);
+	const [fresh, answered] = useFresh(live, loaded, IssueSchema);
+	// What is changed shows at once (changed.ts), held until the app's answer, shared, replaces it;
+	// a refusal toasts and shows the issue as it was.
+	const [issue, show] = useOptimistic(fresh, (now: Issue, change: IssueChange) =>
+		changedIssue(now, change, team.labels),
+	);
 	const title = useLiveText(live, { part: TITLE, format: "line", saved: issue.title });
 	const description = useLiveText(live, {
 		part: PAGE,
@@ -196,7 +205,11 @@ function Sheet({
 	});
 	const send = async (change: IssueChange) =>
 		answered(await api.updateIssue({ key: issue.id, change }));
-	const save = (change: IssueChange) => attempt(() => send(change));
+	const save = (change: IssueChange) =>
+		startTransition(async () => {
+			show(change);
+			await attempt(() => send(change));
+		});
 	return (
 		<div className="flex h-full">
 			<div className="min-w-0 flex-1 overflow-y-auto">
