@@ -2,14 +2,16 @@ import { useSortable } from "@dnd-kit/sortable";
 import { CSS } from "@dnd-kit/utilities";
 import { IconButton } from "@xsocial/ui";
 import { Trash2 } from "lucide-react";
+import { startTransition } from "react";
 
-import { api, attempt, type ContentTag, type Idea } from "@/api";
+import { api, type ContentTag, type Idea } from "@/api";
 import { Viewers } from "@/components/common/viewers";
 import { preview } from "@/components/content/board";
 import type { Dragged } from "@/components/content/drag";
 import { IssueBadges } from "@/components/content/issues";
 import { TagLabel, TagMenu } from "@/components/content/tags";
 import { date, shortDate } from "@/format";
+import { useItem } from "@/hooks/item";
 
 // An idea on the board, as a card, Notion- and Linear-style:
 //
@@ -112,8 +114,10 @@ function Tags({ tags }: { tags: ContentTag[] }) {
 
 // The card's buttons, floating over its top-right corner, so they take no room of their own:
 // shown while the pointer is over the card or the keyboard is in it, and while its tags'
-// popover is open (it holds the focus); hidden, they can't be pressed.
+// popover is open (it holds the focus); hidden, they can't be pressed. Removing it is optimistic
+// (hooks/item.ts): the card leaves its lane at once, held out until the lane loads again.
 function Actions({ idea, tags }: { idea: Idea; tags: ContentTag[] }) {
+	const { leave } = useItem();
 	return (
 		<div className="pointer-events-none absolute end-1.5 top-1.5 z-10 flex items-center rounded-full border border-hairline bg-canvas-elevated p-px opacity-0 shadow-whisper transition-opacity group-focus-within:pointer-events-auto group-focus-within:opacity-100 group-hover:pointer-events-auto group-hover:opacity-100 has-data-popup-open:pointer-events-auto has-data-popup-open:opacity-100">
 			<TagMenu
@@ -126,7 +130,7 @@ function Actions({ idea, tags }: { idea: Idea; tags: ContentTag[] }) {
 				label="Remove this idea"
 				size="sm"
 				icon={<Trash2 aria-hidden="true" className="size-4" />}
-				onClick={() => attempt(() => api.removeIdea(idea.id))}
+				onClick={() => startTransition(() => leave(() => api.removeIdea(idea.id)))}
 			/>
 		</div>
 	);

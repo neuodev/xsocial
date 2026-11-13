@@ -2,16 +2,18 @@ import { SortableContext, useSortable, verticalListSortingStrategy } from "@dnd-
 import { CSS } from "@dnd-kit/utilities";
 import { Editable, GrowingText, IconButton, More, Skeleton } from "@xsocial/ui";
 import { Plus, Trash2 } from "lucide-react";
-import { useState } from "react";
+import { startTransition, useOptimistic, useState } from "react";
 
 import { api, attempt, type ContentTag, type Idea, type IdeaGroup } from "@/api";
 import { Unavailable } from "@/components/common/unavailable";
-import { arranged, type Moving } from "@/components/content/board";
+import { arranged, type Moving, pendingIdea } from "@/components/content/board";
 import type { Dragged } from "@/components/content/drag";
 import { IdeaCard } from "@/components/content/idea";
 import type { Kept } from "@/components/content/ideas";
 import { Ring } from "@/components/content/ring";
+import { useTeamContext } from "@/components/issues/team";
 import type { Loaded } from "@/hooks/command";
+import { type Item, ItemContext, useLeaving } from "@/hooks/item";
 import { type Pages, usePages } from "@/hooks/pages";
 
 // One group of the Ideas board, as a lane of Linear's board view: a soft grey ground, a step
@@ -26,7 +28,8 @@ import { type Pages, usePages } from "@/hooks/pages";
 //   bar's "+ New idea" for the first lane), Enter adding it, Escape closing it;
 // - its ideas, top to bottom, a page at a time, each card opened on its page with a click,
 //   and dragged anywhere on the board, shown in its new place at once while the app saves it
-//   (`moving`); kept to the board's tag and words (`filter`).
+//   (`moving`); kept to the board's tag and words (`filter`). A new idea shows on top at once,
+//   and a lane removed leaves the board at once (ideas.tsx), each held until it loads again.
 //
 //   ◔ Drafting  3          + 🗑   ← + and 🗑 on hover; drag the header to move the lane
 //   + New idea
@@ -41,6 +44,7 @@ export function Column({
 	moving,
 	over,
 	onOpen,
+	onRemove,
 }: {
 	group: IdeaGroup;
 	// Where the lane stands along the board: its place, from 0, of how many.
@@ -55,13 +59,30 @@ export function Column({
 	over: boolean;
 	// Opens an idea on its page.
 	onOpen: (id: string) => void;
+	// Removes the lane, off the board at once (ideas.tsx).
+	onRemove: () => void;
 }) {
-	const [ideas, more] = usePages(
+	const [loaded, more, reload] = usePages(
 		(from) => api.ideas({ group: group.id, ...filter }, from),
 		`${group.id}:${filter.tag}:${filter.search}`,
-		(idea) => idea.id,
+		idOf,
 	);
-	const shown = shownIdeas(ideas, group.id, moving);
+	// An idea removed leaves the lane at once (hooks/item.ts, the card's Remove).
+	const [ideas, itemOf] = useLeaving(loaded, idOf, reload);
+	// The ideas just added, on top of the lane until it loads again with them.
+	const [added, show] = useOptimistic<Idea[], Idea>([], (now, idea) => [idea, ...now]);
+	const team = useTeamContext();
+	const me = team === null ? null : team.me;
+	const shown = [...added, ...shownIdeas(ideas, group.id, moving)];
+
+	// Shows a new idea on top at once (by whom, once known), adds it, then holds it until the
+	// lane loads again; whether the app took it. Called inside a `startTransition`.
+	const add: Adding = async (body) => {
+		if (me !== null) show(pendingIdea({ body, groupId: group.id, by: me, at: Date.now() }));
+		const took = await attempt(() => api.addIdea({ body, groupId: group.id, tagIds: [] }));
+		await reload();
+		return took;
+	};
 	const carried: Dragged = {
 		type: "group",
 		groupId: group.id,
@@ -83,17 +104,28 @@ export function Column({
 			<Header
 				group={group}
 				place={place}
-				count={narrowed ? shown.length : group.ideas}
+				count={narrowed ? shown.length : group.ideas + added.length}
 				handle={sortable}
 				onAdd={() => onAdding(true)}
+				onRemove={onRemove}
 			/>
 			<div className="flex min-h-0 flex-col gap-2 overflow-y-auto px-2 pb-2">
-				<AddIdea group={group} open={adding} onOpen={onAdding} />
-				<IdeaList ideas={ideas} shown={shown} more={more} tags={tags} onOpen={onOpen} />
+				<AddIdea group={group} open={adding} onOpen={onAdding} onAdd={add} />
+				<IdeaList
+					ideas={ideas}
+					shown={shown}
+					more={more}
+					tags={tags}
+					itemOf={itemOf}
+					onOpen={onOpen}
+				/>
 			</div>
 		</section>
 	);
 }
+
+// Adds an idea of the text `body` to the lane, shown at once; whether the app took it.
+type Adding = (body: string) => Promise<boolean>;
 
 // The lane's ideas as shown: as loaded, arranged around a card on its way (board.ts); none
 // while they load.
@@ -118,12 +150,14 @@ function Header({
 	count,
 	handle,
 	onAdd,
+	onRemove,
 }: {
 	group: IdeaGroup;
 	place: { at: number; of: number };
 	count: number;
 	handle: ReturnType<typeof useSortable>;
 	onAdd: () => void;
+	onRemove: () => void;
 }) {
 	return (
 		<header
@@ -154,7 +188,7 @@ function Header({
 					hint="Its ideas go to the bottom of the first group left. The board keeps at least one group."
 					size="sm"
 					icon={<Trash2 aria-hidden="true" className="size-4" />}
-					onClick={() => attempt(() => api.removeIdeaGroup(group.id))}
+					onClick={onRemove}
 				/>
 			</div>
 		</header>
@@ -168,10 +202,12 @@ function AddIdea({
 	group,
 	open,
 	onOpen,
+	onAdd,
 }: {
 	group: IdeaGroup;
 	open: boolean;
 	onOpen: (open: boolean) => void;
+	onAdd: Adding;
 }) {
 	if (!open) {
 		return (
@@ -185,19 +221,30 @@ function AddIdea({
 			</button>
 		);
 	}
-	return <IdeaField group={group} onClose={() => onOpen(false)} />;
+	return <IdeaField group={group} onAdd={onAdd} onClose={() => onOpen(false)} />;
 }
 
-function IdeaField({ group, onClose }: { group: IdeaGroup; onClose: () => void }) {
+// The field of a new idea. Optimistic: Enter shows the idea on top of the lane and clears the
+// field at once, held until the lane loads again (`onAdd`); a refusal toasts, and puts back what
+// was written to try again.
+function IdeaField({
+	group,
+	onAdd,
+	onClose,
+}: {
+	group: IdeaGroup;
+	onAdd: Adding;
+	onClose: () => void;
+}) {
 	const [body, setBody] = useState("");
-	const [adding, setAdding] = useState(false);
 
-	async function add() {
-		if (body.trim() === "" || adding) return;
-		setAdding(true);
-		const added = await attempt(() => api.addIdea({ body, groupId: group.id, tagIds: [] }));
-		setAdding(false);
-		if (added) setBody("");
+	function add() {
+		if (body.trim() === "") return;
+		const written = body;
+		setBody("");
+		startTransition(async () => {
+			if (!(await onAdd(written))) setBody(written);
+		});
 	}
 
 	return (
@@ -227,19 +274,21 @@ function IdeaList({
 	shown,
 	more,
 	tags,
+	itemOf,
 	onOpen,
 }: {
 	ideas: Loaded<Pages<Idea>>;
 	shown: Idea[];
 	more: (from: string) => void;
 	tags: ContentTag[];
+	itemOf: (id: string) => Item;
 	onOpen: (id: string) => void;
 }) {
 	if (ideas.state === "loading") return <Loading />;
 	if (ideas.state === "failed") return <Unavailable what="its ideas" />;
 	return (
-		<SortableContext items={shown.map((idea) => idea.id)} strategy={verticalListSortingStrategy}>
-			<Cards shown={shown} tags={tags} onOpen={onOpen} />
+		<SortableContext items={shown.map(idOf)} strategy={verticalListSortingStrategy}>
+			<Cards shown={shown} tags={tags} itemOf={itemOf} onOpen={onOpen} />
 			<More next={ideas.data.next} onMore={more}>
 				<IdeaSkeleton />
 			</More>
@@ -251,20 +300,55 @@ function IdeaList({
 function Cards({
 	shown,
 	tags,
+	itemOf,
 	onOpen,
 }: {
 	shown: Idea[];
 	tags: ContentTag[];
+	itemOf: (id: string) => Item;
 	onOpen: (id: string) => void;
 }) {
 	if (shown.length === 0) return null;
 	return (
 		<ul className="flex flex-col gap-2">
 			{shown.map((idea, index) => (
-				<IdeaCard key={idea.id} idea={idea} index={index} tags={tags} onOpen={onOpen} />
+				<Card
+					key={idea.id}
+					idea={idea}
+					index={index}
+					tags={tags}
+					item={itemOf(idea.id)}
+					onOpen={onOpen}
+				/>
 			))}
 		</ul>
 	);
+}
+
+// One card, its actions acting on it in the lane (`item`, hooks/item.ts).
+function Card({
+	idea,
+	index,
+	tags,
+	item,
+	onOpen,
+}: {
+	idea: Idea;
+	index: number;
+	tags: ContentTag[];
+	item: Item;
+	onOpen: (id: string) => void;
+}) {
+	return (
+		<ItemContext value={item}>
+			<IdeaCard idea={idea} index={index} tags={tags} onOpen={onOpen} />
+		</ItemContext>
+	);
+}
+
+// An idea's id in the lane.
+function idOf(idea: Idea): string {
+	return idea.id;
 }
 
 // Two ideas' shape while they load.

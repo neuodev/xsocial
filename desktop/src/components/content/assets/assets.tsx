@@ -18,6 +18,7 @@ import { FileViewer } from "@/components/content/refs/preview";
 import { SearchBox, TagFilter } from "@/components/content/refs/refs";
 import { count } from "@/format";
 import { type Loaded, useCommand } from "@/hooks/command";
+import { type Item, ItemContext, useLeaving } from "@/hooks/item";
 import { type Pages, usePages } from "@/hooks/pages";
 import { useRemembered } from "@/hooks/remembered";
 import { useSettled } from "@/hooks/settled";
@@ -60,11 +61,13 @@ export function Assets() {
 	const [previewing, setPreviewing] = useState<string | null>(null);
 	const [tags] = useCommand(api.contentTags);
 	const filter: AssetFilter = { kind, purpose: null, shipped: null, tag, search: wordsOf(search) };
-	const [assets, more] = usePages(
+	const [loaded, more, reload] = usePages(
 		(from) => api.assets(filter, from),
 		`${kind}:${tag}:${search}`,
-		(asset) => asset.id,
+		idOf,
 	);
+	// A file deleted leaves the list at once (hooks/item.ts, the row's Delete).
+	const [assets, itemOf] = useLeaving(loaded, idOf, reload);
 	const known = loadedTags(tags);
 	return (
 		<>
@@ -89,6 +92,7 @@ export function Assets() {
 				more={more}
 				filtered={filter}
 				tags={known}
+				itemOf={itemOf}
 				onPreview={setPreviewing}
 			/>
 			<Previewing assets={assets} id={previewing} onClose={() => setPreviewing(null)} />
@@ -115,12 +119,14 @@ function AssetList({
 	more,
 	filtered,
 	tags,
+	itemOf,
 	onPreview,
 }: {
 	assets: Loaded<Pages<Asset>>;
 	more: (from: string) => void;
 	filtered: AssetFilter;
 	tags: ContentTag[];
+	itemOf: (id: string) => Item;
 	onPreview: (id: string) => void;
 }) {
 	if (assets.state === "loading") return <Loading />;
@@ -129,7 +135,13 @@ function AssetList({
 	return (
 		<>
 			{groupsOf(assets.data.items, new Date()).map((group) => (
-				<DayGroup key={group.label} group={group} tags={tags} onPreview={onPreview} />
+				<DayGroup
+					key={group.label}
+					group={group}
+					tags={tags}
+					itemOf={itemOf}
+					onPreview={onPreview}
+				/>
 			))}
 			<More next={assets.data.next} onMore={more}>
 				<RowSkeleton />
@@ -145,10 +157,12 @@ function AssetList({
 function DayGroup({
 	group,
 	tags,
+	itemOf,
 	onPreview,
 }: {
 	group: Group<Asset>;
 	tags: ContentTag[];
+	itemOf: (id: string) => Item;
 	onPreview: (id: string) => void;
 }) {
 	return (
@@ -159,16 +173,41 @@ function DayGroup({
 			</h2>
 			<ul className="divide-y divide-hairline border-hairline border-b">
 				{group.refs.map((asset) => (
-					<AssetRow
+					<Row
 						key={asset.id}
 						asset={asset}
 						tags={tags}
+						item={itemOf(asset.id)}
 						onPreview={() => onPreview(asset.id)}
 					/>
 				))}
 			</ul>
 		</section>
 	);
+}
+
+// One file's row, its actions acting on it in the list (`item`, hooks/item.ts).
+function Row({
+	asset,
+	tags,
+	item,
+	onPreview,
+}: {
+	asset: Asset;
+	tags: ContentTag[];
+	item: Item;
+	onPreview: () => void;
+}) {
+	return (
+		<ItemContext value={item}>
+			<AssetRow asset={asset} tags={tags} onPreview={onPreview} />
+		</ItemContext>
+	);
+}
+
+// A file's id in the list.
+function idOf(asset: Asset): string {
+	return asset.id;
 }
 
 // The file being looked at whole, as the list last loaded it; nothing once it is gone (deleted,

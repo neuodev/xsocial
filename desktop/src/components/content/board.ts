@@ -63,6 +63,54 @@ export function ordered(groups: IdeaGroup[], order: string[] | null): IdeaGroup[
 	return [...groups].sort((a, b) => rank(a) - rank(b));
 }
 
+// A change to the board's groups, as it shows at once while the app answers (ideas.tsx): a group
+// added on the right, or one removed.
+export type GroupChange = { kind: "added"; group: IdeaGroup } | { kind: "removed"; id: string };
+
+// The groups as `change` leaves them.
+//
+// | groups | change     | regrouped |
+// | ------ | ---------- | --------- |
+// | a b    | added c    | a b c     |
+// | a b c  | removed b  | a c       |
+export function regrouped(groups: IdeaGroup[], change: GroupChange): IdeaGroup[] {
+	if (change.kind === "added") return [...groups, change.group];
+	return groups.filter((group) => group.id !== change.id);
+}
+
+// A group just added, under a stand-in id ("pending:<at>") until its own comes back with the
+// reload: last on the board, holding no ideas.
+export function pendingGroup({ name, at }: { name: string; at: number }): IdeaGroup {
+	return { id: `pending:${at}`, name, position: Number.MAX_SAFE_INTEGER, ideas: 0, createdAt: at };
+}
+
+// An idea just added on top of `groupId`, by `by`, under a stand-in id ("pending:<at>") until
+// its own comes back with the reload: untagged, linked to nothing.
+export function pendingIdea({
+	body,
+	groupId,
+	by,
+	at,
+}: {
+	body: string;
+	groupId: string;
+	by: string;
+	at: number;
+}): Idea {
+	return {
+		id: `pending:${at}`,
+		groupId,
+		position: 0,
+		body,
+		createdBy: by,
+		tags: [],
+		refIds: [],
+		issues: [],
+		createdAt: at,
+		updatedAt: at,
+	};
+}
+
 // What a card shows of an idea's markdown: its first line as its title, and the lines after it
 // (the card clamps them to a few), each as plain text, markdown's marks taken off (`plain`).
 //

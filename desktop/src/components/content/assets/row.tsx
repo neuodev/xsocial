@@ -1,20 +1,13 @@
 import { type OverflowAction, OverflowMenu, sizeOf } from "@xsocial/ui";
 import { Download, Eye, ImageIcon, Trash2 } from "lucide-react";
-import { useState } from "react";
+import { startTransition, useState } from "react";
 
-import {
-	type Asset,
-	type AssetUse,
-	api,
-	assetUrl,
-	attempt,
-	type ContentTag,
-	type Purpose,
-} from "@/api";
+import { type Asset, type AssetUse, api, assetUrl, type ContentTag, type Purpose } from "@/api";
 import { download } from "@/components/content/refs/preview";
 import { FileKindIcon } from "@/components/content/refs/row";
 import { TagLabel, TagMenu } from "@/components/content/tags";
 import { shortDate } from "@/format";
+import { useItem } from "@/hooks/item";
 
 // One file of the library, Linear-style: one dense line across the panel, a click on it looking
 // at it whole (`onPreview`). Its picture (an image's own, small) or its kind's icon, its name and
@@ -25,7 +18,8 @@ import { shortDate } from "@/format";
 //   📄  brand-guide.pdf                                       Design system  2.4 MB  Oct 20
 //
 // Delete is greyed, saying why, for a file something holds (`inUse`): one that went out in a
-// published post, is in a post on Publora, or is a ref's file.
+// published post, is in a post on Publora, or is a ref's file. Optimistic (hooks/item.ts): the
+// row leaves the list at once, held out until it loads again, which lists it again if refused.
 export function AssetRow({
 	asset,
 	tags,
@@ -36,6 +30,8 @@ export function AssetRow({
 	tags: ContentTag[];
 	onPreview: () => void;
 }) {
+	const { leave } = useItem();
+	const remove = () => startTransition(() => leave(() => api.removeAsset(asset.id)));
 	return (
 		<li className="group flex h-11 items-center gap-3 px-6 text-body-md hover:bg-hairline-soft focus-within:bg-hairline-soft">
 			<button
@@ -74,7 +70,10 @@ export function AssetRow({
 					size="sm"
 					onTag={(tagIds) => api.updateAsset({ id: asset.id, change: { tagIds } })}
 				/>
-				<OverflowMenu label={`${asset.name} actions`} actions={actionsOf(asset, onPreview)} />
+				<OverflowMenu
+					label={`${asset.name} actions`}
+					actions={actionsOf({ asset, onPreview, onDelete: remove })}
+				/>
 			</span>
 		</li>
 	);
@@ -97,7 +96,15 @@ const KEPT_BECAUSE: Record<AssetUse, string> = {
 
 // The "…" menu's actions: look at it, save it to Downloads, delete it (greyed, saying why, for
 // one something holds).
-function actionsOf(asset: Asset, onPreview: () => void): OverflowAction[] {
+function actionsOf({
+	asset,
+	onPreview,
+	onDelete,
+}: {
+	asset: Asset;
+	onPreview: () => void;
+	onDelete: () => void;
+}): OverflowAction[] {
 	return [
 		{ label: "Preview", icon: <Eye aria-hidden="true" />, onClick: onPreview },
 		{ label: "Download", icon: <Download aria-hidden="true" />, onClick: () => download(asset.id) },
@@ -106,7 +113,7 @@ function actionsOf(asset: Asset, onPreview: () => void): OverflowAction[] {
 			icon: <Trash2 aria-hidden="true" />,
 			danger: true,
 			disabled: keptBecause(asset.inUse),
-			onClick: () => attempt(() => api.removeAsset(asset.id)),
+			onClick: onDelete,
 		},
 	];
 }

@@ -16,10 +16,17 @@ import {
 } from "@dnd-kit/sortable";
 import { Button, GrowingText, Menu, Skeleton } from "@xsocial/ui";
 import { Plus, Search } from "lucide-react";
-import { type ReactNode, useState } from "react";
+import { type ReactNode, startTransition, useOptimistic, useState } from "react";
 import { api, attempt, type ContentTag, type IdeaGroup } from "@/api";
 import { Unavailable } from "@/components/common/unavailable";
-import { landing, type Moving, ordered } from "@/components/content/board";
+import {
+	type GroupChange,
+	landing,
+	type Moving,
+	ordered,
+	pendingGroup,
+	regrouped,
+} from "@/components/content/board";
 import { Column } from "@/components/content/column";
 import { Composer, type Opening, openNew } from "@/components/content/drafts/composer";
 import { seedOfIdea } from "@/components/content/drafts/draft";
@@ -61,8 +68,28 @@ const DRAG_DISTANCE = 8;
 //   Content › Ideas                                  [🔍 Search] (Any tag ▾) (+ New idea)
 //   ◌ New  1        + │ ◔ Drafting  1     + │ ● Published  0  + │  + New group…
 //   ┌ card ┐          │ ┌ card ┐           │                   │
+//
+// A group added or removed shows so at once, held until the groups load again, which undoes what
+// the app refused (board.ts, `regrouped`).
 export function Ideas() {
-	const [groups] = useCommand(api.ideaGroups);
+	const [loaded, reloadGroups] = useCommand(api.ideaGroups);
+	const [groups, change] = useOptimistic<Loaded<IdeaGroup[]>, GroupChange>(loaded, regroup);
+
+	// Each change to the groups: shown at once, asked of the app, held until they load again.
+	function regrouping(next: GroupChange, act: () => Promise<unknown>) {
+		startTransition(async () => {
+			change(next);
+			await attempt(act);
+			await reloadGroups();
+		});
+	}
+	const acts: GroupActs = {
+		add: (name) =>
+			regrouping({ kind: "added", group: pendingGroup({ name, at: Date.now() }) }, () =>
+				api.addIdeaGroup(name),
+			),
+		remove: (id) => regrouping({ kind: "removed", id }, () => api.removeIdeaGroup(id)),
+	};
 	const [tags] = useCommand(api.contentTags);
 	const [typed, setTyped] = useState("");
 	const search = useSettled(typed.trim(), SEARCH_MS);
@@ -113,6 +140,7 @@ export function Ideas() {
 			</BarActions>
 			<Board
 				groups={groups}
+				acts={acts}
 				tags={known}
 				filter={filter}
 				adding={adding}
@@ -121,6 +149,16 @@ export function Ideas() {
 			/>
 		</TeamContext.Provider>
 	);
+}
+
+// What the board does to its groups, each shown at once: add one named `name` on the right,
+// remove one by id.
+type GroupActs = { add: (name: string) => void; remove: (id: string) => void };
+
+// The groups loaded with `change` shown on them; still loading or failed, as they are.
+function regroup(groups: Loaded<IdeaGroup[]>, change: GroupChange): Loaded<IdeaGroup[]> {
+	if (groups.state !== "ready") return groups;
+	return { state: "ready", data: regrouped(groups.data, change) };
 }
 
 // The board's groups, for an idea's page to move it between; none until they load.
@@ -201,14 +239,15 @@ function chosenTag(tag: string | null): string {
 	return tag;
 }
 
-// The board's last column, quiet: "+ New group…", where Enter adds the group on the right and
-// Escape clears what was typed.
-function AddGroup() {
+// The board's last column, quiet: "+ New group…", where Enter adds the group on the right, at
+// once, clearing the field (`onAdd`), and Escape clears what was typed.
+function AddGroup({ onAdd }: { onAdd: (name: string) => void }) {
 	const [name, setName] = useState("");
 
-	async function add() {
+	function add() {
 		if (name.trim() === "") return;
-		if (await attempt(() => api.addIdeaGroup(name))) setName("");
+		onAdd(name);
+		setName("");
 	}
 
 	return (
@@ -229,6 +268,7 @@ function AddGroup() {
 }
 
 type Lanes = {
+	acts: GroupActs;
 	tags: ContentTag[];
 	filter: Kept;
 	adding: string | null;
@@ -261,6 +301,7 @@ function loadedTags(tags: Loaded<ContentTag[]>): ContentTag[] {
 // and refreshes; a save that fails puts it back, its toast saying why.
 function Columns({
 	groups,
+	acts,
 	tags,
 	filter,
 	adding,
@@ -352,9 +393,10 @@ function Columns({
 							moving={moving}
 							over={overGroup === group.id && active?.type === "idea"}
 							onOpen={onOpen}
+							onRemove={() => acts.remove(group.id)}
 						/>
 					))}
-					<AddGroup />
+					<AddGroup onAdd={acts.add} />
 				</Row>
 			</SortableContext>
 			<DragOverlay dropAnimation={null}>
