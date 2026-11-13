@@ -20,6 +20,8 @@ pub struct User {
     pub id: String,
     pub email: String,
     pub name: String,
+    /// When their picture was last set; `None` when they have none (pictures.rs).
+    pub picture_at: Option<i64>,
     /// The PHC string, never sent anywhere.
     pub password: String,
 }
@@ -29,7 +31,7 @@ impl Users<'_> {
     pub async fn by_email(&self, email: &str) -> worker::Result<Option<User>> {
         self.db
             .statement(
-                "SELECT id, email, name, password FROM users WHERE email = ?1",
+                "SELECT id, email, name, picture_at, password FROM users WHERE email = ?1",
                 &[D1Type::Text(email)],
             )?
             .first(None)
@@ -40,7 +42,7 @@ impl Users<'_> {
     pub async fn by_id(&self, id: &str) -> worker::Result<Option<User>> {
         self.db
             .statement(
-                "SELECT id, email, name, password FROM users WHERE id = ?1",
+                "SELECT id, email, name, picture_at, password FROM users WHERE id = ?1",
                 &[D1Type::Text(id)],
             )?
             .first(None)
@@ -92,6 +94,20 @@ impl Users<'_> {
             .statement(
                 "UPDATE users SET name = coalesce(?2, name), updated_at = ?3 WHERE id = ?1",
                 &[D1Type::Text(id), optional(change.name), ms(now)],
+            )?
+            .run()
+            .await?;
+        Ok(())
+    }
+
+    /// Records that the account `id` has a picture set at `at` (its bytes now in R2), or, for
+    /// `None`, none: `Some(1767225600000)` → its address ends `?v=1767225600000`.
+    pub async fn set_picture(&self, id: &str, at: Option<i64>, now: i64) -> worker::Result<()> {
+        let at = at.map_or(D1Type::Null, ms);
+        self.db
+            .statement(
+                "UPDATE users SET picture_at = ?2, updated_at = ?3 WHERE id = ?1",
+                &[D1Type::Text(id), at, ms(now)],
             )?
             .run()
             .await?;

@@ -407,6 +407,116 @@ fn lists_members_by_their_names(test: &Test) {
     );
 }
 
+// --- Pictures -------------------------------------------------------------------------------
+
+/// A PNG as far as its first bytes tell: its signature, then filler.
+fn png() -> Vec<u8> {
+    [
+        &[0x89, b'P', b'N', b'G', 0x0D, 0x0A, 0x1A, 0x0A][..],
+        &[7; 64],
+    ]
+    .concat()
+}
+
+/// Jane's org with Omar in it, as a member: the org's id.
+fn acme_with_omar(test: &Test, jane: &Person, omar: &Person) -> String {
+    let org = test.by(jane).org("Acme");
+    test.by(omar)
+        .join(&test.by(jane).invite(&org, &test.email("omar"), "member"));
+    org
+}
+
+fn shows_a_members_picture_to_the_org_until_it_is_taken_off(test: &Test) {
+    let (jane, omar) = (test.person("jane"), test.person("omar"));
+    let org = acme_with_omar(test, &jane, &omar);
+    let address = format!("/v1/orgs/{org}/members/{}/picture", omar.id);
+
+    // Sent as anything: its type is read from its bytes.
+    let set = test.by(&omar).send_bytes(
+        Method::PUT,
+        "/v1/me/picture",
+        "application/octet-stream",
+        png(),
+    );
+
+    assert_eq!(set.status, StatusCode::OK, "{set:?}");
+    let at = set.body["pictureAt"].as_i64().expect("when it was set");
+    let listed = test.by(&jane).get(&format!("/v1/orgs/{org}/members"));
+    let shown = listed.body["members"]
+        .as_array()
+        .expect("a list of members")
+        .iter()
+        .find(|member| member["userId"] == json!(omar.id))
+        .map(|member| member["pictureAt"].clone());
+    assert_eq!(shown, Some(json!(at)));
+    let picture = test.by(&jane).download(&format!("{address}?v={at}"), None);
+    assert_eq!(picture.status, StatusCode::OK);
+    assert_eq!(picture.header("Content-Type"), Some("image/png"));
+    assert_eq!(
+        picture.header("Cache-Control"),
+        Some("private, max-age=31536000, immutable")
+    );
+    assert_eq!(picture.body, png());
+
+    let removed = test.by(&omar).delete("/v1/me/picture");
+
+    assert_eq!(removed.status, StatusCode::OK, "{removed:?}");
+    assert_eq!(removed.body["pictureAt"], Value::Null);
+    assert_eq!(
+        test.by(&jane).download(&address, None).status,
+        StatusCode::NOT_FOUND
+    );
+}
+
+fn refuses_what_is_not_a_picture_or_over_2_mb(test: &Test) {
+    let jane = test.person("jane");
+    let set = |bytes: Vec<u8>| {
+        test.by(&jane)
+            .send_bytes(Method::PUT, "/v1/me/picture", "image/png", bytes)
+    };
+
+    let pdf = set(b"%PDF-1.7 and the rest".to_vec());
+    let large = set([png(), vec![0; 2 * 1024 * 1024]].concat());
+
+    assert_eq!(pdf.status, StatusCode::BAD_REQUEST, "{pdf:?}");
+    assert_eq!(pdf.error(), "A picture is a PNG, JPEG, GIF or WebP image.");
+    assert_eq!(large.status, StatusCode::PAYLOAD_TOO_LARGE, "{large:?}");
+    assert_eq!(
+        test.by(&jane).get("/v1/me").body["pictureAt"],
+        Value::Null,
+        "none set"
+    );
+}
+
+fn hides_a_picture_outside_its_members_orgs(test: &Test) {
+    let (jane, omar, lina) = (
+        test.person("jane"),
+        test.person("omar"),
+        test.person("lina"),
+    );
+    let org = acme_with_omar(test, &jane, &omar);
+    test.by(&omar)
+        .send_bytes(Method::PUT, "/v1/me/picture", "image/png", png());
+    let lina_org = test.by(&lina).org("Globex");
+
+    // Lina is in no org of Omar's: neither through Acme, nor through her own.
+    let outside = test
+        .by(&lina)
+        .download(&format!("/v1/orgs/{org}/members/{}/picture", omar.id), None);
+    let not_a_member = test.by(&lina).download(
+        &format!("/v1/orgs/{lina_org}/members/{}/picture", omar.id),
+        None,
+    );
+    // Jane has set none.
+    let none_set = test
+        .by(&omar)
+        .download(&format!("/v1/orgs/{org}/members/{}/picture", jane.id), None);
+
+    assert_eq!(outside.status, StatusCode::NOT_FOUND);
+    assert_eq!(not_a_member.status, StatusCode::NOT_FOUND);
+    assert_eq!(none_set.status, StatusCode::NOT_FOUND);
+}
+
 // --- Roles and leaving ----------------------------------------------------------------------
 
 fn changes_roles_but_always_keeps_an_admin(test: &Test) {
@@ -538,6 +648,9 @@ fn main() {
             hides_an_org_from_those_outside_it,
             keeps_admins_actions_to_admins,
             lists_members_by_their_names,
+            shows_a_members_picture_to_the_org_until_it_is_taken_off,
+            refuses_what_is_not_a_picture_or_over_2_mb,
+            hides_a_picture_outside_its_members_orgs,
             changes_roles_but_always_keeps_an_admin,
             never_loses_its_last_admin_however_close_together,
             removes_members_and_lets_them_leave,

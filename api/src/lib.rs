@@ -44,6 +44,7 @@ mod notes;
 mod object;
 mod orgs;
 mod password;
+mod pictures;
 mod posts;
 mod proposals;
 mod publications;
@@ -197,6 +198,8 @@ async fn answer(
         Route::Me => accounts::me(request, call).await,
         Route::ChangePassword => accounts::change_password(request, call).await,
         Route::UpdateMe => accounts::update(request, call).await,
+        Route::SetPicture => accounts::set_picture(request, call).await,
+        Route::RemovePicture => accounts::remove_picture(request, call).await,
 
         Route::CreateOrg => orgs::create(request, call).await,
         Route::Orgs => orgs::list(request, call).await,
@@ -206,6 +209,7 @@ async fn answer(
         Route::Members(org) => orgs::members(org, request, call).await,
         Route::SetRole { org, user } => orgs::set_role(org, user, request, call).await,
         Route::RemoveMember { org, user } => orgs::remove(org, user, request, call).await,
+        Route::MemberPicture { org, user } => pictures::get(org, user, request, call).await,
         Route::Invite(org) => orgs::invite(org, request, call).await,
         Route::Invitations(org) => orgs::invitations(org, request, call).await,
         Route::Revoke { org, invitation } => orgs::revoke(org, invitation, request, call).await,
