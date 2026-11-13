@@ -20,7 +20,7 @@ pub struct Companies<'a> {
 /// { "id": "…", "linkedinUrl": "https://www.linkedin.com/company/neuodev", "linkedinId": "76543210",
 ///   "name": "Neuodev", "industries": ["Software Development"], "employeeRange": "11-50", …,
 ///   "assigneeId": "…", "createdBy": "…", "lookedUpAt": 1767225600000, "leadCount": 3,
-///   "createdAt": 1767225500000, "updatedAt": 1767225600000 }
+///   "tagIds": ["…"], "createdAt": 1767225500000, "updatedAt": 1767225600000 }
 /// ```
 #[derive(Debug, Clone, Serialize)]
 #[serde(rename_all = "camelCase")]
@@ -50,6 +50,8 @@ pub struct Company {
     pub looked_up_at: Option<i64>,
     /// How many of the org's leads on the list (or archived) work there.
     pub lead_count: i64,
+    /// The org's company tags it has (models/tagging), in no order.
+    pub tag_ids: Vec<String>,
     pub created_at: i64,
     pub updated_at: i64,
 }
@@ -79,6 +81,7 @@ struct Row {
     created_by: String,
     looked_up_at: Option<i64>,
     lead_count: i64,
+    tag_ids: String,
     created_at: i64,
     updated_at: i64,
 }
@@ -93,6 +96,7 @@ impl Row {
         };
         let industries = list("industries", &self.industries)?;
         let specialities = list("specialities", &self.specialities)?;
+        let tag_ids = list("tags", &self.tag_ids)?;
         Ok(Company {
             id: self.id,
             linkedin_url: self.linkedin_url,
@@ -115,6 +119,7 @@ impl Row {
             created_by: self.created_by,
             looked_up_at: self.looked_up_at,
             lead_count: self.lead_count,
+            tag_ids,
             created_at: self.created_at,
             updated_at: self.updated_at,
         })
@@ -128,7 +133,7 @@ fn companies(rows: Vec<Row>) -> worker::Result<Vec<Company>> {
 
 /// The columns of a [`Row`], as its fields are named, from `companies`, each named with its
 /// table, as a read may join `employees`, whose `created_at` is another; its lead count counts
-/// the links to leads not removed.
+/// the links to leads not removed, and its tags are a JSON list, `'["t1"]'`, `'[]'` for none.
 const COMPANY: &str = "companies.id, companies.linkedin_url AS linkedinUrl,
     companies.linkedin_id AS linkedinId, companies.name, companies.tagline,
     companies.description, companies.website, companies.logo_url AS logoUrl,
@@ -140,6 +145,8 @@ const COMPANY: &str = "companies.id, companies.linkedin_url AS linkedinUrl,
     companies.looked_up_at AS lookedUpAt,
     (SELECT count(*) FROM employees AS linked JOIN leads ON leads.id = linked.lead_id
      WHERE linked.company_id = companies.id AND leads.removed_at IS NULL) AS leadCount,
+    (SELECT json_group_array(tag_id) FROM company_tag_links
+     WHERE company_tag_links.company_id = companies.id) AS tagIds,
     companies.created_at AS createdAt, companies.updated_at AS updatedAt";
 
 /// The most words a search matches on, so its statement stays within D1's 100 bound values.

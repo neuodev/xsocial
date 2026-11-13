@@ -61,6 +61,7 @@ mod secrets;
 mod settings;
 mod skills;
 mod strategy;
+mod tagging;
 mod tags;
 mod throttle;
 mod views;
@@ -245,6 +246,18 @@ async fn answer(
         Route::UpdateNote { org, note } => notes::update(org, note, request, call).await,
         Route::RemoveNote { org, note } => notes::remove(org, note, request, call).await,
         Route::LeadCompanies { org, lead } => companies::of_lead(org, lead, request, call).await,
+        Route::SubjectTags { org, subject } => tagging::list(subject, org, request, call).await,
+        Route::AddSubjectTag { org, subject } => tagging::add(subject, org, request, call).await,
+        Route::UpdateSubjectTag { org, subject, tag } => {
+            tagging::update(subject, org, tag, request, call).await
+        }
+        Route::RemoveSubjectTag { org, subject, tag } => {
+            tagging::remove(subject, org, tag, request, call).await
+        }
+        Route::TagLead { org, lead } => tagging::set_on_lead(org, lead, request, call).await,
+        Route::TagCompany { org, company } => {
+            tagging::set_on_company(org, company, request, call).await
+        }
         Route::Companies(org) => companies::list(org, request, call).await,
         Route::AddCompany(org) => companies::add(org, request, call).await,
         Route::FindCompany(org) => companies::find(org, request, call).await,

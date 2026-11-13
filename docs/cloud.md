@@ -57,6 +57,7 @@ their own, and change their own settings. An org's creator is its first admin; i
 | `activities`, `activity_tags` | org | review state (`settled_at`, `snoozed_until`, `archived_at`, `importance`) is the owner's; `removed_at` deletes one, its row kept so no run adds it back (0034); raw items in R2 |
 | `proposals`, `choices`, `transcripts` | org | one per activity, for the lead's owner; transcript bodies in R2 |
 | `tags`, `notes`, `refs` | org | names, urns unique per org; a note or ref names its member |
+| `lead_tags`, `company_tags`, their `…_links` | org | names unique per set; each with what it means, for the agent to tag by (0053) |
 | `engagements`, `schedules`, `responses` | member | who engaged, on which LinkedIn account |
 | `profile_views` | member | views of the member's own profile |
 | `chats`, `messages` | member | message images in R2 |

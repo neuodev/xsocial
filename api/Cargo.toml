@@ -111,6 +111,10 @@ name = "companies"
 harness = false
 
 [[test]]
+name = "tagging"
+harness = false
+
+[[test]]
 name = "chats"
 harness = false
 

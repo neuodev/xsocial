@@ -176,6 +176,10 @@ fn applies_every_migration_to_an_empty_database() {
         "annotation_replies",
         "companies",
         "employees",
+        "lead_tags",
+        "company_tags",
+        "lead_tag_links",
+        "company_tag_links",
     ] {
         assert_eq!(count(&db, table), 0, "{table}");
     }
@@ -3602,4 +3606,96 @@ fn links_a_lead_to_its_own_orgs_company_once_until_either_goes() {
     db.execute("DELETE FROM companies WHERE id = 'c'", [])
         .unwrap();
     assert_eq!(count(&db, "employees"), 0, "the company's links go with it");
+}
+
+// --- Lead and company tags (0053_tagging.sql) -----------------------------------------------
+
+/// Adds `org`'s tag `id` to `table` (`lead_tags` or `company_tags`), named `name`, by jane.
+fn add_subject_tag(
+    db: &Connection,
+    table: &str,
+    org: &str,
+    id: &str,
+    name: &str,
+) -> rusqlite::Result<usize> {
+    db.execute(
+        &format!(
+            "INSERT INTO {table} (id, org_id, name, description, created_by, created_at,
+                                  updated_at)
+             VALUES (?1, ?2, ?3, 'What it means.', 'jane', 1, 1)"
+        ),
+        params![id, org, name],
+    )
+}
+
+#[test]
+fn names_a_lead_or_company_tag_once_per_org_and_set() {
+    let db = with_jane_at_acme();
+    add_org(&db, "globex", "Globex").unwrap();
+
+    for table in ["lead_tags", "company_tags"] {
+        let id = |suffix: &str| format!("{table}-{suffix}");
+        assert!(add_subject_tag(&db, table, "acme", &id("a"), "Decision maker").is_ok());
+        assert!(
+            add_subject_tag(&db, table, "acme", &id("b"), "decision MAKER").is_err(),
+            "{table}: whatever its case"
+        );
+        assert!(
+            add_subject_tag(&db, table, "globex", &id("c"), "Decision maker").is_ok(),
+            "{table}: another org's"
+        );
+        for name in ["", " Padded", &"x".repeat(41)] {
+            assert!(
+                add_subject_tag(&db, table, "acme", &id(name), name).is_err(),
+                "{table}: {name:?}"
+            );
+        }
+    }
+}
+
+#[test]
+fn tags_a_lead_and_a_company_with_their_own_orgs_tags_until_either_goes() {
+    let db = with_jane_at_acme();
+    add_org(&db, "globex", "Globex").unwrap();
+    add_lead(&db, "a", "acme", JANE_DOE).unwrap();
+    add_company(&db, "c", "acme", NEUODEV).unwrap();
+    add_subject_tag(&db, "lead_tags", "acme", "lt", "Decision maker").unwrap();
+    add_subject_tag(&db, "lead_tags", "globex", "glt", "Decision maker").unwrap();
+    add_subject_tag(&db, "company_tags", "acme", "ct", "Hiring").unwrap();
+    let link = |table: &str, column: &str, org: &str, target: &str, tag: &str| {
+        db.execute(
+            &format!("INSERT INTO {table} (org_id, {column}, tag_id) VALUES (?1, ?2, ?3)"),
+            params![org, target, tag],
+        )
+    };
+
+    assert!(link("lead_tag_links", "lead_id", "acme", "a", "lt").is_ok());
+    assert!(
+        link("lead_tag_links", "lead_id", "acme", "a", "lt").is_err(),
+        "once"
+    );
+    assert!(
+        link("lead_tag_links", "lead_id", "acme", "a", "glt").is_err(),
+        "another org's tag"
+    );
+    assert!(
+        link("lead_tag_links", "lead_id", "acme", "a", "ct").is_err(),
+        "a company's tag"
+    );
+    assert!(link("company_tag_links", "company_id", "acme", "c", "ct").is_ok());
+
+    db.execute("DELETE FROM lead_tags WHERE id = 'lt'", [])
+        .unwrap();
+    assert_eq!(
+        count(&db, "lead_tag_links"),
+        0,
+        "the tag's links go with it"
+    );
+    db.execute("DELETE FROM companies WHERE id = 'c'", [])
+        .unwrap();
+    assert_eq!(
+        count(&db, "company_tag_links"),
+        0,
+        "the company's links go with it"
+    );
 }

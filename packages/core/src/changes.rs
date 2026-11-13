@@ -19,7 +19,7 @@ pub enum Topic {
     Leads,
     /// The companies followed, who is assigned each, and the leads who work at each.
     Companies,
-    /// The leads' tags and how they rank.
+    /// The tags of activities, and how they rank; and those of leads and of companies.
     Tags,
     /// The leads' activity: the feed, the review, what was engaged with, who viewed a profile.
     Activities,
@@ -154,6 +154,8 @@ impl Topic {
 /// | `leads/archive`, `leads/remove` | leads, activities, companies |
 /// | `companies`, `companies/c1/assignee` | companies               |
 /// | `companies/c1/leads`, `companies/c1/leads/remove` | companies, leads |
+/// | `lead-tags/t1`, `company-tags`  | tags, and leads or companies |
+/// | `leads/l1/tags`, `companies/c1/tags` | leads, companies     |
 /// | `review/a1/settle`              | activities                |
 /// | `me/settings`, `secrets/apify`  | settings                  |
 /// | `repositories/r1`               | settings                  |
@@ -176,6 +178,12 @@ pub fn topics_of(segments: &[&str]) -> Vec<Topic> {
     // companies.
     if let ["companies", _, "leads", ..] = segments {
         return vec![Topic::Companies, Topic::Leads];
+    }
+    // A lead's or company's tag renamed (or removed) shows on each it is on.
+    match segments {
+        ["lead-tags", ..] => return vec![Topic::Tags, Topic::Leads],
+        ["company-tags", ..] => return vec![Topic::Tags, Topic::Companies],
+        _ => {}
     }
     // A diff started on a repository's pull request is the diffs', not the settings'; an
     // annotation made on one, the annotations'.
@@ -290,6 +298,13 @@ mod tests {
             topics_of(&["companies", "c1", "leads", "remove"]),
             [Topic::Companies, Topic::Leads]
         );
+        assert_eq!(topics_of(&["lead-tags", "t1"]), [Topic::Tags, Topic::Leads]);
+        assert_eq!(
+            topics_of(&["company-tags"]),
+            [Topic::Tags, Topic::Companies]
+        );
+        assert_eq!(topics_of(&["leads", "l1", "tags"]), [Topic::Leads]);
+        assert_eq!(topics_of(&["companies", "c1", "tags"]), [Topic::Companies]);
         assert_eq!(topics_of(&["notes", "n1"]), [Topic::Leads]);
         assert_eq!(topics_of(&["review", "a1", "settle"]), [Topic::Activities]);
         assert_eq!(topics_of(&["me", "settings"]), [Topic::Settings]);
