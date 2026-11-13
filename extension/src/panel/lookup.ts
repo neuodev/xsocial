@@ -12,8 +12,9 @@ import { type Blocked, blocked, desktop } from "@/panel/connection";
  * | state      | meaning                                      | panel shows             |
  * | ---------- | -------------------------------------------- | ----------------------- |
  * | `loading`  | asking the app                               | a skeleton of the card  |
- * | `found`    | a lead, on the list or archived              | the lead, and Archive   |
- * |            |                                              | (Unarchive when it is)  |
+ * | `found`    | a lead, on the list or archived              | the lead, Archive       |
+ * |            |                                              | (Unarchive when it is), |
+ * |            |                                              | Remove, its companies   |
  * | `missing`  | not on the list (never added, or removed)    | the profile and "Add"   |
  * | `adding`   | being added, as the page showed them         | the lead, at once       |
  * | `failed`   | the app could not be reached, or it refused  | the reason, "Try again" |
@@ -66,6 +67,8 @@ export type LookedUp = {
 	add: () => Promise<void>;
 	/** Archives the lead (unarchives it, once archived), the card turning at once. */
 	shelve: (lead: Lead) => Promise<void>;
+	/** Takes the lead off the list, "Add to leads" showing at once. */
+	remove: (lead: Lead) => Promise<void>;
 	/** Looks the profile up again, from the skeleton. */
 	retry: () => Promise<void>;
 };
@@ -115,6 +118,20 @@ export function useLookup(profile: string, see: () => Promise<Seen>): LookedUp {
 		[profile],
 	);
 
+	/**
+	 * Takes the lead found off the list, their history kept for when they are added again,
+	 * optimistically: "Add to leads" shows at once; refused, a toast says why and the lead shows
+	 * again.
+	 */
+	const remove = useCallback(async (lead: Lead) => {
+		setLookup({ state: "missing" });
+		const answer = await safe(() => desktop().removeLead(lead.id));
+		if (answer.errored()) {
+			toast(answer.error().message);
+			setLookup({ state: "found", lead });
+		}
+	}, []);
+
 	useEffect(() => {
 		void find();
 	}, [find]);
@@ -128,7 +145,7 @@ export function useLookup(profile: string, see: () => Promise<Seen>): LookedUp {
 		[profile],
 	);
 
-	return { lookup, add, shelve, retry: find };
+	return { lookup, add, shelve, remove, retry: find };
 }
 
 /**

@@ -1,4 +1,4 @@
-import { type Company, companyName } from "@xsocial/common";
+import { type Company, companiesOffered, companyName } from "@xsocial/common";
 import { Avatar, type Choice, PropertySet } from "@xsocial/ui";
 import { Building } from "lucide-react";
 import { startTransition, useOptimistic } from "react";
@@ -41,7 +41,7 @@ export function Employers({ leadId }: { leadId: string }) {
 		});
 	}
 
-	const companies = merged(own, latest);
+	const companies = companiesOffered(own, latest);
 	const choices: Choice[] = companies.map((company) => ({
 		value: company.id,
 		label: companyName(company),
@@ -76,14 +76,6 @@ async function relinked({
 	for (const id of before.filter((each) => !next.includes(each))) {
 		await api.unlinkLeads({ id, leads: [leadId] });
 	}
-}
-
-// The lead's own companies first, then the latest followed not among them, each once.
-//
-//   own [Neuodev], latest [Acme, Neuodev, Globex] → [Neuodev, Acme, Globex]
-function merged(own: Company[], latest: Company[]): Company[] {
-	const ids = new Set(own.map((company) => company.id));
-	return [...own, ...latest.filter((company) => !ids.has(company.id))];
 }
 
 // The trigger: the companies' names, or "Link to a company" in grey while there is none.

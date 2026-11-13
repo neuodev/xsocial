@@ -74,6 +74,15 @@ export const SubjectTagSchema = z.strictObject({
 });
 export type SubjectTag = z.infer<typeof SubjectTagSchema>;
 
+// The companies a lead's company menu offers (the window's lead profile, the extension's panel):
+// the lead's own first, then the latest followed not among them, each once.
+//
+//   own [Neuodev], latest [Acme, Neuodev, Globex] → [Neuodev, Acme, Globex]
+export function companiesOffered(own: Company[], latest: Company[]): Company[] {
+	const ids = new Set(own.map((company) => company.id));
+	return [...own, ...latest.filter((company) => !ids.has(company.id))];
+}
+
 // A company's name, or, until it is known, its page's slug: "Neuodev", else "neuodev" from
 // "https://www.linkedin.com/company/neuodev".
 export function companyName(company: Pick<Company, "name" | "linkedinUrl">): string {

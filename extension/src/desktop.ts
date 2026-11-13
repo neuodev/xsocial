@@ -7,7 +7,12 @@ import {
 	ChatSchema,
 	type ChatView,
 	ChatViewSchema,
+	type Company,
+	CompanyPageSchema,
+	CompanySchema,
 	type Engage,
+	type Followed,
+	FollowedSchema,
 	type Importance,
 	LeadIdSchema,
 	type Message,
@@ -192,11 +197,34 @@ const RecordedSchema = z.strictObject({ activities: z.array(ActivityCardSchema) 
 // panel, as the desktop window's page.
 const REVIEW_PAGE = 20;
 
+// How many companies, or a company's leads, the panel reads at once: a narrow panel's few
+// screens.
+const COMPANIES_PAGE = 50;
+
 // The chat tools' results, mirroring `Chats`, `Opened` and `Deleted` in src-tauri/src/mcp.rs. A
 // chat, its messages and a proposal card are the very JSON the window reads (@xsocial/common).
 const ChatsSchema = z.strictObject({ chats: z.array(ChatSchema) });
 const OpenedSchema = z.strictObject({ chat: ChatViewSchema.nullable() });
 const DeletedSchema = z.strictObject({ deleted: z.boolean() });
+
+// find_company's answer (src-tauri/src/mcp/companies.rs, `FoundCompany`): the company the org
+// follows at a page, or null.
+const FoundCompanySchema = z.strictObject({ company: CompanySchema.nullable() });
+
+// list_company_leads' answer: a page of a company's leads, in the order they were linked.
+const CompanyLeadsSchema = z.strictObject({
+	leads: z.array(LeadSchema),
+	total: z.int(),
+	next: z.string().nullable(),
+});
+export type CompanyLeads = z.infer<typeof CompanyLeadsSchema>;
+
+// list_lead_companies' answer: the companies a lead works at.
+const CompanyListSchema = z.strictObject({ companies: z.array(CompanySchema) });
+
+// link_leads_to_company's and unlink_leads_from_company's answers: how many changed.
+const LinkedSchema = z.strictObject({ linked: z.int() });
+const UnlinkedSchema = z.strictObject({ unlinked: z.int() });
 // What a tool that only acts answers: what it did, "Opened.".
 const DoneSchema = z.strictObject({ message: z.string() });
 
@@ -266,6 +294,23 @@ export type Desktop = {
 	archiveLead: (leadId: string) => Promise<boolean>;
 	// Puts an archived lead, by id, back on the list; whether it was archived.
 	unarchiveLead: (leadId: string) => Promise<boolean>;
+	// Stops monitoring a lead, by id, its history kept for when they are added again; whether
+	// there was one.
+	removeLead: (leadId: string) => Promise<boolean>;
+	// The company the org follows at a company page (any of its pages); null for none.
+	findCompany: (page: string) => Promise<Company | null>;
+	// Follows the company of a page, looked up on LinkedIn behind it; one followed already comes
+	// back as it is (`added` false).
+	followCompany: (page: string) => Promise<Followed>;
+	// The companies followed, the latest first, a page of them, for linking a lead to one.
+	companies: () => Promise<Company[]>;
+	// A page of a company's leads, from the lead `cursor` on (null for the first).
+	companyLeads: (companyId: string, cursor: string | null) => Promise<CompanyLeads>;
+	// Links leads (each an id or a profile) to a company, or unlinks them; how many changed.
+	linkLeads: (companyId: string, leads: string[]) => Promise<number>;
+	unlinkLeads: (companyId: string, leads: string[]) => Promise<number>;
+	// The companies a lead works at.
+	leadCompanies: (leadId: string) => Promise<Company[]>;
 	// Adds several profiles in one call, with what their pages show; one already on the list
 	// comes back as it is, with anything it was missing filled in. Fails when every one of them
 	// is on the blocklist, saying so; otherwise the blocked ones are in `blocked`.
@@ -447,6 +492,23 @@ export function connect(): Desktop {
 		unarchiveLead: async (leadId) =>
 			UnarchivedCountSchema.parse(await call("unarchive_leads", { leads: [leadId] })).unarchived ===
 			1,
+		removeLead: async (leadId) =>
+			RemovedSchema.parse(await call("remove_lead", { lead: leadId })).removed,
+		findCompany: async (page) =>
+			FoundCompanySchema.parse(await call("find_company", { page })).company,
+		followCompany: async (page) => FollowedSchema.parse(await call("follow_company", { page })),
+		companies: async () =>
+			CompanyPageSchema.parse(await call("list_companies", { limit: COMPANIES_PAGE })).companies,
+		companyLeads: async (companyId, cursor) =>
+			CompanyLeadsSchema.parse(
+				await call("list_company_leads", { id: companyId, cursor, limit: COMPANIES_PAGE }),
+			),
+		linkLeads: async (companyId, leads) =>
+			LinkedSchema.parse(await call("link_leads_to_company", { companyId, leads })).linked,
+		unlinkLeads: async (companyId, leads) =>
+			UnlinkedSchema.parse(await call("unlink_leads_from_company", { companyId, leads })).unlinked,
+		leadCompanies: async (leadId) =>
+			CompanyListSchema.parse(await call("list_lead_companies", { leadId })).companies,
 		listBlocklist: async () => BlocklistSchema.parse(await call("list_blocklist", {})).blocked,
 		block: async (profiles) => BlockedAddedSchema.parse(await call("block_profiles", { profiles })),
 		unblock: async (profile) =>
