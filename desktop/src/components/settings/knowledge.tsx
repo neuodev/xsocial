@@ -1,4 +1,4 @@
-import { Button, IconButton, Skeleton } from "@xsocial/ui";
+import { Button, IconButton, INPUT, Skeleton } from "@xsocial/ui";
 import { FileText, Folder as FolderIcon, Link2, RefreshCw, X } from "lucide-react";
 import { type FormEvent, type ReactNode, startTransition, useOptimistic, useState } from "react";
 
@@ -381,7 +381,7 @@ function AddLink({ act }: { act: Act }) {
 				value={url}
 				onChange={(event) => setUrl(event.currentTarget.value)}
 				placeholder="https://jane.example/about"
-				className="h-8 min-w-0 flex-1 rounded-sm border border-hairline bg-canvas-elevated px-3 text-body-md text-ink placeholder:text-faint"
+				className={`${INPUT} min-w-0 flex-1`}
 			/>
 			<Button variant="ghost" type="submit" disabled={url.trim() === ""}>
 				Add link

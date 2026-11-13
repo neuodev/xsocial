@@ -1,5 +1,5 @@
 import type { Subject } from "@xsocial/common";
-import { Button, IconButton, Skeleton } from "@xsocial/ui";
+import { Button, IconButton, INPUT, Skeleton, TEXTAREA } from "@xsocial/ui";
 import { Pencil, Trash2 } from "lucide-react";
 import { type FormEvent, startTransition, useOptimistic, useState } from "react";
 
@@ -320,7 +320,7 @@ function TagFields({
 				value={name}
 				placeholder={set.nameHint}
 				onChange={(event) => onName(event.currentTarget.value)}
-				className="h-8 rounded-sm border border-hairline bg-canvas-elevated px-3 text-body-md text-ink placeholder:text-faint"
+				className={INPUT}
 			/>
 			<textarea
 				aria-label="What the tag means"
@@ -329,7 +329,7 @@ function TagFields({
 				value={description}
 				placeholder={set.descriptionHint}
 				onChange={(event) => onDescription(event.currentTarget.value)}
-				className="rounded-sm border border-hairline bg-canvas-elevated p-3 text-body-md text-ink placeholder:text-faint"
+				className={TEXTAREA}
 			/>
 		</>
 	);

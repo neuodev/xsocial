@@ -14,7 +14,7 @@ import {
 	verticalListSortingStrategy,
 } from "@dnd-kit/sortable";
 import { CSS } from "@dnd-kit/utilities";
-import { Button, Editable, IconButton, Skeleton, TextEditor } from "@xsocial/ui";
+import { Button, Editable, IconButton, INPUT, Skeleton, TextEditor } from "@xsocial/ui";
 import { GripVertical, Trash2 } from "lucide-react";
 import { type FormEvent, startTransition, useOptimistic, useState } from "react";
 
@@ -248,9 +248,9 @@ function AddLayer({ lines, act }: { lines: Line[]; act: (next: Line[]) => void }
 				disabled={full}
 				placeholder="Name, e.g. UI"
 				onChange={(event) => setName(event.currentTarget.value)}
-				className="h-8 rounded-sm border border-hairline bg-canvas-elevated px-3 text-body-md text-ink placeholder:text-faint focus:border-mute focus:outline-none disabled:opacity-60"
+				className={INPUT}
 			/>
-			<div className="rounded-sm border border-hairline bg-canvas-elevated px-3 py-1.5 focus-within:border-mute">
+			<div className="rounded-card border-half border-input-edge bg-raised px-3 py-1.5 transition-colors duration-150 ease-out focus-within:border-input-focus">
 				<TextEditor
 					value={description}
 					onChange={setDescription}

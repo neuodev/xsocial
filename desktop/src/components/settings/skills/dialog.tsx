@@ -1,4 +1,4 @@
-import { Button, Dialog, IconButton, Skeleton, useLatest } from "@xsocial/ui";
+import { Button, Dialog, IconButton, Skeleton, TEXTAREA, useLatest } from "@xsocial/ui";
 import { FileText, Save, Trash2 } from "lucide-react";
 import { type FormEvent, type ReactNode, useEffect, useRef, useState } from "react";
 
@@ -239,7 +239,7 @@ function Editor({
 				value={text}
 				spellCheck={false}
 				onChange={(event) => writeText(plain, setOwn, event.currentTarget.value)}
-				className="min-h-96 w-full resize-y rounded-sm border border-hairline bg-canvas-elevated p-3 font-mono text-body-md text-ink"
+				className={`${TEXTAREA} min-h-96 w-full font-mono`}
 			/>
 			{extra}
 			<div className="flex items-center justify-between gap-3">

@@ -2,6 +2,8 @@ import { Combobox } from "@base-ui/react/combobox";
 import { cx } from "class-variance-authority";
 import { Check, ChevronDown, Search, X } from "lucide-react";
 
+import { CHEVRON, SELECT } from "@/input";
+
 // A choice in a Select.
 export type Option = { value: string; label: string };
 
@@ -49,7 +51,7 @@ export function Select({
 					>
 						<Chosen options={chosen} placeholder={placeholder} />
 					</span>
-					<ChevronDown className="size-4 shrink-0 text-mute" aria-hidden />
+					<ChevronDown className={CHEVRON} aria-hidden />
 				</Combobox.Trigger>
 				<Clear show={clearable === true && chosen.length > 0} />
 			</div>
@@ -70,11 +72,13 @@ export function Select({
 	);
 }
 
-const trigger =
-	"flex h-8 w-full items-center gap-2 rounded-sm border border-hairline bg-canvas-elevated px-3 text-start text-body-md text-ink hover:bg-hairline-soft focus-visible:outline-2 focus-visible:outline-link";
+// DESIGN.md's select (input.ts, `SELECT`), as wide as where it sits.
+const trigger = `${SELECT} w-full text-start`;
 
+// DESIGN.md's menu (§7): the popover surface, a 0.5px edge, rounded 12px, the menu's lift,
+// opening as menus do (styles.css, `.menu-pop`).
 const popup =
-	"flex max-h-[min(24rem,var(--available-height))] w-(--anchor-width) min-w-56 flex-col overflow-hidden rounded-md border border-hairline bg-canvas-elevated text-body-md text-ink shadow-[0_2px_2px_rgba(0,0,0,0.04),0_8px_16px_-4px_rgba(0,0,0,0.08)] outline-none";
+	"menu-pop flex max-h-[min(24rem,var(--available-height))] w-(--anchor-width) min-w-56 flex-col overflow-hidden rounded-md border-half border-popover-edge bg-popover text-ui text-ink shadow-menu outline-none";
 
 const list = "overflow-y-auto overscroll-contain p-1 empty:hidden";
 

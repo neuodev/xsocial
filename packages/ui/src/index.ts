@@ -77,6 +77,7 @@ export {
 } from "@/highlight";
 export { type ImportanceCounts, ImportanceTabs, type ShelfTab } from "@/importance";
 export { initials } from "@/initials";
+export { CHEVRON, INPUT, SEARCH, SELECT, TEXTAREA } from "@/input";
 export { Json } from "@/json";
 export { IMPORTANCE_NAMES, type Importance, ImportanceBars, Labels } from "@/labels";
 export { useLatest } from "@/latest";

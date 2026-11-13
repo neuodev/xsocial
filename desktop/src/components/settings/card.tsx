@@ -1,64 +1,68 @@
 import type { ReactNode } from "react";
 
 /**
- * Settings, Linear-style: a page is a narrow column under its title; a group, a small label
- * over a rounded hairline panel; a setting, a row of that panel, its name and a line of help on
- * the left and its control on the right, rows parted by hairlines. What needs the panel's width
- * (a list, a text to write, a table) is a block: its name and help over it.
+ * Settings, Linear's (DESIGN.md §6, §7 "Settings card"): a page is a 672px column down the
+ * middle, 64px from the top, under its title (24px); a group, its heading (15px) and a line of
+ * help over a card lifted a step off the page (the raised surface, a 0.5px ring, never a solid
+ * border, its corners 12px); a setting, a row of that card, at least 60px tall, its name (13px)
+ * over a line of help (12px, grey) on the left and its control on the right; rows parted by
+ * rules inset to the text, 16px from the card's sides. What needs the card's width (a list, a
+ * text to write, a table) is a block: its name and help over it.
  *
- *   AI
+ *   Preferences
  *
- *   Engine
- *   ┌──────────────────────────────────────────────────────────────┐
- *   │ Model                                            (Sonnet ▾)  │
- *   │ Which Claude writes for you.                                  │
- *   ├──────────────────────────────────────────────────────────────┤
- *   │ Thinking                                           (High ▾)  │
- *   └──────────────────────────────────────────────────────────────┘
+ *   General
+ *   ╭──────────────────────────────────────────────────────────────╮
+ *   │  Default home view                          (Linear Agent ▾)  │
+ *   │  Select which view to display when launching                  │
+ *   │  ────────────────────────────────────────────────────────────  │
+ *   │  Convert text emoticons into emojis                    [ ●]   │
+ *   │  Strings like :) will be converted                            │
+ *   ╰──────────────────────────────────────────────────────────────╯
  */
 
-/** A settings page's column: its title, then its groups, down the middle. */
+/** A settings page's column: its title, then its groups, 48px apart. */
 export function Column({ title, children }: { title: string; children: ReactNode }) {
 	return (
-		<div className="mx-auto flex w-full max-w-2xl flex-col gap-8 px-6 py-10">
-			<h1 className="text-heading-md text-ink">{title}</h1>
+		<div className="mx-auto flex w-full max-w-2xl flex-col gap-12 px-6 pt-16 pb-16">
+			<h1 className="text-title text-ink">{title}</h1>
 			{children}
 		</div>
 	);
 }
 
 /**
- * A group of settings: its label, a line of help under it when it needs one, and its rows in a
- * rounded hairline panel.
+ * A group of settings: its heading and, when it needs one, a line of help, then its rows in a
+ * raised card, each row's rule inset to the text.
  */
 export function Group({
 	title,
 	help,
 	children,
 }: {
-	/** The group's label over its panel: "Engine". */
+	/** The group's heading over its card: "Engine". */
 	title: string;
-	/** A line under the label, when the group needs one. */
+	/** A line under the heading, when the group needs one. */
 	help?: string;
-	/** Its rows and blocks, parted by hairlines. */
+	/** Its rows and blocks, parted by rules inset to the text. */
 	children: ReactNode;
 }) {
 	return (
-		<section className="flex flex-col gap-2">
-			<div className="flex flex-col gap-0.5 px-1">
-				<h2 className="text-label-sm text-ink">{title}</h2>
+		<section className="flex flex-col gap-4">
+			<div className="flex flex-col gap-1 px-4">
+				<h2 className="text-section text-ink">{title}</h2>
 				<Help help={help} />
 			</div>
-			<div className="flex flex-col divide-y divide-hairline rounded-md border border-hairline bg-canvas-elevated">
-				{children}
+			<div className="rounded-md bg-raised px-4 shadow-ring">
+				<div className="flex flex-col divide-y divide-divider">{children}</div>
 			</div>
 		</section>
 	);
 }
 
 /**
- * One setting: its name and a line of help on the left, its control on the right; none for one
- * that can't be changed yet (a repository being added).
+ * One setting: its name over a line of help on the left, its control on the right, at least
+ * 60px tall; no control for one that can't be changed yet (a repository being added).
  *
  *   Start at login                                         [ ●]
  *   Runs in the menu bar so the 8am and 1pm runs happen.
@@ -76,7 +80,7 @@ export function Row({
 	children?: ReactNode;
 }) {
 	return (
-		<div className="flex items-center justify-between gap-6 px-4 py-3">
+		<div className="flex min-h-15 items-center justify-between gap-6 py-3.5">
 			<div className="flex min-w-0 flex-col gap-0.5">
 				<p className="text-label-sm text-ink">{label}</p>
 				<Help help={help} />
@@ -87,7 +91,7 @@ export function Row({
 }
 
 /**
- * A setting that needs the panel's width (a list, a text to write, a table): its name and help,
+ * A setting that needs the card's width (a list, a text to write, a table): its name and help,
  * when it has them, over it.
  */
 export function Block({
@@ -99,11 +103,11 @@ export function Block({
 	label?: string;
 	/** A line under the name, when it has one. */
 	help?: string;
-	/** What takes the panel's width. */
+	/** What takes the card's width. */
 	children: ReactNode;
 }) {
 	return (
-		<div className="flex flex-col gap-3 px-4 py-3">
+		<div className="flex flex-col gap-3 py-4">
 			<BlockHeading label={label} help={help} />
 			{children}
 		</div>

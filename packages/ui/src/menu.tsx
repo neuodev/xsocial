@@ -2,6 +2,7 @@ import { Menu as Base } from "@base-ui/react/menu";
 import { Check, ChevronDown } from "lucide-react";
 import type { ReactNode } from "react";
 
+import { CHEVRON, SELECT } from "@/input";
 import type { Option } from "@/select";
 
 // Something to do from the menu's foot, below its options, e.g. "Join or create an org".
@@ -32,10 +33,10 @@ type Props = {
 
 type Look = "pill" | "row";
 
-// A ghost pill naming the chosen option that opens a floating list to pick one other, with a
-// check on the chosen one, and any `actions` below a hairline:
+// Linear's select naming the chosen option (input.ts, `SELECT`) that opens a floating list to
+// pick one other, with a check on the chosen one, and any `actions` below a hairline:
 //
-//   (Acme ▾)
+//   ( Acme ⌄ )
 //   ┌──────────────────┐
 //   │ Acme           ✓ │
 //   │ Neuodev          │
@@ -70,7 +71,7 @@ export function Menu({
 				<span dir="auto" className="min-w-0 truncate text-start">
 					{chosen?.label ?? placeholder}
 				</span>
-				<ChevronDown className="size-4 shrink-0 text-mute" aria-hidden />
+				<ChevronDown className={CHEVRONS[look]} aria-hidden />
 			</Base.Trigger>
 			<Base.Portal>
 				<Base.Positioner align={ALIGNS[look]} sideOffset={4} className="z-[70] outline-none">
@@ -88,12 +89,20 @@ export function Menu({
 	);
 }
 
-const trigger =
-	"flex h-8 cursor-pointer items-center transition-colors enabled:hover:bg-hairline-soft disabled:cursor-default disabled:text-faint data-popup-open:bg-hairline-soft focus-visible:outline-2 focus-visible:outline-link";
+// A row's trigger: as wide as where it sits, washed grey on hover and while open, over 150ms.
+const row =
+	"flex h-8 w-full cursor-pointer items-center gap-2 rounded-sm px-2 text-label-sm text-ink transition-colors duration-150 enabled:hover:bg-hairline-soft disabled:cursor-default disabled:text-faint data-popup-open:bg-hairline-soft focus-visible:outline-2 focus-visible:outline-link";
 
+// The `pill` look is Linear's select (input.ts, `SELECT`): "( Member ⌄ )".
 const TRIGGERS: Record<Look, string> = {
-	pill: `${trigger} max-w-56 gap-1.5 rounded-full border border-hairline bg-canvas-elevated ps-4 pe-3 text-button-md text-ink`,
-	row: `${trigger} w-full gap-2 rounded-sm px-2 text-label-sm text-ink`,
+	pill: `${SELECT} max-w-56`,
+	row,
+};
+
+// The chevron: the select's 9px one; a row's, the size of its 13px text.
+const CHEVRONS: Record<Look, string> = {
+	pill: CHEVRON,
+	row: "size-4 shrink-0 text-mute",
 };
 
 const ALIGNS: Record<Look, "start" | "end"> = { pill: "end", row: "start" };

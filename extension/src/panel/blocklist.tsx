@@ -1,5 +1,5 @@
 import { safe } from "@xsocial/common";
-import { Button, IconButton, Skeleton, toast } from "@xsocial/ui";
+import { Button, IconButton, INPUT, Skeleton, toast } from "@xsocial/ui";
 import { X } from "lucide-react";
 import {
 	type FormEvent,
@@ -123,7 +123,7 @@ function BlockForm({ onBlocked }: { onBlocked: () => void }) {
 					value={draft}
 					onChange={(event) => setDraft(event.target.value)}
 					placeholder="linkedin.com/in/jane-doe"
-					className="h-8 min-w-0 flex-1 rounded-sm border border-hairline bg-canvas-elevated px-3 text-body-md text-ink focus-visible:outline-2 focus-visible:outline-link"
+					className={`${INPUT} min-w-0 flex-1`}
 				/>
 				<Button variant="ghost" type="submit" disabled={draft.trim() === ""}>
 					Block

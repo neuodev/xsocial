@@ -1,4 +1,4 @@
-import { Button, IconButton, Menu, Patch, Skeleton } from "@xsocial/ui";
+import { Button, IconButton, INPUT, Menu, Patch, Skeleton, TEXTAREA } from "@xsocial/ui";
 import { Pencil, Trash2 } from "lucide-react";
 import { type FormEvent, startTransition, useOptimistic, useState } from "react";
 
@@ -383,7 +383,7 @@ function AddRepository({ change }: { change: Change }) {
 					value={repository}
 					placeholder="acme/app, or its address on github.com"
 					onChange={(event) => setRepository(event.currentTarget.value)}
-					className="h-8 rounded-sm border border-hairline bg-canvas-elevated px-3 font-mono text-body-md text-ink placeholder:text-faint"
+					className={`${INPUT} font-mono`}
 				/>
 				<DescribingFields
 					description={description}
@@ -430,7 +430,7 @@ function DescribingFields({
 				value={description}
 				placeholder="What it is, e.g. The desktop app and its API"
 				onChange={(event) => onDescription(event.currentTarget.value)}
-				className="h-8 rounded-sm border border-hairline bg-canvas-elevated px-3 text-body-md text-ink placeholder:text-faint"
+				className={INPUT}
 			/>
 			<textarea
 				aria-label="What to know when reading it"
@@ -440,7 +440,7 @@ function DescribingFields({
 				value={context}
 				placeholder="What to know when reading it (optional), e.g. Features ship as pull requests merged into main; releases are tagged v2.3.0; skip chore and ci pull requests."
 				onChange={(event) => onContext(event.currentTarget.value)}
-				className="rounded-sm border border-hairline bg-canvas-elevated p-3 text-body-md text-ink placeholder:text-faint"
+				className={TEXTAREA}
 			/>
 		</>
 	);

@@ -1,4 +1,4 @@
-import { Button, Switch } from "@xsocial/ui";
+import { Button, INPUT, Switch } from "@xsocial/ui";
 import { type FormEvent, useState } from "react";
 
 import { api, type Status } from "@/api";
@@ -101,7 +101,7 @@ function LimitForm({ limit, onSave }: { limit: number; onSave: (limit: number) =
 					max={MAX_LIMIT}
 					value={draft}
 					onChange={(event) => setDraft(event.target.value)}
-					className="h-8 w-24 rounded-sm border border-hairline bg-canvas-elevated px-3 text-end text-body-md text-ink tabular-nums focus-visible:outline-2 focus-visible:outline-link"
+					className={`${INPUT} w-24 text-end tabular-nums`}
 				/>
 				<Button variant="ghost" type="submit" disabled={!changed}>
 					Save

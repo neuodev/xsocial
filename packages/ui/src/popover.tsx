@@ -46,7 +46,7 @@ export function Popover({
 				<Base.Positioner align="end" sideOffset={4} className="z-[70] outline-none">
 					<Base.Popup
 						onPointerDown={(event) => event.stopPropagation()}
-						className="flex w-64 flex-col rounded-md border border-hairline bg-canvas-elevated p-1 text-body-md text-ink shadow-[0_2px_2px_rgba(0,0,0,0.04),0_8px_16px_-4px_rgba(0,0,0,0.08)] outline-none"
+						className="menu-pop flex w-64 flex-col rounded-md border-half border-popover-edge bg-popover p-1 text-ui text-ink shadow-menu outline-none"
 					>
 						{children}
 					</Base.Popup>
