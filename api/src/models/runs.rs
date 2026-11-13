@@ -130,19 +130,27 @@ const RENEW: &str = "UPDATE runs SET heard_at = ?3, lease_until = ?4
                      WHERE org_id = ?1 AND id = ?2 AND status = 'running'";
 
 /// Fails the scrapes still running of `?1`'s runs whose lease ran out by `?2`, at the moment
-/// their run was last heard from (or their own start, should it come after).
+/// their run was last heard from (or their own start, should it come after, or should their run
+/// never have been heard from: SQLite's `max` of a null is null, which the CHECK refuses).
+///
+/// | scrape started | run heard | finished |
+/// | -------------- | --------- | -------- |
+/// | 1 000          | 2 000     | 2 000    |
+/// | 3 000          | 2 000     | 3 000    |
+/// | 1 000          | null      | 1 000    |
 const END_EXPIRED_SCRAPES: &str = "UPDATE scrapes
     SET status = 'failed', error = 'interrupted: the run was cut short',
-        finished_at = max(started_at, (SELECT heard_at FROM runs WHERE runs.id = scrapes.run_id))
+        finished_at = max(started_at, coalesce(
+            (SELECT heard_at FROM runs WHERE runs.id = scrapes.run_id), started_at))
     WHERE org_id = ?1 AND status = 'running' AND run_id IN (
         SELECT id FROM runs WHERE org_id = ?1 AND status = 'running' AND lease_until <= ?2)";
 
-/// Ends `?1`'s runs whose lease ran out by `?2`, when they were last heard from, each's status
-/// from its scrapes ([`OUTCOME`]): after [`END_EXPIRED_SCRAPES`], so those cut off count as
-/// failed.
+/// Ends `?1`'s runs whose lease ran out by `?2`, when they were last heard from (at their start,
+/// for one never heard from, as [`RUN`] reads it), each's status from its scrapes ([`OUTCOME`]):
+/// after [`END_EXPIRED_SCRAPES`], so those cut off count as failed.
 fn end_expired_runs() -> String {
     format!(
-        "UPDATE runs SET finished_at = heard_at, status = {OUTCOME}
+        "UPDATE runs SET finished_at = coalesce(heard_at, started_at), status = {OUTCOME}
          WHERE org_id = ?1 AND status = 'running' AND lease_until <= ?2"
     )
 }
@@ -609,6 +617,22 @@ mod tests {
             ("running".to_string(), None),
             "another org's"
         );
+    }
+
+    // A run never heard from (`heard_at` null, as a local database kept one from 13 Nov) still
+    // ends past its lease: at its start, and its scrapes still running at theirs, rather than at
+    // no moment at all, which the CHECK refused and the org's alarm threw on at every ring.
+    #[test]
+    fn ends_a_run_never_heard_from_at_its_start() {
+        let db = database();
+        db.execute("UPDATE runs SET heard_at = NULL WHERE id = 'r'", [])
+            .unwrap();
+        scrape(&db, "comments", "running");
+
+        end_expired_at(&db, LEASE_UNTIL + 1);
+
+        assert_eq!(run(&db, "r"), ("failed".to_string(), Some(STARTED)));
+        assert_eq!(scrape_of(&db, "comments").2, Some(STARTED));
     }
 
     // Its status comes from its scrapes, as a finished run's does.
