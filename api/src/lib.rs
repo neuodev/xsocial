@@ -39,6 +39,7 @@ mod leads;
 mod metrics;
 mod mock;
 mod models;
+mod names;
 mod notes;
 mod object;
 mod orgs;
@@ -195,6 +196,7 @@ async fn answer(
         Route::EndSession(id) => accounts::end_session(id, request, call).await,
         Route::Me => accounts::me(request, call).await,
         Route::ChangePassword => accounts::change_password(request, call).await,
+        Route::UpdateMe => accounts::update(request, call).await,
 
         Route::CreateOrg => orgs::create(request, call).await,
         Route::Orgs => orgs::list(request, call).await,

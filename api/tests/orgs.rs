@@ -9,7 +9,7 @@ use xsocial_testing::{self as support, tests};
 use std::sync::Arc;
 
 use reqwest::{Method, StatusCode};
-use serde_json::json;
+use serde_json::{Value, json};
 
 use support::people::{PASSWORD, Person, Test, text};
 
@@ -384,6 +384,29 @@ fn keeps_admins_actions_to_admins(test: &Test) {
     assert_eq!(as_omar.roles(&org).len(), 2, "members may see the members");
 }
 
+fn lists_members_by_their_names(test: &Test) {
+    let (jane, omar) = (test.person("jane"), test.person("omar"));
+    let org = test.by(&jane).org("Acme");
+    test.by(&omar)
+        .join(&test.by(&jane).invite(&org, &test.email("omar"), "member"));
+    let renamed = test.by(&omar).put("/v1/me", json!({ "name": "Omar K." }));
+    assert_eq!(renamed.status, StatusCode::OK, "{renamed:?}");
+
+    let listed = test.by(&jane).get(&format!("/v1/orgs/{org}/members"));
+
+    // Jane kept the name her email gave her: jane-n@… → "jane-n".
+    let names: Vec<&Value> = listed.body["members"]
+        .as_array()
+        .expect("a list of members")
+        .iter()
+        .map(|member| &member["name"])
+        .collect();
+    assert_eq!(
+        names,
+        [&json!(format!("jane-{}", test.n)), &json!("Omar K.")]
+    );
+}
+
 // --- Roles and leaving ----------------------------------------------------------------------
 
 fn changes_roles_but_always_keeps_an_admin(test: &Test) {
@@ -514,6 +537,7 @@ fn main() {
             refuses_a_role_that_does_not_exist,
             hides_an_org_from_those_outside_it,
             keeps_admins_actions_to_admins,
+            lists_members_by_their_names,
             changes_roles_but_always_keeps_an_admin,
             never_loses_its_last_admin_however_close_together,
             removes_members_and_lets_them_leave,

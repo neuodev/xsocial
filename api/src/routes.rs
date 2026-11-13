@@ -13,6 +13,7 @@
 //! DELETE /v1/sessions/current                 sign out
 //! DELETE /v1/sessions/<id>                    end one of the user's sessions
 //! GET    /v1/me                               who is signed in
+//! PUT    /v1/me                               change one's details (name), each left out kept
 //! PUT    /v1/me/password                      change one's password
 //!
 //! POST   /v1/orgs                             create an org
@@ -288,6 +289,8 @@ pub enum Route<'a> {
     EndSession(&'a str),
     Me,
     ChangePassword,
+    /// `PUT /v1/me`: the user's details, each one left out kept (accounts.rs, `update`).
+    UpdateMe,
 
     CreateOrg,
     Orgs,
@@ -1036,7 +1039,7 @@ pub fn route<'a>(method: &Method, path: &'a str) -> Routed<'a> {
         ]),
         ["v1", "sessions", "current"] => to(&[(Method::Delete, Route::SignOut)]),
         ["v1", "sessions", id] => to(&[(Method::Delete, Route::EndSession(id))]),
-        ["v1", "me"] => to(&[(Method::Get, Route::Me)]),
+        ["v1", "me"] => to(&[(Method::Get, Route::Me), (Method::Put, Route::UpdateMe)]),
         ["v1", "me", "password"] => to(&[(Method::Put, Route::ChangePassword)]),
 
         ["v1", "orgs"] => to(&[(Method::Post, Route::CreateOrg), (Method::Get, Route::Orgs)]),
@@ -1783,6 +1786,7 @@ mod tests {
             (Method::Delete, "/v1/sessions/abc", Route::EndSession("abc")),
             (Method::Get, "/v1/me", Route::Me),
             (Method::Put, "/v1/me/password", Route::ChangePassword),
+            (Method::Put, "/v1/me", Route::UpdateMe),
             (Method::Post, "/v1/orgs", Route::CreateOrg),
             (Method::Get, "/v1/orgs", Route::Orgs),
             (Method::Post, "/v1/invitations/accept", Route::JoinOrg),

@@ -184,9 +184,13 @@ fn creates_the_account_an_account_invitation_is_for(test: &Test) {
     assert_eq!(answer.body["orgId"], Value::Null);
     assert_eq!(token(&answer).len(), 43);
 
+    // Named by its email's local part: jane-2@example.com → "jane-2".
+    let named = format!("jane-{}", test.n);
+    assert_eq!(answer.body["user"]["name"], named);
     let me = test.call(Method::GET, "/v1/me", Some(&token(&answer)), None);
     assert_eq!(me.status, StatusCode::OK);
     assert_eq!(me.body["email"], test.email("jane"));
+    assert_eq!(me.body["name"], named);
     assert_eq!(me.body["id"], answer.body["user"]["id"]);
 }
 
@@ -511,6 +515,44 @@ fn refuses_a_wrong_current_password_or_a_short_new_one(test: &Test) {
     );
 }
 
+// --- Changing one's details -----------------------------------------------------------------
+
+fn changes_the_users_name_trimmed_keeping_what_is_left_out(test: &Test) {
+    let token = test.jane();
+    let update = |body: Value| test.call(Method::PUT, "/v1/me", Some(&token), Some(body));
+
+    let renamed = update(json!({ "name": "  Jane Doe " }));
+    let unchanged = update(json!({}));
+
+    assert_eq!(renamed.status, StatusCode::OK, "{renamed:?}");
+    assert_eq!(renamed.body["name"], "Jane Doe");
+    assert_eq!(renamed.body["email"], test.email("jane"));
+    assert_eq!(unchanged.status, StatusCode::OK, "{unchanged:?}");
+    assert_eq!(unchanged.body["name"], "Jane Doe", "kept");
+    let me = test.call(Method::GET, "/v1/me", Some(&token), None);
+    assert_eq!(me.body["name"], "Jane Doe");
+}
+
+fn refuses_a_blank_or_long_name_an_unknown_field_or_no_session(test: &Test) {
+    let token = test.jane();
+    let update =
+        |token: Option<&str>, body: Value| test.call(Method::PUT, "/v1/me", token, Some(body));
+
+    let blank = update(Some(&token), json!({ "name": "   " }));
+    let long = update(Some(&token), json!({ "name": "j".repeat(101) }));
+    let unknown = update(Some(&token), json!({ "email": "jane@elsewhere.com" }));
+    let signed_out = update(None, json!({ "name": "Jane Doe" }));
+
+    assert_eq!(blank.status, StatusCode::BAD_REQUEST);
+    assert_eq!(blank.error(), "Your name can't be blank.");
+    assert_eq!(long.status, StatusCode::BAD_REQUEST);
+    assert_eq!(unknown.status, StatusCode::BAD_REQUEST);
+    assert_eq!(signed_out.status, StatusCode::UNAUTHORIZED);
+    let me = test.call(Method::GET, "/v1/me", Some(&token), None);
+    assert_eq!(me.body["name"], format!("jane-{}", test.n), "kept");
+    assert_eq!(me.body["email"], test.email("jane"), "kept");
+}
+
 // --- Routing --------------------------------------------------------------------------------
 
 fn answers_404_and_405_as_json(test: &Test) {
@@ -577,6 +619,8 @@ fn main() {
         ends_one_of_the_users_sessions_and_no_one_elses,
         changes_the_password_and_ends_the_other_sessions,
         refuses_a_wrong_current_password_or_a_short_new_one,
+        changes_the_users_name_trimmed_keeping_what_is_left_out,
+        refuses_a_blank_or_long_name_an_unknown_field_or_no_session,
         answers_404_and_405_as_json,
         answers_its_health_with_no_session,
     ];

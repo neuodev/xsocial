@@ -229,6 +229,46 @@ fn stores_only_an_argon2id_hash_as_the_password() {
     assert!(add(PASSWORD).is_ok());
 }
 
+#[test]
+fn names_a_user_trimmed_in_1_to_100_characters() {
+    let db = with_jane_at_acme();
+    let rename = |name: &str| db.execute("UPDATE users SET name = ?1 WHERE id = 'jane'", [name]);
+
+    assert!(rename("").is_err());
+    assert!(rename(" Jane").is_err());
+    assert!(rename(&"j".repeat(101)).is_err());
+    assert!(rename("Jane Doe").is_ok());
+}
+
+#[test]
+fn names_the_users_from_before_0050_by_their_emails_local_part() {
+    let db = empty();
+    migrate(&db, |name| name < "0050");
+    add_user(&db, "jane", "jane@example.com").unwrap();
+    add_user(&db, "omar", "omar.k@acme.io").unwrap();
+    add_user(&db, "odd", "@odd@example.com").unwrap();
+    add_user(&db, "long", &format!("{}@x.co", "l".repeat(120))).unwrap();
+
+    migrate(&db, |name| name >= "0050");
+
+    let names: Vec<(String, String)> = db
+        .prepare("SELECT id, name FROM users ORDER BY id")
+        .unwrap()
+        .query_map([], |row| Ok((row.get(0)?, row.get(1)?)))
+        .unwrap()
+        .collect::<rusqlite::Result<_>>()
+        .unwrap();
+    assert_eq!(
+        names,
+        [
+            ("jane".into(), "jane".into()),
+            ("long".into(), "l".repeat(100)),
+            ("odd".into(), "@odd@example.com".into()),
+            ("omar".into(), "omar.k".into()),
+        ]
+    );
+}
+
 // --- sessions ------------------------------------------------------------------------------
 
 #[test]

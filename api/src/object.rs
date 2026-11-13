@@ -39,7 +39,7 @@ mod live;
 use chrono::{DateTime, Utc};
 use worker::{
     Context, DurableObject, Env, Headers, Method, ObjectNamespace, Request, RequestInit, Response,
-    State, WebSocket, WebSocketIncomingMessage, WebSocketPair, console_error, durable_object,
+    State, Stub, WebSocket, WebSocketIncomingMessage, WebSocketPair, console_error, durable_object,
     worker_sys::WebSocketRequestResponsePair,
 };
 
@@ -346,39 +346,56 @@ pub async fn arm(objects: &ObjectNamespace, org: &str) -> worker::Result<()> {
 /// the answer is on its way (`Context::wait_until`): the caller never waits on it. A failure is
 /// only logged: the desktops miss one change, and catch up at the next of its topics.
 pub fn changed(objects: &ObjectNamespace, org: &str, topics: &[Topic], context: &Context) {
-    let stub = objects.id_from_name(org).and_then(|id| id.get_stub());
-    let stub = match stub {
-        Ok(stub) => stub,
+    let (stub, request) = match telling(objects, org, topics) {
+        Ok(telling) => telling,
         Err(error) => {
-            console_error!("org {org}'s object can't be reached: {error}");
+            console_error!("org {org}'s object can't be told of a change: {error}");
             return;
         }
     };
-    let mut url = match worker::Url::parse(&format!("{OBJECT}/changed")) {
-        Ok(url) => url,
-        Err(error) => {
-            console_error!("the object's address: {error}");
-            return;
+    let org = org.to_string();
+    context.wait_until(async move {
+        if let Err(error) = stub.fetch_with_request(request).await {
+            console_error!("org {org}'s desktops weren't told of a change: {error}");
         }
-    };
+    });
+}
+
+/// Like [`changed`], for a change that is no one org's, so `routes::changes` can't name it (a
+/// user renaming themselves changes each of their orgs' members): awaited by the action itself,
+/// its failure the caller's to log.
+pub async fn tell_changed(
+    objects: &ObjectNamespace,
+    org: &str,
+    topics: &[Topic],
+) -> worker::Result<()> {
+    let (stub, request) = telling(objects, org, topics)?;
+    stub.fetch_with_request(request).await?;
+    Ok(())
+}
+
+/// `org`'s object, and the request telling it `topics` changed:
+/// `POST {OBJECT}/changed?org=acme&topics=schedules,publications`.
+fn telling(
+    objects: &ObjectNamespace,
+    org: &str,
+    topics: &[Topic],
+) -> worker::Result<(Stub, Request)> {
+    let stub = objects.id_from_name(org)?.get_stub()?;
+    let mut url = worker::Url::parse(&format!("{OBJECT}/changed"))
+        .map_err(|error| worker::Error::RustError(format!("the object's address: {error}")))?;
+
     // "leads", or "schedules,publications": the topics as the message names them.
     let named = message_of(topics);
     let named = named.trim_start_matches("changed:");
     url.query_pairs_mut()
         .append_pair("org", org)
         .append_pair("topics", named);
-    let org = org.to_string();
-    context.wait_until(async move {
-        let mut init = RequestInit::new();
-        init.with_method(Method::Post);
-        let told = match Request::new_with_init(url.as_str(), &init) {
-            Ok(request) => stub.fetch_with_request(request).await.map(|_| ()),
-            Err(error) => Err(error),
-        };
-        if let Err(error) = told {
-            console_error!("org {org}'s desktops weren't told of a change: {error}");
-        }
-    });
+
+    let mut init = RequestInit::new();
+    init.with_method(Method::Post);
+    let request = Request::new_with_init(url.as_str(), &init)?;
+    Ok((stub, request))
 }
 
 #[cfg(test)]
