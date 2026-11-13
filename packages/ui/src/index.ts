@@ -56,6 +56,14 @@ export { type Format, fillShared, replaceShared, TextEditor } from "@/editor/fie
 export { Picker } from "@/editor/picker";
 export type { Shared, Writer } from "@/editor/shared";
 export { EmptyState } from "@/empty";
+export {
+	FilterBar,
+	type FilterGroup,
+	FilterMenu,
+	type FilterOption,
+	HiddenByFilters,
+} from "@/filter";
+export { Find } from "@/find";
 export { Flow, type FlowLink, type FlowNode } from "@/flow";
 export { GithubIcon } from "@/github";
 export {
@@ -117,6 +125,7 @@ export { useSettled } from "@/settled";
 export { Skeleton } from "@/skeleton";
 export { Spinner } from "@/spinner";
 export { Switch } from "@/switch";
+export { type TabItem, Tabs } from "@/tabs";
 export { ago } from "@/time";
 export { tintColorOf } from "@/tint";
 export { Toasts, toast, toastDone } from "@/toasts";

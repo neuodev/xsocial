@@ -1,31 +1,38 @@
-import { pagesOf, TAB_LABELS, TABS, type Tab } from "@/components/navigation";
+import { pagesOf, TAB_LABELS, TABS, type Tab, viewsOf } from "@/components/navigation";
 
-// Where the spotlight (spotlight.tsx) takes the window: every screen of the sidebar, and every
-// page of a screen made of pages, named as the sidebar names them, a page with its screen after
-// it. Pure, so what it finds is tested without a window.
+// Where the spotlight (spotlight.tsx) takes the window: every screen of the sidebar, every page
+// of a screen made of pages, and every view of a page made of views (its tabs), named as the
+// sidebar and the tabs name them, each with what it is in after it. Pure, so what it finds is
+// tested without a window.
 
-// A place: its screen, its page (none for the screen itself, which opens on its page last open),
-// its name, and the screen a page belongs to. Its id is its path: "leads", "content/ideas".
+// A place: its screen, its page (none for the screen itself, which opens on its first page), its
+// view (none for a page, which opens on its view last open), its name, and what it is in. Its id
+// is its path: "leads", "content/ideas", "leads/activities/review".
 export type Place = {
 	id: string;
 	tab: Tab;
 	page: string | null;
+	view: string | null;
 	title: string;
 	detail: string | null;
 };
 
-// Every place, in the sidebar's order: each screen, then its pages.
+// Every place, in the sidebar's order: each screen, then its pages, each with its views.
 //
-//   Agent; Activity, To review — Activity, Writing — Activity, Feed — Activity; Schedules, …
+//   Agent; Leads; Activities — Leads; To review — Activities; Writing — Activities; …; Content, …
 export const PLACES: Place[] = TABS.flatMap((tab) => [
-	{ id: tab, tab, page: null, title: TAB_LABELS[tab], detail: null },
-	...pagesOf(tab).map(({ page, label }) => ({
-		id: `${tab}/${page}`,
-		tab,
-		page,
-		title: label,
-		detail: TAB_LABELS[tab],
-	})),
+	{ id: tab, tab, page: null, view: null, title: TAB_LABELS[tab], detail: null },
+	...pagesOf(tab).flatMap(({ page, label }) => [
+		{ id: `${tab}/${page}`, tab, page, view: null, title: label, detail: TAB_LABELS[tab] },
+		...viewsOf(page).map((each) => ({
+			id: `${tab}/${page}/${each.view}`,
+			tab,
+			page,
+			view: each.view,
+			title: each.label,
+			detail: label,
+		})),
+	]),
 ]);
 
 // The places holding every word typed, in its name or its screen's, whatever their case: those

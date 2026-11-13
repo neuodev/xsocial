@@ -1,26 +1,45 @@
-import { Avatar, Button, Chip, GrowingText, IconButton, More, Skeleton } from "@xsocial/ui";
+import {
+	Avatar,
+	Button,
+	FilterBar,
+	type FilterGroup,
+	FilterMenu,
+	Find,
+	HiddenByFilters,
+	IconButton,
+	More,
+	Skeleton,
+} from "@xsocial/ui";
 import {
 	Archive,
 	ArchiveRestore,
+	ChartNoAxesColumnIncreasing,
+	CircleUserRound,
 	ExternalLink,
+	Gauge,
 	NotebookPen,
 	Plus,
-	Search,
 	Trash2,
 } from "lucide-react";
 import { startTransition, useEffect, useOptimistic, useRef, useState } from "react";
+import { z } from "zod";
 
 import {
-	type Added,
 	api,
 	attempt,
+	BANDS,
+	type Band,
 	type Lead,
 	type LeadCounts,
 	type LeadsQuery,
 	type Member,
 	type Org,
+	TIERS,
+	type Tier,
 } from "@/api";
 import { Unavailable } from "@/components/common/unavailable";
+import { BarActions } from "@/components/frame";
+import { AddLeads } from "@/components/leads/add";
 import {
 	allToggled,
 	applied,
@@ -37,7 +56,6 @@ import {
 	ALL,
 	bandTabs,
 	noneText,
-	sameTab,
 	type Tab,
 	type TabData,
 	TabSchema,
@@ -45,7 +63,7 @@ import {
 	tierTabs,
 } from "@/components/leads/tabs";
 import { LeadProfile } from "@/components/profile/profile";
-import { bareUrl, count, date, leadLabel, plural, shortDate } from "@/format";
+import { bareUrl, count, date, leadLabel, shortDate } from "@/format";
 import { type Loaded, useCommand } from "@/hooks/command";
 import { useFrame } from "@/hooks/frame";
 import { type Pages, usePages } from "@/hooks/pages";
@@ -59,19 +77,23 @@ const PAGE = 50;
 // How long typing must pause before the search is asked of the native side.
 const SETTLE_MS = 300;
 
-// The Leads screen, as a Linear list view across the panel: under the bar, the tier tabs (and a
-// band of importance within Active and Quiet) as small chips, with a search at the right; then
-// one dense row per lead, under a header saying how many the tab holds and what it is, which
-// picks them all. The list shows the leads in the order a run checks them, a page at a time as it
-// scrolls, paged by cursor (hooks/pages.ts), and loaded again, with the tabs' counts, whenever
-// the app says something changed. Its first row adds leads: LinkedIn profiles, pasted.
+// Leads, the module's own page, as a Linear list view: in the bar, the find (on ⌘F), the filter
+// button (F), holding the status (a tier, or Archived), the band of importance within Active
+// and Quiet and the assignee (`leadFilters`), and Add leads; under it, while any filter is
+// applied, Linear's filter bar (@xsocial/ui's `FilterBar`); then one dense row per lead under a
+// group header saying how many the tab holds and what it is, which picks them all, and under
+// them how many the filters hide (`hiddenOf`). The list shows the leads in the order a run
+// checks them, a page at a time as it scrolls, paged by cursor (hooks/pages.ts), and loaded
+// again, with the filters' counts, whenever the app says something changed. Add leads opens a
+// dialog to paste LinkedIn profiles into (add.tsx).
 //
-//   (All 1,332) (Fresh 1,165) (Active 162) (Quiet 5) (Dormant 0)        [🔍 Search leads ]
+//   Leads                             ╭ 🔍 Find in view… ╮ (≡) (+ Add leads)   ← the find on ⌘F
 //   ──────────────────────────────────────────────────────────────────────────────────────
-//   +   Add LinkedIn profiles…
-//   ☐  1,332 leads   Every lead. In the order a run checks them.
-//   ☐  (AS) Ahmed Salah   Senior Technical Recruiter · Giza       (M)   Oct 11
-//   ☐  (KD) karim-dimitry  https://www.linkedin.com/in/karim-dimitry (M)   Oct 11
+//   ╭ [◔ Status │ is │ Active │ ✕] +                                            Clear ╮
+//   ╭ ☐  167 leads   Posted in the last 14 days. In the order a run checks them.       ╮
+//      (AS) Ahmed Salah   Senior Technical Recruiter · Giza                  (M)   Oct 11
+//                     1,165 leads hidden by filters   Clear Filters ✕
+//      (KD) karim-dimitry  linkedin.com/in/karim-dimitry                     (M)   Oct 11
 //
 // A row opens the lead's profile (profile/profile.tsx) in the screen's place; its box, shown on
 // hover or once any is picked, picks it, to remove several at once, or for an admin to give to a
@@ -86,13 +108,17 @@ export function Leads({ org }: { org: Org | null }) {
 	const team: Team = { org, members };
 	const [text, setText] = useState("");
 	const [tab, setTab] = useRemembered("leads", TabSchema, ALL);
+	// The member whose leads alone are listed, by their user id; every member's when null.
+	const [owner, setOwner] = useRemembered("leads-owner", z.string().nullable(), null);
 	// Whether the Archived tab is open, in the tier tabs' place; not remembered, as a profile is
 	// not: Leads always reopens on the list.
 	const [archived, setArchived] = useState(false);
 	const [opened, setOpened] = useState<string | null>(null);
+	// Whether the dialog adding leads is open, opened by Add leads in the bar (add.tsx).
+	const [adding, setAdding] = useState(false);
 	const returnTo = useRef(0);
 	const search = useSettled(text.trim(), SETTLE_MS);
-	const query: LeadsQuery = { search, ...tab };
+	const query: LeadsQuery = { search, ...tab, owner };
 	const key = JSON.stringify({ ...query, archived });
 	const [leads, more, reload] = usePages(
 		async (cursor) => {
@@ -102,8 +128,13 @@ export function Leads({ org }: { org: Org | null }) {
 		key,
 		(lead) => lead.id,
 	);
-	const [counts] = useCommand(() => api.countLeads(search), search);
+	const [counts] = useCommand(
+		() => api.countLeads({ search, owner }),
+		JSON.stringify({ search, owner }),
+	);
 	const [stored] = useCommand(() => archivedTotal(search), search);
+	// The leads matching the search, no filter applied: what the filters hide is counted from it.
+	const [everyone] = useCommand(() => api.countLeads({ search, owner: null }), search);
 	const { scroller } = useFrame();
 
 	// A profile opens at its top; the list comes back where it was left. The screen scrolls in
@@ -120,24 +151,30 @@ export function Leads({ org }: { org: Org | null }) {
 	// A lead asked for from elsewhere (found in the spotlight) opens its profile (showing.ts).
 	useShowing("leads", open);
 
+	// The list's filters: its status (a tier, or Archived), the band within a tier, and the
+	// assignee.
+	const filters = leadFilters({
+		counts: countsOf(counts),
+		stored: storedCount(stored),
+		tab,
+		archived,
+		onTab: setTab,
+		onArchived: setArchived,
+		assignee: { owner, members, onOwner: setOwner },
+	});
+
 	return (
 		<>
-			<div hidden={opened !== null} className="flex flex-col">
-				<div className="flex flex-wrap items-center gap-2 border-hairline border-b px-6 py-2.5">
-					<Tabs
-						counts={counts}
-						stored={stored}
-						open={tab}
-						archived={archived}
-						onOpen={(next) => {
-							setTab(next);
-							setArchived(false);
-						}}
-						onArchived={() => setArchived(true)}
-					/>
-					<SearchBox text={text} onChange={setText} />
-				</div>
-				<AddRow />
+			<div hidden={opened !== null} className="flex flex-col pt-2">
+				<ListActions
+					shown={opened === null}
+					text={text}
+					onText={setText}
+					filters={filters}
+					onAdd={() => setAdding(true)}
+				/>
+				<FilterBar groups={filters} />
+				<AddLeads open={adding} onClose={() => setAdding(false)} />
 				<LeadList
 					key={key}
 					leads={leads}
@@ -148,6 +185,7 @@ export function Leads({ org }: { org: Org | null }) {
 					onMore={more}
 					reload={reload}
 				/>
+				<HiddenByFilters hidden={hiddenOf({ everyone, leads, archived })} groups={filters} />
 			</div>
 			<Opened leadId={opened} onBack={() => setOpened(null)} />
 		</>
@@ -183,68 +221,182 @@ function Opened({ leadId, onBack }: { leadId: string | null; onBack: () => void 
 	return <LeadProfile leadId={leadId} onBack={onBack} />;
 }
 
-// The tier tabs, then the band tabs of the tier open (Active and Quiet only), as one row of
-// chips (tabs.ts), shown while their counts load, without them; then, after a hairline,
-// Archived, the leads put aside, with how many match the search (`stored`). While Archived is
-// open, no tier is, and no band shows.
+// A tier's value in the filter: the tier, or "all".
 //
-//   (All 1,332) (Fresh 1,165) (Active 167) (Quiet 0) (Dormant 0) │ (All 167) (High 10) … │ (Archived 4)
-function Tabs({
-	counts,
-	stored,
-	open,
-	archived,
-	onOpen,
-	onArchived,
-}: {
-	counts: Loaded<LeadCounts>;
-	stored: Loaded<number>;
-	open: Tab;
-	archived: boolean;
-	onOpen: (tab: Tab) => void;
-	onArchived: () => void;
-}) {
-	const counted = countsOf(counts);
-	const tier: Tab | null = archived ? null : open;
-	return (
-		<nav aria-label="Tiers" className="flex flex-wrap items-center gap-1">
-			<Chips tabs={tierTabs(counted)} open={tierOpen(tier)} onOpen={onOpen} />
-			<Bands tabs={bandTabs(counted, tier?.tier ?? null)} open={tier} onOpen={onOpen} />
-			<span aria-hidden="true" className="mx-1.5 h-4 w-px bg-hairline" />
-			<Chip label="Archived" count={storedCount(stored)} active={archived} onClick={onArchived} />
-		</nav>
-	);
+//   { tier: "active", … } → "active"; { tier: null, … } → "all"
+function tierValue(tab: Tab): string {
+	if (tab.tier === null) return "all";
+	return tab.tier;
 }
 
-// The Archived chip's count once read; none while it loads, or when reading it failed.
+// The tier a filter's value names; null for "all".
+function tierOf(value: string): Tier | null {
+	const parsed = z.enum(TIERS).safeParse(value);
+	if (!parsed.success) return null;
+	return parsed.data;
+}
+
+// The assignee filter's state: the member picked (null for every member), the org's members,
+// and what picking one does.
+type Assignee = {
+	owner: string | null;
+	members: Loaded<Member[]>;
+	onOwner: (owner: string | null) => void;
+};
+
+// The list's filters, Linear's (@xsocial/ui's `FilterMenu`, and its bar `FilterBar`): the
+// status (`statusGroup`); within Active and Quiet, the band of importance (`bandGroup`); and the
+// assignee (`assigneeGroup`). Archived lists every tier's archived leads, of every member, as
+// the API keeps them: no band nor assignee filter shows under it.
+//
+//   Active   → Status, Importance, Assignee
+//   Fresh    → Status, Assignee
+//   Archived → Status
+function leadFilters({
+	counts,
+	stored,
+	tab,
+	archived,
+	onTab,
+	onArchived,
+	assignee,
+}: {
+	counts: LeadCounts | null;
+	stored: number | null;
+	tab: Tab;
+	archived: boolean;
+	onTab: (tab: Tab) => void;
+	onArchived: (archived: boolean) => void;
+	assignee: Assignee;
+}): FilterGroup[] {
+	const status = statusGroup({ counts, stored, tab, archived, onTab, onArchived });
+	if (archived) return [status];
+	const band = bandGroup(counts, tab, onTab);
+	const owner = assigneeGroup(assignee);
+	return [status, band, owner].filter((group) => group !== null);
+}
+
+// The status filter, with its counts: a lead's tier (tabs.ts, `tierTabs`) in the order a run
+// checks them, or Archived (the leads put aside, left out of runs), with how many archived leads
+// match the search (`stored`).
+//
+//   Status: Any status 1,332, Fresh 1,165, Active 167 ✓, Quiet 5, Dormant 0, Archived 4
+function statusGroup({
+	counts,
+	stored,
+	tab,
+	archived,
+	onTab,
+	onArchived,
+}: {
+	counts: LeadCounts | null;
+	stored: number | null;
+	tab: Tab;
+	archived: boolean;
+	onTab: (tab: Tab) => void;
+	onArchived: (archived: boolean) => void;
+}): FilterGroup {
+	return {
+		label: "Status",
+		icon: <Gauge />,
+		all: "all",
+		value: archived ? ARCHIVED : tierValue(tab),
+		options: [
+			...tierTabs(counts).map((each) => ({
+				value: tierValue(each.tab),
+				label: tierLabel(each),
+				count: each.count,
+			})),
+			{ value: ARCHIVED, label: "Archived", count: stored },
+		],
+		// Archived picked lists the archived leads; a tier, it whole among the monitored ones, its
+		// band a filter apart.
+		onChange: (value) => {
+			if (value === ARCHIVED) return onArchived(true);
+			onTab({ tier: tierOf(value), importance: null });
+			onArchived(false);
+		},
+	};
+}
+
+// The band of importance within the tier picked, with its counts; none for a tier without
+// bands (Fresh, Dormant) or none picked.
+//
+//   Active → Importance: Every band 167, High 10, Medium 49, Other 108
+function bandGroup(
+	counts: LeadCounts | null,
+	tab: Tab,
+	onTab: (tab: Tab) => void,
+): FilterGroup | null {
+	const bands = bandTabs(counts, tab.tier);
+	if (bands.length === 0) return null;
+	return {
+		label: "Importance",
+		icon: <ChartNoAxesColumnIncreasing />,
+		all: "all",
+		value: tab.importance ?? "all",
+		options: bands.map((each) => ({
+			value: each.tab.importance ?? "all",
+			label: bandLabel(each),
+			count: each.count,
+		})),
+		onChange: (value) => onTab({ ...tab, importance: bandOf(value) }),
+	};
+}
+
+// The assignee filter, Linear's: any member, or one, by their name (as their disc names them,
+// owner.tsx), the leads they own alone listed (and counted in the status filter); none until the
+// members load.
+//
+//   Assignee: Any assignee, Jane Doe, Omar Kamal ✓
+function assigneeGroup({ owner, members, onOwner }: Assignee): FilterGroup | null {
+	if (members.state !== "ready") return null;
+	return {
+		label: "Assignee",
+		icon: <CircleUserRound />,
+		all: ANYONE,
+		value: owner ?? ANYONE,
+		options: [
+			{ value: ANYONE, label: "Any assignee", count: null },
+			...members.data.map((member) => ({
+				value: member.userId,
+				label: member.name,
+				count: null,
+			})),
+		],
+		onChange: (value) => onOwner(value === ANYONE ? null : value),
+	};
+}
+
+// The assignee filter's value for every member, beside their user ids.
+const ANYONE = "anyone";
+
+// The status filter's value for the archived leads, beside the tiers'.
+const ARCHIVED = "archived";
+
+// A tier's name in the status filter: its own, or "Any status" for every monitored lead.
+function tierLabel(each: TabData): string {
+	if (each.tab.tier === null) return "Any status";
+	return each.label;
+}
+
+// A band's name in the filter: its own, or "Every band" for its tier whole.
+function bandLabel(each: TabData): string {
+	if (each.tab.importance === null) return "Every band";
+	return each.label;
+}
+
+// The band a filter's value names; null for "all".
+function bandOf(value: string): Band | null {
+	const parsed = z.enum(BANDS).safeParse(value);
+	if (!parsed.success) return null;
+	return parsed.data;
+}
+
+// The Archived filter's count once read; none while it loads, or when reading it failed.
 function storedCount(stored: Loaded<number>): number | null {
 	if (stored.state !== "ready") return null;
 	return stored.data;
-}
-
-// The tier tab open, its band aside, as the tier chips compare it; none under Archived.
-function tierOpen(tab: Tab | null): Tab | null {
-	if (tab === null) return null;
-	return { ...tab, importance: null };
-}
-
-// The bands of the tier open, after a hairline; nothing for a tier without them, or none open.
-function Bands({
-	tabs,
-	open,
-	onOpen,
-}: {
-	tabs: TabData[];
-	open: Tab | null;
-	onOpen: (tab: Tab) => void;
-}) {
-	if (tabs.length === 0) return null;
-	return (
-		<>
-			<span aria-hidden="true" className="mx-1.5 h-4 w-px bg-hairline" />
-			<Chips tabs={tabs} open={open} onOpen={onOpen} />
-		</>
-	);
 }
 
 // The counts once loaded; null meanwhile, and when they failed (their toast says why).
@@ -253,113 +405,58 @@ function countsOf(counts: Loaded<LeadCounts>): LeadCounts | null {
 	return counts.data;
 }
 
-// A row of tab chips, the one `open` active; none is under Archived (`open` null).
-function Chips({
-	tabs,
-	open,
-	onOpen,
+// The list's actions in the panel's bar, Linear's: the find, hidden until ⌘F (@xsocial/ui's
+// `Find`), finding leads by every word in their name, headline, location or profile address, asked
+// of the native side once the typing pauses; the filter button (F); then the page's primary
+// action, Linear's "+ New issue", opening the dialog adding leads. Not while a lead's profile
+// shows, whose bar is its own.
+//
+//   Leads                          ╭ 🔍 Find in view… ╮  (≡)  (+ Add leads)
+function ListActions({
+	shown,
+	text,
+	onText,
+	filters,
+	onAdd,
 }: {
-	tabs: TabData[];
-	open: Tab | null;
-	onOpen: (tab: Tab) => void;
+	shown: boolean;
+	text: string;
+	onText: (text: string) => void;
+	filters: FilterGroup[];
+	onAdd: () => void;
 }) {
+	if (!shown) return null;
 	return (
-		<>
-			{tabs.map((tab) => (
-				<Chip
-					key={tab.label}
-					label={tab.label}
-					count={tab.count}
-					active={open !== null && sameTab(tab.tab, open)}
-					onClick={() => onOpen(tab.tab)}
-				/>
-			))}
-		</>
+		<BarActions>
+			<Find text={text} onChange={onText} />
+			<FilterMenu groups={filters} />
+			<Button variant="primary" icon={<Plus aria-hidden="true" />} onClick={onAdd}>
+				Add leads
+			</Button>
+		</BarActions>
 	);
 }
 
-// Finds leads as you type, by every word in their name, headline, location or profile address;
-// asked of the native side once the typing pauses.
-function SearchBox({ text, onChange }: { text: string; onChange: (text: string) => void }) {
-	return (
-		<div className="relative ms-auto w-60">
-			<Search
-				aria-hidden="true"
-				className="pointer-events-none absolute start-2.5 top-1/2 size-4 -translate-y-1/2 text-mute"
-			/>
-			<input
-				type="search"
-				aria-label="Search leads"
-				autoComplete="off"
-				value={text}
-				onChange={(event) => onChange(event.currentTarget.value)}
-				placeholder="Search leads"
-				className="h-8 w-full rounded-sm border border-hairline bg-transparent ps-8 pe-2 text-body-md text-ink placeholder:text-faint focus:border-mute focus:outline-none"
-			/>
-		</div>
-	);
-}
-
-// The list's first row, quiet, as Refs' "+ Add a link or a quote…": LinkedIn profiles to
-// monitor, added with Enter. Several pasted at once, separated by spaces or commas, are all
-// added: the native side splits them. What came of it shows under it, about what was just typed:
-// "Added 3 leads.", and which lines were not profiles or are on the blocklist.
-function AddRow() {
-	const [text, setText] = useState("");
-	const [result, setResult] = useState<Added | null>(null);
-
-	async function add() {
-		if (text.trim() === "") return;
-		await attempt(async () => {
-			setResult(await api.addLeads(text));
-			setText("");
-		});
-	}
-
-	return (
-		<div className="border-hairline border-b">
-			<div className="flex h-11 items-center gap-3 px-6 text-mute focus-within:bg-hairline-soft hover:bg-hairline-soft">
-				<Plus aria-hidden="true" className="size-4 shrink-0" />
-				<GrowingText
-					value={text}
-					onChange={(next) => {
-						setText(next);
-						setResult(null);
-					}}
-					label="Add LinkedIn profiles"
-					placeholder="Add LinkedIn profiles… (paste one or several, and press Enter)"
-					singleLine
-					onSubmit={add}
-					onCancel={() => setText("")}
-					className="text-body-md text-ink"
-				/>
-			</div>
-			<AddResult result={result} />
-		</div>
-	);
-}
-
-// "Added 3 leads." and, when some lines were not profiles or are on the blocklist, which ones.
-function AddResult({ result }: { result: Added | null }) {
-	if (result === null) return null;
-	return (
-		<p className="px-6 pb-2.5 ps-13 text-body-sm text-body">
-			Added {plural(result.leads.length, "lead", "leads")}.
-			<Rejected rejected={result.rejected} />
-			<Blocked blocked={result.blocked} />
-		</p>
-	);
-}
-
-// Profiles on the blocklist (kept in the Chrome extension's settings), which are never added.
-function Blocked({ blocked }: { blocked: string[] }) {
-	if (blocked.length === 0) return null;
-	return <span className="text-error"> On your blocklist, not added: {blocked.join(", ")}</span>;
-}
-
-function Rejected({ rejected }: { rejected: string[] }) {
-	if (rejected.length === 0) return null;
-	return <span className="text-error"> Not a LinkedIn profile: {rejected.join(", ")}</span>;
+// How many leads the filters hide, for Linear's line under the list (@xsocial/ui's
+// `HiddenByFilters`): the leads matching the search, unfiltered (`everyone`), less those listed;
+// none under Archived, which no other filter narrows, nor while either count loads.
+//
+//   277 matching, 3 listed → "274 leads"; 4 matching, 3 listed → "1 lead"; 3 and 3 → none
+function hiddenOf({
+	everyone,
+	leads,
+	archived,
+}: {
+	everyone: Loaded<LeadCounts>;
+	leads: Loaded<Pages<Lead>>;
+	archived: boolean;
+}): string | null {
+	if (archived || everyone.state !== "ready" || leads.state !== "ready") return null;
+	const { total } = leads.data;
+	if (total === null) return null;
+	const hidden = everyone.data.all - total;
+	if (hidden <= 0) return null;
+	return leadsText(hidden);
 }
 
 // The org the leads are in, with the user's role in it (null while unknown), and its members, who
@@ -522,13 +619,15 @@ type HeaderProps = {
 	onAssign: (owner: string) => void;
 };
 
-// The list's header, Linear's group row: a box picking every lead loaded so far (or none), how
-// many leads match, and what the tab holds, in grey; once some are picked, how many, and the
-// buttons that archive (unarchive, under Archived) and delete them together and, for an admin,
-// the menu that gives them to a member.
+// The list's header, Linear's group header: a band of the group grey, lit at its start (a
+// gradient, so it never reads as a hovered row), 36px, rounded 8px and inset
+// 8px from the panel's sides, staying at the top as the list scrolls under it: a box picking
+// every lead loaded so far (or none), how many leads match, and what the tab holds, in grey; once
+// some are picked, how many, and the buttons that archive (unarchive, under Archived) and delete
+// them together and, for an admin, the menu that gives them to a member.
 //
-//   ☐  1,332 leads   Every lead. In the order a run checks them.
-//   ☑  3 selected                         (Assign to… ▾) (🗄 Archive 3) (🗑 Delete 3)
+//   ╭ ☐  1,332 leads   Every lead. In the order a run checks them.                ╮
+//   ╭ ☑  3 selected                    (Assign to… ▾) (🗄 Archive 3) (🗑 Delete 3) ╮
 function Header({
 	shown,
 	total,
@@ -543,7 +642,7 @@ function Header({
 	const ids = picked.map((lead) => lead.id);
 	const all = shown.length > 0 && picked.length === shown.length;
 	return (
-		<div className="sticky top-0 z-10 flex h-10 items-center gap-3 border-hairline border-b bg-hairline-soft px-6">
+		<div className="sticky top-0 z-10 mx-2 flex h-9 items-center gap-3 rounded-card bg-linear-to-r from-group-glow to-group px-4">
 			<input
 				type="checkbox"
 				aria-label="Select all leads loaded"
@@ -669,7 +768,8 @@ type RowsProps = {
 	moves: Moves;
 };
 
-// The leads loaded; `none` once the last of them left the tab.
+// The leads loaded, Linear's rows: no rule between them, inset 8px from the panel's sides as the
+// group header is; `none` once the last of them left the tab.
 function Rows({
 	shown,
 	none,
@@ -684,7 +784,7 @@ function Rows({
 }: RowsProps) {
 	if (shown.length === 0) return <None text={none} />;
 	return (
-		<ul className="divide-y divide-hairline">
+		<ul className="flex flex-col px-2">
 			{shown.map((lead) => (
 				<LeadRow
 					key={lead.id}
@@ -728,7 +828,9 @@ type LeadRowProps = {
 	onRemove: () => void;
 };
 
-// A lead, as one dense line: a box to pick them (on hover, or once any is picked), their picture
+// A lead, as one dense line, washed half the hover grey under the pointer (quieter than the group
+// header) and tinted with the accent once picked: a box to pick them (on hover, or once any is
+// picked), their picture
 // and name, then what they do in grey, which open their profile page; on hover, their LinkedIn
 // profile, their notes (what the user taught Claude about engaging with them, notes.tsx),
 // archiving them (unarchiving, under Archived) and deleting them alone; who owns them
@@ -751,8 +853,8 @@ function LeadRow({
 	const name = leadLabel(lead);
 
 	return (
-		<li className={`group ${picked ? "bg-hairline-soft" : ""}`}>
-			<div className="flex h-11 items-center gap-3 px-6 hover:bg-hairline-soft">
+		<li className={`group rounded-card ${picked ? "bg-accent/10" : ""}`}>
+			<div className="flex h-11 items-center gap-3 rounded-card px-4 hover:bg-hairline-soft/50">
 				<input
 					type="checkbox"
 					aria-label={`Select ${name}`}
@@ -847,7 +949,7 @@ function About({ lead }: { lead: Lead }) {
 function Notes({ open, lead }: { open: boolean; lead: Lead }) {
 	if (!open) return null;
 	return (
-		<div className="px-6 pb-3 ps-13">
+		<div className="px-4 pb-3 ps-11">
 			<div className="max-w-xl rounded-sm bg-hairline-soft px-3 py-2.5">
 				<LeadNotes lead={lead} />
 			</div>
@@ -858,7 +960,7 @@ function Notes({ open, lead }: { open: boolean; lead: Lead }) {
 // A few rows' shape while they load.
 function ListSkeleton() {
 	return (
-		<div className="divide-y divide-hairline">
+		<div className="flex flex-col">
 			<span className="sr-only">Loading leads</span>
 			<RowSkeleton />
 			<RowSkeleton />
@@ -867,9 +969,10 @@ function ListSkeleton() {
 	);
 }
 
+// One row's shape, inset as a row is (8px, then its own 16px).
 function RowSkeleton() {
 	return (
-		<div className="flex h-11 items-center gap-3 px-6">
+		<div className="mx-2 flex h-11 items-center gap-3 px-4">
 			<Skeleton className="size-6 rounded-full" />
 			<Skeleton className="h-4 w-40" />
 			<Skeleton className="h-4 w-1/3" />

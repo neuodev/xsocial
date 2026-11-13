@@ -12,6 +12,7 @@
 //! | `regex`      | name, headline, location or profile matches the regular expression      |
 //! | `tier`       | tier is this one: fresh, active, quiet or dormant (src/priority.rs)     |
 //! | `importance` | band within its tier is this one: high, medium or other                 |
+//! | `owner`      | owner (the member it is assigned to) is this user                       |
 //!
 //! For example, `search: "recruiter cairo"` keeps "Senior Recruiter" in "Cairo, Egypt",
 //! `regex: "(?i)^ahmed"` keeps the leads whose name (or another field) starts with Ahmed, and
@@ -60,6 +61,9 @@ pub struct Query {
     /// as Claude judged them: "high" (one of high importance), "medium" (one of medium, none of
     /// high) or "other". Fresh and dormant leads are all "other".
     pub importance: Option<Band>,
+    /// Only the leads this member owns (is assigned), by their user id, as `list_org_members`
+    /// names them.
+    pub owner: Option<String>,
     /// "added" (the oldest lead first) or "run" (the order a run checks them: by tier, then the
     /// day last checked, importance and ranked tags); "added" when left out.
     pub order: Option<Order>,
@@ -227,6 +231,7 @@ struct Matcher {
     regex: Option<Regex>,
     tier: Option<Tier>,
     band: Option<Band>,
+    owner: Option<String>,
 }
 
 impl Matcher {
@@ -255,6 +260,7 @@ impl Matcher {
             regex,
             tier: query.tier,
             band: query.importance,
+            owner: query.owner.clone(),
         })
     }
 
@@ -268,7 +274,12 @@ impl Matcher {
         let band = self
             .band
             .is_none_or(|band| standing.is_some_and(|standing| standing.band == band));
-        if !(tier && band) {
+        // Its owner, when one is asked for: "u1" keeps the leads assigned to that member alone.
+        let owner = self
+            .owner
+            .as_ref()
+            .is_none_or(|owner| &lead.owner_id == owner);
+        if !(tier && band && owner) {
             return false;
         }
         let fields = fields(lead);
@@ -504,6 +515,25 @@ mod tests {
         assert!(
             refused.starts_with("not a valid regular expression"),
             "{refused}"
+        );
+    }
+
+    #[test]
+    fn keeps_the_leads_a_member_owns_and_counts_theirs_alone() {
+        // Every lead of list() is Omar's but Ahmed, given to Sara.
+        let mut leads = list();
+        if let Some(ahmed) = leads.iter_mut().find(|lead| lead.id == "ahmed-ali") {
+            ahmed.owner_id = "sara".to_string();
+        }
+        let sara = query(|query| query.owner = Some("sara".to_string()));
+
+        let page = select(leads.clone(), &run_order(), &sara).unwrap();
+        assert_eq!(ids(&page), vec!["ahmed-ali"]);
+        // Ahmed is dormant: Sara's counts hold him alone.
+        let counted = counts(&leads, &run_order(), &sara).unwrap();
+        assert_eq!(
+            (counted.all, counted.dormant, counted.active.all),
+            (1, 1, 0)
         );
     }
 

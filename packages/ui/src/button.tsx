@@ -11,18 +11,18 @@ import { Tooltip } from "@/tooltip";
 // The side an icon opens or closes it on gets 4px less: an icon's stroke sits inside its box, so
 // the same padding would look wider there than beside the text ("← Leads", "🗑 Remove 3").
 //
-// `primary` is the black button-primary-sm, for the one main action on a screen; `ghost` the
-// white, hairline-bordered button-ghost-sm, for everything else. DESIGN.md documents no hover
-// states, so hover stays within its ink-and-grey ladder: the ink lightens a step, the white
-// takes the faintest grey wash. A disabled button does not react.
+// DESIGN.md's button (§7): 28px, a pill, 10px each side (8px before an icon), its label 12/500.
+// `primary` is on the one accent, Linear's "Create issue", for the one main action on a screen;
+// `ghost` the hairline-bordered button on the panel, for everything else. Hover lightens the
+// accent a step, and washes the ghost with the hover grey. A disabled button fades to half and
+// does not react; a form's own button never is (it says what is missing when pressed instead).
 const button = cva(
-	"h-8 cursor-pointer rounded-full px-4 text-button-md transition-colors disabled:cursor-default has-[>svg:first-child]:ps-3 has-[>[data-lead]:first-child]:ps-3 has-[>svg:last-child]:pe-3",
+	"h-7 cursor-pointer rounded-full px-2.5 text-button-sm transition-colors disabled:cursor-default disabled:opacity-50 has-[>svg:first-child]:ps-2 has-[>[data-lead]:first-child]:ps-2 has-[>svg:last-child]:pe-2",
 	{
 		variants: {
 			variant: {
-				primary: "bg-primary text-on-primary enabled:hover:bg-primary/85 disabled:bg-faint",
-				ghost:
-					"border border-hairline bg-canvas-elevated text-ink enabled:hover:bg-hairline-soft disabled:text-faint",
+				primary: "bg-accent text-on-accent enabled:hover:bg-accent/85",
+				ghost: "border border-hairline bg-canvas-elevated text-ink enabled:hover:bg-hairline-soft",
 			},
 		},
 	},
@@ -33,7 +33,8 @@ type Props = ButtonHTMLAttributes<HTMLButtonElement> & {
 	// Waiting on what it sent (a sign-in, a save): it spins before its label, in its icon's
 	// place, and takes no second press until the answer is back.
 	busy?: boolean;
-	// The icon before its label, drawn at 16px: a screen's primary action has one ("⇪ Publish").
+	// The icon before its label, drawn at 14px beside its 12px label: a screen's primary action
+	// has one ("⇪ Publish").
 	icon?: ReactNode;
 };
 
@@ -72,7 +73,7 @@ export function Button({
 function Lead({ busy, icon }: { busy: boolean; icon: ReactNode }) {
 	if (busy) {
 		return (
-			<LoaderCircle aria-hidden="true" className="me-1.5 inline size-4 animate-spin align-[-3px]" />
+			<LoaderCircle aria-hidden="true" className="me-1 inline size-3.5 animate-spin align-[-3px]" />
 		);
 	}
 	if (icon === undefined) return null;
@@ -80,7 +81,7 @@ function Lead({ busy, icon }: { busy: boolean; icon: ReactNode }) {
 		<span
 			aria-hidden="true"
 			data-lead=""
-			className="me-1.5 inline-flex size-4 align-[-3px] [&>svg]:size-4"
+			className="me-1 inline-flex size-3.5 align-[-3px] [&>svg]:size-3.5"
 		>
 			{icon}
 		</span>
@@ -113,15 +114,16 @@ type IconProps = Omit<ButtonHTMLAttributes<HTMLButtonElement>, "children" | "typ
 // DESIGN.md keeps the accent blue for what is active. It has no primary tone: a screen's primary
 // action is always the labelled primary `Button`, its icon before its label (AGENTS.md).
 //
-// Its size is `md`, a 32px circle around a 16px icon, beside buttons and pills; or `sm`, a 24px
-// circle around a 14px icon, beside small text, such as on a card.
+// Its size is DESIGN.md's (§7): `md`, a 28px circle, beside buttons and pills, the toolbar's; or
+// `sm`, a 24px circle, beside small text, such as on a card. Its icon is 14px in both (12px at
+// `sm`): lucide's glyphs fill more of their box than Linear's, so a size smaller reads as its 16.
 export const iconButton = cva(
 	"flex shrink-0 cursor-pointer items-center justify-center rounded-full border transition-colors aria-disabled:cursor-default aria-disabled:opacity-50",
 	{
 		variants: {
 			size: {
-				md: "size-8 [&_svg]:size-4",
-				sm: "size-6 [&_svg]:size-3.5",
+				md: "size-7 [&_svg]:size-3.5",
+				sm: "size-6 [&_svg]:size-3",
 			},
 			tone: {
 				ghost:
@@ -135,7 +137,7 @@ export const iconButton = cva(
 	},
 );
 
-// DESIGN.md's circular icon button: a 32px circle around a 16px icon (24px around 14px at `sm`),
+// DESIGN.md's circular icon button: a 28px circle around a 14px icon (24px around 12px at `sm`),
 // whatever size the icon was drawn at, for an action that an icon names clearly, such as opening
 // a post on LinkedIn. Hovering or focusing it shows a tooltip with its label and hint.
 //

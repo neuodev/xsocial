@@ -29,7 +29,7 @@ export type Seed = {
 // the dialog's one primary action, which ⌘↵ presses too; the issue made, it closes, saying so
 // in a toast: "#42 created".
 //
-//   ┌ New issue ───────────────────────────────────────── [×] ┐
+//   ┌ (Work) › New issue ──────────────────────────────── [×] ┐
 //   │ Issue title                                             │
 //   │ Add a description…                                      │
 //   │ (○ Todo) (--- No priority) (◯ Assignee) (🏷) (🗓)       │
@@ -55,6 +55,7 @@ export function Composer({
 			onOpenChange={(open) => {
 				if (!open) onClose();
 			}}
+			context="Work"
 			title={titleOf(seed)}
 			size="medium"
 		>
@@ -92,12 +93,15 @@ function Form({
 		...seed,
 	});
 	const [busy, setBusy] = useState(false);
+	// Pressed with no title: the title says it needs one, rather than the button being disabled
+	// with no word why; typing clears it.
+	const [untitled, setUntitled] = useState(false);
 	const change = (part: Partial<Draft>) => setDraft((before) => ({ ...before, ...part }));
-	const ready = draft.title.trim() !== "";
 
-	// Makes it, says its number, and closes.
+	// Makes it, says its number, and closes; with no title, says one is needed instead.
 	async function create() {
-		if (!ready || busy) return;
+		if (busy) return;
+		if (draft.title.trim() === "") return setUntitled(true);
 		setBusy(true);
 		const made = await madeOrToast(draft);
 		setBusy(false);
@@ -110,7 +114,10 @@ function Form({
 		<div className="flex flex-col gap-3">
 			<TextEditor
 				value={draft.title}
-				onChange={(title) => change({ title })}
+				onChange={(title) => {
+					change({ title });
+					setUntitled(false);
+				}}
 				label="Issue title"
 				placeholder="Issue title"
 				format="line"
@@ -118,6 +125,7 @@ function Form({
 				onSubmit={create}
 				className="text-heading-md text-ink"
 			/>
+			<Untitled shown={untitled} />
 			<TextEditor
 				value={textOf(draft.description)}
 				onChange={(text) => change({ description: descriptionOf(text) })}
@@ -154,17 +162,21 @@ function Form({
 				/>
 			</div>
 			<div className="flex items-center justify-end pt-1">
-				<Button
-					variant="primary"
-					icon={<Plus aria-hidden="true" />}
-					busy={busy}
-					disabled={!ready}
-					onClick={create}
-				>
+				<Button variant="primary" icon={<Plus aria-hidden="true" />} busy={busy} onClick={create}>
 					Create issue
 				</Button>
 			</div>
 		</div>
+	);
+}
+
+// Under the title, once Create issue was pressed without one: that one is needed, in red.
+function Untitled({ shown }: { shown: boolean }) {
+	if (!shown) return null;
+	return (
+		<p role="alert" className="-mt-2 text-body-sm text-error">
+			Give the issue a title.
+		</p>
 	);
 }
 

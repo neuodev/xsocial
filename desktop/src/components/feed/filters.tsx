@@ -1,5 +1,6 @@
 import { IMPORTANCES } from "@xsocial/common";
-import { Chip, ImportanceTabs, Select } from "@xsocial/ui";
+import { type FilterGroup, FilterMenu, IMPORTANCE_NAMES, Select } from "@xsocial/ui";
+import { Archive, ChartNoAxesColumnIncreasing, Shapes } from "lucide-react";
 import { z } from "zod";
 
 import {
@@ -11,7 +12,7 @@ import {
 	type Lead,
 	type Status,
 } from "@/api";
-import type { ActivityPage } from "@/components/navigation";
+import type { ActivityView } from "@/components/navigation";
 import { leadLabel } from "@/format";
 import { type Loaded, useCommand } from "@/hooks/command";
 
@@ -64,7 +65,7 @@ export const FIRST_KEPT: Kept = { feed: "all", leadIds: [], importance: null, sh
 // | ------- | --------- | -------- |
 // | review  | post      | review   |
 // | feed    | post      | post     |
-export function narrowedOf(page: ActivityPage, kept: Kept): Narrowed {
+export function narrowedOf(page: ActivityView, kept: Kept): Narrowed {
 	const { feed, ...rest } = kept;
 	if (page === "feed") return { ...rest, view: feed };
 	return { ...rest, view: page };
@@ -88,114 +89,175 @@ export function feedKind(view: Exclude<View, "review" | "writing">): Kind | null
 	return view;
 }
 
-// The page's filters (To review, Writing and Feed are the sidebar's pages), as one row of
-// Linear's chips: for the feed, its kinds (All, Posts, Comments) and a hairline; the importance
-// sub-tabs of the page open (Levels); and at the right, for the feed, a select narrowing it to
-// some leads. Picking another kind or other leads opens All again. Writing has none, so the
-// filters are hidden, row and all.
+// The toolbar's end on the view open (tabs.tsx): for the feed, a select narrowing it to some
+// leads; then the filter button (@xsocial/ui's `FilterMenu`) with the view's filters
+// (`useActivityFilters`). Nothing under Writing, which has none: its suggestions are not written
+// yet, so nothing in it is ranked. What is applied shows in the filter bar under the toolbar
+// (`FilterBar`, feed.tsx).
 //
-//   All  Posts  Comments │ All 2,167  High 64  Medium 917  Low 1,186         [Every lead ▾]
+//   ( To review ) ( Writing ) (Feed)                          [Every lead ▾] (≡)
 export function Filters({
 	narrowed,
 	onNarrow,
 	leads,
-	status,
+	groups,
 }: {
 	narrowed: Narrowed;
 	onNarrow: (narrowed: Narrowed) => void;
 	leads: Loaded<Lead[]>;
-	status: Loaded<Status>;
+	groups: FilterGroup[];
 }) {
 	const { view, leadIds } = narrowed;
-	const onView = (next: View) => onNarrow({ view: next, leadIds, importance: null, shelf: null });
+	if (view === "writing") return null;
 	return (
-		<div className="flex flex-wrap items-center gap-1 empty:hidden">
-			<Kinds view={view} onView={onView} />
-			<Levels
-				narrowed={narrowed}
-				onImportance={(importance) => onNarrow({ ...narrowed, importance, shelf: null })}
-				onShelf={(shelf) => onNarrow({ ...narrowed, importance: null, shelf })}
-				status={status}
-			/>
+		<>
 			<LeadSelect
 				view={view}
 				leadIds={leadIds}
 				onLeads={(next) => onNarrow({ view, leadIds: next, importance: null, shelf: null })}
 				leads={leads}
 			/>
-		</div>
-	);
-}
-
-// The feed's kinds, one chosen, then a hairline before the levels: All  Posts  Comments │;
-// nothing on To review or Writing.
-function Kinds({ view, onView }: { view: View; onView: (view: View) => void }) {
-	if (!isFeed(view)) return null;
-	return (
-		<>
-			<Chip label="All" active={view === "all"} onClick={() => onView("all")} />
-			{KINDS.map((item) => (
-				<Chip
-					key={item}
-					label={KIND_LABELS[item]}
-					active={view === item}
-					onClick={() => onView(item)}
-				/>
-			))}
-			<span aria-hidden="true" className="mx-1.5 h-4 w-px bg-hairline" />
+			<FilterMenu groups={groups} />
 		</>
 	);
 }
 
-// The importance sub-tabs of the view open, with their counts: To review's from the app's
-// status, with its shelves after them, Snoozed (put off until tomorrow) and Archived (put
-// aside); the feed's counted for its kind and leads. None under Writing, whose suggestions are
-// not written yet, so nothing in it is ranked.
-function Levels({
+// The filters of the view open, with their counts: To review's, its importance and the shelf it
+// shows (Snoozed, put off until tomorrow; Archived, put aside); the feed's, its kind and its
+// importance, counted for that kind and the leads picked, and counted again whenever the app
+// says something changed (hooks/command.ts); none for Writing. A level picked shows To review
+// itself, a shelf every level: the two never narrow together; another kind shows every level
+// again.
+//
+//   review → Importance, Shelf; feed → Kind, Importance; writing → none
+export function useActivityFilters({
 	narrowed,
-	onImportance,
-	onShelf,
+	onNarrow,
 	status,
 }: {
 	narrowed: Narrowed;
-	onImportance: (importance: Importance | null) => void;
-	onShelf: (shelf: Shelf) => void;
+	onNarrow: (narrowed: Narrowed) => void;
 	status: Loaded<Status>;
-}) {
-	const { view, leadIds, importance, shelf } = narrowed;
-	if (view === "writing") return null;
-	if (view === "review") {
-		return (
-			<ImportanceTabs
-				importance={importance}
-				counts={reviewCounts(status)}
-				onChange={onImportance}
-				shelves={[
-					{
-						label: "Snoozed",
-						count: shelfCount(status, "snoozed"),
-						open: shelf === "snoozed",
-						onOpen: () => onShelf("snoozed"),
-					},
-					{
-						label: "Archived",
-						count: shelfCount(status, "archived"),
-						open: shelf === "archived",
-						onOpen: () => onShelf("archived"),
-					},
-				]}
-				look="chips"
-			/>
-		);
-	}
-	return (
-		<FeedLevels
-			kind={feedKind(view)}
-			leadIds={leadIds}
-			importance={importance}
-			onImportance={onImportance}
-		/>
+}): FilterGroup[] {
+	const { view, leadIds, importance } = narrowed;
+	const kind = isFeed(view) ? feedKind(view) : null;
+	const [counts] = useCommand(
+		() => feedCounts({ view, kind, leadIds }),
+		JSON.stringify({ view, kind, leadIds }),
 	);
+	const onImportance = (next: Importance | null) =>
+		onNarrow({ ...narrowed, importance: next, shelf: null });
+	if (view === "writing") return [];
+	if (view === "review") {
+		return [
+			importanceGroup(importance, reviewCounts(status), onImportance),
+			shelfGroup(narrowed.shelf, status, (shelf) =>
+				onNarrow({ ...narrowed, importance: null, shelf }),
+			),
+		];
+	}
+	const onView = (next: FeedView) =>
+		onNarrow({ view: next, leadIds, importance: null, shelf: null });
+	return [
+		kindGroup(feedViewOf(view), onView),
+		importanceGroup(importance, readyCounts(counts), onImportance),
+	];
+}
+
+// The value standing for "not narrowed" in the levels and shelves: every level, or To review
+// itself.
+const EVERY = "every";
+
+// The feed's kinds as a filter: every kind ("all", the feed's own name for it), Posts or
+// Comments.
+function kindGroup(view: FeedView, onView: (view: FeedView) => void): FilterGroup {
+	return {
+		label: "Kind",
+		icon: <Shapes />,
+		all: "all",
+		value: view,
+		options: [
+			{ value: "all", label: "Every kind", count: null },
+			...KINDS.map((each) => ({ value: each, label: KIND_LABELS[each], count: null })),
+		],
+		onChange: (value) => onView(feedViewOf(value)),
+	};
+}
+
+// The importance levels as a filter, with their counts once loaded: every level (their sum),
+// then High, Medium and Low.
+//
+//   counts { high: 1, medium: 2, low: 0 } → Every level 3, High 1, Medium 2, Low 0
+function importanceGroup(
+	importance: Importance | null,
+	counts: ImportanceCounts | null,
+	onImportance: (importance: Importance | null) => void,
+): FilterGroup {
+	return {
+		label: "Importance",
+		icon: <ChartNoAxesColumnIncreasing />,
+		all: EVERY,
+		value: importance ?? EVERY,
+		options: [
+			{ value: EVERY, label: "Every level", count: totalOf(counts) },
+			...IMPORTANCES.map((level) => ({
+				value: level,
+				label: IMPORTANCE_NAMES[level],
+				count: counts === null ? null : counts[level],
+			})),
+		],
+		onChange: (value) => onImportance(importanceOf(value)),
+	};
+}
+
+// To review's shelves as a filter: To review itself, Snoozed or Archived, with their counts.
+function shelfGroup(
+	shelf: Shelf | null,
+	status: Loaded<Status>,
+	onShelf: (shelf: Shelf | null) => void,
+): FilterGroup {
+	return {
+		label: "Shelf",
+		icon: <Archive />,
+		all: EVERY,
+		value: shelf ?? EVERY,
+		options: [
+			{ value: EVERY, label: "To review", count: null },
+			{ value: "snoozed", label: "Snoozed", count: shelfCount(status, "snoozed") },
+			{ value: "archived", label: "Archived", count: shelfCount(status, "archived") },
+		],
+		onChange: (value) => onShelf(shelfOf(value)),
+	};
+}
+
+// The sum of the counts at every level; none while they load.
+//
+//   { high: 1, medium: 2, low: 0 } → 3
+function totalOf(counts: ImportanceCounts | null): number | null {
+	if (counts === null) return null;
+	return counts.high + counts.medium + counts.low;
+}
+
+// A filter's value read back: the feed's view it names, every kind for anything else; the level
+// or shelf it names, null for EVERY.
+//
+//   "post" → post; "every" → all (kinds); "high" → high; "every" → null (levels, shelves)
+function feedViewOf(value: string): FeedView {
+	const parsed = z.enum(["all", ...KINDS]).safeParse(value);
+	if (!parsed.success) return "all";
+	return parsed.data;
+}
+
+function importanceOf(value: string): Importance | null {
+	const parsed = z.enum(IMPORTANCES).safeParse(value);
+	if (!parsed.success) return null;
+	return parsed.data;
+}
+
+function shelfOf(value: string): Shelf | null {
+	const parsed = z.enum(SHELVES).safeParse(value);
+	if (!parsed.success) return null;
+	return parsed.data;
 }
 
 // To review's count at each level; none while the app's status loads.
@@ -212,35 +274,24 @@ function shelfCount(status: Loaded<Status>, shelf: Shelf): number | null {
 	return status.data.toReview[shelf];
 }
 
-// The feed's sub-tabs, counted for its kind and leads, and counted again whenever the app says
-// something changed (hooks/command.ts).
-function FeedLevels({
+// The feed's counts at each level, for its kind and the leads picked; none off the feed (To
+// review counts from the app's status, Writing nothing), so they are asked for only there.
+async function feedCounts({
+	view,
 	kind,
 	leadIds,
-	importance,
-	onImportance,
 }: {
+	view: View;
 	kind: Kind | null;
 	leadIds: string[];
-	importance: Importance | null;
-	onImportance: (importance: Importance | null) => void;
-}) {
-	const [counts] = useCommand(
-		() => api.countFeed(kind, leadIds),
-		JSON.stringify({ kind, leadIds }),
-	);
-	return (
-		<ImportanceTabs
-			importance={importance}
-			counts={readyCounts(counts)}
-			onChange={onImportance}
-			look="chips"
-		/>
-	);
+}): Promise<ImportanceCounts | null> {
+	if (!isFeed(view)) return null;
+	return api.countFeed(kind, leadIds);
 }
 
-// The counts once loaded; null meanwhile, and when they failed (their toast says why).
-function readyCounts(counts: Loaded<ImportanceCounts>): ImportanceCounts | null {
+// The counts once loaded; null meanwhile, off the feed, and when they failed (their toast says
+// why).
+function readyCounts(counts: Loaded<ImportanceCounts | null>): ImportanceCounts | null {
 	if (counts.state !== "ready") return null;
 	return counts.data;
 }
@@ -264,7 +315,7 @@ function LeadSelect({
 	return (
 		<Select
 			aria-label="Leads"
-			className="ms-auto w-56"
+			className="w-56"
 			values={leadIds}
 			options={options}
 			onChange={onLeads}

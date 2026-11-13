@@ -63,12 +63,14 @@ import { z } from "zod";
 
 import { type AccountStanding, api, attempt, type Status } from "@/api";
 import {
-	type ActivityPage,
+	type ActivityView,
 	type ContentPage,
 	isPaged,
+	isRoot,
+	type LeadsPage,
 	type Pages,
 	pagesOf,
-	type SchedulePage,
+	type ScheduleView,
 	type SettingsPage,
 	TAB_LABELS,
 	TABS,
@@ -86,41 +88,38 @@ const SCREENS = TABS;
 
 // Each screen's icon but Agent's, which is the agent's own mark (`TabIcon`).
 const TAB_ICONS: Record<Exclude<Tab, "agent">, LucideIcon> = {
-	activity: Inbox,
-	schedules: CalendarClock,
 	leads: Users,
 	content: SquarePen,
 	work: ListChecks,
-	runs: History,
-	analytics: ChartNoAxesColumn,
 	settings: Settings,
 };
 
 // The window's sidebar, Linear-style, flat on the canvas beside the screen's panel (frame.tsx):
-// the wordmark, the screens with their counts, and at its foot Settings, an update waiting to
-// install, and the org this device works in. The open screen is the one row highlighted; one
-// made of pages (navigation.ts) shows them under it while it is open, hanging from a guide line,
-// each with its icon and count (the screen's own count moving to them), the open page in ink.
-// Where the monitor stands, and Run now, are on the Runs screen.
+// the wordmark, the screens with their counts, and at its foot an update waiting to install,
+// and the org this device works in. The modules (Leads, Content, Work) always show their pages
+// under them, hanging from a guide line, each with its icon and count; Settings, while open. The
+// row of the page open is the one highlighted: a module's own when its row's page is open (Leads'
+// list), else the page's. Where the monitor stands, and Run now, are on Leads › Runs.
 //
 //   ✕ Xsocial
 //   ▢ Agent
-//   ▣ Activity                ← highlighted
-//   │ ☑ To review     3       ← ink
-//   │ ✎ Writing       1
-//   │ ⌁ Feed
-//   ▢ Schedules       1
-//   ▢ Leads          12
+//   ▢ Leads          12       ← its row opens the leads' list
+//   │ ▢ Activities    3       ← highlighted: open
+//   │ ▢ Schedules     1
+//   │ ▢ Runs
+//   │ ▢ Analytics
 //   ▢ Content
+//   │ ▢ Ideas
+//   │ …
 //   ▢ Work
-//   ▢ Runs
-//   ▢ Analytics
+//   │ ▢ My issues
+//   │ …
 //   ▢ Settings
 //
 //   (↻ Update to 1.7.0)
 //   (Acme ▾)
 //
-// A screen opens on its first page (Activity on To review); a page, the page.
+// A screen opens on its first page (Leads on its list, Content on Ideas); a page, the page.
 //
 // Collapsed (the button at its top, or ⌘B: remembered across launches), it is a rail of icons, Linear-
 // style, freeing the room for the screen: 56px wide (its 12px sides around the 32px column of
@@ -130,10 +129,10 @@ const TAB_ICONS: Record<Exclude<Tab, "agent">, LucideIcon> = {
 //
 //   [⇥]
 //   [▢]
-//   [▣]•          ← Activity, open; the dot: activities to review
+//   [▢]           ← Leads
 //   ┌──┐
-//   │☑ │          ← its pages, on the block
-//   │✎ │
+//   │▣•│          ← its pages, on the block; Activities open, the dot: activities to review
+//   │▢ │
 //   └──┘
 //   [▢]
 export function Sidebar({
@@ -212,7 +211,7 @@ function railOf(collapsed: boolean): string {
 function Header({ collapsed, onToggle }: { collapsed: boolean; onToggle: () => void }) {
 	const toggle = toggleOf(collapsed);
 	return (
-		<div className="flex h-12 shrink-0 items-center justify-between">
+		<div className="flex h-11 shrink-0 items-center justify-between">
 			<Wordmark collapsed={collapsed} />
 			<IconButton
 				label={toggle.label}
@@ -285,18 +284,23 @@ function RowLabel({ label }: { label: string }) {
 // screen readers itself, its row's name saying what it is.
 type PageGlyph = ComponentType<{ className?: string }>;
 
-// The icon of each page, beside its name under its screen.
+// The icon of each page, beside its name under its screen, and of each view, beside its name in
+// the spotlight; a module's own page (Leads' list) has its module's.
 const PAGE_ICONS: Record<
-	ActivityPage | SchedulePage | ContentPage | WorkPage | SettingsPage,
+	Exclude<LeadsPage, "leads"> | ActivityView | ScheduleView | ContentPage | WorkPage | SettingsPage,
 	PageGlyph
 > = {
+	activities: Inbox,
+	schedules: CalendarClock,
+	runs: History,
+	analytics: ChartNoAxesColumn,
 	review: ListTodo,
 	writing: PenLine,
 	feed: Rss,
 	queue: ListOrdered,
 	published: CircleCheck,
-	insights: TrendingUp,
 	failed: CircleAlert,
+	insights: TrendingUp,
 	ideas: Lightbulb,
 	drafts: FilePen,
 	scheduled: Clock,
@@ -319,20 +323,16 @@ const PAGE_ICONS: Record<
 	app: AppWindow,
 };
 
-// A screen's row, and while it is open, its pages under it; Content's always, unfolded
-// (`UNFOLDED`). The open screen is the one row highlighted; its pages hang under it from a guide
-// line, the open one in ink with its stretch of the line drawn in ink too, never a second
-// highlighted row. Under a screen not open, no page is in ink.
+// A screen's row, and its pages under it: a module's always (`UNFOLDED`), Settings' while open.
+// One row is highlighted, the open page's, Linear-style: the screen's own when it is one page
+// (Agent) or its own page is open (Leads' list), else its page's under it.
 //
-//   ▣ Content            ← highlighted
-//   │ 💡 Ideas            ← ink, the line beside it ink
-//   │ 🔖 Refs
-//   │ 📡 Channels
+//   ▢ Leads          12
+//   │ ▣ Activities    3   ← highlighted: Leads › Activities open
+//   │ ▢ Schedules
 //
-//   ▣ Leads              ← highlighted
-//   ▢ Content
-//   │ 💡 Ideas            ← grey, as every page here
-//   │ 🔖 Refs
+//   ▣ Leads          12   ← highlighted: the leads' list open
+//   │ ▢ Activities    3
 function Screen({
 	tab,
 	open,
@@ -347,21 +347,22 @@ function Screen({
 	onGo: (screen: Tab, page: string | null) => void;
 }) {
 	const active = tab === open;
-	// Its pages show while it is open, and always for a screen kept unfolded (Content).
+	// The page open in it, when it is open and made of pages.
+	const page = active && isPaged(tab) ? pages[tab] : null;
+	// Its row is the one highlighted while its own page shows: Agent, Leads' list.
+	const own = active && (page === null || isRoot(tab, page));
+	// Its pages show while it is open, and always for a module (`UNFOLDED`).
 	const listed = active || UNFOLDED.includes(tab) ? pagesOf(tab) : [];
-	// The screen's own count moves down to its pages while they show (Activity's to review, onto
-	// To review).
-	const count = listed.length > 0 ? null : tabCount(tab, status);
 	return (
 		<>
-			<TabLink tab={tab} active={active} count={count} onTab={() => onGo(tab, null)} />
+			<TabLink tab={tab} active={own} count={tabCount(tab, status)} onTab={() => onGo(tab, null)} />
 			<PageList listed={listed.length}>
 				{listed.map((each) => (
 					<PageLink
 						key={each.page}
 						page={each.page}
 						label={each.label}
-						active={active && isPaged(tab) && pages[tab] === each.page}
+						active={page === each.page}
 						count={pageCount(tab, each.page, status)}
 						onOpen={() => onGo(tab, each.page)}
 					/>
@@ -371,8 +372,8 @@ function Screen({
 	);
 }
 
-// The screens whose pages always show under them, open or not.
-const UNFOLDED: Tab[] = ["content"];
+// The modules, whose pages always show under them, open or not.
+const UNFOLDED: Tab[] = ["leads", "content", "work"];
 
 // A screen's pages, hanging from a hairline guide under its icon; collapsed, in the same flat
 // column of icons as the screens, on a soft grey block, so they read as the screen's above them.
@@ -384,21 +385,21 @@ function PageList({ listed, children }: { listed: number; children: ReactNode })
 	return <div className={`my-0.5 flex flex-col gap-px ${hung}`}>{children}</div>;
 }
 
-// One page's row under its screen's, in the body grey: its icon and name, the open one in ink,
-// its stretch of the guide line in ink beside it. Collapsed, on its block: its icon, filling a
-// step darker than the block on hover, and the open one filled so, in ink.
+// One page's row under its screen's, DESIGN.md's sidebar item (§7: 28px, rounded 8px, its label
+// 13/500), in the body grey: its icon and name, the open one highlighted as a screen's row is, a
+// grey step darker than a hovered one. Collapsed, on its
+// block: its icon, filling a step darker than the block on hover, and the open one filled so.
 //
 // | collapsed | open | looks                                  |
 // | --------- | ---- | -------------------------------------- |
 // | no        | no   | body grey; soft fill, ink on hover     |
-// | no        | yes  | ink                                    |
+// | no        | yes  | ink on the hairline fill               |
 // | yes       | no   | body grey; darker fill, ink on hover   |
 // | yes       | yes  | ink on the darker fill                 |
 function pageLinkOf(collapsed: boolean, active: boolean): string {
-	const color = active ? "text-ink" : "text-body hover:text-ink";
+	const color = active ? "bg-hairline text-ink" : "text-body hover:text-ink";
 	const fill = collapsed ? "hover:bg-hairline" : "hover:bg-hairline-soft";
-	const open = collapsed && active ? "bg-hairline" : "";
-	return `relative flex h-7 cursor-pointer items-center gap-2 rounded-sm px-2 text-label-sm transition-colors ${color} ${fill} ${open}`;
+	return `relative flex h-7 cursor-pointer items-center gap-2 rounded-card px-2 text-label-sm transition-colors ${color} ${fill}`;
 }
 
 function PageLink({
@@ -425,7 +426,6 @@ function PageLink({
 				className={pageLinkOf(collapsed, active)}
 				onClick={onOpen}
 			>
-				<OpenMark active={active} />
 				<PageIcon page={page} />
 				<RowLabel label={label} />
 				<Count count={count} />
@@ -434,20 +434,12 @@ function PageLink({
 	);
 }
 
-// The open page's stretch of the guide line, drawn over it in ink: 1px wide, as tall as the row
-// but its rounding, 7px to the left of the row (its 6px gap and the line's own 1px). None while
-// collapsed, with no guide line.
-function OpenMark({ active }: { active: boolean }) {
-	const collapsed = useContext(Collapsed);
-	if (!active || collapsed) return null;
-	return <span aria-hidden="true" className="absolute inset-y-1 -start-[7px] w-px bg-ink" />;
-}
-
-// A page's icon, 16px, as its row shows it; the spotlight's too (spotlight/spotlight.tsx).
+// A page's icon, 14px (DESIGN.md's 16px, a size down as lucide's glyphs fill more of their box),
+// as its row shows it; the spotlight's too (spotlight/spotlight.tsx).
 export function PageIcon({ page }: { page: string }) {
 	const Icon = pageIconOf(page);
 	if (Icon === null) return null;
-	return <Icon className="size-4 shrink-0" />;
+	return <Icon className="size-3.5 shrink-0" />;
 }
 
 // The icon of the page `page`; none for a page the sidebar has no icon for.
@@ -458,31 +450,22 @@ function pageIconOf(page: string): PageGlyph | null {
 	return found[1];
 }
 
-// The number a page shows: To review's activities waiting, Writing's suggestions on their way
-// (or failed), the Queue's schedules waiting, and what Failed, which asks for the user; none for
-// the other pages, or while the status loads.
+// The number a page shows: on Activities, the activities waiting for the user's review; on
+// Schedules, what failed, which asks for them, or else what waits in the queue, which does not;
+// none for the other pages, or while the status loads.
 //
-// | page                 | app status                         | count               |
-// | -------------------- | ---------------------------------- | ------------------- |
-// | Activity › To review | `{ toReview: { total: 4, … } }`    | 4, to review (blue) |
-// | Activity › Writing   | `{ writing: 1, failedWriting: 2 }` | 3, being written    |
-// | Schedules › Failed   | `{ failed: 1 }`                    | 1, failed (blue)    |
-// | Schedules › Failed   | `{ failed: 0 }`                    | none                |
+// | page               | app status                      | count               |
+// | ------------------ | ------------------------------- | ------------------- |
+// | Leads › Activities | `{ toReview: { total: 4, … } }` | 4, to review (blue) |
+// | Leads › Schedules  | `{ queued: 3, failed: 1 }`      | 1, failed (blue)    |
+// | Leads › Schedules  | `{ queued: 3, failed: 0 }`      | 3, queued (grey)    |
+// | Leads › Runs       | any                             | none                |
 function pageCount(tab: Tab, page: string, status: Loaded<Status>): TabCount | null {
-	if (status.state !== "ready") return null;
-	const { toReview, writing, failedWriting, queued, failed } = status.data;
-	if (tab === "activity" && page === "review") {
-		return { value: toReview.total, means: "to review", calls: true };
-	}
-	if (tab === "activity" && page === "writing") {
-		return { value: writing + failedWriting, means: "being written", calls: false };
-	}
-	if (tab === "schedules" && page === "queue") {
-		return { value: queued, means: "queued", calls: false };
-	}
-	if (tab === "schedules" && page === "failed" && failed > 0) {
-		return { value: failed, means: "failed", calls: true };
-	}
+	if (status.state !== "ready" || tab !== "leads") return null;
+	const { toReview, queued, failed } = status.data;
+	if (page === "activities") return { value: toReview.total, means: "to review", calls: true };
+	if (page === "schedules" && failed > 0) return { value: failed, means: "failed", calls: true };
+	if (page === "schedules") return { value: queued, means: "queued", calls: false };
 	return null;
 }
 
@@ -541,24 +524,16 @@ function UpdateLabel({ installing, version }: { installing: boolean; version: st
 // asks for the user's attention when it is above zero.
 type TabCount = { value: number; means: string; calls: boolean };
 
-// The number a tab shows: on Activity, the activities waiting for the user's review; on
-// Schedules, what failed, which asks for them, or else what waits in the queue, which does not;
-// on Leads, how many are monitored. None on Agent, Content, Runs, Analytics and Settings, or while
-// the status loads.
+// The number a screen's row shows: on Leads, its list's, how many leads are monitored. None on
+// Agent, Content, Work and Settings, or while the status loads.
 //
-// | tab       | app status                                  | count                  |
-// | --------- | ------------------------------------------- | ---------------------- |
-// | Activity  | `{ toReview: { total: 4, … } }`             | 4, to review (blue)    |
-// | Schedules | `{ queued: 3, failed: 1 }`                  | 1, failed (blue)       |
-// | Schedules | `{ queued: 3, failed: 0 }`                  | 3, queued (grey)       |
+// | tab   | app status      | count             |
+// | ----- | --------------- | ----------------- |
+// | Leads | `{ leads: 12 }` | 12, monitored     |
+// | Work  | any             | none              |
 function tabCount(tab: Tab, status: Loaded<Status>): TabCount | null {
-	if (status.state !== "ready") return null;
-	const { toReview, queued, failed, leads } = status.data;
-	if (tab === "activity") return { value: toReview.total, means: "to review", calls: true };
-	if (tab === "schedules" && failed > 0) return { value: failed, means: "failed", calls: true };
-	if (tab === "schedules") return { value: queued, means: "queued", calls: false };
-	if (tab === "leads") return { value: leads, means: "monitored", calls: false };
-	return null;
+	if (status.state !== "ready" || tab !== "leads") return null;
+	return { value: status.data.leads, means: "monitored", calls: false };
 }
 
 // One screen's row: its icon, its name, and its count at the end.
@@ -583,7 +558,7 @@ function TabLink({
 				type="button"
 				aria-current={current}
 				aria-label={label}
-				className={`relative flex h-8 cursor-pointer items-center gap-2 rounded-sm px-2 text-label-sm transition-colors ${color}`}
+				className={`relative flex h-7 cursor-pointer items-center gap-2 rounded-card px-2 text-label-sm transition-colors ${color}`}
 				onClick={() => onTab(tab)}
 			>
 				<TabIcon tab={tab} />
@@ -594,12 +569,12 @@ function TabLink({
 	);
 }
 
-// A screen's icon, 16px: Agent's the agent's own mark (@xsocial/ui), the same pointer as on its
-// button, the others lucide's.
+// A screen's icon, 14px as a page's: Agent's the agent's own mark (@xsocial/ui), the same pointer
+// as on its button, the others lucide's.
 export function TabIcon({ tab }: { tab: Tab }) {
-	if (tab === "agent") return <AgentIcon className="size-4" />;
+	if (tab === "agent") return <AgentIcon className="size-3.5" />;
 	const Icon = TAB_ICONS[tab];
-	return <Icon aria-hidden="true" className="size-4 shrink-0" />;
+	return <Icon aria-hidden="true" className="size-3.5 shrink-0" />;
 }
 
 // "12", or "99+" past 99, read to screen readers as "12 new". On the accent blue DESIGN.md keeps
@@ -628,13 +603,13 @@ function Count({ count }: { count: TabCount | null }) {
 	);
 }
 
-// The collapsed row's dot: 6px of the accent blue at its icon's top right (the icon spans 8px to
-// 24px of the row; the dot sits at 20px to 26px, 6px from the top); none for a count not asking
-// for the user, or at zero.
+// The collapsed row's dot: 6px of the accent blue at its icon's top right (the 14px icon spans
+// 8px to 22px of the 28px row, 7px to 21px down; the dot sits at 18px to 24px, 4px from the
+// top); none for a count not asking for the user, or at zero.
 function CallingDot({ count }: { count: TabCount }) {
 	if (!count.calls || count.value === 0) return null;
 	return (
-		<span className="absolute start-5 top-1.5 size-1.5 rounded-full bg-link">
+		<span className="absolute start-4.5 top-1 size-1.5 rounded-full bg-link">
 			<span className="sr-only">
 				{count.value} {count.means}
 			</span>

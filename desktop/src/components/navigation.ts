@@ -4,71 +4,51 @@ import { SECTIONS as CONTENT_PAGES } from "@/components/content/sections";
 import { SECTIONS as WORK_PAGES } from "@/components/issues/sections";
 import { SECTIONS as SETTINGS_PAGES } from "@/components/settings/sections";
 
-// The sidebar's screens, the agent's first.
-export const TABS = [
-	"agent",
-	"activity",
-	"schedules",
-	"leads",
-	"content",
-	"work",
-	"runs",
-	"analytics",
-	"settings",
-] as const;
+// The sidebar's screens: the agent's, across everything; then the modules, each made of its
+// pages; then Settings.
+export const TABS = ["agent", "leads", "content", "work", "settings"] as const;
 export type Tab = (typeof TABS)[number];
 
 export const TAB_LABELS: Record<Tab, string> = {
 	agent: "Agent",
-	activity: "Activity",
-	schedules: "Schedules",
 	leads: "Leads",
 	content: "Content",
 	work: "Work",
-	runs: "Runs",
-	analytics: "Analytics",
 	settings: "Settings",
 };
 
-// Where the window is, Linear-style: a screen of the sidebar and, for a screen made of pages,
-// the page open in it, nested under it in the sidebar and named after it in the panel's bar:
+// Where the window is, Linear-style, as a file system: a module, the page open in it, nested
+// under it in the sidebar, and for a page of views, the view open, a tab in the panel's bar
+// (Linear's All issues · Active · Backlog over a team's issues):
 //
-//   ▢ Activity                      Activity › To review
-//       To review
-//       Writing
-//       Feed
-//   ▢ Content                       Content › Refs
-//       Ideas
-//       Drafts
-//       Refs
-//       Assets
-//       Channels
-//       Strategy
-//   ▢ Work                          Work › Backlog
-//       My issues
-//       Active
-//       Backlog
-//       All issues
-//       Projects
+//   Agent
+//   Leads/                  ← its row opens the leads' list itself: "Leads"
+//   ├── Activities          ← tabs: To review · Writing · Feed
+//   ├── Schedules           ← tabs: Queue · Published · Failed
+//   ├── Runs
+//   └── Analytics
+//   Content/
+//   ├── Ideas … Strategy
+//   Work/
+//   ├── My issues … Projects
+//   Settings/
+//   ├── Account … App
 //
-// The other screens (Agent, Leads, Runs, Analytics) are one page each. A screen pressed in the sidebar
-// opens on its first page (Activity on To review); the screen and page open are remembered, so
-// the app reopens on them.
+// A screen pressed opens on its first page (Leads on its list, Content on Ideas); the screen,
+// the page and each page's view open are remembered, so the app reopens on them.
 
-export const ACTIVITY_PAGES = ["review", "writing", "feed"] as const;
-export const SCHEDULE_PAGES = ["queue", "published", "failed"] as const;
+// The Leads module's pages: its own (`leads`, the list its row opens), then those under it.
+export const LEADS_PAGES = ["leads", "activities", "schedules", "runs", "analytics"] as const;
 export { CONTENT_PAGES, SETTINGS_PAGES, WORK_PAGES };
 
-export type ActivityPage = (typeof ACTIVITY_PAGES)[number];
-export type SchedulePage = (typeof SCHEDULE_PAGES)[number];
+export type LeadsPage = (typeof LEADS_PAGES)[number];
 export type ContentPage = (typeof CONTENT_PAGES)[number];
 export type WorkPage = (typeof WORK_PAGES)[number];
 export type SettingsPage = (typeof SETTINGS_PAGES)[number];
 
 // The page open in each screen made of pages.
 export type Pages = {
-	activity: ActivityPage;
-	schedules: SchedulePage;
+	leads: LeadsPage;
 	content: ContentPage;
 	work: WorkPage;
 	settings: SettingsPage;
@@ -77,38 +57,37 @@ export type Pages = {
 // The screens made of pages.
 export type Paged = keyof Pages;
 
-// What each opens on the first time.
+// What each opens on the first time, and when its row is pressed.
 export const FIRST_PAGES: Pages = {
-	activity: "review",
-	schedules: "queue",
+	leads: "leads",
 	content: "ideas",
 	work: "mine",
 	settings: "account",
 };
 
-// The pages remembered from before Work came (`work` missing) still read, opening Work on its
-// first page: a window updated keeps the screen and pages it had open.
+// The page a module's row opens as the module itself, listed under no row and named by the
+// module alone ("Leads", never "Leads › Leads"); none for a module opening on a page of its own.
+const ROOT_PAGES: Partial<Pages> = { leads: "leads" };
+
+// The pages remembered. Those kept from before the modules (an `activity` and a `schedules`
+// screen) no longer fit, so a window updated opens once on the first pages.
 export const PagesSchema: z.ZodType<Pages> = z.strictObject({
-	activity: z.enum(ACTIVITY_PAGES),
-	schedules: z.enum(SCHEDULE_PAGES),
+	leads: z.enum(LEADS_PAGES),
 	content: z.enum(CONTENT_PAGES),
-	work: z.enum(WORK_PAGES).default(FIRST_PAGES.work),
+	work: z.enum(WORK_PAGES),
 	settings: z.enum(SETTINGS_PAGES),
 });
 
 export const ScreenSchema = z.enum(TABS);
 
-// Each screen's pages, in the sidebar's order, with their names.
+// Each screen's pages under its row, in the sidebar's order, with their names; its root page
+// (ROOT_PAGES) is its row's own.
 export const PAGE_LABELS: { [S in Paged]: { page: Pages[S]; label: string }[] } = {
-	activity: [
-		{ page: "review", label: "To review" },
-		{ page: "writing", label: "Writing" },
-		{ page: "feed", label: "Feed" },
-	],
-	schedules: [
-		{ page: "queue", label: "Queue" },
-		{ page: "published", label: "Published" },
-		{ page: "failed", label: "Failed" },
+	leads: [
+		{ page: "activities", label: "Activities" },
+		{ page: "schedules", label: "Schedules" },
+		{ page: "runs", label: "Runs" },
+		{ page: "analytics", label: "Analytics" },
 	],
 	content: [
 		{ page: "ideas", label: "Ideas" },
@@ -140,27 +119,72 @@ export const PAGE_LABELS: { [S in Paged]: { page: Pages[S]; label: string }[] } 
 	],
 };
 
+// The views of the pages made of them, each a tab in the panel's bar, and the view open in
+// each: Activities' and Schedules', each listing the same things by where they stand.
+export const ACTIVITY_VIEWS = ["review", "writing", "feed"] as const;
+export const SCHEDULE_VIEWS = ["queue", "published", "failed"] as const;
+
+export type ActivityView = (typeof ACTIVITY_VIEWS)[number];
+export type ScheduleView = (typeof SCHEDULE_VIEWS)[number];
+
+export type Views = { activities: ActivityView; schedules: ScheduleView };
+
+// The pages made of views.
+export type Viewed = keyof Views;
+
+export const FIRST_VIEWS: Views = { activities: "review", schedules: "queue" };
+
+export const ViewsSchema: z.ZodType<Views> = z.strictObject({
+	activities: z.enum(ACTIVITY_VIEWS),
+	schedules: z.enum(SCHEDULE_VIEWS),
+});
+
+// Each page's views, in the bar's order, with their names.
+export const VIEW_LABELS: { [P in Viewed]: { view: Views[P]; label: string }[] } = {
+	activities: [
+		{ view: "review", label: "To review" },
+		{ view: "writing", label: "Writing" },
+		{ view: "feed", label: "Feed" },
+	],
+	schedules: [
+		{ view: "queue", label: "Queue" },
+		{ view: "published", label: "Published" },
+		{ view: "failed", label: "Failed" },
+	],
+};
+
 // Whether a screen is made of pages.
 export function isPaged(screen: Tab): screen is Paged {
 	return screen in FIRST_PAGES;
 }
 
-// The names of a screen made of pages, with their pages, as loose pairs the sidebar lists; none
-// for a screen of one page.
+// Whether a page is made of views.
+export function isViewed(page: string): page is Viewed {
+	return page in FIRST_VIEWS;
+}
+
+// The pages under a screen's row, as loose pairs the sidebar lists; none for a screen of one
+// page.
 export function pagesOf(screen: Tab): { page: string; label: string }[] {
 	if (!isPaged(screen)) return [];
 	return PAGE_LABELS[screen];
 }
 
-// The path the panel's bar shows: the screen, the page open in it, and what is open in that
-// (a lead's name), each given.
+// The views of a page, as loose pairs the spotlight lists; none for a page of one view.
+export function viewsOf(page: string): { view: string; label: string }[] {
+	if (!isViewed(page)) return [];
+	return VIEW_LABELS[page];
+}
+
+// The path the panel's bar shows: the screen, the page open in it but its root, and what is
+// open in that (a lead's name), each given. A page's view is no step: its tab shows it.
 //
-// | screen    | pages                  | detail     | trail                     |
-// | --------- | ---------------------- | ---------- | ------------------------- |
-// | content   | content: refs          | none       | Content › Refs            |
-// | activity  | activity: feed         | none       | Activity › Feed           |
-// | leads     | any                    | Jane Doe   | Leads › Jane Doe          |
-// | analytics | any                    | none       | Analytics                 |
+// | screen  | pages              | detail   | trail                  |
+// | ------- | ------------------ | -------- | ---------------------- |
+// | content | content: refs      | none     | Content › Refs         |
+// | leads   | leads: activities  | none     | Leads › Activities     |
+// | leads   | leads: leads       | Jane Doe | Leads › Jane Doe       |
+// | agent   | any                | none     | Agent                  |
 export function trailOf(screen: Tab, pages: Pages, detail: string | null): string[] {
 	const trail = [TAB_LABELS[screen]];
 	const page = pageLabel(screen, pages);
@@ -175,8 +199,9 @@ export function trailOf(screen: Tab, pages: Pages, detail: string | null): strin
 // | screen  | page     | pages              |
 // | ------- | -------- | ------------------ |
 // | content | refs     | content: refs      |
-// | content | insights | as they were       |
-// | leads   | anything | as they were       |
+// | leads   | runs     | leads: runs        |
+// | content | runs     | as they were       |
+// | agent   | anything | as they were       |
 export function opening(pages: Pages, screen: Tab, page: string): Pages {
 	if (!isPaged(screen)) return pages;
 	const next = PagesSchema.safeParse({ ...pages, [screen]: page });
@@ -184,7 +209,27 @@ export function opening(pages: Pages, screen: Tab, page: string): Pages {
 	return next.data;
 }
 
-// The name of the page open in `screen`; null for a screen of one page.
+// `views` with `view` open in `page`, when it is one of its views; as they were otherwise.
+//
+// | page       | view     | views                |
+// | ---------- | -------- | -------------------- |
+// | activities | feed     | activities: feed     |
+// | schedules  | feed     | as they were         |
+// | runs       | anything | as they were         |
+export function viewing(views: Views, page: string, view: string): Views {
+	if (!isViewed(page)) return views;
+	const next = ViewsSchema.safeParse({ ...views, [page]: view });
+	if (!next.success) return views;
+	return next.data;
+}
+
+// Whether `page` is its screen's root, the page its row opens (Leads' list).
+export function isRoot(screen: Tab, page: string): boolean {
+	if (!isPaged(screen)) return false;
+	return ROOT_PAGES[screen] === page;
+}
+
+// The name of the page open in `screen`; null for a screen of one page, or its root.
 function pageLabel(screen: Tab, pages: Pages): string | null {
 	if (!isPaged(screen)) return null;
 	const open: string = pages[screen];

@@ -139,7 +139,7 @@ GET    issue-labels            POST issue-labels   PUT|DELETE issue-labels/<id>
 
 ### 5.1 The Work screen
 
-A sidebar screen, **Work** (`ListChecks`), between Content and Runs, made of pages:
+A sidebar module, **Work** (`ListChecks`), after Leads and Content, made of pages:
 
 ```text
 ▢ Work

@@ -1,4 +1,4 @@
-import { EmptyState, More, Skeleton } from "@xsocial/ui";
+import { EmptyState, FilterBar, More, Skeleton } from "@xsocial/ui";
 import type { ReactNode } from "react";
 
 import { api, type FeedQuery, type Importance, type Lead, type Status } from "@/api";
@@ -13,50 +13,59 @@ import {
 	keptOf,
 	type Narrowed,
 	narrowedOf,
+	useActivityFilters,
 } from "@/components/feed/filters";
 import { Archived, Review, Snoozed } from "@/components/feed/review";
 import { Writing } from "@/components/feed/writing";
-import type { ActivityPage, Tab } from "@/components/navigation";
+import type { ActivityView, Tab } from "@/components/navigation";
 import { Answer } from "@/components/proposals/answer";
+import { Toolbar } from "@/components/tabs";
 import { type Loaded, useCommand } from "@/hooks/command";
 import { usePages } from "@/hooks/pages";
 import { useRemembered } from "@/hooks/remembered";
 
-// The Activity screen: what the leads did on LinkedIn, with what Xsocial suggests for each. Its
-// pages, nested under it in the sidebar (navigation.ts): To review, Linear's Inbox, a list of
-// the activities to engage with beside the one open (review.tsx, inbox.tsx); Writing, the ones
-// whose suggestion is on its way (writing.tsx); the Feed, every activity, newest finds first,
-// each once however many runs found it, of a kind. It fills the panel, Linear-style:
+// Leads › Activities: what the leads did on LinkedIn, with what Xsocial suggests for each. Its
+// views, Linear's tabs on the toolbar under the panel's bar (navigation.ts, tabs.tsx): To review,
+// Linear's Inbox, a list of the activities to engage with beside the one open (review.tsx,
+// inbox.tsx); Writing, the ones whose suggestion is on its way (writing.tsx); the Feed, every
+// activity, newest finds first, each once however many runs found it, of a kind. What narrows
+// the view open is behind the filter button at the toolbar's end (filters.tsx), and what is
+// applied in Linear's filter bar under it. It fills the panel, Linear-style:
 //
-//   ● Connect Apify to start monitoring — add your token in Settings     ← while it can't run
-//   All 2  High 0  Medium 2  Low 0  Snoozed 0  Archived 0              ← the page's filters
+//   Leads › Activities                                                 ← the bar: the path
 //   ──────────────────────────────────────────────────────────────────
+//   (To review 3) ( Writing 1 ) ( Feed )                           (≡) ← the toolbar
+//   ╭ [▥ Importance │ is │ High │ ✕] +                         Clear ╮ ← while a filter is on
+//   ● Connect Apify to start monitoring — add your token in Settings     ← while it can't run
 //   the page: To review's list and the activity open; Writing's and the Feed's cards
 export function Activity({
-	page,
+	view,
+	tabs,
 	status,
 	onTab,
 }: {
-	page: ActivityPage;
+	view: ActivityView;
+	// Its views' tabs, at the start of its toolbar (tabs.tsx).
+	tabs: ReactNode;
 	status: Loaded<Status>;
 	// Opens another screen, on `page` (its first for null).
 	onTab: (tab: Tab, page: string | null) => void;
 }) {
 	const [kept, setKept] = useRemembered("activity", KeptSchema, FIRST_KEPT);
 	const [leads] = useCommand(api.leads);
-	const narrowed = narrowedOf(page, kept);
+	const narrowed = narrowedOf(view, kept);
+	const onNarrow = (next: Narrowed) => setKept(keptOf(next, kept));
+	// The view's filters, for the toolbar's filter button and the filter bar under it.
+	const groups = useActivityFilters({ narrowed, onNarrow, status });
 
 	return (
 		<div className="flex h-full flex-col">
+			<Toolbar
+				start={tabs}
+				end={<Filters narrowed={narrowed} onNarrow={onNarrow} leads={leads} groups={groups} />}
+			/>
+			<FilterBar groups={groups} />
 			<Setup status={status} leads={leads} onTab={onTab} />
-			<div className="border-hairline border-b px-6 py-2.5 empty:hidden">
-				<Filters
-					narrowed={narrowed}
-					onNarrow={(next) => setKept(keptOf(next, kept))}
-					leads={leads}
-					status={status}
-				/>
-			</div>
 			<Body narrowed={narrowed} />
 		</div>
 	);
@@ -122,7 +131,7 @@ function Setup({
 		return (
 			<Banner tone="info" title="Nobody to monitor yet">
 				add the LinkedIn profiles you want to follow in{" "}
-				<LinkButton onClick={() => onTab("leads", null)}>Leads</LinkButton>
+				<LinkButton onClick={() => onTab("leads", "leads")}>Leads</LinkButton>
 			</Banner>
 		);
 	}

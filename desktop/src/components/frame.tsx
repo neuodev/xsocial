@@ -8,7 +8,8 @@ import { type Detail, FrameContext, type PathStep, pathOf, useFrame } from "@/ho
 // The screen's panel, Linear-style: inset from the window's top and right edges beside the
 // sidebar, the strip under it holding the agent's button (app.tsx), a step
 // lighter than the canvas (DESIGN.md: cards lift a step off it), with a hairline round its
-// rounded edges; a bar on top with the path to what shows, and below it the screen, scrolling on
+// rounded edges; a bar on top with the path to what shows, 44px (DESIGN.md's header, as the
+// sidebar's top beside it), and below it the screen, scrolling on
 // its own.
 //
 //   sidebar  ┌──────────────────────────────┐
@@ -61,7 +62,7 @@ export function Frame({
 			{...quoteSource({ title: `the ${trail.join(" › ")} screen`, kind: null, id: null })}
 			className="relative mt-2 me-2 flex min-h-0 min-w-0 flex-1 flex-col overflow-hidden rounded-md border border-hairline bg-canvas-elevated shadow-whisper"
 		>
-			<div className="flex h-12 shrink-0 items-center gap-4 border-hairline border-b ps-6 pe-3">
+			<div className="flex h-11 shrink-0 items-center gap-4 border-hairline border-b ps-6 pe-3">
 				<nav aria-label="Where you are" className="flex min-w-0 items-center gap-1.5">
 					{path.map((step, at) => (
 						<Crumb
