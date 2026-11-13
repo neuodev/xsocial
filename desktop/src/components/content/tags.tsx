@@ -4,6 +4,7 @@ import { useState } from "react";
 
 import { api, attempt, type ContentTag } from "@/api";
 import { creatable, matching, toggled } from "@/components/content/board";
+import { useHeld } from "@/hooks/held";
 
 // The org's content tags, shared by its ideas and refs (and in time its assets and posts), apart
 // from the activity tags of Settings: shown on a card (`TagLabel`), and picked, created, renamed
@@ -67,18 +68,42 @@ function TagSearch({
 	onTag: (tagIds: string[]) => Promise<unknown>;
 }) {
 	const [query, setQuery] = useState("");
-	const chosen = has.map((tag) => tag.id);
-	const found = matching(tags, query);
-	const name = creatable(tags, query);
+	// Optimistic (hooks/held.ts): the tags checked, and those removed or created, show so at once,
+	// until the screen loads them again; a refusal toasts and puts them back.
+	const [chosen, holdChosen, dropChosen] = useHeld(has.map((tag) => tag.id));
+	const [shown, holdTags, dropTags] = useHeld(tags);
+	const found = matching(shown, query);
+	const name = creatable(shown, query);
 
-	const toggle = (id: string) => attempt(() => onTag(toggled(chosen, id)));
+	// Checks or unchecks the tag `id`, at once.
+	async function toggle(id: string) {
+		const next = toggled(chosen, id);
+		holdChosen(next);
+		if (!(await attempt(() => onTag(next)))) dropChosen();
+	}
 
+	// Lists the tag `name`, checked, at once and clears the field; then makes it and puts it on.
+	// A refusal toasts, and puts back the list and what was typed.
 	async function create(name: string) {
-		const result = await attempt(async () => {
-			const tag = await api.addContentTag(name);
-			await onTag([...chosen, tag.id]);
+		const tag: ContentTag = { id: `pending:${name}`, name, createdAt: Date.now() };
+		holdTags([...shown, tag]);
+		holdChosen([...chosen, tag.id]);
+		setQuery("");
+		const made = await attempt(async () => {
+			const { id } = await api.addContentTag(name);
+			await onTag([...chosen, id]);
 		});
-		if (result) setQuery("");
+		if (made) return;
+		dropTags();
+		dropChosen();
+		setQuery(name);
+	}
+
+	// Takes the tag `id` off the list at once, then removes it from the org (off every idea and
+	// ref that has it); a refusal toasts and lists it again.
+	async function remove(id: string) {
+		holdTags(shown.filter((tag) => tag.id !== id));
+		if (!(await attempt(() => api.removeContentTag(id)))) dropTags();
 	}
 
 	// Enter: the first row, a tag found, else creating what was typed.
@@ -110,6 +135,7 @@ function TagSearch({
 						tag={tag}
 						chosen={chosen.includes(tag.id)}
 						onToggle={() => toggle(tag.id)}
+						onRemove={() => remove(tag.id)}
 					/>
 				))}
 				<CreateRow name={name} onCreate={create} />
@@ -120,26 +146,40 @@ function TagSearch({
 }
 
 // One tag: a row to click, with a check while the idea has it; rename and remove show on hover,
-// renaming in place.
+// renaming in place. A new name shows at once (hooks/held.ts), until the tags load again; a
+// refusal toasts and puts back the old one.
 function TagRow({
 	tag,
 	chosen,
 	onToggle,
+	onRemove,
 }: {
 	tag: ContentTag;
 	chosen: boolean;
 	onToggle: () => void;
+	onRemove: () => void;
 }) {
 	const [renaming, setRenaming] = useState(false);
+	const [name, holdName, dropName] = useHeld(tag.name);
+
+	// Shows `next` at once, the field closing as if saved, then renames the tag to it.
+	function rename(next: string): Promise<boolean> {
+		holdName(next);
+		attempt(() => api.renameContentTag({ id: tag.id, name: next })).then((renamed) => {
+			if (!renamed) dropName();
+		});
+		return Promise.resolve(true);
+	}
+
 	if (renaming) {
 		return (
 			<li className="rounded-sm px-2 py-1.5 ps-8">
 				<Editable
-					value={tag.name}
+					value={name}
 					label="The tag's new name"
 					singleLine
 					focusOnMount
-					save={(name) => attempt(() => api.renameContentTag({ id: tag.id, name }))}
+					save={rename}
 					onDone={() => setRenaming(false)}
 				/>
 			</li>
@@ -168,7 +208,7 @@ function TagRow({
 					label={`Remove ${tag.name}`}
 					hint="It comes off every idea and ref that has it."
 					icon={<Trash2 aria-hidden="true" className="size-4" />}
-					onClick={() => attempt(() => api.removeContentTag(tag.id))}
+					onClick={onRemove}
 				/>
 			</div>
 		</li>

@@ -9,7 +9,7 @@ import {
 	Skeleton,
 } from "@xsocial/ui";
 import { Archive, ArchiveRestore } from "lucide-react";
-import { type ReactNode, useState } from "react";
+import type { ReactNode } from "react";
 
 import { api, attempt, type Lead, type Profile, type Standing } from "@/api";
 import { Notes, Section } from "@/components/analytics/section";
@@ -29,6 +29,7 @@ import {
 	when,
 } from "@/components/profile/sentences";
 import { Timeline } from "@/components/profile/timeline";
+import { useSaved } from "@/components/settings/saved";
 import { bareUrl, date, leadLabel } from "@/format";
 import { type Loaded, useCommand } from "@/hooks/command";
 import { useDetail } from "@/hooks/frame";
@@ -51,9 +52,9 @@ import { useDetail } from "@/hooks/frame";
 //
 // The panel's bar names the lead after the screen: "Leads › Jane Doe", "Leads" going back.
 export function LeadProfile({ leadId, onBack }: { leadId: string; onBack: () => void }) {
-	const [profile] = useCommand(() => api.leadProfile(leadId), leadId);
+	const [profile, reload] = useCommand(() => api.leadProfile(leadId), leadId);
 	useDetail(titleOf(profile), onBack);
-	return <Body profile={profile} />;
+	return <Body profile={profile} reload={reload} />;
 }
 
 // The page's title: the lead's name once loaded; "Lead" meanwhile, and when it failed.
@@ -62,7 +63,8 @@ function titleOf(profile: Loaded<Profile>): string {
 	return leadLabel(profile.data.lead);
 }
 
-function Body({ profile }: { profile: Loaded<Profile> }) {
+// `reload` reads the profile again, settling once it has: what a change on it holds out for.
+function Body({ profile, reload }: { profile: Loaded<Profile>; reload: () => Promise<void> }) {
 	if (profile.state === "loading") return <ProfileSkeleton />;
 	if (profile.state === "failed") {
 		return (
@@ -86,7 +88,7 @@ function Body({ profile }: { profile: Loaded<Profile> }) {
 					<Timeline leadId={lead.id} />
 				</div>
 			</div>
-			<Properties lead={lead} standing={standing} />
+			<Properties lead={lead} standing={standing} reload={reload} />
 		</div>
 	);
 }
@@ -128,12 +130,20 @@ const FACTS = "grid grid-cols-[5rem_minmax(0,1fr)] gap-x-3 gap-y-2 text-body-sm"
 
 // The panel of their properties, Linear's issue sidebar: its hairline down the page's whole
 // height, its contents pinned at the top as the page scrolls.
-function Properties({ lead, standing }: { lead: Lead; standing: Standing | null }) {
+function Properties({
+	lead,
+	standing,
+	reload,
+}: {
+	lead: Lead;
+	standing: Standing | null;
+	reload: () => Promise<void>;
+}) {
 	return (
 		<aside className="w-80 shrink-0 border-hairline border-s">
 			<div className="sticky top-0 flex flex-col gap-6 px-6 py-8">
 				<WhereTheyStand standing={standing} lead={lead} />
-				<Shelve lead={lead} />
+				<Shelve lead={lead} reload={reload} />
 				<dl className={FACTS}>
 					<Property label="Added">{date(lead.createdAt)}</Property>
 					<Property label="LinkedIn">
@@ -179,28 +189,24 @@ function WhereTheyStand({ standing, lead }: { standing: Standing | null; lead: L
 
 // Archives the lead, out of runs and the review (Unarchive, once archived, puts them back); a
 // quiet ghost button under where they stand, as it is no page's main action. Nothing for a lead
-// removed from the list, which only adding again brings back. The page reads itself again once
-// the app says it changed, so the button turns into the other.
+// removed from the list, which only adding again brings back.
+//
+// Optimistic (settings/saved.ts): the button turns into the other at once, held until the page
+// reads itself again (`reload`); a refusal toasts, and the reload turns it back.
 //
 //   (🗄 Archive)          (🗄↑ Unarchive)
-function Shelve({ lead }: { lead: Lead }) {
-	const [busy, setBusy] = useState(false);
+function Shelve({ lead, reload }: { lead: Lead; reload: () => Promise<void> }) {
+	const [archived, shelve] = useSaved({
+		saved: lead.archivedAt !== null,
+		save: (archive) => shelving(archive)([lead.id]),
+		reload,
+	});
 	if (lead.removedAt !== null) return null;
-	const archived = lead.archivedAt !== null;
-
-	// Archives or unarchives them, held still until the app has answered.
-	async function shelve() {
-		setBusy(true);
-		await attempt(() => shelving(archived)([lead.id]));
-		setBusy(false);
-	}
-
 	return (
 		<Button
 			variant="ghost"
 			icon={<ShelveIcon archived={archived} />}
-			busy={busy}
-			onClick={shelve}
+			onClick={() => shelve(!archived)}
 			className="self-start"
 		>
 			{shelveLabel(archived)}
@@ -208,10 +214,10 @@ function Shelve({ lead }: { lead: Lead }) {
 	);
 }
 
-// What Shelve does: unarchive an archived lead; archive one on the list.
-function shelving(archived: boolean): (ids: string[]) => Promise<number> {
-	if (archived) return api.unarchiveLeads;
-	return api.archiveLeads;
+// What archiving (`archive`) or unarchiving a lead asks the app.
+function shelving(archive: boolean): (ids: string[]) => Promise<number> {
+	if (archive) return api.archiveLeads;
+	return api.unarchiveLeads;
 }
 
 function shelveLabel(archived: boolean): string {

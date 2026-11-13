@@ -7,8 +7,11 @@ import {
 	landing,
 	matching,
 	ordered,
+	pendingGroup,
+	pendingIdea,
 	plain,
 	preview,
+	regrouped,
 	summary,
 	toggled,
 } from "@/components/content/board";
@@ -134,6 +137,37 @@ describe("preview and plain", () => {
 		expect(plain("1. `ship` it")).toBe("ship it");
 		expect(plain("> see [the post](https://example.com)")).toBe("see the post");
 		expect(plain("- [x] done")).toBe("done");
+	});
+});
+
+describe("regrouped", () => {
+	const ab = [group("a"), group("b")];
+
+	it("adds a group on the right", () => {
+		expect(ids(regrouped(ab, { kind: "added", group: group("c") }))).toEqual(["a", "b", "c"]);
+	});
+
+	it("leaves a group removed out", () => {
+		expect(ids(regrouped(ab, { kind: "removed", id: "a" }))).toEqual(["b"]);
+	});
+});
+
+describe("pending", () => {
+	it("stands a group in under a pending id, holding no ideas", () => {
+		expect(pendingGroup({ name: "Later", at: 7 })).toMatchObject({
+			id: "pending:7",
+			name: "Later",
+			ideas: 0,
+		});
+	});
+
+	it("stands an idea in under a pending id, untagged, in its group", () => {
+		expect(pendingIdea({ body: "Hire slowly", groupId: "g", by: "u", at: 7 })).toEqual({
+			...idea("pending:7"),
+			body: "Hire slowly",
+			createdAt: 7,
+			updatedAt: 7,
+		});
 	});
 });
 

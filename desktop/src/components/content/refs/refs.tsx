@@ -24,6 +24,7 @@ import { RefPeek } from "@/components/content/refs/peek";
 import { FileKindIcon, RefRow } from "@/components/content/refs/row";
 import { count } from "@/format";
 import { type Loaded, useCommand } from "@/hooks/command";
+import { type Item, ItemContext, useLeaving } from "@/hooks/item";
 import { type Pages, usePages } from "@/hooks/pages";
 import { useRemembered } from "@/hooks/remembered";
 import { useSettled } from "@/hooks/settled";
@@ -77,11 +78,13 @@ export function Refs() {
 	const [uploading, setUploading] = useState<Upload[]>([]);
 	const [tags] = useCommand(api.contentTags);
 	const filter: RefFilter = { kind, tag, search: wordsOf(search) };
-	const [refs, more] = usePages(
+	const [loaded, more, reload] = usePages(
 		(from) => api.refs(filter, from),
 		`${kind}:${tag}:${search}`,
-		(saved) => saved.id,
+		idOf,
 	);
+	// A ref removed leaves the list at once (hooks/item.ts, the peek's Remove).
+	const [refs, itemOf] = useLeaving(loaded, idOf, reload);
 	const known = loadedTags(tags);
 
 	// Each file dropped or pasted saved in turn, a pending row until the app has it; each saved
@@ -132,6 +135,7 @@ export function Refs() {
 			<Opened
 				refs={refs}
 				opened={opened}
+				itemOf={itemOf}
 				tags={known}
 				onClose={() => setOpened(null)}
 				onDraft={(saved) => {
@@ -372,16 +376,18 @@ function DayGroup({ group, onOpen }: { group: Group<Ref>; onOpen: (id: string) =
 }
 
 // The ref open in its side peek, as the list last loaded it; nothing once it is gone (removed,
-// or filtered out).
+// or filtered out). `itemOf` is what its actions do to it in the list (hooks/item.ts).
 function Opened({
 	refs,
 	opened,
+	itemOf,
 	tags,
 	onClose,
 	onDraft,
 }: {
 	refs: Loaded<Pages<Ref>>;
 	opened: string | null;
+	itemOf: (id: string) => Item;
 	tags: ContentTag[];
 	onClose: () => void;
 	onDraft: (saved: Ref) => void;
@@ -390,14 +396,21 @@ function Opened({
 	const saved = refs.data.items.find((each) => each.id === opened);
 	if (saved === undefined) return null;
 	return (
-		<RefPeek
-			key={saved.id}
-			saved={saved}
-			tags={tags}
-			onClose={onClose}
-			onDraft={() => onDraft(saved)}
-		/>
+		<ItemContext value={itemOf(saved.id)}>
+			<RefPeek
+				key={saved.id}
+				saved={saved}
+				tags={tags}
+				onClose={onClose}
+				onDraft={() => onDraft(saved)}
+			/>
+		</ItemContext>
 	);
+}
+
+// A ref's id in the list.
+function idOf(saved: Ref): string {
+	return saved.id;
 }
 
 // No ref to show, under the add row: Linear's empty screen, the pinboard and what to do, in the
