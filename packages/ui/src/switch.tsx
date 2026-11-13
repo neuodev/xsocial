@@ -1,5 +1,4 @@
 import { Switch as Base } from "@base-ui/react/switch";
-import { cva } from "class-variance-authority";
 import { useId } from "react";
 
 // An on/off setting that applies at once, such as collecting comments: DESIGN.md's switch (§7),
@@ -12,9 +11,8 @@ import { useId } from "react";
 //
 //   (   ● ) Create more      ← a press on either toggles it
 //
-// `size` is `md` (30×20, a 14px knob 3px in) on a page, or `sm` (22×14, a 10px knob 2px in) in a
-// dialog's foot, as Linear's "Create more". The knob travels the track less its padding and
-// itself: md 30 − 2 × 3 − 14 = 10px; sm 22 − 2 × 2 − 10 = 8px.
+// One size everywhere, on a page or in a dialog's foot (Linear's "Create more"): 30×20, a 14px
+// knob 3px in, which travels the track less its padding and itself: 30 − 2 × 3 − 14 = 10px.
 //
 //   ( ●   )  off      (   ● )  on
 export function Switch({
@@ -23,7 +21,6 @@ export function Switch({
 	label,
 	text,
 	disabled,
-	size = "md",
 }: {
 	checked: boolean;
 	onChange: (checked: boolean) => void;
@@ -31,7 +28,6 @@ export function Switch({
 	// Words shown after it, pressed to toggle it too; none for a switch named elsewhere.
 	text?: string;
 	disabled?: boolean;
-	size?: "md" | "sm";
 }) {
 	const id = useId();
 	const root = (
@@ -41,9 +37,9 @@ export function Switch({
 			onCheckedChange={(next) => onChange(next)}
 			disabled={disabled}
 			aria-label={label}
-			className={track({ size })}
+			className={TRACK}
 		>
-			<Base.Thumb className={knob({ size })} />
+			<Base.Thumb className={KNOB} />
 		</Base.Root>
 	);
 	if (text === undefined) return root;
@@ -57,16 +53,9 @@ export function Switch({
 	);
 }
 
-const track = cva(
-	"relative inline-flex shrink-0 cursor-pointer items-center rounded-full bg-switch-off transition-colors focus-visible:outline-1 focus-visible:outline-accent data-checked:bg-accent data-disabled:cursor-default data-disabled:opacity-50",
-	{ variants: { size: { md: "h-5 w-7.5 p-0.75", sm: "h-3.5 w-5.5 p-0.5" } } },
-);
+// The track, 30×20 with 3px around the knob; the knob, 14px, 10px across once on.
+const TRACK =
+	"relative inline-flex h-5 w-7.5 shrink-0 cursor-pointer items-center rounded-full bg-switch-off p-0.75 transition-colors focus-visible:outline-1 focus-visible:outline-accent data-checked:bg-accent data-disabled:cursor-default data-disabled:opacity-50";
 
-const knob = cva("rounded-full bg-on-accent shadow-whisper transition-transform", {
-	variants: {
-		size: {
-			md: "size-3.5 data-checked:translate-x-2.5",
-			sm: "size-2.5 data-checked:translate-x-2",
-		},
-	},
-});
+const KNOB =
+	"size-3.5 rounded-full bg-on-accent shadow-whisper transition-transform data-checked:translate-x-2.5";

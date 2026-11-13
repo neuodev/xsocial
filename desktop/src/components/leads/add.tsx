@@ -89,7 +89,7 @@ function Form({ onClose }: { onClose: () => void }) {
 				<Result result={result} />
 			</div>
 			<div className="flex items-center justify-end gap-3">
-				<Switch checked={more} onChange={setMore} label="Add more" text="Add more" size="sm" />
+				<Switch checked={more} onChange={setMore} label="Add more" text="Add more" />
 				<Button variant="primary" icon={<Plus aria-hidden="true" />} busy={busy} onClick={add}>
 					Add leads
 				</Button>
