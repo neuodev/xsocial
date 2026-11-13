@@ -314,12 +314,6 @@ impl Account {
         self.call(self.cloud.set_picture(&token, jpeg).await)
     }
 
-    /// Takes the account's picture off, so its initials show, and the account.
-    pub async fn remove_picture(&self) -> Result<User, Error> {
-        let token = self.signed_token()?;
-        self.call(self.cloud.remove_picture(&token).await)
-    }
-
     /// The picture of `user`, a member of `org`: its bytes and type.
     pub async fn member_picture(&self, org: &str, user: &str) -> Result<Fetched, Error> {
         let token = self.signed_token()?;

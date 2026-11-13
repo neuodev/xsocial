@@ -426,7 +426,7 @@ fn acme_with_omar(test: &Test, jane: &Person, omar: &Person) -> String {
     org
 }
 
-fn shows_a_members_picture_to_the_org_until_it_is_taken_off(test: &Test) {
+fn shows_a_members_picture_to_the_org(test: &Test) {
     let (jane, omar) = (test.person("jane"), test.person("omar"));
     let org = acme_with_omar(test, &jane, &omar);
     let address = format!("/v1/orgs/{org}/members/{}/picture", omar.id);
@@ -457,15 +457,6 @@ fn shows_a_members_picture_to_the_org_until_it_is_taken_off(test: &Test) {
         Some("private, max-age=31536000, immutable")
     );
     assert_eq!(picture.body, png());
-
-    let removed = test.by(&omar).delete("/v1/me/picture");
-
-    assert_eq!(removed.status, StatusCode::OK, "{removed:?}");
-    assert_eq!(removed.body["pictureAt"], Value::Null);
-    assert_eq!(
-        test.by(&jane).download(&address, None).status,
-        StatusCode::NOT_FOUND
-    );
 }
 
 fn refuses_what_is_not_a_picture_or_over_2_mb(test: &Test) {
@@ -648,7 +639,7 @@ fn main() {
             hides_an_org_from_those_outside_it,
             keeps_admins_actions_to_admins,
             lists_members_by_their_names,
-            shows_a_members_picture_to_the_org_until_it_is_taken_off,
+            shows_a_members_picture_to_the_org,
             refuses_what_is_not_a_picture_or_over_2_mb,
             hides_a_picture_outside_its_members_orgs,
             changes_roles_but_always_keeps_an_admin,

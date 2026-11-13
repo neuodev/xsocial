@@ -439,7 +439,6 @@ pub fn run() {
             commands::change_password,
             commands::me::update_account,
             commands::me::pick_picture,
-            commands::me::remove_picture,
             commands::proposals,
             commands::record_engagement,
             commands::list_engagements,

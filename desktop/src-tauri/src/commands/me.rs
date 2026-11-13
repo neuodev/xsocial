@@ -49,9 +49,3 @@ pub async fn pick_picture(app: AppHandle, state: State<'_, Arc<AppState>>) -> Re
         .map_err(|error| Error(format!("could not use that file: {error}")))?;
     state.set_picture_file(&path).await.map(Some)
 }
-
-/// Takes the user's picture off, so their initials show, and the account as it is now.
-#[tauri::command]
-pub async fn remove_picture(state: State<'_, Arc<AppState>>) -> Result<User> {
-    state.remove_picture().await
-}

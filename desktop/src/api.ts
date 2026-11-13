@@ -2602,8 +2602,6 @@ export const api = {
 	// Opens the system's picker and makes the image chosen the user's picture, cropped square;
 	// null when cancelled.
 	pickPicture: () => call(UserSchema.nullable(), "pick_picture"),
-	// Takes the user's picture off: their initials show.
-	removePicture: () => call(UserSchema, "remove_picture"),
 };
 
 // The address of the picture of a member of the org this device works in, set at `pictureAt`:

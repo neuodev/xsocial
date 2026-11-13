@@ -199,7 +199,6 @@ async fn answer(
         Route::ChangePassword => accounts::change_password(request, call).await,
         Route::UpdateMe => accounts::update(request, call).await,
         Route::SetPicture => accounts::set_picture(request, call).await,
-        Route::RemovePicture => accounts::remove_picture(request, call).await,
 
         Route::CreateOrg => orgs::create(request, call).await,
         Route::Orgs => orgs::list(request, call).await,

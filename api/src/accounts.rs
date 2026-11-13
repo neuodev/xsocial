@@ -348,27 +348,7 @@ pub async fn set_picture(request: &mut Request, call: &Call<'_>) -> Result<Respo
         })
         .execute()
         .await?;
-    call.db
-        .users()
-        .set_picture(&signed.user, Some(call.now), call.now)
-        .await?;
-    tell_orgs(call, &signed.user).await?;
-
-    let user = account(call, &signed.user).await?;
-    Ok(http::json(200, &Account::from(user))?)
-}
-
-/// `DELETE /v1/me/picture`: takes the user's picture off, so their initials show, and answers
-/// the account as `GET /v1/me` does. With none, it changes nothing and answers the same.
-pub async fn remove_picture(request: &mut Request, call: &Call<'_>) -> Result<Response, Refusal> {
-    let signed = auth::signed_in(request, call.db, call.now).await?;
-
-    // The row first, so no address points at bytes that are gone.
-    call.db
-        .users()
-        .set_picture(&signed.user, None, call.now)
-        .await?;
-    call.files.delete(pictures::key(&signed.user)).await?;
+    call.db.users().set_picture(&signed.user, call.now).await?;
     tell_orgs(call, &signed.user).await?;
 
     let user = account(call, &signed.user).await?;
