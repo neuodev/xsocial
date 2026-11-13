@@ -56,8 +56,8 @@ export function CoffeeArt() {
 // tiles, so their left edge lines up with the title and text under them: the front tile spans
 // x 34 to 106, y 24 to 96, the dashed one x 40 to 112, y 32 to 104; with the stroke's half
 // width, the box is x 33 to 113, y 23 to 105, 80 × 82, drawn at the drafts' cards' scale (0.8):
-// 64 × 66.
-function Tile({ children }: { children: ReactNode }) {
+// 64 × 66. Other screens draw their glyphs on it too (companies/art.tsx).
+export function Tile({ children }: { children: ReactNode }) {
 	return (
 		<svg
 			xmlns="http://www.w3.org/2000/svg"

@@ -28,6 +28,7 @@ describe("navigation", () => {
 		expect(isPaged("leads")).toBe(true);
 		expect(isPaged("agent")).toBe(false);
 		expect(pagesOf("leads").map((each) => each.label)).toEqual([
+			"Companies",
 			"Activities",
 			"Schedules",
 			"Runs",

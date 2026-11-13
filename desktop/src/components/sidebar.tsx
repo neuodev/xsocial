@@ -14,6 +14,7 @@ import {
 	AppWindow,
 	Bookmark,
 	Box,
+	Building,
 	Building2,
 	CalendarClock,
 	ChartNoAxesColumn,
@@ -290,6 +291,7 @@ const PAGE_ICONS: Record<
 	Exclude<LeadsPage, "leads"> | ActivityView | ScheduleView | ContentPage | WorkPage | SettingsPage,
 	PageGlyph
 > = {
+	companies: Building,
 	activities: Inbox,
 	schedules: CalendarClock,
 	runs: History,

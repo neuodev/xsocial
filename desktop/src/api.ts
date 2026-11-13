@@ -11,11 +11,14 @@ import {
 	type ChatId,
 	ChatSchema,
 	ChatViewSchema,
+	CompanyPageSchema,
+	CompanySchema,
 	type ContentTagId,
 	ContentTagSchema,
 	type Engage,
 	EngagementSchema,
 	FindingSchema,
+	FollowedSchema,
 	historySchema,
 	type IdeaGroupId,
 	IdeaGroupIdSchema,
@@ -70,6 +73,8 @@ import {
 	type Strategy,
 	StrategyDraftSchema,
 	StrategySchema,
+	type Subject,
+	SubjectTagSchema,
 	safe,
 	type Task,
 	ToReviewSchema,
@@ -787,6 +792,20 @@ export const ProjectSchema = z.strictObject({
 });
 
 export type Project = z.infer<typeof ProjectSchema>;
+
+// A page of a company's leads, in the order they were linked; `next` null after the last.
+const CompanyLeadsSchema = z.strictObject({
+	leads: z.array(LeadSchema),
+	total: z.int(),
+	next: z.string().nullable(),
+});
+
+// Which companies a page lists: those holding every word of `search`, and assigned to `assignee`
+// ("me", "none", or a member's user id); anyone's when it is left out.
+export type CompanyFilter = { search?: string; assignee?: string };
+
+// A company followed from its page (any of its pages, in any form), with what the page showed.
+export type NewCompany = { page: string; name: string | null; logoUrl: string | null };
 
 const ProjectPageSchema = z.strictObject({
 	projects: z.array(ProjectSchema),
@@ -2157,6 +2176,41 @@ export const api = {
 		call(ProjectSchema, "update_project", update),
 	// Its issues stay, belonging to none.
 	removeProject: (id: ProjectId) => call(z.boolean(), "remove_project", { id }),
+	// A page of the companies matching `filter`, the latest added first, for `usePages`.
+	companies: async (filter: CompanyFilter, from: string | null) => {
+		const page = await call(CompanyPageSchema, "companies", { filter, from });
+		return { items: page.companies, next: page.next, total: page.total };
+	},
+	company: (id: string) => call(CompanySchema, "company", { id }),
+	// Followed at once; looked up on HarvestAPI behind it (its `lookedUpAt` null meanwhile).
+	followCompany: (company: NewCompany) => call(FollowedSchema, "follow_company", { company }),
+	// Asks HarvestAPI again, waiting for its answer (billed to the org's Apify account).
+	lookUpCompany: (id: string) => call(CompanySchema, "look_up_company", { id }),
+	assignCompany: (update: { id: string; assigneeId: string | null }) =>
+		call(CompanySchema, "assign_company", update),
+	// Its leads stay leads.
+	removeCompany: (id: string) => call(z.boolean(), "remove_company", { id }),
+	// A page of a company's leads, in the order they were linked, for `usePages`.
+	companyLeads: async (id: string, from: string | null) => {
+		const page = await call(CompanyLeadsSchema, "company_leads", { id, from });
+		return { items: page.leads, next: page.next, total: page.total };
+	},
+	// How many were linked anew; each lead by its id or its profile.
+	linkLeads: (update: { id: string; leads: string[] }) => call(z.int(), "link_leads", update),
+	unlinkLeads: (update: { id: string; leads: string[] }) => call(z.int(), "unlink_leads", update),
+	leadCompanies: (id: string) => call(z.array(CompanySchema), "lead_companies", { id }),
+	// The org's lead tags or company tags, in the order added.
+	subjectTags: (subject: Subject) => call(z.array(SubjectTagSchema), "subject_tags", { subject }),
+	addSubjectTag: (tag: { subject: Subject; name: string; description: string }) =>
+		call(SubjectTagSchema, "add_subject_tag", tag),
+	updateSubjectTag: (tag: { subject: Subject; id: string; name: string; description: string }) =>
+		call(SubjectTagSchema, "update_subject_tag", tag),
+	removeSubjectTag: (tag: { subject: Subject; id: string }) =>
+		call(z.boolean(), "remove_subject_tag", tag),
+	// Sets a lead's (or a company's) tags to exactly these.
+	tagLead: (update: { id: string; tagIds: string[] }) => call(LeadSchema, "tag_lead", update),
+	tagCompany: (update: { id: string; tagIds: string[] }) =>
+		call(CompanySchema, "tag_company", update),
 	// A page of an issue's threads, oldest first, each with its replies, for `usePages`.
 	issueComments: async (key: string, from: string | null) => {
 		const page = await call(IssueCommentPageSchema, "issue_comments", { key, from });

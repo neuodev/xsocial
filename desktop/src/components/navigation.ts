@@ -23,6 +23,7 @@ export const TAB_LABELS: Record<Tab, string> = {
 //
 //   Agent
 //   Leads/                  ← its row opens the leads' list itself: "Leads"
+//   ├── Companies           ← the companies followed, each opening its page
 //   ├── Activities          ← tabs: To review · Writing · Feed
 //   ├── Schedules           ← tabs: Queue · Published · Failed
 //   ├── Runs
@@ -38,7 +39,14 @@ export const TAB_LABELS: Record<Tab, string> = {
 // the page and each page's view open are remembered, so the app reopens on them.
 
 // The Leads module's pages: its own (`leads`, the list its row opens), then those under it.
-export const LEADS_PAGES = ["leads", "activities", "schedules", "runs", "analytics"] as const;
+export const LEADS_PAGES = [
+	"leads",
+	"companies",
+	"activities",
+	"schedules",
+	"runs",
+	"analytics",
+] as const;
 export { CONTENT_PAGES, SETTINGS_PAGES, WORK_PAGES };
 
 export type LeadsPage = (typeof LEADS_PAGES)[number];
@@ -84,6 +92,7 @@ export const ScreenSchema = z.enum(TABS);
 // (ROOT_PAGES) is its row's own.
 export const PAGE_LABELS: { [S in Paged]: { page: Pages[S]; label: string }[] } = {
 	leads: [
+		{ page: "companies", label: "Companies" },
 		{ page: "activities", label: "Activities" },
 		{ page: "schedules", label: "Schedules" },
 		{ page: "runs", label: "Runs" },
