@@ -97,7 +97,13 @@ impl Remote {
         let added = self
             .account
             .cloud()
-            .upload(&path, &self.token, &asset.mime, asset.bytes)
+            .upload(
+                reqwest::Method::POST,
+                &path,
+                &self.token,
+                &asset.mime,
+                asset.bytes,
+            )
             .await;
         self.account.checked(added)
     }

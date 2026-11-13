@@ -1,9 +1,11 @@
-//! `xsocial://`: how the window shows the org's assets (an idea's images, videos and files),
-//! whose bytes are on the API behind the user's session, which never reaches the webview. The
-//! window asks `xsocial://localhost/<asset id>` (`http://xsocial.localhost/<asset id>` on
-//! Windows: `convertFileSrc(id, "xsocial")` makes either), and the app fetches the asset from the
-//! API as the signed-in user and answers with its bytes; a `Range` the webview sends (a video
-//! seeking) goes to the API as it is, and its part comes back (206).
+//! `xsocial://`: how the window shows the org's assets (an idea's images, videos and files) and
+//! its members' pictures, whose bytes are on the API behind the user's session, which never
+//! reaches the webview. The window asks `xsocial://localhost/<asset id>`, or
+//! `xsocial://localhost/pictures/<user id>?v=<pictureAt>` (`http://xsocial.localhost/…` on
+//! Windows: `convertFileSrc(path, "xsocial")` makes either), and the app fetches it from the API
+//! as the signed-in user and answers with its bytes; a `Range` the webview sends (a video
+//! seeking) goes to the API as it is, and its part comes back (206). A picture's `v` is only for
+//! the webview's cache: a new picture has a new one, so each address's bytes never change.
 //!
 //! Only the app's own webview can ask it: a custom scheme is no network address.
 
@@ -32,11 +34,21 @@ pub fn serve<R: Runtime>(
     });
 }
 
-/// The answer to `request`: the asset's bytes, whole or in part; a 404 for an address that
-/// names no asset, or one the API doesn't give (signed out, another org's, removed).
+/// What an address's path names.
+#[derive(Debug, PartialEq, Eq)]
+enum Asked {
+    /// "/0192f3a1": the org's asset.
+    Asset(String),
+    /// "/pictures/0192f3a1": the picture of a member of the org.
+    Picture(String),
+}
+
+/// The answer to `request`: the asset's bytes, whole or in part, or the member's picture; a 404
+/// for an address that names neither, or one the API doesn't give (signed out, another org's,
+/// removed, no picture).
 async fn answer<R: Runtime>(app: &AppHandle<R>, request: &Request<Vec<u8>>) -> Response<Vec<u8>> {
-    let Some(id) = asset_id(request.uri().path()) else {
-        return refusal(StatusCode::NOT_FOUND, "no such asset");
+    let Some(asked) = asked(request.uri().path()) else {
+        return refusal(StatusCode::NOT_FOUND, "nothing at that address");
     };
     let Some(state) = app.try_state::<Arc<AppState>>() else {
         return refusal(StatusCode::SERVICE_UNAVAILABLE, "Xsocial is still opening");
@@ -46,18 +58,32 @@ async fn answer<R: Runtime>(app: &AppHandle<R>, request: &Request<Vec<u8>>) -> R
         .headers()
         .get(header::RANGE)
         .and_then(|value| value.to_str().ok());
-    match state.asset_file(&id, range).await {
+    let fetched = match asked {
+        Asked::Asset(id) => state.asset_file(&id, range).await,
+        Asked::Picture(user) => state.member_picture(&user).await,
+    };
+    match fetched {
         Ok(fetched) => response(fetched),
         Err(error) => refusal(StatusCode::NOT_FOUND, &error.to_string()),
     }
 }
 
-/// The asset's id an address's path names: "/0192f3a1" → "0192f3a1"; `None` for a path that
-/// names none, or more than one part ("/", "/a/b").
-fn asset_id(path: &str) -> Option<String> {
-    let id = path.trim_start_matches('/');
-    let plain = |byte: u8| byte.is_ascii_alphanumeric() || byte == b'-' || byte == b'_';
-    (!id.is_empty() && id.bytes().all(plain)).then(|| id.to_string())
+/// What an address's path names: "/0192f3a1" → an asset; "/pictures/0192f3a1" → a member's
+/// picture; `None` for a path that names neither ("/", "/a/b", "/pictures/").
+fn asked(path: &str) -> Option<Asked> {
+    let path = path.trim_start_matches('/');
+    match path.split_once('/') {
+        None => plain(path).map(Asked::Asset),
+        Some(("pictures", user)) => plain(user).map(Asked::Picture),
+        Some(_) => None,
+    }
+}
+
+/// `id` if it is one id, as the API makes them (letters, digits, `-` and `_`); `None` if empty
+/// or anything else ("a%2Fb", "a/b").
+fn plain(id: &str) -> Option<String> {
+    let allowed = |byte: u8| byte.is_ascii_alphanumeric() || byte == b'-' || byte == b'_';
+    (!id.is_empty() && id.bytes().all(allowed)).then(|| id.to_string())
 }
 
 /// The webview's answer for `fetched`: its status, type and part, with the bytes; kept as long
@@ -98,10 +124,27 @@ mod tests {
 
     #[test]
     fn reads_the_asset_an_address_names() {
-        assert_eq!(asset_id("/0192f3a1-b2"), Some("0192f3a1-b2".to_string()));
-        assert_eq!(asset_id("/"), None);
-        assert_eq!(asset_id("/a/b"), None);
-        assert_eq!(asset_id("/a%2Fb"), None);
+        assert_eq!(
+            asked("/0192f3a1-b2"),
+            Some(Asked::Asset("0192f3a1-b2".to_string()))
+        );
+        assert_eq!(asked("/"), None);
+        assert_eq!(asked("/a/b"), None);
+        assert_eq!(asked("/a%2Fb"), None);
+    }
+
+    #[test]
+    fn reads_the_member_whose_picture_an_address_names() {
+        assert_eq!(
+            asked("/pictures/u-1"),
+            Some(Asked::Picture("u-1".to_string()))
+        );
+        assert_eq!(asked("/pictures/"), None);
+        assert_eq!(asked("/pictures/u/1"), None);
+        assert_eq!(
+            asked("/pictures"),
+            Some(Asked::Asset("pictures".to_string()))
+        );
     }
 
     #[test]

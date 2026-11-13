@@ -39,6 +39,7 @@ mod models;
 mod monitor;
 mod office;
 mod page;
+mod pictures;
 mod priority;
 mod profile;
 mod prompt;
@@ -436,6 +437,9 @@ pub fn run() {
             commands::sessions,
             commands::end_session,
             commands::change_password,
+            commands::me::update_account,
+            commands::me::pick_picture,
+            commands::me::remove_picture,
             commands::proposals,
             commands::record_engagement,
             commands::list_engagements,

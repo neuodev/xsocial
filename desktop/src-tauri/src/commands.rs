@@ -17,6 +17,7 @@ pub mod content;
 pub mod github;
 pub mod issues;
 pub mod live;
+pub mod me;
 pub mod metrics;
 pub mod projects;
 pub mod publications;

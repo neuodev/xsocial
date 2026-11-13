@@ -152,6 +152,9 @@ const LABELS = new Map([
 	// The account, the org and the app's settings.
 	["get_account", "Checked your account"],
 	["list_org_members", "Read the org's members"],
+	["update_account", "Changed your details"],
+	["set_picture", "Set your picture"],
+	["remove_picture", "Took your picture off"],
 	["set_default_owner", "Changed who gets new leads"],
 	["set_advanced", "Changed the advanced views"],
 	["set_auto_run", "Changed the automatic runs"],

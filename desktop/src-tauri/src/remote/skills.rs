@@ -89,7 +89,13 @@ impl Remote {
         let sent = self
             .account
             .cloud()
-            .upload(&path, &self.token, "application/zip", saving.archive)
+            .upload(
+                reqwest::Method::POST,
+                &path,
+                &self.token,
+                "application/zip",
+                saving.archive,
+            )
             .await;
         self.account.checked(sent)
     }

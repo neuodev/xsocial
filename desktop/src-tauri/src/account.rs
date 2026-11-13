@@ -21,8 +21,8 @@ use xsocial_core::imports::{Settings, Table};
 use crate::backup::Destination;
 use crate::channel;
 use crate::cloud::{
-    Cloud, Credentials, Import, Invitation, Invited, Landing, Made, Member, Org, Refused, Role,
-    Session, Started, User,
+    AccountChange, Cloud, Credentials, Fetched, Import, Invitation, Invited, Landing, Made, Member,
+    Org, Refused, Role, Session, Started, User,
 };
 use crate::remote::Remote;
 use crate::state::Error;
@@ -300,6 +300,30 @@ impl Account {
     pub async fn change_password(&self, current: &str, password: &str) -> Result<(), Error> {
         let token = self.signed_token()?;
         self.call(self.cloud.change_password(&token, current, password).await)
+    }
+
+    /// Changes what `change` gives of the account (its name), and the account as it is now.
+    pub async fn update_me(&self, change: &AccountChange) -> Result<User, Error> {
+        let token = self.signed_token()?;
+        self.call(self.cloud.update_me(&token, change).await)
+    }
+
+    /// Sets the account's picture to `jpeg` (pictures.rs, `square`), and the account.
+    pub async fn set_picture(&self, jpeg: Vec<u8>) -> Result<User, Error> {
+        let token = self.signed_token()?;
+        self.call(self.cloud.set_picture(&token, jpeg).await)
+    }
+
+    /// Takes the account's picture off, so its initials show, and the account.
+    pub async fn remove_picture(&self) -> Result<User, Error> {
+        let token = self.signed_token()?;
+        self.call(self.cloud.remove_picture(&token).await)
+    }
+
+    /// The picture of `user`, a member of `org`: its bytes and type.
+    pub async fn member_picture(&self, org: &str, user: &str) -> Result<Fetched, Error> {
+        let token = self.signed_token()?;
+        self.call(self.cloud.member_picture(&token, org, user).await)
     }
 
     // --- The session ----------------------------------------------------------------------------

@@ -4,7 +4,9 @@ import type { Member } from "@/api";
 import { memberOf, nameOf, ordered } from "@/components/issues/people";
 
 function member(userId: string, email: string): Member {
-	return { userId, email, role: "member", createdAt: 1 };
+	// Named as a new account is: its email's part before the @.
+	const name = email.split("@").at(0) ?? email;
+	return { userId, email, name, pictureAt: null, role: "member", createdAt: 1 };
 }
 
 const jane = member("u1", "jane@acme.com");

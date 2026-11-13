@@ -22,6 +22,7 @@ mod refs;
 mod skills;
 mod strategy;
 
+use std::path::Path;
 use std::sync::Arc;
 
 use rmcp::handler::server::router::tool::ToolRouter;
@@ -39,7 +40,7 @@ use serde::{Deserialize, Serialize};
 use self::fit::fitted;
 use crate::account::Standing;
 use crate::analytics::costs::Costs;
-use crate::cloud::Member;
+use crate::cloud::{AccountChange, Member, User};
 use crate::coverage::BudgetCoverage;
 use crate::engagement::Revision;
 use crate::extension::Versions;
@@ -759,6 +760,13 @@ pub struct OrgArgs {
     pub org_id: String,
 }
 
+#[derive(Debug, Deserialize, JsonSchema)]
+#[serde(deny_unknown_fields)]
+pub struct PictureArgs {
+    /// The image's full path on this computer: "/Users/jane/Pictures/me.jpg".
+    pub path: String,
+}
+
 #[derive(Debug, Serialize, JsonSchema)]
 pub struct AccountView {
     pub account: Standing,
@@ -1145,7 +1153,7 @@ impl Server {
     }
 
     #[tool(
-        description = "Who is signed in to Xsocial's server on this device, as `account.state`: `signed-out` (every other tool is refused until the user signs in, in the window); `signed-in`, with the `user` (`id`, `email`), their `orgs` (each `id`, `name` and their `role` in it: admin or member) and `org`, the id of the one this device works in (null until they create or join one); or `unreachable`, with the `reason`: signed in, but the server could not be asked who as (offline), and the app works on. Signing in, creating an account, inviting and joining are done in the window, never here. For now the app's data stays on this machine; the org only says who it will belong to."
+        description = "Who is signed in to Xsocial's server on this device, as `account.state`: `signed-out` (every other tool is refused until the user signs in, in the window); `signed-in`, with the `user` (`id`, `email`, `name`: what the org sees them by, and `pictureAt`: when their picture was set, null when their initials show), their `orgs` (each `id`, `name` and their `role` in it: admin or member) and `org`, the id of the one this device works in (null until they create or join one); or `unreachable`, with the `reason`: signed in, but the server could not be asked who as (offline), and the app works on. Signing in, creating an account, inviting and joining are done in the window, never here. For now the app's data stays on this machine; the org only says who it will belong to."
     )]
     async fn get_account(&self) -> Result<Json<AccountView>, String> {
         let account = self.state.account().await.map_err(message)?;
@@ -1153,7 +1161,7 @@ impl Server {
     }
 
     #[tool(
-        description = "The members of one of the user's orgs (by its id from get_account's `orgs`), in the order they joined: each `userId`, `email`, `role` (admin or member) and when they joined (`createdAt`)."
+        description = "The members of one of the user's orgs (by its id from get_account's `orgs`), in the order they joined: each `userId`, `email`, `name` (what the org sees them by: call them by it), `pictureAt` (when their picture was set; null when their initials show), `role` (admin or member) and when they joined (`createdAt`)."
     )]
     async fn list_org_members(
         &self,
@@ -1165,6 +1173,41 @@ impl Server {
             .await
             .map_err(message)?;
         Ok(Json(MemberList { members }))
+    }
+
+    #[tool(
+        description = "Changes the signed-in user's details, each one left out kept: `name`, what their org sees them by (trimmed, 1 to 100 characters). Only when the user asks. Answers the account as get_account's `user` shows it."
+    )]
+    async fn update_account(
+        &self,
+        Parameters(change): Parameters<AccountChange>,
+    ) -> Result<Json<User>, String> {
+        self.state
+            .update_account(&change)
+            .await
+            .map(Json)
+            .map_err(message)
+    }
+
+    #[tool(
+        description = "Sets the signed-in user's picture, shown on their disc wherever their org sees them, to the image at `path` on this computer (a PNG, JPEG, GIF or WebP, up to 25 MB): its centre is cropped to a square and shrunk to 512 px. Only when the user asks, with a file they chose. Answers the account, its `pictureAt` now."
+    )]
+    async fn set_picture(
+        &self,
+        Parameters(args): Parameters<PictureArgs>,
+    ) -> Result<Json<User>, String> {
+        self.state
+            .set_picture_file(Path::new(&args.path))
+            .await
+            .map(Json)
+            .map_err(message)
+    }
+
+    #[tool(
+        description = "Takes the signed-in user's picture off, so their initials show again. Only when the user asks. Answers the account, its `pictureAt` null."
+    )]
+    async fn remove_picture(&self) -> Result<Json<User>, String> {
+        self.state.remove_picture().await.map(Json).map_err(message)
     }
 
     #[tool(
