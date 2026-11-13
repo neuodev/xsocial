@@ -56,3 +56,38 @@ export function engageOf(draft: Draft): Engage {
 export function isEmpty(draft: Draft): boolean {
 	return draft.reaction === null && !draft.repost && draft.comment.trim() === "";
 }
+
+/**
+ * One part of an engagement, as a schedule sends it (`Schedule`'s own fields of its part): a
+ * reaction, the repost, or a comment's words.
+ */
+export type Part =
+	| { part: "reaction"; reaction: Reaction }
+	| { part: "repost" }
+	| { part: "comment"; text: string };
+
+/**
+ * The parts `engage` sends, in the order the app schedules them (the reaction, the repost, then
+ * the comment, trimmed: core's `Engage::contents`), for a composer to show them queued at once,
+ * before the app answers with their times.
+ *
+ *   { like, repost, " Nice! " }        → [reaction like, repost, comment "Nice!"]
+ *   { no reaction, no repost, "Hi" }   → [comment "Hi"]
+ *   { no reaction, no repost, none }   → []
+ */
+export function partsOf(engage: Engage): Part[] {
+	const reaction: Part[] = engage.reaction === null ? [] : [reactionPart(engage.reaction)];
+	const repost: Part[] = engage.repost ? [{ part: "repost" }] : [];
+	return [...reaction, ...repost, ...commentPart(engage.comment)];
+}
+
+/** The reaction `reaction` as a part. */
+function reactionPart(reaction: Reaction): Part {
+	return { part: "reaction", reaction };
+}
+
+/** The comment as a part, trimmed; none for no comment, or only spaces. */
+function commentPart(comment: string | null): Part[] {
+	if (comment === null || comment.trim() === "") return [];
+	return [{ part: "comment", text: comment.trim() }];
+}

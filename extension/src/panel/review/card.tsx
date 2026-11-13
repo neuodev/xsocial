@@ -4,6 +4,7 @@ import {
 	type Choice,
 	type Engagement,
 	type EngagementSource,
+	type Part as PartSent,
 	postUrl,
 	type Response,
 	type Schedule,
@@ -30,10 +31,11 @@ import {
 	Trash2,
 	Undo2,
 } from "lucide-react";
-import { type ReactNode, useState } from "react";
+import { type ReactNode, useOptimistic, useState } from "react";
 
 import { Compose, CopyButton } from "@/panel/review/compose";
 import type { Acts, Schedule as ScheduleIt, Shelf } from "@/panel/review/load";
+import { type Queue, type Queued, queuedStanding, withQueued } from "@/panel/review/queued";
 import { Responses } from "@/panel/review/responses";
 
 const when = new Intl.DateTimeFormat(undefined, { dateStyle: "medium", timeStyle: "short" });
@@ -42,32 +44,41 @@ const when = new Intl.DateTimeFormat(undefined, { dateStyle: "medium", timeStyle
 export const TO_POST = "Go to the post";
 export const IN_THIS_TAB = "Opens it in this tab, beside the panel.";
 
+/** What a card takes. */
 type CardProps = {
+	/** The activity, with its proposal, schedules and engagements. */
 	card: ActivityCard;
-	// The shelf it is listed on, null for To review itself: under Snoozed, Back to To review
-	// takes Snooze's place; under Archived, Unarchive and Delete take the place of the rest.
+	/**
+	 * The shelf it is listed on, null for To review itself: under Snoozed, Back to To review takes
+	 * Snooze's place; under Archived, Unarchive and Delete take the place of the rest.
+	 */
 	shelf: Shelf | null;
+	/** What its buttons do to it, each taking it off the list at once (load.ts). */
 	acts: Acts;
-	// Schedules what the user composed under "Xsocial suggests" (compose.tsx).
+	/** Schedules what the user composed under "Xsocial suggests" (compose.tsx). */
 	schedule: ScheduleIt;
 };
 
-// One activity to review, as a to-do for the user on LinkedIn, read top to bottom:
-//
-//   (JD) Jane Doe · posted 2 hr. ago                     ✦ → 🗄 ⏰ ✓  ← small ghost icons
-//   [High] [Funding]: how much it matters and its tags, when it has any
-//   what it is about, in a line or two, then "Show post", which folds out the post (or the
-//   comment, under the post it is on); the post itself when Xsocial wrote no such line (`Gist`)
-//   ─ Xsocial suggests: why, then what to send, to change and schedule: the reaction and
-//     repost, one of its comments (or replies) to edit, Schedule, Post now and Copy (compose.tsx)
-//   ─ Scheduled: what the app will send for it
-//   ─ Done on LinkedIn: what was done, by whom
-//
-// The icons open the agent on a new chat about the proposal, to revise it together (as the
-// desktop window's "Revise with Xsocial" does), open the post in the tab beside the panel, then
-// act on the activity as its shelf allows (`Actions`): archive, snooze and settle it.
+/**
+ * One activity to review, as a to-do for the user on LinkedIn, read top to bottom:
+ *
+ *   (JD) Jane Doe · posted 2 hr. ago                     ✦ → 🗄 ⏰ ✓  ← small ghost icons
+ *   [High] [Funding]: how much it matters and its tags, when it has any
+ *   what it is about, in a line or two, then "Show post", which folds out the post (or the
+ *   comment, under the post it is on); the post itself when Xsocial wrote no such line (`Gist`)
+ *   ─ Xsocial suggests: why, then what to send, to change and schedule: the reaction and
+ *     repost, one of its comments (or replies) to edit, Schedule, Post now and Copy (compose.tsx)
+ *   ─ Scheduled: what the app will send for it, and what was just sent, queued (queued.ts)
+ *   ─ Done on LinkedIn: what was done, by whom
+ *
+ * The icons open the agent on a new chat about the proposal, to revise it together (as the
+ * desktop window's "Revise with Xsocial" does), open the post in the tab beside the panel, then
+ * act on the activity as its shelf allows (`Actions`): archive, snooze and settle it.
+ */
 export function Card({ card, shelf, acts, schedule }: CardProps) {
-	const { activity } = card;
+	const activity = card.activity;
+	/** What its composer sent, shown at once under Scheduled until the list is read again. */
+	const [queued, queue] = useOptimistic<Queued[], Queued>([], withQueued);
 	return (
 		<li className="flex flex-col gap-2.5 rounded-md border border-hairline bg-canvas-elevated px-4 py-3">
 			<div className="flex items-center gap-2">
@@ -80,8 +91,8 @@ export function Card({ card, shelf, acts, schedule }: CardProps) {
 			</div>
 			<Labels importance={activity.importance} tags={activity.tags} />
 			<Gist activity={activity} />
-			<Suggested card={card} schedule={schedule} />
-			<Scheduled schedules={card.schedules} />
+			<Suggested card={card} schedule={schedule} queue={queue} />
+			<Scheduled schedules={card.schedules} queued={queued} />
 			<Engaged engagements={card.engagements} responses={card.responses} />
 		</li>
 	);
@@ -367,13 +378,23 @@ function Section({ title, children }: { title: string; children: ReactNode }) {
 	);
 }
 
-// What Xsocial suggests, to compose what goes out and schedule it (compose.tsx); nothing while
-// it proposed nothing.
-function Suggested({ card, schedule }: { card: ActivityCard; schedule: ScheduleIt }) {
+/**
+ * What Xsocial suggests, to compose what goes out and schedule it (compose.tsx), what it sends
+ * shown queued at once (`queue`); nothing while it proposed nothing.
+ */
+function Suggested({
+	card,
+	schedule,
+	queue,
+}: {
+	card: ActivityCard;
+	schedule: ScheduleIt;
+	queue: Queue;
+}) {
 	if (card.proposal === null) return null;
 	return (
 		<Section title="Xsocial suggests">
-			<Compose card={card} schedule={schedule} />
+			<Compose card={card} schedule={schedule} queue={queue} />
 		</Section>
 	);
 }
@@ -406,21 +427,53 @@ function Pick({ pick }: { pick: boolean }) {
 	);
 }
 
-// What the app will send for the activity through Publora, or failed to. One sent shows under
-// Done on LinkedIn instead, and a cancelled one never goes out, so both are left out.
-function Scheduled({ schedules }: { schedules: Schedule[] }) {
+/**
+ * What the app will send for the activity through Publora, or failed to, then what the composer
+ * just sent, queued, until the list is read again with it. One sent shows under Done on LinkedIn
+ * instead, and a cancelled one never goes out, so both are left out.
+ */
+function Scheduled({ schedules, queued }: { schedules: Schedule[]; queued: Queued[] }) {
 	const waiting = schedules.filter(
 		(schedule) => schedule.status !== "done" && schedule.status !== "cancelled",
 	);
-	if (waiting.length === 0) return null;
+	if (waiting.length === 0 && queued.length === 0) return null;
 	return (
 		<Section title="Scheduled">
 			<ul className="flex flex-col gap-2">
 				{waiting.map((schedule) => (
 					<ScheduleItem key={schedule.id} schedule={schedule} />
 				))}
+				{queued.map((sent) => (
+					<QueuedItems key={`queued-${sent.at}`} queued={sent} />
+				))}
 			</ul>
 		</Section>
+	);
+}
+
+/** What one send queued, a line per part. */
+function QueuedItems({ queued }: { queued: Queued }) {
+	return queued.parts.map((part) => (
+		<QueuedItem key={part.part} part={part} sending={queued.sending} />
+	));
+}
+
+/**
+ * A part just sent, before the app answers with its schedule: what it sends, and "Queued" (or
+ * "Sending now…"), without a time, which the app paces it at.
+ *
+ *   👍 Reacts with Like
+ *      Queued
+ */
+function QueuedItem({ part, sending }: { part: PartSent; sending: boolean }) {
+	return (
+		<li className="flex items-start gap-2">
+			<PartIcon of={part} />
+			<div className="flex min-w-0 flex-1 flex-col gap-1">
+				<Part of={part} reacted="Reacts with" reposted="Reposts it" />
+				<span className="text-body-sm text-mute">{queuedStanding(sending)}</span>
+			</div>
+		</li>
 	);
 }
 
@@ -519,7 +572,8 @@ function EngagementItem({
 }
 
 // A schedule or an engagement: what each is, tagged by its part.
-type Made = Schedule | Engagement;
+/** Something a line describes by its part: a schedule, an engagement, or a part just queued. */
+type Made = Schedule | Engagement | PartSent;
 
 function PartIcon({ of }: { of: Made }) {
 	const className = "mt-0.5 size-4 shrink-0 text-mute";

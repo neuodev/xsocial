@@ -19,8 +19,9 @@ import type { Shelf } from "@/components/feed/filters";
 import { ActivityRow, Inbox, InboxSkeleton } from "@/components/feed/inbox";
 import { Settle } from "@/components/feed/settle";
 import { Snooze, Wake } from "@/components/feed/snooze";
-import { ScheduleLine } from "@/components/schedules/line";
+import { QueuedLine, ScheduleLine } from "@/components/schedules/line";
 import { type Item, ItemContext, partOf, useItem, useLeaving } from "@/hooks/optimistic/item";
+import { QueueContext, type Queued, useQueued } from "@/hooks/optimistic/queued";
 import { usePages } from "@/hooks/pages";
 
 /**
@@ -207,19 +208,26 @@ function ReviewDetail({
 	);
 }
 
-/** The activity open's parts, top to bottom, as `ReviewDetail` draws them. */
+/**
+ * The activity open's parts, top to bottom, as `ReviewDetail` draws them. What its composer
+ * schedules shows under Scheduled at once, queued (hooks/optimistic/queued.ts), until the list
+ * loads again with the schedules the app made.
+ */
 function Detail({ card, shelf }: { card: ActivityCardData; shelf: Shelf | null }) {
+	const [queued, queue] = useQueued();
 	return (
-		<article className="flex flex-col pb-6">
-			<ActivityBody activity={card.activity} />
-			<Part>
-				<Scheduled schedules={card.schedules} />
-			</Part>
-			<Part>
-				<Engaged engagements={card.engagements} />
-			</Part>
-			<Suggested proposal={card.proposal} card={card} shelf={shelf} />
-		</article>
+		<QueueContext value={queue}>
+			<article className="flex flex-col pb-6">
+				<ActivityBody activity={card.activity} />
+				<Part>
+					<Scheduled schedules={card.schedules} queued={queued} />
+				</Part>
+				<Part>
+					<Engaged engagements={card.engagements} />
+				</Part>
+				<Suggested proposal={card.proposal} card={card} shelf={shelf} />
+			</article>
+		</QueueContext>
 	);
 }
 
@@ -298,14 +306,15 @@ function SnoozeControl({ card, snoozed }: { card: ActivityCardData; snoozed: boo
 }
 
 /**
- * What the app will send for the activity, or sent, the earliest scheduled first. A cancelled
- * one is left out: it never went out and never will. A line's actions act on it alone, the
- * activity staying in the list (`partOf`): one cancelled reads "Cancelled" until the list loads.
+ * What the app will send for the activity, or sent, the earliest scheduled first, then what the
+ * composer just sent, queued, until the app answers with it. A cancelled one is left out: it never
+ * went out and never will. A line's actions act on it alone, the activity staying in the list
+ * (`partOf`): one cancelled reads "Cancelled" until the list loads.
  */
-function Scheduled({ schedules }: { schedules: Schedule[] }) {
+function Scheduled({ schedules, queued }: { schedules: Schedule[]; queued: Queued[] }) {
 	const item = useItem();
 	const shown = schedules.filter((schedule) => schedule.status !== "cancelled");
-	if (shown.length === 0) return null;
+	if (shown.length === 0 && queued.length === 0) return null;
 	return (
 		<section className="flex flex-col gap-2">
 			<h3 className="font-mono text-eyebrow text-mute uppercase">Scheduled</h3>
@@ -314,8 +323,18 @@ function Scheduled({ schedules }: { schedules: Schedule[] }) {
 					{shown.map((schedule) => (
 						<ScheduleLine key={schedule.id} schedule={schedule} />
 					))}
+					{queued.map((sent) => (
+						<QueuedLines key={`queued-${sent.at}`} queued={sent} />
+					))}
 				</ul>
 			</ItemContext>
 		</section>
 	);
+}
+
+/** What one send queued, a line per part. */
+function QueuedLines({ queued }: { queued: Queued }) {
+	return queued.parts.map((part) => (
+		<QueuedLine key={part.part} part={part} sending={queued.sending} />
+	));
 }

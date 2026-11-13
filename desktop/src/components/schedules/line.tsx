@@ -1,3 +1,4 @@
+import type { Part } from "@xsocial/common";
 import { Clamped, IconButton, REACTION_LOOKS } from "@xsocial/ui";
 import { MessageSquare, Repeat2, RotateCcw, X } from "lucide-react";
 import { startTransition, useOptimistic } from "react";
@@ -38,11 +39,37 @@ export function ScheduleLine({ schedule }: { schedule: Schedule }) {
 }
 
 /**
+ * A part just sent from the composer, before the app answers with its schedule: what it sends,
+ * and "Queued" (or "Sending now…", posted now), without a time, which the app paces it at; no
+ * Cancel until the app has it (hooks/optimistic/queued.ts).
+ *
+ *   👍 Reacts with Like                           Queued
+ *   💬 "Well said, Jane!"                         Sending now…
+ */
+export function QueuedLine({ part, sending }: { part: Part; sending: boolean }) {
+	return (
+		<li className="flex items-start gap-3">
+			<PartIcon schedule={part} className={`mt-0.5 ${ICON}`} />
+			<div className="flex min-w-0 flex-1 flex-col gap-1">
+				<What schedule={part} />
+				<span className="text-body-sm text-mute">{queuedStanding(sending)}</span>
+			</div>
+		</li>
+	);
+}
+
+/** Where a queued part stands: sending, posted now; else waiting for its turn. */
+function queuedStanding(sending: boolean): string {
+	if (sending) return "Sending now…";
+	return "Queued";
+}
+
+/**
  * What it sends as an icon: the reaction's own, the repost's arrows, a comment's bubble, grey.
  * `className` sizes and places it: 16px a hair down to sit on the line's first row here
  * (`mt-0.5 size-4`), 12px in a row of the Schedules list (`size-3`), as small as its text.
  */
-export function PartIcon({ schedule, className }: { schedule: Schedule; className: string }) {
+export function PartIcon({ schedule, className }: { schedule: Part; className: string }) {
 	const look = `shrink-0 text-mute ${className}`;
 	if (schedule.part === "reaction") {
 		const ReactionIcon = REACTION_LOOKS[schedule.reaction].Icon;
@@ -53,7 +80,7 @@ export function PartIcon({ schedule, className }: { schedule: Schedule; classNam
 }
 
 /** What it sends: the reaction, the repost, or the comment's own words. */
-function What({ schedule }: { schedule: Schedule }) {
+function What({ schedule }: { schedule: Part }) {
 	if (schedule.part === "reaction") {
 		return (
 			<span className="text-body-md text-ink">
