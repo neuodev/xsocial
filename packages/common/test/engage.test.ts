@@ -1,7 +1,7 @@
 import { describe, expect, it } from "vitest";
 
 import type { Proposal } from "@/app/proposals";
-import { type Draft, engageOf, isEmpty, suggested } from "@/engage";
+import { type Draft, engageOf, isEmpty, partsOf, suggested } from "@/engage";
 import { ActivityIdSchema, ProposalIdSchema } from "@/ids";
 
 // A post Xsocial suggests reacting to with Insightful and commenting on, its pick "Agreed.".
@@ -64,5 +64,26 @@ describe("engageOf and isEmpty", () => {
 
 	it("is empty with no reaction, no repost and no words", () => {
 		expect(isEmpty({ reaction: null, repost: false, comment: " " })).toBe(true);
+	});
+});
+
+describe("partsOf", () => {
+	it("lists the reaction, the repost, then the comment trimmed, as the app schedules them", () => {
+		expect(partsOf({ reaction: "like", repost: true, comment: " Nice! " })).toEqual([
+			{ part: "reaction", reaction: "like" },
+			{ part: "repost" },
+			{ part: "comment", text: "Nice!" },
+		]);
+	});
+
+	it("lists a reply's comment alone", () => {
+		expect(partsOf({ reaction: null, repost: false, comment: "Hi" })).toEqual([
+			{ part: "comment", text: "Hi" },
+		]);
+	});
+
+	it("lists nothing for nothing to send, or a comment of only spaces", () => {
+		expect(partsOf({ reaction: null, repost: false, comment: null })).toEqual([]);
+		expect(partsOf({ reaction: null, repost: false, comment: "  " })).toEqual([]);
 	});
 });
