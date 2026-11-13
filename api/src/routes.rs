@@ -55,6 +55,12 @@
 //! GET    /v1/orgs/<org>/companies/<id>/leads  a page of its leads (?from=&limit=)
 //! POST   /v1/orgs/<org>/companies/<id>/leads  link leads to it
 //! POST   /v1/orgs/<org>/companies/<id>/leads/remove  unlink leads from it
+//! PUT    /v1/orgs/<org>/leads/<id>/tags       set a lead's tags
+//! PUT    /v1/orgs/<org>/companies/<id>/tags   set a company's tags
+//! GET    /v1/orgs/<org>/lead-tags             its lead tags (company-tags: its company tags)
+//! POST   /v1/orgs/<org>/lead-tags             add one
+//! PUT    /v1/orgs/<org>/lead-tags/<id>        rename and redescribe one
+//! DELETE /v1/orgs/<org>/lead-tags/<id>        remove one
 //! GET    /v1/orgs/<org>/blacklist             its blacklisted profiles
 //! POST   /v1/orgs/<org>/blacklist             blacklist profiles
 //! DELETE /v1/orgs/<org>/blacklist             take one off it (?profile=)
@@ -286,6 +292,7 @@
 
 use worker::Method;
 use xsocial_core::changes::{Topic, topics_of};
+use xsocial_core::tagging::Subject;
 
 /// An action of the API, with the ids its path names.
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -449,6 +456,32 @@ pub enum Route<'a> {
     LeadCompanies {
         org: &'a str,
         lead: &'a str,
+    },
+    SubjectTags {
+        org: &'a str,
+        subject: Subject,
+    },
+    AddSubjectTag {
+        org: &'a str,
+        subject: Subject,
+    },
+    UpdateSubjectTag {
+        org: &'a str,
+        subject: Subject,
+        tag: &'a str,
+    },
+    RemoveSubjectTag {
+        org: &'a str,
+        subject: Subject,
+        tag: &'a str,
+    },
+    TagLead {
+        org: &'a str,
+        lead: &'a str,
+    },
+    TagCompany {
+        org: &'a str,
+        company: &'a str,
     },
     Blacklist(&'a str),
     AddToBlacklist(&'a str),
@@ -1208,6 +1241,30 @@ pub fn route<'a>(method: &Method, path: &'a str) -> Routed<'a> {
         ["v1", "orgs", org, "companies", company, "leads", "remove"] => {
             to(&[(Method::Post, Route::UnlinkLeads { org, company })])
         }
+        ["v1", "orgs", org, "leads", lead, "tags"] => {
+            to(&[(Method::Put, Route::TagLead { org, lead })])
+        }
+        ["v1", "orgs", org, "companies", company, "tags"] => {
+            to(&[(Method::Put, Route::TagCompany { org, company })])
+        }
+        // "lead-tags" → the lead tags, "company-tags" → the company tags.
+        ["v1", "orgs", org, set @ ("lead-tags" | "company-tags")] => {
+            let subject = subject_of(set);
+            to(&[
+                (Method::Get, Route::SubjectTags { org, subject }),
+                (Method::Post, Route::AddSubjectTag { org, subject }),
+            ])
+        }
+        ["v1", "orgs", org, set @ ("lead-tags" | "company-tags"), tag] => {
+            let subject = subject_of(set);
+            to(&[
+                (Method::Put, Route::UpdateSubjectTag { org, subject, tag }),
+                (
+                    Method::Delete,
+                    Route::RemoveSubjectTag { org, subject, tag },
+                ),
+            ])
+        }
         ["v1", "orgs", org, "notes", note] => to(&[
             (Method::Put, Route::UpdateNote { org, note }),
             (Method::Delete, Route::RemoveNote { org, note }),
@@ -1855,6 +1912,15 @@ fn pick<'a>(method: &Method, routes: &[(Method, Route<'a>)]) -> Routed<'a> {
         })
 }
 
+/// Whose tags a path's set is: "lead-tags" → leads', "company-tags" → companies'. The router
+/// only passes those two.
+fn subject_of(set: &str) -> Subject {
+    match set {
+        "company-tags" => Subject::Company,
+        _ => Subject::Lead,
+    }
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -2022,6 +2088,56 @@ mod tests {
                 Route::LeadCompanies {
                     org: "o",
                     lead: "l",
+                },
+            ),
+            (
+                Method::Put,
+                "/v1/orgs/o/leads/l/tags",
+                Route::TagLead {
+                    org: "o",
+                    lead: "l",
+                },
+            ),
+            (
+                Method::Put,
+                "/v1/orgs/o/companies/c/tags",
+                Route::TagCompany {
+                    org: "o",
+                    company: "c",
+                },
+            ),
+            (
+                Method::Get,
+                "/v1/orgs/o/lead-tags",
+                Route::SubjectTags {
+                    org: "o",
+                    subject: Subject::Lead,
+                },
+            ),
+            (
+                Method::Post,
+                "/v1/orgs/o/company-tags",
+                Route::AddSubjectTag {
+                    org: "o",
+                    subject: Subject::Company,
+                },
+            ),
+            (
+                Method::Put,
+                "/v1/orgs/o/company-tags/t",
+                Route::UpdateSubjectTag {
+                    org: "o",
+                    subject: Subject::Company,
+                    tag: "t",
+                },
+            ),
+            (
+                Method::Delete,
+                "/v1/orgs/o/lead-tags/t",
+                Route::RemoveSubjectTag {
+                    org: "o",
+                    subject: Subject::Lead,
+                    tag: "t",
                 },
             ),
             (Method::Get, "/v1/orgs/o/companies", Route::Companies("o")),

@@ -44,6 +44,7 @@ pub mod sessions;
 pub mod settings;
 pub mod skills;
 pub mod strategies;
+pub mod tagging;
 pub mod tags;
 pub mod throttles;
 pub mod users;
@@ -52,6 +53,7 @@ pub mod views;
 pub mod webhooks;
 
 use worker::{D1Database, D1PreparedStatement, D1Result, D1Type};
+use xsocial_core::tagging::Subject;
 
 /// The database.
 pub struct Db {
@@ -247,6 +249,16 @@ impl Db {
         tags::Tags { db: self }
     }
 
+    /// The lead tags or company tags, by `subject`.
+    pub fn subject_tags(&self, subject: Subject) -> tagging::tags::SubjectTags<'_> {
+        tagging::tags::SubjectTags { db: self, subject }
+    }
+
+    /// What each lead or company is tagged with, by `subject`.
+    pub fn subject_tag_links(&self, subject: Subject) -> tagging::links::SubjectTagLinks<'_> {
+        tagging::links::SubjectTagLinks { db: self, subject }
+    }
+
     pub fn throttles(&self) -> throttles::Throttles<'_> {
         throttles::Throttles { db: self }
     }
@@ -284,6 +296,24 @@ impl Db {
         statements: Vec<D1PreparedStatement>,
     ) -> worker::Result<Vec<D1Result>> {
         self.d1.batch(statements).await
+    }
+}
+
+/// A list of texts as a row holds it: the JSON text a statement aggregated
+/// (`json_group_array`, D1 answering it as text), or a list already, as it reads back from its
+/// own JSON. Declared `#[serde(default, deserialize_with = "…::text_list")]`.
+///
+///   `"[\"t1\",\"t2\"]"` → `["t1", "t2"]`; `["t1"]` → `["t1"]`; `"nope"` → an error
+fn text_list<'de, D: serde::Deserializer<'de>>(deserializer: D) -> Result<Vec<String>, D::Error> {
+    #[derive(serde::Deserialize)]
+    #[serde(untagged)]
+    enum Given {
+        Text(String),
+        List(Vec<String>),
+    }
+    match <Given as serde::Deserialize>::deserialize(deserializer)? {
+        Given::List(list) => Ok(list),
+        Given::Text(text) => serde_json::from_str(&text).map_err(serde::de::Error::custom),
     }
 }
 

@@ -121,6 +121,9 @@ pub struct Lead {
     pub removed_at: Option<i64>,
     /// When its owner put it aside: off the list, out of runs and the review; `None` while on it.
     pub archived_at: Option<i64>,
+    /// The org's lead tags it has (models/tagging), in no order.
+    #[serde(default, deserialize_with = "super::text_list")]
+    pub tag_ids: Vec<String>,
 }
 
 /// What the page a lead was added from shows of them: its canonical profile, and the rest each
@@ -143,10 +146,13 @@ pub struct Page {
     pub next: Option<String>,
 }
 
-/// The columns of a [`Lead`], as its fields are named.
+/// The columns of a [`Lead`], as its fields are named; its tags as a JSON list,
+/// `'["t1","t2"]'`, `'[]'` for none.
 const LEAD: &str = "id, owner_id AS ownerId, linkedin_url AS linkedinUrl, name,
                     picture_url AS pictureUrl, headline, location, created_at AS createdAt,
-                    removed_at AS removedAt, archived_at AS archivedAt";
+                    removed_at AS removedAt, archived_at AS archivedAt,
+                    (SELECT json_group_array(tag_id) FROM lead_tag_links
+                     WHERE lead_tag_links.lead_id = leads.id) AS tagIds";
 
 /// The most words a search matches on, so its statement stays within D1's 100 bound values.
 pub const MAX_WORDS: usize = 20;

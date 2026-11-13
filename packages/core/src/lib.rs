@@ -46,6 +46,7 @@ pub mod scrapes;
 pub mod settings;
 pub mod skills;
 pub mod strategy;
+pub mod tagging;
 pub mod tags;
 
 /// The crates `text_enum!` writes its impls with, reached through this crate

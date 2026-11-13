@@ -33,11 +33,13 @@ struct Count {
 }
 
 /// The columns of a [`Lead`], as its fields are named, from `leads` (as models/leads.rs reads
-/// them, each named with its table, as these reads join `employees`).
+/// them, each named with its table, as these reads join `employees`), its tags as a JSON list.
 const LEAD: &str = "leads.id, leads.owner_id AS ownerId, leads.linkedin_url AS linkedinUrl,
                     leads.name, leads.picture_url AS pictureUrl, leads.headline, leads.location,
                     leads.created_at AS createdAt, leads.removed_at AS removedAt,
-                    leads.archived_at AS archivedAt";
+                    leads.archived_at AS archivedAt,
+                    (SELECT json_group_array(tag_id) FROM lead_tag_links
+                     WHERE lead_tag_links.lead_id = leads.id) AS tagIds";
 
 impl Employees<'_> {
     /// Links `org`'s leads `named`, on the list or archived, to its company `company`, as `user`
