@@ -20,6 +20,7 @@ mod chrome;
 mod claude;
 mod cloud;
 mod commands;
+mod companies;
 mod copies;
 mod coverage;
 mod db;
@@ -270,6 +271,24 @@ pub fn run() {
             commands::projects::add_project,
             commands::projects::update_project,
             commands::projects::remove_project,
+            commands::companies::companies,
+            commands::companies::company,
+            commands::companies::find_company,
+            commands::companies::follow_company,
+            commands::companies::look_up_company,
+            commands::companies::company_item,
+            commands::companies::assign_company,
+            commands::companies::remove_company,
+            commands::companies::company_leads,
+            commands::companies::link_leads,
+            commands::companies::unlink_leads,
+            commands::companies::lead_companies,
+            commands::tagging::subject_tags,
+            commands::tagging::add_subject_tag,
+            commands::tagging::update_subject_tag,
+            commands::tagging::remove_subject_tag,
+            commands::tagging::tag_lead,
+            commands::tagging::tag_company,
             commands::issues::issue_labels,
             commands::issues::add_issue_label,
             commands::issues::rename_issue_label,

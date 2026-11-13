@@ -105,11 +105,12 @@ struct Unlinked {
 
 /// `GET /v1/orgs/<org>/companies?search=&assignee=&from=&limit=`: a page of the companies, the
 /// latest added first, holding every word of `search` in their name, tagline, industries,
-/// headquarters, website or page; assigned to the member `assignee`, or to no one with
-/// `assignee=none`, or anyone's without it; from the company `from` on (the previous page's
+/// headquarters, website or page; assigned to the member `assignee` (the user with
+/// `assignee=me`), or to no one with `assignee=none`, or anyone's without it; from the company
+/// `from` on (the previous page's
 /// `next`), `limit` (1 to 100, 50 by default) at most.
 pub async fn list(org: &str, request: &mut Request, call: &Call<'_>) -> Result<Response, Refusal> {
-    orgs::enter(request, call, org).await?;
+    let entered = orgs::enter(request, call, org).await?;
 
     // "Acme  Cloud" → ["acme", "cloud"], at most 20 words.
     let search = http::query(request, "search")?;
@@ -122,11 +123,13 @@ pub async fn list(org: &str, request: &mut Request, call: &Call<'_>) -> Result<R
         .map(str::to_string)
         .collect();
 
-    // No `assignee` → anyone's; "none" → no one's; anything else → that member's.
+    // No `assignee` → anyone's; "none" → no one's; "me" → the user's; anything else → that
+    // member's, as issues' lists read it (issues/rules.rs, `assignee_of`).
     let assignee = http::query(request, "assignee")?;
     let assigned = match assignee.as_deref() {
         None => Assigned::Anyone,
         Some("none") => Assigned::NoOne,
+        Some("me") => Assigned::To(&entered.user),
         Some(member) => Assigned::To(member),
     };
 

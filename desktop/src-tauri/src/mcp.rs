@@ -11,6 +11,7 @@
 
 mod annotations;
 mod assets;
+mod companies;
 mod content;
 mod fit;
 mod github;
@@ -21,6 +22,7 @@ mod pulls;
 mod refs;
 mod skills;
 mod strategy;
+mod tagging;
 
 use std::path::Path;
 use std::sync::Arc;
@@ -195,6 +197,8 @@ const BACK_UP_FIRST: &str = "Xsocial is moving this computer's data to the cloud
 /// | `projects_router()` | the projects the org's issues belong to (mcp/projects.rs)  |
 /// | `pulls_router()`   | the pull requests carrying out the org's issues (mcp/pulls.rs) |
 /// | `annotations_router()` | the highlights and comments on PRs' lines (mcp/annotations.rs) |
+/// | `companies_router()` | the companies followed and their leads (mcp/companies.rs)  |
+/// | `tagging_router()` | the lead tags and company tags, and tagging (mcp/tagging.rs) |
 /// | `page_router()`   | reading the page the user shared from Chrome (src/page.rs)  |
 /// | `chat_router()`    | chatting with the Xsocial agent (src/assistant.rs)          |
 ///
@@ -1127,6 +1131,8 @@ impl Server {
                 + Self::projects_router()
                 + Self::pulls_router()
                 + Self::annotations_router()
+                + Self::companies_router()
+                + Self::tagging_router()
                 + Self::page_router(),
             extension_router: Self::tool_router()
                 + Self::content_router()
@@ -1140,6 +1146,8 @@ impl Server {
                 + Self::projects_router()
                 + Self::pulls_router()
                 + Self::annotations_router()
+                + Self::companies_router()
+                + Self::tagging_router()
                 + Self::page_router()
                 + Self::chat_router(),
         }
@@ -3297,7 +3305,9 @@ mod tests {
             + Server::issues_router()
             + Server::projects_router()
             + Server::pulls_router()
-            + Server::annotations_router())
+            + Server::annotations_router()
+            + Server::companies_router()
+            + Server::tagging_router())
         .list_all()
         .into_iter()
         .map(|tool| tool.name.to_string())
@@ -3378,6 +3388,24 @@ mod tests {
             "update_project",
             "edit_project",
             "remove_project",
+            "list_companies",
+            "get_company",
+            "find_company",
+            "follow_company",
+            "look_up_company",
+            "get_company_item",
+            "assign_company",
+            "remove_company",
+            "list_company_leads",
+            "link_leads_to_company",
+            "unlink_leads_from_company",
+            "list_lead_companies",
+            "list_subject_tags",
+            "add_subject_tag",
+            "update_subject_tag",
+            "remove_subject_tag",
+            "set_lead_tags",
+            "set_company_tags",
             "list_issue_labels",
             "add_issue_label",
             "rename_issue_label",
@@ -3543,6 +3571,8 @@ mod tests {
             + Server::projects_router()
             + Server::pulls_router()
             + Server::annotations_router()
+            + Server::companies_router()
+            + Server::tagging_router()
             + Server::page_router()
             + Server::chat_router();
 

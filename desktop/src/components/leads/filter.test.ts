@@ -31,6 +31,7 @@ const lead = (id: string, name: string | null, slug: string): Lead => ({
 	createdAt: 1791000000000,
 	removedAt: null,
 	archivedAt: null,
+	tagIds: [],
 });
 
 const jane = lead("a", "Jane Doe", "jane-doe-42");

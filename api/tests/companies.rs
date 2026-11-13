@@ -195,6 +195,7 @@ fn pages_through_the_companies_latest_first_and_searches_them(test: &Test) {
         .by(&jane)
         .companies(&org, &format!("?assignee={}", omar.id));
     let (no_ones, _) = test.by(&jane).companies(&org, "?assignee=none");
+    let (omars_own, _) = test.by(&omar).companies(&org, "?assignee=me");
 
     assert_eq!(first, [page("acme-cloud"), page("c")]);
     assert_eq!(body["total"], 4);
@@ -202,6 +203,7 @@ fn pages_through_the_companies_latest_first_and_searches_them(test: &Test) {
     assert_eq!(last["next"], Value::Null);
     assert_eq!(searched, [page("acme-cloud")]);
     assert_eq!(omars, [page("acme-cloud")]);
+    assert_eq!(omars_own, [page("acme-cloud")], "the user's own");
     assert!(no_ones.is_empty());
 }
 

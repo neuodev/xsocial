@@ -13,6 +13,7 @@
 
 pub mod annotations;
 pub mod assets;
+pub mod companies;
 pub mod content;
 pub mod github;
 pub mod issues;
@@ -25,6 +26,7 @@ pub mod pulls;
 pub mod refs;
 pub mod skills;
 pub mod strategy;
+pub mod tagging;
 
 use std::sync::Arc;
 
