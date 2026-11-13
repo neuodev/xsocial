@@ -137,8 +137,13 @@ impl As<'_> {
     /// Posts `bytes` of type `mime` to `path`, as a file's upload is: its answer, as JSON (an
     /// empty body as `Value::Null`).
     pub fn upload(&self, path: &str, mime: &str, bytes: Vec<u8>) -> Answer {
+        self.send_bytes(Method::POST, path, mime, bytes)
+    }
+
+    /// Like [`upload`](Self::upload), with `method`: `PUT /v1/me/picture` sets a picture.
+    pub fn send_bytes(&self, method: Method, path: &str, mime: &str, bytes: Vec<u8>) -> Answer {
         let answer = self.test.api.call_bytes(
-            Method::POST,
+            method,
             path,
             &self.test.ip(),
             &self.person.token,

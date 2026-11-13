@@ -15,6 +15,8 @@
 //! GET    /v1/me                               who is signed in
 //! PUT    /v1/me                               change one's details (name), each left out kept
 //! PUT    /v1/me/password                      change one's password
+//! PUT    /v1/me/picture                       set one's picture: its bytes
+//! DELETE /v1/me/picture                       take it off: one's initials show
 //!
 //! POST   /v1/orgs                             create an org
 //! GET    /v1/orgs                             the user's orgs
@@ -24,6 +26,7 @@
 //! GET    /v1/orgs/<org>/members               its members
 //! PUT    /v1/orgs/<org>/members/<user>        change a member's role             (admins)
 //! DELETE /v1/orgs/<org>/members/<user>        remove a member, or leave
+//! GET    /v1/orgs/<org>/members/<user>/picture  a member's picture (?v=<pictureAt>)
 //! POST   /v1/orgs/<org>/invitations           invite: make a code                (admins)
 //! GET    /v1/orgs/<org>/invitations           its open invitations               (admins)
 //! DELETE /v1/orgs/<org>/invitations/<id>      revoke one                         (admins)
@@ -291,6 +294,10 @@ pub enum Route<'a> {
     ChangePassword,
     /// `PUT /v1/me`: the user's details, each one left out kept (accounts.rs, `update`).
     UpdateMe,
+    /// `PUT /v1/me/picture`: the user's picture, its bytes (accounts.rs, `set_picture`).
+    SetPicture,
+    /// `DELETE /v1/me/picture`: back to their initials (accounts.rs, `remove_picture`).
+    RemovePicture,
 
     CreateOrg,
     Orgs,
@@ -303,6 +310,11 @@ pub enum Route<'a> {
         user: &'a str,
     },
     RemoveMember {
+        org: &'a str,
+        user: &'a str,
+    },
+    /// `GET /v1/orgs/<org>/members/<user>/picture` (pictures.rs, `get`).
+    MemberPicture {
         org: &'a str,
         user: &'a str,
     },
@@ -1041,6 +1053,10 @@ pub fn route<'a>(method: &Method, path: &'a str) -> Routed<'a> {
         ["v1", "sessions", id] => to(&[(Method::Delete, Route::EndSession(id))]),
         ["v1", "me"] => to(&[(Method::Get, Route::Me), (Method::Put, Route::UpdateMe)]),
         ["v1", "me", "password"] => to(&[(Method::Put, Route::ChangePassword)]),
+        ["v1", "me", "picture"] => to(&[
+            (Method::Put, Route::SetPicture),
+            (Method::Delete, Route::RemovePicture),
+        ]),
 
         ["v1", "orgs"] => to(&[(Method::Post, Route::CreateOrg), (Method::Get, Route::Orgs)]),
         ["v1", "invitations", "accept"] => to(&[(Method::Post, Route::JoinOrg)]),
@@ -1051,6 +1067,9 @@ pub fn route<'a>(method: &Method, path: &'a str) -> Routed<'a> {
             (Method::Put, Route::SetRole { org, user }),
             (Method::Delete, Route::RemoveMember { org, user }),
         ]),
+        ["v1", "orgs", org, "members", user, "picture"] => {
+            to(&[(Method::Get, Route::MemberPicture { org, user })])
+        }
         ["v1", "orgs", org, "invitations"] => to(&[
             (Method::Post, Route::Invite(org)),
             (Method::Get, Route::Invitations(org)),
@@ -1787,6 +1806,16 @@ mod tests {
             (Method::Get, "/v1/me", Route::Me),
             (Method::Put, "/v1/me/password", Route::ChangePassword),
             (Method::Put, "/v1/me", Route::UpdateMe),
+            (Method::Put, "/v1/me/picture", Route::SetPicture),
+            (Method::Delete, "/v1/me/picture", Route::RemovePicture),
+            (
+                Method::Get,
+                "/v1/orgs/o/members/u/picture",
+                Route::MemberPicture {
+                    org: "o",
+                    user: "u",
+                },
+            ),
             (Method::Post, "/v1/orgs", Route::CreateOrg),
             (Method::Get, "/v1/orgs", Route::Orgs),
             (Method::Post, "/v1/invitations/accept", Route::JoinOrg),

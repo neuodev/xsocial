@@ -34,6 +34,8 @@ pub struct Member {
     pub email: String,
     /// What the org sees them by: "Jane Doe" (users.rs).
     pub name: String,
+    /// When their picture was last set, the `v` of its address; `None`: their initials show.
+    pub picture_at: Option<i64>,
     pub role: Role,
     /// When they joined.
     pub created_at: i64,
@@ -117,7 +119,8 @@ impl Members<'_> {
     pub async fn of_org(&self, org: &str) -> worker::Result<Vec<Member>> {
         self.db
             .statement(
-                "SELECT members.user_id AS userId, users.email, users.name, members.role,
+                "SELECT members.user_id AS userId, users.email, users.name,
+                        users.picture_at AS pictureAt, members.role,
                         members.created_at AS createdAt
                  FROM members JOIN users ON users.id = members.user_id
                  WHERE members.org_id = ?1

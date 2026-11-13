@@ -19,7 +19,7 @@
 //! ```
 
 use serde::{Deserialize, Serialize};
-use worker::{Request, Response, console_error};
+use worker::{HttpMetadata, Request, Response, console_error};
 use xsocial_core::changes::Topic;
 
 use crate::Call;
@@ -30,7 +30,7 @@ use crate::models::members::Role;
 use crate::models::sessions::Listed;
 use crate::models::throttles::{code_key, email_key, ip_key};
 use crate::models::users::{NewUser, User, UserChange};
-use crate::{email, names, object, password, random, secrets, throttle};
+use crate::{email, names, object, password, pictures, random, secrets, throttle};
 
 /// `POST /v1/accounts`: the account's email is its invitation's.
 #[derive(Deserialize)]
@@ -104,11 +104,14 @@ struct AccountChange {
 
 /// Who is signed in.
 #[derive(Serialize)]
+#[serde(rename_all = "camelCase")]
 struct Account {
     id: String,
     email: String,
     /// What the org sees them by (names.rs).
     name: String,
+    /// When their picture was last set, the `v` of its address; `None`: their initials show.
+    picture_at: Option<i64>,
 }
 
 impl From<User> for Account {
@@ -118,6 +121,7 @@ impl From<User> for Account {
             id: user.id,
             email: user.email,
             name: user.name,
+            picture_at: user.picture_at,
         }
     }
 }
@@ -212,10 +216,12 @@ pub async fn create(request: &mut Request, call: &Call<'_>) -> Result<Response, 
         201,
         &Started {
             token: token.text,
+            // A new account has no picture yet: its initials show.
             user: Account {
                 id: user,
                 email,
                 name,
+                picture_at: None,
             },
             org_id: invitation.org_id,
         },
@@ -307,6 +313,62 @@ pub async fn update(request: &mut Request, call: &Call<'_>) -> Result<Response, 
         .users()
         .update(&signed.user, &change, call.now)
         .await?;
+    tell_orgs(call, &signed.user).await?;
+
+    let user = account(call, &signed.user).await?;
+    Ok(http::json(200, &Account::from(user))?)
+}
+
+/// `PUT /v1/me/picture`: sets the user's picture to the request's bytes, in place of the one they
+/// had, and answers the account as `GET /v1/me` does, its `pictureAt` now. The type is read from
+/// the bytes (pictures.rs), whatever the `Content-Type` says. A 400 for no bytes or what is not
+/// a PNG, JPEG, GIF or WebP; a 413 over 2 MB, refused by its `Content-Length` before it is read.
+pub async fn set_picture(request: &mut Request, call: &Call<'_>) -> Result<Response, Refusal> {
+    let signed = auth::signed_in(request, call.db, call.now).await?;
+    let refused = |problem: pictures::Problem| Refusal::new(problem.status(), problem.message());
+
+    // Too large by what it says it holds: refused before the bytes are read. 3 MB → 413.
+    let announced = request
+        .headers()
+        .get("Content-Length")?
+        .and_then(|header| header.trim().parse::<usize>().ok());
+    if announced.is_some_and(|bytes| bytes > pictures::MAX_BYTES) {
+        return Err(refused(pictures::Problem::TooLarge));
+    }
+    let bytes = request.bytes().await?;
+    let mime = pictures::check(&bytes).map_err(refused)?;
+
+    // The bytes first, then the row saying they are there: a failure between leaves the old
+    // address, which serves the new picture until the next one.
+    call.files
+        .put(pictures::key(&signed.user), bytes)
+        .http_metadata(HttpMetadata {
+            content_type: Some(mime.to_string()),
+            ..HttpMetadata::default()
+        })
+        .execute()
+        .await?;
+    call.db
+        .users()
+        .set_picture(&signed.user, Some(call.now), call.now)
+        .await?;
+    tell_orgs(call, &signed.user).await?;
+
+    let user = account(call, &signed.user).await?;
+    Ok(http::json(200, &Account::from(user))?)
+}
+
+/// `DELETE /v1/me/picture`: takes the user's picture off, so their initials show, and answers
+/// the account as `GET /v1/me` does. With none, it changes nothing and answers the same.
+pub async fn remove_picture(request: &mut Request, call: &Call<'_>) -> Result<Response, Refusal> {
+    let signed = auth::signed_in(request, call.db, call.now).await?;
+
+    // The row first, so no address points at bytes that are gone.
+    call.db
+        .users()
+        .set_picture(&signed.user, None, call.now)
+        .await?;
+    call.files.delete(pictures::key(&signed.user)).await?;
     tell_orgs(call, &signed.user).await?;
 
     let user = account(call, &signed.user).await?;

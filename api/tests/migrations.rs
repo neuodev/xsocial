@@ -241,6 +241,17 @@ fn names_a_user_trimmed_in_1_to_100_characters() {
 }
 
 #[test]
+fn has_a_user_with_no_picture_or_one_set_at_a_time() {
+    let db = with_jane_at_acme();
+    let set =
+        |at: Option<i64>| db.execute("UPDATE users SET picture_at = ?1 WHERE id = 'jane'", [at]);
+
+    assert!(set(Some(0)).is_err());
+    assert!(set(Some(1_767_225_600_000)).is_ok());
+    assert!(set(None).is_ok(), "taken off");
+}
+
+#[test]
 fn names_the_users_from_before_0050_by_their_emails_local_part() {
     let db = empty();
     migrate(&db, |name| name < "0050");
