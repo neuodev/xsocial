@@ -1,47 +1,37 @@
-import type { Tag } from "@/api";
 import type { Loaded } from "@/hooks/command";
 
-// The user's tags as Settings › AI lists them (tags.tsx), and what adding, editing or removing
-// one does to them before the app answers: pure, so the optimistic change (AGENTS.md, React) is
-// tested apart from the screen.
+// A set of tags as Settings › AI lists it (tags.tsx): the activities' tags, the leads' or the
+// companies', and what adding, editing or removing one does to them before the app answers:
+// pure, so the optimistic change (AGENTS.md, React) is tested apart from the screen. Every set's
+// tags are a name and what it means, which is all a change touches (`Named`).
 
-// What an action changes on screen before the app answers.
-export type Change =
-	| { kind: "add"; tag: Tag }
+// What every set's tag has, and all a change reads or writes.
+export type Named = { id: string; name: string; description: string };
+
+// What an action changes on screen before the app answers, to a tag of any set.
+export type Change<T extends Named = Named> =
+	| { kind: "add"; tag: T }
 	| { kind: "update"; id: string; name: string; description: string }
 	| { kind: "remove"; id: string };
 
 // The id a tag added gets until the app answers with its own: "new-…", which `pending` knows.
 const NEW = "new-";
 
-// A tag as the list shows it once added, before the app has it: its name and description
-// trimmed, as the app keeps them, ranked nowhere.
+// What was typed for a new tag, and its id until the app answers.
+export type Typed = { name: string; description: string; id: string };
+
+// A tag of any set as the list shows it once added, before the app has it: its name and
+// description trimmed, as the app keeps them, its id marked pending.
 //
-//   newTag({ name: " Job post ", description: "Hiring.", id: "1", now: 5 })
-//     → { id: "new-1", name: "Job post", description: "Hiring.", priority: null, createdAt: 5 }
-export function newTag({
-	name,
-	description,
-	id,
-	now,
-}: {
-	name: string;
-	description: string;
-	id: string;
-	now: number;
-}): Tag {
-	return {
-		id: `${NEW}${id}`,
-		name: name.trim(),
-		description: description.trim(),
-		priority: null,
-		createdAt: now,
-	};
+//   newTag({ name: " Job post ", description: "Hiring.", id: "1" })
+//     → { id: "new-1", name: "Job post", description: "Hiring." }
+export function newTag({ name, description, id }: Typed): Named {
+	return { id: `${NEW}${id}`, name: name.trim(), description: description.trim() };
 }
 
 // Whether a tag shown is one just added that the app hasn't answered yet: it can't be edited or
 // removed until it has its own id.
-export function pending(tag: Tag): boolean {
+export function pending(tag: Named): boolean {
 	return tag.id.startsWith(NEW);
 }
 
@@ -56,12 +46,12 @@ export function pending(tag: Tag): boolean {
 // | [Event, Job post] | add job post         | [Event, Job post]      |
 // | [Event, Job post] | update Event → Talk  | [Talk, Job post]       |
 // | [Event, Job post] | remove Event         | [Job post]             |
-export function changed(shown: Loaded<Tag[]>, made: Change): Loaded<Tag[]> {
+export function changed<T extends Named>(shown: Loaded<T[]>, made: Change<T>): Loaded<T[]> {
 	if (shown.state !== "ready") return shown;
 	return { state: "ready", data: applied(shown.data, made) };
 }
 
-function applied(tags: Tag[], made: Change): Tag[] {
+function applied<T extends Named>(tags: T[], made: Change<T>): T[] {
 	if (made.kind === "remove") return tags.filter((tag) => tag.id !== made.id);
 	if (made.kind === "update") {
 		const { id, name, description } = made;

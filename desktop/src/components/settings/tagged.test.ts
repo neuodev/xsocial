@@ -1,41 +1,28 @@
 import { describe, expect, it } from "vitest";
 
-import type { Tag } from "@/api";
-import { type Change, changed, newTag, pending } from "@/components/settings/tagged";
+import { type Change, changed, type Named, newTag, pending } from "@/components/settings/tagged";
 import type { Loaded } from "@/hooks/command";
 
 // A kept tag named `name`, its id its name in lower case: "Event" is `event`.
-function tag(name: string): Tag {
-	return {
-		id: name.toLowerCase(),
-		name,
-		description: `About ${name}.`,
-		priority: null,
-		createdAt: 1,
-	};
+function tag(name: string): Named {
+	return { id: name.toLowerCase(), name, description: `About ${name}.` };
 }
 
-function ready(...names: string[]): Loaded<Tag[]> {
+function ready(...names: string[]): Loaded<Named[]> {
 	return { state: "ready", data: names.map(tag) };
 }
 
 // The names a change leaves shown.
-function names(shown: Loaded<Tag[]>): string[] {
+function names(shown: Loaded<Named[]>): string[] {
 	if (shown.state !== "ready") throw new Error("the tags should stay loaded");
 	return shown.data.map((each) => each.name);
 }
 
-const jobPost = newTag({ name: " Job post ", description: "Hiring. ", id: "1", now: 5 });
+const jobPost = newTag({ name: " Job post ", description: "Hiring. ", id: "1" });
 
 describe("newTag", () => {
-	it("trims what was typed, ranks it nowhere and marks it pending", () => {
-		expect(jobPost).toEqual({
-			id: "new-1",
-			name: "Job post",
-			description: "Hiring.",
-			priority: null,
-			createdAt: 5,
-		});
+	it("trims what was typed and marks it pending", () => {
+		expect(jobPost).toEqual({ id: "new-1", name: "Job post", description: "Hiring." });
 		expect(pending(jobPost)).toBe(true);
 		expect(pending(tag("Event"))).toBe(false);
 	});
