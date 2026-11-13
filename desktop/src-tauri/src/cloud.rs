@@ -410,12 +410,6 @@ impl Cloud {
             .await
     }
 
-    /// `DELETE /v1/me/picture`: takes the account's picture off, and the account.
-    pub async fn remove_picture(&self, token: &str) -> Result<User, Refused> {
-        self.send(Method::DELETE, "/v1/me/picture", Some(token), None)
-            .await
-    }
-
     /// `GET /v1/orgs/<org>/members/<user>/picture`: a member's picture, its bytes and type.
     pub async fn member_picture(
         &self,

@@ -100,14 +100,13 @@ impl Users<'_> {
         Ok(())
     }
 
-    /// Records that the account `id` has a picture set at `at` (its bytes now in R2), or, for
-    /// `None`, none: `Some(1767225600000)` → its address ends `?v=1767225600000`.
-    pub async fn set_picture(&self, id: &str, at: Option<i64>, now: i64) -> worker::Result<()> {
-        let at = at.map_or(D1Type::Null, ms);
+    /// Records that the account `id` has a picture set at `now` (its bytes now in R2), in place
+    /// of any before: 1767225600000 → its address ends `?v=1767225600000`.
+    pub async fn set_picture(&self, id: &str, now: i64) -> worker::Result<()> {
         self.db
             .statement(
-                "UPDATE users SET picture_at = ?2, updated_at = ?3 WHERE id = ?1",
-                &[D1Type::Text(id), at, ms(now)],
+                "UPDATE users SET picture_at = ?2, updated_at = ?2 WHERE id = ?1",
+                &[D1Type::Text(id), ms(now)],
             )?
             .run()
             .await?;

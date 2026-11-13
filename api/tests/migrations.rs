@@ -248,7 +248,7 @@ fn has_a_user_with_no_picture_or_one_set_at_a_time() {
 
     assert!(set(Some(0)).is_err());
     assert!(set(Some(1_767_225_600_000)).is_ok());
-    assert!(set(None).is_ok(), "taken off");
+    assert!(set(None).is_ok(), "none set yet");
 }
 
 #[test]

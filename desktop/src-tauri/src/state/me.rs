@@ -41,13 +41,6 @@ impl AppState {
         Ok(user)
     }
 
-    /// Takes the user's picture off, so their initials show, and the account as it is now.
-    pub async fn remove_picture(&self) -> Result<User, Error> {
-        let user = self.account.remove_picture().await?;
-        self.told_of_me();
-        Ok(user)
-    }
-
     /// The picture of `user`, a member of the org this device works in: what `xsocial://`
     /// answers the window with.
     pub async fn member_picture(&self, user: &str) -> Result<Fetched, Error> {

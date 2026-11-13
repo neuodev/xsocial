@@ -1204,13 +1204,6 @@ impl Server {
     }
 
     #[tool(
-        description = "Takes the signed-in user's picture off, so their initials show again. Only when the user asks. Answers the account, its `pictureAt` null."
-    )]
-    async fn remove_picture(&self) -> Result<Json<User>, String> {
-        self.state.remove_picture().await.map(Json).map_err(message)
-    }
-
-    #[tool(
         description = "Every run, the latest first: each with how it started (scheduled or manual), its status, when it started and finished, and how many leads it set out to check; get_run tells one in detail. A page at a time: pass a page's `next` as `cursor` for the next one; `next` is null after the last."
     )]
     async fn list_runs(
