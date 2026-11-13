@@ -2,7 +2,7 @@ import { Briefcase, FileText, Link as LinkIcon, Play } from "lucide-react";
 import { useState } from "react";
 
 import type { MediaCard, Media as MediaData, MediaImage } from "@/api";
-import { api, attempt } from "@/api";
+import { api, toastFailure } from "@/api";
 
 // How many pictures the grid shows; past them, the last tile says how many more there are.
 const SHOWN = 4;
@@ -127,7 +127,7 @@ function Card({ card }: { card: MediaCard | null }) {
 			type="button"
 			title="Open it in the browser"
 			className="mt-3 block w-full cursor-pointer rounded-sm border border-hairline p-3 text-start hover:bg-hairline-soft"
-			onClick={() => attempt(() => api.openLink(url))}
+			onClick={() => toastFailure(api.openLink(url))}
 		>
 			<CardContent card={card} />
 		</button>

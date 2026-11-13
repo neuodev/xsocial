@@ -2,7 +2,7 @@ import { Button, IconButton, Skeleton } from "@xsocial/ui";
 import { Pencil, Trash2 } from "lucide-react";
 import { type FormEvent, startTransition, useOptimistic, useState } from "react";
 
-import { api, attempt, type Tag } from "@/api";
+import { api, type Tag, toastFailure } from "@/api";
 import { Unavailable } from "@/components/common/unavailable";
 import { Block, Group, Row } from "@/components/settings/card";
 import { type Change, changed, newTag, pending } from "@/components/settings/tagged";
@@ -39,7 +39,8 @@ export function Tags() {
 	const act: Act = (made, command, onRefused) => {
 		startTransition(async () => {
 			change(made);
-			if (!(await attempt(command))) onRefused?.();
+			const done = await toastFailure(command());
+			if (!done) onRefused?.();
 			await reload();
 		});
 	};

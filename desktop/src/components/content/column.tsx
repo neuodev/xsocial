@@ -4,7 +4,7 @@ import { Editable, GrowingText, IconButton, More, Skeleton } from "@xsocial/ui";
 import { Plus, Trash2 } from "lucide-react";
 import { startTransition, useOptimistic, useState } from "react";
 
-import { api, attempt, type ContentTag, type Idea, type IdeaGroup } from "@/api";
+import { api, type ContentTag, type Idea, type IdeaGroup, toastFailure } from "@/api";
 import { Unavailable } from "@/components/common/unavailable";
 import { arranged, type Moving, pendingIdea } from "@/components/content/board";
 import type { Dragged } from "@/components/content/drag";
@@ -79,7 +79,7 @@ export function Column({
 	// lane loads again; whether the app took it. Called inside a `startTransition`.
 	const add: Adding = async (body) => {
 		if (me !== null) show(pendingIdea({ body, groupId: group.id, by: me, at: Date.now() }));
-		const took = await attempt(() => api.addIdea({ body, groupId: group.id, tagIds: [] }));
+		const took = await toastFailure(api.addIdea({ body, groupId: group.id, tagIds: [] }));
 		await reload();
 		return took;
 	};
@@ -173,7 +173,7 @@ function Header({
 				singleLine
 				fit
 				className="text-label-sm text-ink"
-				save={(name) => attempt(() => api.renameIdeaGroup({ id: group.id, name }))}
+				save={(name) => toastFailure(api.renameIdeaGroup({ id: group.id, name }))}
 			/>
 			<span className="shrink-0 text-label-sm text-faint tabular-nums">{count}</span>
 			<div className="ms-auto flex items-center opacity-0 transition-opacity group-focus-within/header:opacity-100 group-hover/header:opacity-100">

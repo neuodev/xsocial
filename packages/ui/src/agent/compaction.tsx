@@ -3,7 +3,7 @@ import { cx } from "class-variance-authority";
 import { ChevronDown, Shrink } from "lucide-react";
 import { useState } from "react";
 
-import { attempt, useSource } from "@/agent/source";
+import { toastFailure, useSource } from "@/agent/source";
 import { tokensOf } from "@/agent/tokens";
 import { Markdown } from "@/markdown";
 
@@ -59,7 +59,7 @@ function Summary({ open, text }: { open: boolean; text: string }) {
 	if (!open) return null;
 	return (
 		<div className="max-h-96 overflow-auto rounded-md bg-hairline-soft px-4 py-3 text-body-sm">
-			<Markdown text={text} openLink={(url) => attempt(source, () => source.openLink(url))} />
+			<Markdown text={text} openLink={(url) => toastFailure(source, source.openLink(url))} />
 		</div>
 	);
 }

@@ -1,4 +1,4 @@
-import { safeAsync } from "@xsocial/common";
+import { safe } from "@xsocial/common";
 import { useLatest } from "@xsocial/ui";
 import { useEffect, useState } from "react";
 
@@ -28,7 +28,7 @@ export function useChecking(asked: ToCheck, media: string[]): Checking {
 	// biome-ignore lint/correctness/useExhaustiveDependencies: `settled` asks again.
 	useEffect(() => {
 		let live = true;
-		safeAsync(() => api.checkPublication(latest.current)).then((result) => {
+		safe(() => api.checkPublication(latest.current)).then((result) => {
 			if (!live) return;
 			const error = result.error();
 			if (error) setChecking({ checked: null, failed: error.message });

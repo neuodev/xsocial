@@ -2,7 +2,7 @@ import { Button, Dialog, IconButton, Menu, Notice, Skeleton, Spinner } from "@xs
 import { ExternalLink, ListOrdered } from "lucide-react";
 import { startTransition, useMemo, useOptimistic, useState } from "react";
 
-import { api, attempt, type Diff, type Diffs, type Progress, type Pull } from "@/api";
+import { api, type Diff, type Diffs, type Progress, type Pull, toastFailure } from "@/api";
 import { ALL_BUT_EVERYTHING } from "@/changes";
 import { BarActions } from "@/components/frame";
 import type { Line } from "@/components/issues/linked";
@@ -123,7 +123,7 @@ export function PullPage({
 			if (me !== null) {
 				show(pendingDiff({ ...asked, headSha, me, now: Date.now() }));
 			}
-			await attempt(() => api.startDiff(asked));
+			await toastFailure(api.startDiff(asked));
 			await reload();
 		});
 	}
@@ -142,7 +142,7 @@ export function PullPage({
 	const mark = markingOf(kept, (id, marking) => {
 		startTransition(async () => {
 			showMarked(marking);
-			await attempt(() => api.markDiffViews({ id, ...marking }));
+			await toastFailure(api.markDiffViews({ id, ...marking }));
 			await reloadViews();
 		});
 	});
@@ -191,7 +191,7 @@ export function PullPage({
 				<IconButton
 					label="Open on GitHub"
 					icon={<ExternalLink aria-hidden="true" className="size-4" />}
-					onClick={() => attempt(() => api.openLink(urlOf(line)))}
+					onClick={() => toastFailure(api.openLink(urlOf(line)))}
 				/>
 				<PrepareButton pull={pull} onPrepare={prepare} />
 			</BarActions>

@@ -1,7 +1,7 @@
 import { CalendarDays } from "lucide-react";
 import type { ReactNode } from "react";
 
-import { api, attempt, type Issue, type IssueChange, type IssueLabel } from "@/api";
+import { api, type Issue, type IssueChange, type IssueLabel, toastFailure } from "@/api";
 import { Viewers } from "@/components/common/viewers";
 import { changedIssue } from "@/components/issues/changed";
 import { dueName, madeName, overdue } from "@/components/issues/days";
@@ -42,7 +42,7 @@ export function IssueRow({
 	// Shows `change` at once, then saves it.
 	async function save(change: IssueChange) {
 		hold(changedIssue(issue, change, team.labels));
-		const saved = await attempt(() => api.updateIssue({ key: issue.id, change }));
+		const saved = await toastFailure(api.updateIssue({ key: issue.id, change }));
 		if (!saved) drop();
 	}
 	return (

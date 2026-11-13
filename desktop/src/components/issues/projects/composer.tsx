@@ -1,4 +1,4 @@
-import { safeAsync } from "@xsocial/common";
+import { safe } from "@xsocial/common";
 import { Button, Dialog, TextEditor } from "@xsocial/ui";
 import { Plus } from "lucide-react";
 import { useState } from "react";
@@ -81,7 +81,7 @@ function Form({
 	async function create() {
 		if (!ready || busy) return;
 		setBusy(true);
-		const made = await safeAsync(() => api.addProject({ ...draft, name: draft.name.trim() }));
+		const made = await safe(() => api.addProject({ ...draft, name: draft.name.trim() }));
 		setBusy(false);
 		const error = made.error();
 		if (error) return toast(error.message);

@@ -1,5 +1,5 @@
 import { getCurrentWindow } from "@tauri-apps/api/window";
-import { safe, safeAsync } from "@xsocial/common";
+import { safe } from "@xsocial/common";
 import { useSyncExternalStore } from "react";
 import { z } from "zod";
 
@@ -54,7 +54,7 @@ function shown(theme: Theme): "light" | "dark" {
 // failure there leaves only the title bar in the computer's theme, not worth a toast.
 function apply() {
 	document.documentElement.dataset.theme = shown(current);
-	void safeAsync(() => getCurrentWindow().setTheme(current === "system" ? null : current));
+	void safe(() => getCurrentWindow().setTheme(current === "system" ? null : current));
 }
 
 // Applies the saved theme, and follows the computer's from then on while the pick is `system`.

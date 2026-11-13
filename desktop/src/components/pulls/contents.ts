@@ -1,4 +1,4 @@
-import { type Result, safeAsync } from "@xsocial/common";
+import { type Result, safe } from "@xsocial/common";
 import { useEffect, useState } from "react";
 
 import { api, type Content } from "@/api";
@@ -32,7 +32,7 @@ export function fetchFile(asked: Asked): Promise<Fetched> {
 	if (known !== undefined) return Promise.resolve(known);
 	const running = fetching.get(key);
 	if (running !== undefined) return running;
-	const started = safeAsync(() => api.repositoryContent(asked)).then((result) => {
+	const started = safe(() => api.repositoryContent(asked)).then((result) => {
 		const file = fetchedOf(result);
 		fetched.set(key, file);
 		fetching.delete(key);

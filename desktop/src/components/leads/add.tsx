@@ -2,7 +2,7 @@ import { Button, Dialog, GrowingText, Switch } from "@xsocial/ui";
 import { Plus } from "lucide-react";
 import { useState } from "react";
 
-import { type Added, api, attempt } from "@/api";
+import { type Added, api, toastFailure } from "@/api";
 import { plural } from "@/format";
 import { toastDone } from "@/toasts";
 
@@ -55,13 +55,17 @@ function Form({ onClose }: { onClose: () => void }) {
 		if (busy) return;
 		if (text.trim() === "") return setMissing(true);
 		setBusy(true);
-		await attempt(async () => {
+
+		/** Adds the leads pasted; then says what came of them, or closes. */
+		async function addLeads() {
 			const added = await api.addLeads(text);
 			setText("");
 			if (more || refused(added)) return setResult(added);
 			toastDone(addedText(added));
 			onClose();
-		});
+		}
+
+		await toastFailure(addLeads());
 		setBusy(false);
 	}
 

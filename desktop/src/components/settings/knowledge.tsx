@@ -4,11 +4,11 @@ import { type FormEvent, type ReactNode, startTransition, useOptimistic, useStat
 
 import {
 	api,
-	attempt,
 	type Folder,
 	type Knowledge as KnowledgeData,
 	type KnowledgeFile,
 	type Link,
+	toastFailure,
 } from "@/api";
 import { Unavailable } from "@/components/common/unavailable";
 import { Block, Group } from "@/components/settings/card";
@@ -50,7 +50,8 @@ export function Knowledge({
 		startTransition(async () => {
 			if (made !== undefined) change(made);
 			meanwhile?.();
-			if (!(await attempt(command))) onRefused?.();
+			const done = await toastFailure(command());
+			if (!done) onRefused?.();
 			await reload();
 		});
 	};
@@ -300,7 +301,7 @@ function LinkRow({ link, act }: { link: Link; act: Act }) {
 					type="button"
 					title={link.url}
 					className="max-w-full cursor-pointer truncate text-start hover:text-link hover:underline"
-					onClick={() => attempt(() => api.openLink(link.url))}
+					onClick={() => toastFailure(api.openLink(link.url))}
 				>
 					<bdi>{linkName(link)}</bdi>
 				</button>

@@ -1,4 +1,4 @@
-import { safeAsync } from "@xsocial/common";
+import { safe } from "@xsocial/common";
 import { useEffect, useRef, useState } from "react";
 
 import type { z } from "zod";
@@ -97,7 +97,7 @@ export function useDrafting<T extends object>({
 	function run(task: () => Promise<unknown>): Promise<void> {
 		const next = queue.current.then(async () => {
 			setBusy((count) => count + 1);
-			const done = await safeAsync(task);
+			const done = await safe(task);
 			setBusy((count) => count - 1);
 			if (done.errored()) throw done.error();
 		});

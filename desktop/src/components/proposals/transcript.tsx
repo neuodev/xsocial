@@ -3,7 +3,13 @@ import { Dialog, IconButton, Json, Markdown, Skeleton } from "@xsocial/ui";
 import { Braces, ChevronRight } from "lucide-react";
 import { type ReactNode, useState } from "react";
 
-import { type Attempt, api, attempt, type Step, type Transcript as TranscriptData } from "@/api";
+import {
+	type Attempt,
+	api,
+	type Step,
+	type Transcript as TranscriptData,
+	toastFailure,
+} from "@/api";
 import { Unavailable } from "@/components/common/unavailable";
 import { useAdvanced } from "@/hooks/advanced";
 import { useCommand } from "@/hooks/command";
@@ -191,7 +197,7 @@ function tools(transcript: TranscriptData): string {
 
 // Markdown in a transcript, its links opened in the browser.
 function Text({ text }: { text: string }) {
-	return <Markdown text={text} openLink={(url) => attempt(() => api.openLink(url))} />;
+	return <Markdown text={text} openLink={(url) => toastFailure(api.openLink(url))} />;
 }
 
 // A step as its message: what the assistant wrote, what it thought (quieter), or a tool call

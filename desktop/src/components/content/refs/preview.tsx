@@ -1,4 +1,4 @@
-import { safeAsync } from "@xsocial/common";
+import { safe } from "@xsocial/common";
 import { Button, IconButton, Skeleton, sizeOf, Unavailable, Viewer } from "@xsocial/ui";
 import { Download } from "lucide-react";
 import { useState } from "react";
@@ -296,7 +296,7 @@ function DownloadAction({ assetId }: { assetId: string }) {
 // Saves the asset `assetId` to Downloads, natively, and says where: "Saved deck (1).pdf to
 // Downloads."; a failure says why.
 export async function download(assetId: string) {
-	const saved = await safeAsync(() => api.downloadAsset(assetId));
+	const saved = await safe(() => api.downloadAsset(assetId));
 	if (saved.errored()) return toast(saved.error().message);
 	toastDone(`Saved ${fileName(saved.unwrap())} to Downloads.`);
 }

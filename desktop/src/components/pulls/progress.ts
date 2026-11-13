@@ -1,5 +1,5 @@
 import { listen } from "@tauri-apps/api/event";
-import { safeAsync } from "@xsocial/common";
+import { safe } from "@xsocial/common";
 import { useEffect, useState } from "react";
 
 import { api, type Progress, ProgressSchema } from "@/api";
@@ -20,7 +20,7 @@ export function useProgress(diff: string | null): Progress | null {
 	// The latest at once, then each change; what isn't a progress (a newer app's) is left out.
 	useEffect(() => {
 		let showing = true;
-		void safeAsync(() => api.diffProgress()).then((asked) => {
+		void safe(() => api.diffProgress()).then((asked) => {
 			if (showing && asked.succeeded()) setProgress(asked.unwrap());
 		});
 		const stop = listen<unknown>(PROGRESS, (event) => {

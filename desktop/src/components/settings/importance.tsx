@@ -1,7 +1,7 @@
 import { Button, Skeleton } from "@xsocial/ui";
 import { startTransition, useOptimistic, useState } from "react";
 
-import { api, attempt, type ImportanceLevels } from "@/api";
+import { api, type ImportanceLevels, toastFailure } from "@/api";
 import { Unavailable } from "@/components/common/unavailable";
 import { Block, Group } from "@/components/settings/card";
 import { type Loaded, useCommand } from "@/hooks/command";
@@ -105,7 +105,8 @@ function ImportanceForm({
 		startTransition(async () => {
 			show(edit);
 			setDraft(null);
-			if (!(await attempt(() => api.setImportanceLevels(edit)))) setDraft(edit);
+			const accepted = await toastFailure(api.setImportanceLevels(edit));
+			if (!accepted) setDraft(edit);
 			await reload();
 		});
 	}

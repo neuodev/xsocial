@@ -3,7 +3,14 @@ import { IconButton, MarkdownEditor, More, quoteSource, Skeleton } from "@xsocia
 import { Lightbulb, Plus, Trash2 } from "lucide-react";
 import { startTransition, useOptimistic, useState } from "react";
 
-import { api, attempt, type Issue, type IssueBrief, type IssueChange, IssueSchema } from "@/api";
+import {
+	api,
+	type Issue,
+	type IssueBrief,
+	type IssueChange,
+	IssueSchema,
+	toastFailure,
+} from "@/api";
 import { issueTalk, Thread } from "@/components/comments/thread";
 import { eventsOf } from "@/components/comments/timeline";
 import { LiveLine } from "@/components/common/line";
@@ -134,7 +141,7 @@ function nameOf(issue: Loaded<Issue>): string | null {
 function Remove({ id, onRemoved }: { id: string; onRemoved: () => void }) {
 	function remove() {
 		onRemoved();
-		attempt(() => api.removeIssue(id));
+		toastFailure(api.removeIssue(id));
 	}
 	return (
 		<IconButton
@@ -208,7 +215,7 @@ function Sheet({
 	const save = (change: IssueChange) =>
 		startTransition(async () => {
 			show(change);
-			await attempt(() => send(change));
+			await toastFailure(send(change));
 		});
 	return (
 		<div className="flex h-full">

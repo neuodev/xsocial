@@ -1,5 +1,5 @@
 import { type NodeViewProps, NodeViewWrapper } from "@tiptap/react";
-import { safeAsync } from "@xsocial/common";
+import { safe } from "@xsocial/common";
 import { cx } from "class-variance-authority";
 import { FileText, ImageOff } from "lucide-react";
 import { createContext, useContext, useEffect, useState } from "react";
@@ -77,7 +77,7 @@ function Stored({ id, name }: { id: string; name: string }) {
 	useEffect(() => {
 		if (library === null) return;
 		let current = true;
-		safeAsync(() => library.find(id)).then((result) => {
+		safe(() => library.find(id)).then((result) => {
 			if (!current) return;
 			if (result.succeeded()) setFound({ id, embed: result.unwrap() });
 			else setFound({ id, failed: true });

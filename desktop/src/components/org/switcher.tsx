@@ -1,7 +1,7 @@
 import { Dialog, Menu } from "@xsocial/ui";
 import { useState } from "react";
 
-import { type AccountStanding, api, attempt } from "@/api";
+import { type AccountStanding, api, toastFailure } from "@/api";
 import { JoinOrCreate } from "@/components/org/join";
 import { current } from "@/components/org/org";
 
@@ -29,7 +29,7 @@ export function OrgSwitcher({ account }: { account: AccountStanding }) {
 				icon={<OrgMark name={org.name} />}
 				value={org.id}
 				options={options}
-				onChange={(id) => attempt(() => api.switchOrg(id))}
+				onChange={(id) => toastFailure(api.switchOrg(id))}
 				actions={[{ label: "Join or create an org", onClick: () => setJoining(true) }]}
 			/>
 			<Dialog

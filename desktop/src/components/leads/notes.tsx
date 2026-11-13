@@ -2,7 +2,7 @@ import { AgentIcon, GrowingText, IconButton, Skeleton, useAgent } from "@xsocial
 import { Pencil, Plus, Trash2 } from "lucide-react";
 import { startTransition, useOptimistic, useState } from "react";
 
-import { api, attempt, type Lead, type Note } from "@/api";
+import { api, type Lead, type Note, toastFailure } from "@/api";
 import { Unavailable } from "@/components/common/unavailable";
 import { type NoteChange, noted, pendingNote } from "@/components/leads/noted";
 import { leadLabel } from "@/format";
@@ -35,7 +35,7 @@ export function LeadNotes({ lead }: { lead: Lead }) {
 	// Each change: shown at once, asked of the app, held until the notes load again.
 	const note: Noting = async (next, act) => {
 		change(next);
-		await attempt(act);
+		await toastFailure(act());
 		await reload();
 	};
 

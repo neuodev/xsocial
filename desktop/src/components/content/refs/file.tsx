@@ -2,7 +2,7 @@ import { IconButton } from "@xsocial/ui";
 import { Eye, Globe, Link2, type LucideIcon, Type } from "lucide-react";
 import { useRef, useState } from "react";
 
-import { api, assetUrl, attempt, type Ref, type RefChange, type RefFile } from "@/api";
+import { api, assetUrl, type Ref, type RefChange, type RefFile, toastFailure } from "@/api";
 import { DownloadButton, metaOf } from "@/components/content/refs/preview";
 import { altOf, FileKindIcon } from "@/components/content/refs/row";
 
@@ -171,7 +171,7 @@ function Property({
 		if (written === kept) return setText(kept);
 
 		// Written; refused, the field goes back to what it said.
-		const changed = await attempt(() =>
+		const changed = await toastFailure(
 			api.updateRef({ id: saved.id, change: changeOf(field, written) }),
 		);
 		if (!changed) setText(kept);

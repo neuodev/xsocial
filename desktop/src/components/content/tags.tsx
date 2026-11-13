@@ -2,7 +2,7 @@ import { Editable, GrowingText, IconButton, Popover } from "@xsocial/ui";
 import { Check, Pencil, Plus, Tag, Trash2 } from "lucide-react";
 import { useState } from "react";
 
-import { api, attempt, type ContentTag } from "@/api";
+import { api, type ContentTag, toastFailure } from "@/api";
 import { creatable, matching, toggled } from "@/components/content/board";
 import { useHeld } from "@/hooks/optimistic/held";
 
@@ -79,7 +79,8 @@ function TagSearch({
 	async function toggle(id: string) {
 		const next = toggled(chosen, id);
 		holdChosen(next);
-		if (!(await attempt(() => onTag(next)))) dropChosen();
+		const tagged = await toastFailure(onTag(next));
+		if (!tagged) dropChosen();
 	}
 
 	// Lists the tag `name`, checked, at once and clears the field; then makes it and puts it on.
@@ -89,10 +90,14 @@ function TagSearch({
 		holdTags([...shown, tag]);
 		holdChosen([...chosen, tag.id]);
 		setQuery("");
-		const made = await attempt(async () => {
+
+		/** Adds the tag `name` to the org and puts it on with the ones it has. */
+		async function addTag() {
 			const { id } = await api.addContentTag(name);
 			await onTag([...chosen, id]);
-		});
+		}
+
+		const made = await toastFailure(addTag());
 		if (made) return;
 		dropTags();
 		dropChosen();
@@ -103,7 +108,8 @@ function TagSearch({
 	// ref that has it); a refusal toasts and lists it again.
 	async function remove(id: string) {
 		holdTags(shown.filter((tag) => tag.id !== id));
-		if (!(await attempt(() => api.removeContentTag(id)))) dropTags();
+		const removed = await toastFailure(api.removeContentTag(id));
+		if (!removed) dropTags();
 	}
 
 	// Enter: the first row, a tag found, else creating what was typed.
@@ -165,7 +171,7 @@ function TagRow({
 	// Shows `next` at once, the field closing as if saved, then renames the tag to it.
 	function rename(next: string): Promise<boolean> {
 		holdName(next);
-		attempt(() => api.renameContentTag({ id: tag.id, name: next })).then((renamed) => {
+		toastFailure(api.renameContentTag({ id: tag.id, name: next })).then((renamed) => {
 			if (!renamed) dropName();
 		});
 		return Promise.resolve(true);

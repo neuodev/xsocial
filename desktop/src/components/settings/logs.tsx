@@ -2,7 +2,7 @@ import { Button } from "@xsocial/ui";
 import { Download } from "lucide-react";
 import { useState } from "react";
 
-import { api, attempt } from "@/api";
+import { api, toastFailure } from "@/api";
 import { Row } from "@/components/settings/card";
 import { toast } from "@/toasts";
 
@@ -16,12 +16,15 @@ import { toast } from "@/toasts";
 export function Logs() {
 	const [exporting, setExporting] = useState(false);
 
+	/** Exports the log through the save dialog, toasting how much the saved file holds. */
+	async function saveLogs() {
+		const saved = await api.exportLogs();
+		if (saved !== null) toast(savedOf(saved));
+	}
+
 	async function exportLogs() {
 		setExporting(true);
-		await attempt(async () => {
-			const saved = await api.exportLogs();
-			if (saved !== null) toast(savedOf(saved));
-		});
+		await toastFailure(saveLogs());
 		setExporting(false);
 	}
 

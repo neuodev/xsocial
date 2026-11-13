@@ -1,4 +1,4 @@
-import { type LiveItem, type Presence, safeAsync } from "@xsocial/common";
+import { type LiveItem, type Presence, safe } from "@xsocial/common";
 import { useSyncExternalStore } from "react";
 
 import { api } from "@/api";
@@ -30,7 +30,7 @@ function set(next: Heard) {
 // change. A failed read leaves no one shown, until the next change says.
 function start() {
 	stop = hearPresence((members) => set({ ...record, members }));
-	void safeAsync(async () => {
+	void safe(async () => {
 		const [members, account] = await Promise.all([api.presences(), api.account()]);
 		const me = account.state === "signed-in" ? account.user.id : null;
 		set({ members, me });

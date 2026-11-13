@@ -1,4 +1,4 @@
-import { safeAsync } from "@xsocial/common";
+import { safe } from "@xsocial/common";
 
 import { type ApolloPerson, person, personId, read } from "@/apollo";
 import { connect, type Seen } from "@/desktop";
@@ -83,7 +83,7 @@ async function linkedinPerson(tabId: number, url: string, profile: string): Prom
 		await new Promise((resolve) => setTimeout(resolve, WAIT_MS));
 	}
 	if (handled.get(tabId) !== url) return null;
-	const tab = await safeAsync(() => chrome.tabs.get(tabId));
+	const tab = await safe(() => chrome.tabs.get(tabId));
 	if (tab.errored()) return null;
 	return seenOn(tabId, profile, tab.unwrap().title);
 }
@@ -108,7 +108,7 @@ async function apolloPerson(tabId: number, url: string): Promise<ApolloPerson | 
 async function add(seen: Seen): Promise<void> {
 	const { profile } = seen;
 	const app = connect();
-	const done = await safeAsync(async () => {
+	const done = await safe(async () => {
 		if (!(await app.checkVersion()).current) return false;
 		if (await app.findLead(profile)) return false;
 		await app.addLead(seen);

@@ -3,7 +3,7 @@ import { AgentIcon, Button, IconButton, Tooltip, useAgent } from "@xsocial/ui";
 import { Check, HistoryIcon, LoaderCircle, ScrollText, Undo2, Upload } from "lucide-react";
 import { type ReactElement, useState } from "react";
 
-import { attempt } from "@/api";
+import { toastFailure } from "@/api";
 import { Viewers } from "@/components/common/viewers";
 import type { Drafting } from "@/components/content/strategy/drafting";
 import { BarActions } from "@/components/frame";
@@ -131,7 +131,7 @@ function Publishing({ drafting }: { drafting: BarDrafting | null }) {
 				hint={discardHint(drafting.dirty)}
 				icon={<Undo2 aria-hidden="true" />}
 				disabled={!drafting.dirty}
-				onClick={() => attempt(drafting.discard)}
+				onClick={() => toastFailure(drafting.discard())}
 			/>
 			<Button
 				variant="primary"
@@ -140,7 +140,7 @@ function Publishing({ drafting }: { drafting: BarDrafting | null }) {
 				disabled={!drafting.dirty}
 				onClick={async () => {
 					setPublishing(true);
-					await attempt(drafting.publish);
+					await toastFailure(drafting.publish());
 					setPublishing(false);
 				}}
 			>

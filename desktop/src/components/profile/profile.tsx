@@ -11,7 +11,7 @@ import {
 import { Archive, ArchiveRestore } from "lucide-react";
 import type { ReactNode } from "react";
 
-import { api, attempt, type Lead, type Profile, type Standing } from "@/api";
+import { api, type Lead, type Profile, type Standing, toastFailure } from "@/api";
 import { Notes, Section } from "@/components/analytics/section";
 import { Unavailable } from "@/components/common/unavailable";
 import { LeadNotes } from "@/components/leads/notes";
@@ -149,7 +149,7 @@ function Properties({
 					<Property label="LinkedIn">
 						<button
 							type="button"
-							onClick={() => attempt(() => api.openLinkedin(lead.linkedinUrl))}
+							onClick={() => toastFailure(api.openLinkedin(lead.linkedinUrl))}
 							className="flex max-w-full cursor-pointer items-center gap-1.5 text-start text-ink hover:text-link"
 						>
 							<LinkedinIcon className="size-3.5 shrink-0" />

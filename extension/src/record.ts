@@ -1,4 +1,4 @@
-import { safeAsync } from "@xsocial/common";
+import { safe } from "@xsocial/common";
 
 import { connect, type Desktop } from "@/desktop";
 import { type Engaged, engagedIn, isAction, sduiIdOf } from "@/engaged";
@@ -109,7 +109,7 @@ const told = new Set<string>();
 // notification tells of as an engagement too; a reply it has cut short it completes, and one
 // missing it adds (src-tauri/src/state.rs, `record_response`).
 export async function recordResponses(request: Captured): Promise<void> {
-	const reading = await safeAsync(() => responsesIn(request));
+	const reading = await safe(() => responsesIn(request));
 	if (reading.errored()) {
 		return log("error", "responses-unread", { url: request.url, message: reading.error().message });
 	}
@@ -169,7 +169,7 @@ const toldViewers = new Set<string>();
 export async function recordViews(request: Captured): Promise<void> {
 	const body = request.responseBody;
 	if (request.kind !== "page" || body === null || !isProfileViews(request.url)) return;
-	const reading = await safeAsync(() => viewersRead(body, request.finishedAt));
+	const reading = await safe(() => viewersRead(body, request.finishedAt));
 	if (reading.errored()) {
 		return log("error", "viewers-unread", { url: request.url, message: reading.error().message });
 	}
@@ -212,7 +212,7 @@ function said({ commentUrn, response, by }: Notified): string {
 // each activity as the app has it when it is opened.
 async function inApp(failure: string, work: (app: Desktop) => Promise<number>): Promise<void> {
 	const app = connect();
-	const changed = await safeAsync(async () => {
+	const changed = await safe(async () => {
 		const versions = await app.checkVersion();
 		if (!versions.current) {
 			log("warn", "app-version-mismatch", {

@@ -1,4 +1,4 @@
-import { type ChatView, type Message, type MessageImage, safeAsync } from "@xsocial/common";
+import { type ChatView, type Message, type MessageImage, safe } from "@xsocial/common";
 import { cva } from "class-variance-authority";
 import { Inbox, ListTodo, type LucideIcon, NotebookPen, Paperclip } from "lucide-react";
 import { type ReactNode, useEffect, useRef, useState } from "react";
@@ -23,8 +23,8 @@ import { attachmentsOf, mentionsOf, type Part, partsOf, type Reference } from "@
 import {
 	type AgentSource,
 	type AttachmentRef,
-	attempt,
 	type Loaded,
+	toastFailure,
 	useLoad,
 	useSource,
 } from "@/agent/source";
@@ -130,19 +130,12 @@ function NewChat({
 		if (starting.current) return false;
 		starting.current = true;
 		setPending({ text, after: 0 });
-		let chatId: string | null = null;
-		const sent = await attempt(source, async () => {
-			chatId = await startWith(source, {
-				text,
-				proposalId,
-				...carriedBy(text),
-				images,
-				files,
-			});
-		});
+		const started = startWith(source, { text, proposalId, ...carriedBy(text), images, files });
+		const sent = await toastFailure(source, started);
 		starting.current = false;
 		setPending(null);
-		if (chatId !== null) onStarted(chatId);
+		// Started, the promise holds the new chat's id; refused, it is never read again.
+		if (sent) onStarted(await started);
 		return sent;
 	}
 
@@ -215,9 +208,9 @@ export async function startWith(
 	},
 ): Promise<string> {
 	const chat = await source.startChat();
-	const sent = await safeAsync(() => source.sendMessage({ chatId: chat.id, ...message }));
+	const sent = await safe(() => source.sendMessage({ chatId: chat.id, ...message }));
 	if (!sent.errored()) return chat.id;
-	await safeAsync(() => source.deleteChat(chat.id));
+	await safe(() => source.deleteChat(chat.id));
 	throw sent.error();
 }
 
@@ -379,15 +372,9 @@ function Existing({
 
 	async function send(text: string, images: MessageImage[], files: FileToSend[]) {
 		setPending({ text, after: countOf(view) });
-		const sent = await attempt(source, () =>
-			source.sendMessage({
-				chatId,
-				text,
-				proposalId: null,
-				...carriedBy(text),
-				images,
-				files,
-			}),
+		const sent = await toastFailure(
+			source,
+			source.sendMessage({ chatId, text, proposalId: null, ...carriedBy(text), images, files }),
 		);
 		if (!sent) setPending(null);
 		return sent;
@@ -589,7 +576,7 @@ function FileChip({
 		<button
 			type="button"
 			title={`Open ${reference.title}`}
-			onClick={() => attempt(source, () => source.openFile(file))}
+			onClick={() => toastFailure(source, source.openFile(file))}
 			className="cursor-pointer rounded-sm align-bottom transition-opacity hover:opacity-80 focus-visible:outline-2 focus-visible:outline-link"
 		>
 			<ReferenceChip reference={reference} />
@@ -694,7 +681,7 @@ function shownImage(id: string, source: AgentSource): Promise<string> {
 // The agent's answer, its links opened by the app.
 function Answer({ text }: { text: string }) {
 	const source = useSource();
-	return <Markdown text={text} openLink={(url) => attempt(source, () => source.openLink(url))} />;
+	return <Markdown text={text} openLink={(url) => toastFailure(source, source.openLink(url))} />;
 }
 
 // What a tool call made or read, each as its card (card.tsx), in order: the post the agent

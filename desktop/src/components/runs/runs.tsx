@@ -2,7 +2,7 @@ import { Button, IconButton, More, Skeleton, Tooltip } from "@xsocial/ui";
 import { CircleAlert, CircleCheck, CircleX, Play, Square } from "lucide-react";
 import { useEffect, useRef } from "react";
 
-import { api, attempt, type Lead, type Run, type Status } from "@/api";
+import { api, type Lead, type Run, type Status, toastFailure } from "@/api";
 import { Unavailable } from "@/components/common/unavailable";
 import { BarActions } from "@/components/frame";
 import { BudgetCoverage } from "@/components/runs/coverage";
@@ -104,7 +104,7 @@ function RunNow({ status }: { status: Loaded<Status> }) {
 	// Shows no run at once, then ends `run`.
 	async function end(run: Run) {
 		hold(null);
-		const ended = await attempt(() => api.endRun(run.id));
+		const ended = await toastFailure(api.endRun(run.id));
 		if (!ended) drop();
 	}
 
@@ -176,7 +176,7 @@ function StartRun({ status }: { status: Loaded<Status> }) {
 			<Button
 				variant="primary"
 				icon={<Play aria-hidden="true" />}
-				onClick={() => attempt(api.runNow)}
+				onClick={() => toastFailure(api.runNow())}
 			>
 				Run now
 			</Button>

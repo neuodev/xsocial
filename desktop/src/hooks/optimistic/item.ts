@@ -1,6 +1,6 @@
 import { createContext, useContext, useOptimistic } from "react";
 
-import { attempt } from "@/api";
+import { toastFailure } from "@/api";
 import type { Loaded } from "@/hooks/command";
 import type { Pages } from "@/hooks/pages";
 
@@ -24,10 +24,10 @@ export type Item = { leave: Hold; hold: Hold };
 // answers; the "changed" the app then says loads the screen again.
 const ALONE: Item = {
 	leave: async (act) => {
-		await attempt(act);
+		await toastFailure(act());
 	},
 	hold: async (act) => {
-		await attempt(act);
+		await toastFailure(act());
 	},
 };
 
@@ -61,7 +61,7 @@ export function useLeaving<T>(
 	// The item's actions: both ask the app and hold until the reload; `leave` hides it first.
 	function itemOf(itemId: string): Item {
 		const hold: Hold = async (act) => {
-			await attempt(act);
+			await toastFailure(act());
 			await reload();
 		};
 		const leave: Hold = async (act) => {
@@ -98,7 +98,7 @@ export function partOf(item: Item): Item {
 // same as `hold`.
 export function stayingOf(...reloads: (() => Promise<void>)[]): Item {
 	const hold: Hold = async (act) => {
-		await attempt(act);
+		await toastFailure(act());
 		await Promise.all(reloads.map((reload) => reload()));
 	};
 	return { leave: hold, hold };

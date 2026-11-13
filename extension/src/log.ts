@@ -1,4 +1,4 @@
-import { safeAsync } from "@xsocial/common";
+import { safe } from "@xsocial/common";
 import { type DBSchema, type IDBPDatabase, openDB } from "idb";
 import { z } from "zod";
 
@@ -88,7 +88,7 @@ export function flush(): Promise<void> {
 	const entries = buffer.splice(0);
 	writing = writing.then(async () => {
 		if (entries.length === 0) return;
-		const written = await safeAsync(async () => {
+		const written = await safe(async () => {
 			const db = await open();
 			const tx = db.transaction(STORE, "readwrite");
 			await Promise.all([...entries.map((entry) => tx.store.add(entry)), tx.done]);
@@ -167,5 +167,5 @@ export function serveFlush(): void {
 // In the panel: asks the service worker to write its buffer. A worker that is asleep has an
 // empty buffer, and one that does not answer has nothing to add, so either is fine.
 export async function requestFlush(): Promise<void> {
-	await safeAsync(() => chrome.runtime.sendMessage({ type: "flush-logs" }));
+	await safe(() => chrome.runtime.sendMessage({ type: "flush-logs" }));
 }

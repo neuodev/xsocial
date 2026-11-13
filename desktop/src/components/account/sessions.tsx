@@ -1,7 +1,7 @@
 import { Button, Skeleton } from "@xsocial/ui";
 import { startTransition, useOptimistic } from "react";
 
-import { api, attempt, type Session } from "@/api";
+import { api, type Session, toastFailure } from "@/api";
 import { Unavailable } from "@/components/common/unavailable";
 import { Block, Group } from "@/components/settings/card";
 import { ago, date } from "@/format";
@@ -30,7 +30,7 @@ export function Sessions() {
 	function end(id: string) {
 		startTransition(async () => {
 			hide(id);
-			await attempt(() => api.endSession(id));
+			await toastFailure(api.endSession(id));
 			await reload();
 		});
 	}

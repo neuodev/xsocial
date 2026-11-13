@@ -2,7 +2,7 @@ import { Button, Skeleton } from "@xsocial/ui";
 import { useState } from "react";
 import { z } from "zod";
 
-import { api, attempt, type ClaudeCodeSetup, type Guide, type Status } from "@/api";
+import { api, type ClaudeCodeSetup, type Guide, type Status, toastFailure } from "@/api";
 import { Snippet } from "@/components/common/snippet";
 import { Unavailable } from "@/components/common/unavailable";
 import { Block, Group, Row } from "@/components/settings/card";
@@ -281,7 +281,7 @@ function GuideLink({ guide, children }: { guide: Guide; children: string }) {
 		<button
 			type="button"
 			className="cursor-pointer text-link hover:text-link-deep hover:underline"
-			onClick={() => attempt(() => api.openGuide(guide))}
+			onClick={() => toastFailure(api.openGuide(guide))}
 		>
 			{children}
 		</button>

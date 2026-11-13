@@ -5,11 +5,11 @@ import { z } from "zod";
 
 import {
 	api,
-	attempt,
 	type IssueStatus,
 	type Project,
 	type ProjectChange,
 	ProjectSchema,
+	toastFailure,
 } from "@/api";
 import { LiveLine } from "@/components/common/line";
 import { Unavailable } from "@/components/common/unavailable";
@@ -169,7 +169,7 @@ function titleOf(project: Loaded<Project>): string | null {
 function Remove({ id, onRemoved }: { id: string; onRemoved: () => void }) {
 	function remove() {
 		onRemoved();
-		attempt(() => api.removeProject(id));
+		toastFailure(api.removeProject(id));
 	}
 	return (
 		<IconButton
@@ -305,7 +305,7 @@ function useLiveProject(loaded: Project): LiveProject {
 	const save = (change: ProjectChange) => {
 		startTransition(async () => {
 			show(change);
-			await attempt(() => send(change));
+			await toastFailure(send(change));
 		});
 	};
 	return { project, send, save, name, summary, description };

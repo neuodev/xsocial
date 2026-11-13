@@ -92,7 +92,7 @@ function newer<T extends Stamped>(before: T | null, next: T): T {
 // The item the copy holds, read by `schema`; null for none, or one that doesn't read.
 function itemOf<T>(text: string | undefined, schema: z.ZodType<T>): T | null {
 	if (text === undefined) return null;
-	const json = safe((): unknown => JSON.parse(text));
+	const json = safe(() => JSON.parse(text));
 	if (json.errored()) return null;
 	const parsed = schema.safeParse(json.unwrap());
 	if (!parsed.success) return null;

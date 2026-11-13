@@ -2,7 +2,14 @@ import { type Choice, IconButton, Property } from "@xsocial/ui";
 import { Link2, Plus, X } from "lucide-react";
 import { startTransition, useOptimistic } from "react";
 
-import { api, attempt, type Idea, type IssueFilter, type LinkedIssue, type Member } from "@/api";
+import {
+	api,
+	type Idea,
+	type IssueFilter,
+	type LinkedIssue,
+	type Member,
+	toastFailure,
+} from "@/api";
 import { summary } from "@/components/content/board";
 import { OPEN_STATUSES } from "@/components/issues/grouping";
 import { StatusIcon } from "@/components/issues/icons";
@@ -67,7 +74,7 @@ export function IdeaIssues({ idea, reload }: { idea: Idea; reload: () => Promise
 	function optimistic(linking: Linking, ask: () => Promise<void>) {
 		startTransition(async () => {
 			change(linking);
-			await attempt(ask);
+			await toastFailure(ask());
 			await reload();
 		});
 	}
@@ -166,7 +173,9 @@ function Assignee({ member }: { member: Member | null }) {
 function CreateIssue({ idea }: { idea: Idea }) {
 	async function create() {
 		const title = summary(idea.body).slice(0, MAX_TITLE);
-		await attempt(async () => {
+
+		/** Adds the issue titled `title`, linked to the idea, and says so in a toast. */
+		async function addIssue() {
 			const issue = await api.addIssue({
 				title,
 				description: null,
@@ -180,7 +189,9 @@ function CreateIssue({ idea }: { idea: Idea }) {
 				ideaIds: [idea.id],
 			});
 			toastDone(`#${issue.number} created`);
-		});
+		}
+
+		await toastFailure(addIssue());
 	}
 	return (
 		<IconButton

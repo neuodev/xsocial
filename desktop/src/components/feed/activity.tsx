@@ -11,7 +11,7 @@ import { Bookmark, BookmarkCheck, ExternalLink } from "lucide-react";
 import { type ReactNode, useState } from "react";
 
 import type { Activity, Kind, Target as TargetData } from "@/api";
-import { api, attempt } from "@/api";
+import { api, toastFailure } from "@/api";
 import { Engagement } from "@/components/feed/engagement";
 import { Media } from "@/components/feed/media";
 import { ago, date, leadLabel } from "@/format";
@@ -91,7 +91,7 @@ export function ActivityBody({ activity }: { activity: Activity }) {
 //   (MH) Mohamed Hatem · commented 6 hr. ago              (▂▄▆ High) (Hiring)  🔖 ↗
 function Header({ activity }: { activity: Activity }) {
 	const label = leadLabel({ name: activity.leadName, linkedinUrl: activity.leadUrl });
-	const openProfile = () => attempt(() => api.openLinkedin(activity.leadUrl));
+	const openProfile = () => toastFailure(api.openLinkedin(activity.leadUrl));
 	return (
 		<div className="flex h-7 items-center gap-2">
 			<button
@@ -190,7 +190,7 @@ function SaveAsRef({ activity }: { activity: Activity }) {
 	const [saved, setSaved] = useState(false);
 	async function save() {
 		setSaved(true);
-		const done = await attempt(() =>
+		const done = await toastFailure(
 			api.addRefs({
 				activities: [{ id: activity.id, note: null }],
 				links: [],
@@ -275,7 +275,7 @@ function Target({ activity }: { activity: Activity }) {
 }
 
 function openPost(activity: Activity) {
-	attempt(() => api.openLinkedin(postUrl(activity)));
+	toastFailure(api.openLinkedin(postUrl(activity)));
 }
 
 // "[photo] Mahmoud Soliman, MSc's post", or "On a post" when the author is unknown. The photo and
@@ -317,7 +317,7 @@ function AuthorLink({
 			aria-hidden={hidden}
 			tabIndex={hidden ? -1 : 0}
 			className="shrink-0 cursor-pointer"
-			onClick={() => attempt(() => api.openLinkedin(url))}
+			onClick={() => toastFailure(api.openLinkedin(url))}
 		>
 			{children}
 		</button>

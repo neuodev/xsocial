@@ -1,4 +1,4 @@
-import { safeAsync } from "@xsocial/common";
+import { safe } from "@xsocial/common";
 
 // The page's full HTML as it is now: `document.documentElement.outerHTML`, after LinkedIn's
 // scripts have rendered it, so it holds what you see (not the near-empty shell the server
@@ -15,7 +15,7 @@ import { safeAsync } from "@xsocial/common";
 //   → { url: "https://www.linkedin.com/in/jane/", title: "Jane Doe | LinkedIn",
 //       html: "<html lang=\"en\">…</html>", takenAt: 1791000000000 }
 export async function snapshot(tabId: number) {
-	const injected = await safeAsync(() =>
+	const injected = await safe(() =>
 		chrome.scripting.executeScript({
 			target: { tabId },
 			func: () => ({

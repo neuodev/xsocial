@@ -1,6 +1,6 @@
 import { startTransition, useOptimistic, useState } from "react";
 
-import { api, attempt, type Skill } from "@/api";
+import { api, type Skill, toastFailure } from "@/api";
 import { FileDrop } from "@/components/content/refs/drop";
 import { Adding } from "@/components/settings/skills/add";
 import { type Opening, SkillDialog } from "@/components/settings/skills/dialog";
@@ -46,7 +46,7 @@ export function Skills() {
 	function enable(change: Enabling) {
 		startTransition(async () => {
 			show(change);
-			await attempt(() => api.enableSkill(change));
+			await toastFailure(api.enableSkill(change));
 			await reload();
 		});
 	}
@@ -57,7 +57,7 @@ export function Skills() {
 		startTransition(async () => {
 			hide(name);
 			setOpening(null);
-			await attempt(() => api.removeSkill(name));
+			await toastFailure(api.removeSkill(name));
 			await reload();
 		});
 	}
@@ -112,6 +112,6 @@ function switched(skill: Skill, change: Enabling): Skill {
 // the rest are still added.
 async function addFiles(files: File[]) {
 	for (const file of files) {
-		await attempt(() => api.addSkillBytes(file));
+		await toastFailure(api.addSkillBytes(file));
 	}
 }

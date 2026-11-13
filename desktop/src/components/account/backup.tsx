@@ -3,12 +3,12 @@ import { useEffect } from "react";
 
 import {
 	api,
-	attempt,
 	type Backup,
 	type BackupOutcome,
 	type BackupStatus,
 	type BackupTable,
 	type BackupWait,
+	toastFailure,
 } from "@/api";
 import { Welcome } from "@/components/account/welcome";
 
@@ -44,7 +44,7 @@ export function BackUpFirst({ backup }: { backup: Backup }) {
 // tries again). Starting it twice does nothing: the native side runs one at a time.
 function useStart(status: BackupStatus) {
 	useEffect(() => {
-		if (status.state === "needed") attempt(api.backUp);
+		if (status.state === "needed") toastFailure(api.backUp());
 	}, [status.state]);
 }
 
@@ -99,7 +99,7 @@ function Failed({ reason }: { reason: string }) {
 				{reason}
 			</Notice>
 			<div>
-				<Button variant="primary" onClick={() => attempt(api.backUp)}>
+				<Button variant="primary" onClick={() => toastFailure(api.backUp())}>
 					Try again
 				</Button>
 			</div>

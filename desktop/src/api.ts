@@ -37,7 +37,7 @@ import {
 	type Strategy,
 	StrategyDraftSchema,
 	StrategySchema,
-	safeAsync,
+	safe,
 	type Task,
 	ToReviewSchema,
 	VersionedMemberStrategySchema,
@@ -2622,10 +2622,16 @@ export function pictureOf(user: { id: string; pictureAt: number | null }): strin
 	return `${convertFileSrc("pictures", "xsocial")}/${user.id}?v=${user.pictureAt}`;
 }
 
-// Runs a command for a button and shows any failure as a toast, e.g. "add your Apify API token in
-// Settings first". True when it worked, so the caller can move on (close a form, clear a field).
-export async function attempt(action: () => Promise<unknown>): Promise<boolean> {
-	const result = await safeAsync(action);
+/**
+ * Shows the failure of a button's command as a toast ("add your Apify API token in Settings
+ * first"), once it settles; true when it worked, so the caller can move on (close a form, clear a
+ * field), false once the toast said why it didn't.
+ *
+ *   const saved = await toastFailure(api.updateNote({ id, text }));
+ *   if (!saved) setText(text);
+ */
+export async function toastFailure(command: Promise<unknown>): Promise<boolean> {
+	const result = await safe(command);
 	const error = result.error();
 	if (error) toast(error.message);
 	return error === undefined;

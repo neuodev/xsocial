@@ -1,4 +1,4 @@
-import { safeAsync } from "@xsocial/common";
+import { safe } from "@xsocial/common";
 import { useCallback, useEffect, useState } from "react";
 
 import { type Added, type Seen, unseen } from "@/desktop";
@@ -151,7 +151,7 @@ export function profilesOf(key: string): string[] {
 // | [jane, john]              | ready, leads {jane}   | failed, "The Xsocial app closed…" |
 // | []                        | ready, leads {}       | failed, …                        |
 async function whichAreLeads(profiles: string[]): Promise<App> {
-	const found = await safeAsync(() => desktop().listLeads({ profiles, limit: 100 }));
+	const found = await safe(() => desktop().listLeads({ profiles, limit: 100 }));
 	if (found.errored()) return { state: "failed", error: found.error().message };
 	const leads = found.unwrap().leads.map((lead) => lead.linkedinUrl);
 	return { state: "ready", leads: new Set(leads) };
@@ -220,7 +220,7 @@ export function usePeople(tabId: number) {
 		async (profiles: string[]) => {
 			setAdding(true);
 			setProblem(null);
-			const added = await safeAsync(() => desktop().addLeads(seen(profiles, people)));
+			const added = await safe(() => desktop().addLeads(seen(profiles, people)));
 			setAdding(false);
 			if (added.errored()) return setProblem(added.error().message);
 			const taken = added.unwrap().leads.map((lead) => lead.linkedinUrl);

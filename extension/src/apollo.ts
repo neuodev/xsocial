@@ -1,4 +1,4 @@
-import { safeAsync } from "@xsocial/common";
+import { safe } from "@xsocial/common";
 
 import { leadUrl } from "@/linkedin";
 
@@ -160,7 +160,7 @@ export function nameFromTitle(title: string): string | null {
 // closest block around it that has one, and that block's name, title and location. Null when the
 // tab cannot be read or has closed; its callers only read Apollo person pages.
 export async function read(tabId: number): Promise<Page | null> {
-	const injected = await safeAsync(() =>
+	const injected = await safe(() =>
 		chrome.scripting.executeScript({
 			target: { tabId },
 			func: () => {

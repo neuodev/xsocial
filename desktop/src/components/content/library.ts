@@ -1,4 +1,4 @@
-import { safeAsync } from "@xsocial/common";
+import { safe } from "@xsocial/common";
 import type { Embed, Library } from "@xsocial/ui";
 
 import { type Asset, api, assetUrl, type Purpose } from "@/api";
@@ -21,7 +21,7 @@ export const library: Library = {
 		return embedOf(asset);
 	},
 	add: async (file) => {
-		const added = await safeAsync(() => api.addAssetBytes({ file, purpose: WRITTEN }));
+		const added = await safe(() => api.addAssetBytes({ file, purpose: WRITTEN }));
 		const error = added.error();
 		if (error) {
 			toast(error.message);
@@ -30,7 +30,7 @@ export const library: Library = {
 		return embedOf(added.unwrap());
 	},
 	pick: async (media) => {
-		const picked = await safeAsync(() => api.pickAssets({ purpose: WRITTEN, media }));
+		const picked = await safe(() => api.pickAssets({ purpose: WRITTEN, media }));
 		const error = picked.error();
 		if (error) {
 			toast(error.message);

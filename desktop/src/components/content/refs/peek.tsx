@@ -11,7 +11,7 @@ import {
 import { ExternalLink, FilePen, Maximize2, Trash2 } from "lucide-react";
 import { startTransition, useState } from "react";
 
-import { api, assetUrl, attempt, type ContentTag, type Ref } from "@/api";
+import { api, assetUrl, type ContentTag, type Ref, toastFailure } from "@/api";
 import { Viewers } from "@/components/common/viewers";
 import { FileShown } from "@/components/content/refs/file";
 import { DownloadButton, FilePreview } from "@/components/content/refs/preview";
@@ -234,7 +234,7 @@ function OpenButton({ label, open }: { label: string; open: () => Promise<unknow
 		<IconButton
 			label={label}
 			icon={<ExternalLink aria-hidden="true" className="size-4" />}
-			onClick={() => attempt(open)}
+			onClick={() => toastFailure(open())}
 		/>
 	);
 }

@@ -1,7 +1,7 @@
 import { Avatar, Button, EmptyState, IconButton, LinkedinIcon, Skeleton } from "@xsocial/ui";
 import { ExternalLink, TriangleAlert } from "lucide-react";
 
-import { api, attempt, type Channel, type Member, type Metrics, type Platform } from "@/api";
+import { api, type Channel, type Member, type Metrics, type Platform, toastFailure } from "@/api";
 import { connectionName } from "@/components/common/connection";
 import { Unavailable } from "@/components/common/unavailable";
 import { TileArt } from "@/components/content/art";
@@ -59,7 +59,7 @@ export function Channels({ org }: { org: string | null }) {
 					label="Manage on Publora"
 					hint="Connect, reconnect or remove accounts on app.publora.com"
 					icon={<ExternalLink aria-hidden="true" className="size-4" />}
-					onClick={() => attempt(() => api.openLink(PUBLORA))}
+					onClick={() => toastFailure(api.openLink(PUBLORA))}
 				/>
 			</BarActions>
 			<ChannelList channels={channels} owning={owning} />
@@ -204,7 +204,7 @@ function Reconnect({ channel }: { channel: Channel }) {
 	return (
 		<button
 			type="button"
-			onClick={() => attempt(() => api.openLink(PUBLORA))}
+			onClick={() => toastFailure(api.openLink(PUBLORA))}
 			className="flex shrink-0 cursor-pointer items-center gap-1.5 rounded-sm px-2 py-1 text-body-sm text-warning-deep hover:bg-warning-soft"
 		>
 			<TriangleAlert aria-hidden="true" className="size-3.5" />
@@ -223,7 +223,7 @@ function OpenProfile({ channel }: { channel: Channel }) {
 			<IconButton
 				label="Open the profile"
 				icon={<ExternalLink aria-hidden="true" className="size-4" />}
-				onClick={() => attempt(() => api.openLink(url))}
+				onClick={() => toastFailure(api.openLink(url))}
 			/>
 		</span>
 	);
@@ -247,7 +247,7 @@ function Empty() {
 			action={
 				<Button
 					variant="primary"
-					onClick={() => attempt(() => api.openLink(PUBLORA))}
+					onClick={() => toastFailure(api.openLink(PUBLORA))}
 					className="flex items-center gap-1.5"
 				>
 					<ExternalLink aria-hidden="true" className="size-4" />

@@ -26,7 +26,6 @@ import { z } from "zod";
 
 import {
 	api,
-	attempt,
 	BANDS,
 	type Band,
 	type Lead,
@@ -36,6 +35,7 @@ import {
 	type Org,
 	TIERS,
 	type Tier,
+	toastFailure,
 } from "@/api";
 import { Unavailable } from "@/components/common/unavailable";
 import { BarActions } from "@/components/frame";
@@ -548,7 +548,7 @@ function Monitored({ leads, query, archived, team, onOpen, onMore, reload }: Mon
 		setSelected((now) => new Set([...now].filter((id) => !ids.includes(id))));
 		startTransition(async () => {
 			change({ kind: "gone", ids });
-			await attempt(() => action(ids));
+			await toastFailure(action(ids));
 			await reload();
 		});
 	}
@@ -563,7 +563,7 @@ function Monitored({ leads, query, archived, team, onOpen, onMore, reload }: Mon
 		const ids = picked.map((lead) => lead.id);
 		startTransition(async () => {
 			change({ kind: "given", ids, owner });
-			await attempt(() => api.assignLeads({ ids, owner }));
+			await toastFailure(api.assignLeads({ ids, owner }));
 			await reload();
 		});
 	}
@@ -878,7 +878,7 @@ function LeadRow({
 						label={`${name} on LinkedIn`}
 						size="sm"
 						icon={<ExternalLink aria-hidden="true" className="size-4" />}
-						onClick={() => attempt(() => api.openLinkedin(lead.linkedinUrl))}
+						onClick={() => toastFailure(api.openLinkedin(lead.linkedinUrl))}
 					/>
 					<IconButton
 						label={`Notes about ${name}`}

@@ -12,7 +12,7 @@ import {
 import { CalendarClock, Send } from "lucide-react";
 import { type ReactNode, useState } from "react";
 
-import { type Activity, api, attempt, type Choice, type Proposal } from "@/api";
+import { type Activity, api, type Choice, type Proposal, toastFailure } from "@/api";
 import { Suggestion } from "@/components/proposals/suggestion";
 import { Transcript } from "@/components/proposals/transcript";
 import { leadLabel } from "@/format";
@@ -167,11 +167,11 @@ function Actions({
 	const [busy, setBusy] = useState(false);
 	const blocked = busy || isEmpty(draft);
 
-	// Schedules the draft, or sends it at once (`now`); a refusal shows as a toast (`attempt`).
+	// Schedules the draft, or sends it at once (`now`); a refusal shows as a toast (`toastFailure`).
 	async function schedule(now: boolean) {
 		setBusy(true);
 		const engage = engageOf(draft);
-		await attempt(() => api.scheduleEngagement({ activityId: activity.id, engage, now }));
+		await toastFailure(api.scheduleEngagement({ activityId: activity.id, engage, now }));
 		setBusy(false);
 	}
 

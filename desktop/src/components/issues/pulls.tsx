@@ -8,7 +8,7 @@ import {
 } from "lucide-react";
 import { startTransition, useOptimistic } from "react";
 
-import { api, attempt, type Issue, type Pull, type PullState } from "@/api";
+import { api, type Issue, type Pull, type PullState, toastFailure } from "@/api";
 import {
 	type Change,
 	changed,
@@ -45,7 +45,7 @@ export function IssuePulls({ issue, onOpen }: { issue: Issue; onOpen: (line: Lin
 	function act(made: Change, command: () => Promise<unknown>) {
 		startTransition(async () => {
 			change(made);
-			await attempt(command);
+			await toastFailure(command());
 			await reload();
 		});
 	}

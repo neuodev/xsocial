@@ -1,6 +1,6 @@
 import { startTransition, useOptimistic, useRef, useState } from "react";
 
-import { type Annotation, api, attempt, type Side } from "@/api";
+import { type Annotation, api, type Side, toastFailure } from "@/api";
 import { ALL_BUT_EVERYTHING } from "@/changes";
 import { memberOf, type Team } from "@/components/issues/people";
 import { type Change, changed } from "@/components/pulls/threads";
@@ -80,7 +80,7 @@ export function useAnnotating({
 	function act(change: Change | null, run: () => Promise<unknown>) {
 		startTransition(async () => {
 			if (change !== null) show(change);
-			await attempt(run);
+			await toastFailure(run());
 			await reload();
 		});
 	}

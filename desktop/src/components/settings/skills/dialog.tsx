@@ -2,7 +2,7 @@ import { Button, Dialog, IconButton, Skeleton, useLatest } from "@xsocial/ui";
 import { FileText, Save, Trash2 } from "lucide-react";
 import { type FormEvent, type ReactNode, useEffect, useRef, useState } from "react";
 
-import { api, attempt, type OpenedSkill, type Skill, type SkillFile } from "@/api";
+import { api, type OpenedSkill, type Skill, type SkillFile, toastFailure } from "@/api";
 import { Unavailable } from "@/components/common/unavailable";
 import { SOURCE_NAMES } from "@/components/settings/skills/list";
 import { fileSize } from "@/format";
@@ -149,7 +149,7 @@ function Origin({ skill }: { skill: Skill }) {
 				type="button"
 				title={url}
 				className="cursor-pointer hover:text-link hover:underline"
-				onClick={() => attempt(() => api.openLink(url))}
+				onClick={() => toastFailure(api.openLink(url))}
 			>
 				{url.replace(/^https:\/\//, "")}
 			</button>
@@ -187,7 +187,7 @@ function Editor({
 		event.preventDefault();
 		setSaving(true);
 		plain?.saving(text);
-		const saved = await attempt(() => onSave(text));
+		const saved = await toastFailure(onSave(text));
 		setSaving(false);
 		if (saved) onSaved();
 	}

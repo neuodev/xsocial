@@ -1,7 +1,7 @@
 import { Avatar, LinkedinIcon, Skeleton, Unavailable } from "@xsocial/ui";
 import { Check, TriangleAlert } from "lucide-react";
 
-import { api, attempt, type Channel } from "@/api";
+import { api, type Channel, toastFailure } from "@/api";
 import { connectionName } from "@/components/common/connection";
 import { PLATFORM_NAMES } from "@/components/content/channels";
 import { toggled } from "@/components/content/drafts/draft";
@@ -128,7 +128,7 @@ function NoChannels() {
 			No channels yet.{" "}
 			<button
 				type="button"
-				onClick={() => attempt(() => api.openLink(PUBLORA))}
+				onClick={() => toastFailure(api.openLink(PUBLORA))}
 				className="cursor-pointer text-link hover:underline"
 			>
 				Connect your accounts on Publora

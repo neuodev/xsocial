@@ -12,12 +12,12 @@ import { type RefObject, startTransition, useOptimistic, useRef } from "react";
 
 import {
 	api,
-	attempt,
 	type ContentTag,
 	type Idea,
 	type IdeaChange,
 	type IdeaGroup,
 	IdeaSchema,
+	toastFailure,
 } from "@/api";
 import { ideaTalk, Thread } from "@/components/comments/thread";
 import { Unavailable } from "@/components/common/unavailable";
@@ -174,7 +174,7 @@ function Body({
 // refusal toasts, and the board's reload shows it still there.
 function removeAtOnce(id: string, onBack: () => void) {
 	onBack();
-	attempt(() => api.removeIdea(id));
+	toastFailure(api.removeIdea(id));
 }
 
 // An idea's saves, their answers shared for every window to show (live/fresh.ts): what it says
@@ -311,7 +311,7 @@ function Properties({
 	function move(to: string) {
 		startTransition(async () => {
 			show(to);
-			await attempt(() => saves.move(to));
+			await toastFailure(saves.move(to));
 		});
 	}
 	const group = groups.find((each) => each.id === groupId);

@@ -4,7 +4,7 @@ import { Trash2 } from "lucide-react";
 import { useState } from "react";
 
 import { byDay, type ChatDay, clockOf } from "@/agent/days";
-import { attempt, useLoad, useSource } from "@/agent/source";
+import { toastFailure, useLoad, useSource } from "@/agent/source";
 import { IconButton } from "@/button";
 import { Skeleton } from "@/skeleton";
 import { Unavailable } from "@/unavailable";
@@ -54,7 +54,7 @@ export function History({
 	async function remove(chat: Chat) {
 		setGone((ids) => new Set(ids).add(chat.id));
 		if (chat.id === current) onOpen(null);
-		const removed = await attempt(source, () => source.deleteChat(chat.id));
+		const removed = await toastFailure(source, source.deleteChat(chat.id));
 		if (!removed) setGone((ids) => without(ids, chat.id));
 	}
 

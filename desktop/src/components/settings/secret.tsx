@@ -1,7 +1,7 @@
 import { Button } from "@xsocial/ui";
 import { type FormEvent, useState } from "react";
 
-import { attempt } from "@/api";
+import { toastFailure } from "@/api";
 import { PasswordInput } from "@/components/common/password";
 
 type Props = {
@@ -52,7 +52,8 @@ function SecretForm({
 
 	async function submit(event: FormEvent) {
 		event.preventDefault();
-		if (await attempt(() => save(value))) onSaved();
+		const saved = await toastFailure(save(value));
+		if (saved) onSaved();
 	}
 
 	return (

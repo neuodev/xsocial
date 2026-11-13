@@ -1,4 +1,4 @@
-import { type Result, safeAsync } from "@xsocial/common";
+import { type Result, safe } from "@xsocial/common";
 import { toast } from "@xsocial/ui";
 import { useCallback, useEffect, useState } from "react";
 
@@ -41,7 +41,7 @@ export function settled(answer: Result<Lead | null>): Lookup {
 async function lookUp(profile: string): Promise<Lookup> {
 	const stop = await blocked();
 	if (stop) return stop;
-	return settled(await safeAsync(() => desktop().findLead(profile)));
+	return settled(await safe(() => desktop().findLead(profile)));
 }
 
 // Looks the profile up on mount, again on `retry`, and again when the service worker adds it on
@@ -59,11 +59,11 @@ export function useLookup(profile: string, see: () => Promise<Seen>) {
 	// Optimistic: the profile shows as a lead at once, as the page shows them, while the app adds
 	// it; refused, the card says why, with "Try again".
 	const add = useCallback(async () => {
-		const read = await safeAsync(see);
+		const read = await safe(see);
 		if (read.errored()) return setLookup({ state: "failed", error: read.error().message });
 		const seen = read.unwrap();
 		setLookup({ state: "adding", seen });
-		setLookup(settled(await safeAsync(() => desktop().addLead(seen))));
+		setLookup(settled(await safe(() => desktop().addLead(seen))));
 	}, [see]);
 
 	// Archives the lead found (unarchives it, if it is archived), optimistically: the card turns
@@ -72,7 +72,7 @@ export function useLookup(profile: string, see: () => Promise<Seen>) {
 	const shelve = useCallback(
 		async (lead: Lead) => {
 			setLookup({ state: "found", lead: shelved(lead, Date.now()) });
-			const answer = await safeAsync(() => shelving(lead)(lead.id));
+			const answer = await safe(() => shelving(lead)(lead.id));
 			if (answer.errored()) {
 				toast(answer.error().message);
 				return setLookup({ state: "found", lead });
