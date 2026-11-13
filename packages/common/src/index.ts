@@ -1,5 +1,6 @@
 export * from "@/app/activities";
 export * from "@/app/chats";
+export * from "@/app/companies";
 export * from "@/app/edits";
 export * from "@/app/engagements";
 export * from "@/app/enums";

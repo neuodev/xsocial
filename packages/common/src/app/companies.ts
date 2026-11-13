@@ -1,0 +1,84 @@
+import { z } from "zod";
+
+// A company the org follows, one per LinkedIn company page (`Company` in
+// desktop/src-tauri/src/models/companies.rs): what HarvestAPI told of it, the member assigned
+// it, its company tags and how many of the org's leads work there. The window and the
+// extension's panel both parse it.
+//
+//   { id: "…", linkedinUrl: "https://www.linkedin.com/company/neuodev", name: "Neuodev",
+//     industries: ["Software Development"], employeeRange: "11-50", lookedUpAt: 1767225600000,
+//     assigneeId: "…", leadCount: 3, tagIds: ["…"], … }
+export const CompanySchema = z.strictObject({
+	id: z.string(),
+	linkedinUrl: z.string(),
+	// LinkedIn's numeric id of it, once HarvestAPI gave it.
+	linkedinId: z.string().nullable(),
+	// Null until the page it was added from, or HarvestAPI, names it.
+	name: z.string().nullable(),
+	tagline: z.string().nullable(),
+	// Its "About".
+	description: z.string().nullable(),
+	website: z.string().nullable(),
+	// Its logo on LinkedIn's servers; the link may expire, so it may not load.
+	logoUrl: z.string().nullable(),
+	industries: z.array(z.string()),
+	specialities: z.array(z.string()),
+	employeeCount: z.int().nullable(),
+	// The size it declares: "51-200".
+	employeeRange: z.string().nullable(),
+	followerCount: z.int().nullable(),
+	foundedYear: z.int().nullable(),
+	// "Redmond, Washington, US".
+	headquarters: z.string().nullable(),
+	companyType: z.string().nullable(),
+	phone: z.string().nullable(),
+	// The member it is assigned to; null while no one is.
+	assigneeId: z.string().nullable(),
+	createdBy: z.string(),
+	// When HarvestAPI last told of it; null while it is still being looked up.
+	lookedUpAt: z.int().nullable(),
+	leadCount: z.int(),
+	tagIds: z.array(z.string()),
+	createdAt: z.int(),
+	updatedAt: z.int(),
+});
+export type Company = z.infer<typeof CompanySchema>;
+
+// A page of the companies, the latest added first; `next` null after the last.
+export const CompanyPageSchema = z.strictObject({
+	companies: z.array(CompanySchema),
+	total: z.int(),
+	next: z.string().nullable(),
+});
+
+// What following a company answered: it, and whether it is new (false: followed already).
+export const FollowedSchema = z.strictObject({
+	company: CompanySchema,
+	added: z.boolean(),
+});
+export type Followed = z.infer<typeof FollowedSchema>;
+
+// What a lead or company tag is put on.
+export const SUBJECTS = ["lead", "company"] as const;
+export type Subject = (typeof SUBJECTS)[number];
+
+// A lead's or a company's tag (`SubjectTag` in desktop/src-tauri/src/models/tagging.rs): a name,
+// and what a lead or company must be to get it.
+export const SubjectTagSchema = z.strictObject({
+	id: z.string(),
+	name: z.string(),
+	description: z.string(),
+	createdBy: z.string(),
+	createdAt: z.int(),
+	updatedAt: z.int(),
+});
+export type SubjectTag = z.infer<typeof SubjectTagSchema>;
+
+// A company's name, or, until it is known, its page's slug: "Neuodev", else "neuodev" from
+// "https://www.linkedin.com/company/neuodev".
+export function companyName(company: Pick<Company, "name" | "linkedinUrl">): string {
+	if (company.name !== null) return company.name;
+	const slug = company.linkedinUrl.split("/").at(-1);
+	if (slug === undefined || slug === "") return company.linkedinUrl;
+	return decodeURIComponent(slug);
+}

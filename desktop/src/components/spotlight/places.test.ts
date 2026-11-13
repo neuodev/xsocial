@@ -6,8 +6,9 @@ const ids = (typed: string) => found(PLACES, typed).map((place) => place.id);
 
 describe("PLACES", () => {
 	it("lists each screen, then its pages, then their views, named with what they are in", () => {
-		expect(PLACES.slice(1, 5).map((place) => place.id)).toEqual([
+		expect(PLACES.slice(1, 6).map((place) => place.id)).toEqual([
 			"leads",
+			"leads/companies",
 			"leads/activities",
 			"leads/activities/review",
 			"leads/activities/writing",

@@ -25,6 +25,7 @@ import { CouldNotOpen, Opening, OrgFirst, SignInFirst } from "@/components/accou
 import { AgentScreen } from "@/components/agent/screen";
 import { SOURCE } from "@/components/agent/source";
 import { Analytics } from "@/components/analytics/analytics";
+import { Companies } from "@/components/companies/companies";
 import { Content } from "@/components/content/content";
 import { Activity } from "@/components/feed/feed";
 import { Frame } from "@/components/frame";
@@ -351,8 +352,8 @@ function Screen({
 	);
 }
 
-// The Leads module's page open: its own, the leads' list; Runs and Analytics; and Activities and
-// Schedules, each under its views' tabs in the panel's bar (tabs.tsx).
+// The Leads module's page open: its own, the leads' list; Companies, Runs and Analytics; and
+// Activities and Schedules, each under its views' tabs in the panel's bar (tabs.tsx).
 function LeadsModule({
 	page,
 	views,
@@ -369,6 +370,7 @@ function LeadsModule({
 	onTab: (tab: Tab, page: string | null) => void;
 }) {
 	if (page === "leads") return <Leads org={orgOf(account)} />;
+	if (page === "companies") return <Companies account={account} />;
 	if (page === "runs") return <Runs status={status} />;
 	if (page === "analytics") return <Analytics />;
 	if (page === "schedules") return <SchedulesPage views={views} onView={onView} status={status} />;
