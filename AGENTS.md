@@ -9,8 +9,10 @@
   left open), and wait for their feedback before committing or starting the next stage.
 - Never start the desktop app's or the extension's servers yourself (`pnpm dev`, `tauri dev`,
   Vite): the user runs them, and checks the screens.
-- Run what takes a while (tests, typechecks, lints, builds) in the background, and keep working
-  or take the user's next message meanwhile: never sit waiting on it; read its result once done.
+- Never block on a command that takes a while (tests, checks, typechecks, lints, builds): start
+  it in the background and go on with the plan as if it passed, or answer the user meanwhile.
+  Never wait or poll for it (no `sleep`, no `until` loop); read its result when it reports, and
+  fix what failed then.
 
 ## Workspaces
 
