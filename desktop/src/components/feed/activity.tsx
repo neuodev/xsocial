@@ -184,10 +184,12 @@ function Title({ summary }: { summary: string | null }) {
 
 // Saves the post as one of the org's refs, to learn from (Content's Refs): a post as itself, a
 // comment as the post it was on, the comment its note. Once saved, it says so with a check;
-// saving again brings the ref up to date.
+// saving again brings the ref up to date. Optimistic: the check shows at once, and a refusal
+// toasts and takes it back.
 function SaveAsRef({ activity }: { activity: Activity }) {
 	const [saved, setSaved] = useState(false);
 	async function save() {
+		setSaved(true);
 		const done = await attempt(() =>
 			api.addRefs({
 				activities: [{ id: activity.id, note: null }],
@@ -196,7 +198,8 @@ function SaveAsRef({ activity }: { activity: Activity }) {
 				tagIds: [],
 			}),
 		);
-		if (done) setSaved(true);
+		// A refusal takes the check back, even on saving again: the ref may be out of date.
+		if (!done) setSaved(false);
 	}
 	if (saved) {
 		return (

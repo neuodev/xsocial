@@ -20,6 +20,7 @@ import { ActivityRow, Inbox, InboxSkeleton } from "@/components/feed/inbox";
 import { Settle } from "@/components/feed/settle";
 import { Snooze, Wake } from "@/components/feed/snooze";
 import { ScheduleLine } from "@/components/schedules/line";
+import { type Item, ItemContext, partOf, useItem, useLeaving } from "@/hooks/item";
 import { usePages } from "@/hooks/pages";
 
 // To review, as Linear's Inbox (inbox.tsx): the leads' activities Xsocial has written its
@@ -30,14 +31,16 @@ import { usePages } from "@/hooks/pages";
 // a time as it scrolls, and again whenever the app says something changed (hooks/pages.ts).
 // `importance` keeps one level only, a sub-tab's (filters.tsx); another level loads afresh.
 export function Review({ importance }: { importance: Importance | null }) {
-	const [cards, more] = usePages(
+	const [loaded, more, reload] = usePages(
 		async (from) => {
 			const page = await api.review(importance, from);
 			return { items: page.activities, next: page.next, total: null };
 		},
 		`review:${importance}`,
-		(card) => card.activity.id,
+		idOf,
 	);
+	// What leaves To review (settled, snoozed, archived) leaves it at once (hooks/item.ts).
+	const [cards, itemOf] = useLeaving(loaded, idOf, reload);
 	if (cards.state === "loading") return <InboxSkeleton label="Loading what is to review" />;
 	if (cards.state === "failed") return <Unavailable what="what is to review" />;
 	if (cards.data.items.length === 0) return <Empty importance={importance} />;
@@ -48,7 +51,7 @@ export function Review({ importance }: { importance: Importance | null }) {
 			onMore={more}
 			idOf={idOf}
 			row={(card) => <ActivityRow activity={card.activity} />}
-			detail={(card) => <ReviewDetail card={card} shelf={null} />}
+			detail={(card) => <ReviewDetail card={card} shelf={null} item={itemOf(idOf(card))} />}
 		/>
 	);
 }
@@ -100,14 +103,16 @@ function Shelved({
 	what: string;
 	empty: { title: string; text: string };
 }) {
-	const [cards, more] = usePages(
+	const [loaded, more, reload] = usePages(
 		async (from) => {
 			const page = await load(from);
 			return { items: page.activities, next: page.next, total: null };
 		},
 		shelf,
-		(card) => card.activity.id,
+		idOf,
 	);
+	// What leaves the shelf (woken, unarchived, deleted) leaves it at once (hooks/item.ts).
+	const [cards, itemOf] = useLeaving(loaded, idOf, reload);
 	if (cards.state === "loading") return <InboxSkeleton label={`Loading ${what}`} />;
 	if (cards.state === "failed") return <Unavailable what={what} />;
 	if (cards.data.items.length === 0) return <Quiet title={empty.title} text={empty.text} />;
@@ -118,7 +123,7 @@ function Shelved({
 			onMore={more}
 			idOf={idOf}
 			row={(card) => <ActivityRow activity={card.activity} />}
-			detail={(card) => <ReviewDetail card={card} shelf={shelf} />}
+			detail={(card) => <ReviewDetail card={card} shelf={shelf} item={itemOf(idOf(card))} />}
 		/>
 	);
 }
@@ -157,8 +162,25 @@ function Quiet({ title, text }: { title: string; text: string }) {
 //     tomorrow and settle it; under Snoozed, [↶] in Snooze's place, which puts it back in To
 //     review now; under Archived, [🗄↑] [🗑] alone, which unarchive and delete it
 //
-// `shelf` is the one it is listed on: null for To review itself.
-function ReviewDetail({ card, shelf }: { card: ActivityCardData; shelf: Shelf | null }) {
+// `shelf` is the one it is listed on: null for To review itself. `item` is what its actions do to
+// it in the list (hooks/item.ts): leave it at once, or hold their change until the list reloads.
+function ReviewDetail({
+	card,
+	shelf,
+	item,
+}: {
+	card: ActivityCardData;
+	shelf: Shelf | null;
+	item: Item;
+}) {
+	return (
+		<ItemContext value={item}>
+			<Detail card={card} shelf={shelf} />
+		</ItemContext>
+	);
+}
+
+function Detail({ card, shelf }: { card: ActivityCardData; shelf: Shelf | null }) {
 	return (
 		<article className="flex flex-col pb-6">
 			<ActivityBody activity={card.activity} />
@@ -240,18 +262,22 @@ function SnoozeOrWake({ card, snoozed }: { card: ActivityCardData; snoozed: bool
 }
 
 // What the app will send for the activity, or sent, the earliest scheduled first. A cancelled
-// one is left out: it never went out and never will.
+// one is left out: it never went out and never will. A line's actions act on it alone, the
+// activity staying in the list (`partOf`): one cancelled reads "Cancelled" until the list loads.
 function Scheduled({ schedules }: { schedules: Schedule[] }) {
+	const item = useItem();
 	const shown = schedules.filter((schedule) => schedule.status !== "cancelled");
 	if (shown.length === 0) return null;
 	return (
 		<section className="flex flex-col gap-2">
 			<h3 className="font-mono text-eyebrow text-mute uppercase">Scheduled</h3>
-			<ul className="flex flex-col gap-2">
-				{shown.map((schedule) => (
-					<ScheduleLine key={schedule.id} schedule={schedule} />
-				))}
-			</ul>
+			<ItemContext value={partOf(item)}>
+				<ul className="flex flex-col gap-2">
+					{shown.map((schedule) => (
+						<ScheduleLine key={schedule.id} schedule={schedule} />
+					))}
+				</ul>
+			</ItemContext>
 		</section>
 	);
 }

@@ -1,12 +1,12 @@
 import { IconButton } from "@xsocial/ui";
 import { Archive as ArchiveIcon, ArchiveRestore, Trash2 } from "lucide-react";
-import { type ReactNode, useState } from "react";
+import { type ReactNode, startTransition } from "react";
 
-import { type ActivityCard, api, attempt } from "@/api";
+import { type ActivityCard, api } from "@/api";
+import { useItem } from "@/hooks/item";
 
 // Archives an activity out of To review (or Snoozed) onto Archived, until the user unarchives or
-// deletes it: for one they won't engage with but want to keep. Beside Snooze on each card. Holds
-// still while it goes.
+// deletes it: for one they won't engage with but want to keep. Beside Snooze on each card.
 export function Archive({ activityId }: { activityId: string }) {
 	return (
 		<Act
@@ -43,8 +43,9 @@ export function Delete({ activityId }: { activityId: string }) {
 	);
 }
 
-// One of the card's outlined icon buttons, which does `act` once per click and holds still while
-// it goes; a refusal shows as a toast (`attempt`).
+// One of the card's outlined icon buttons, which does `act`, optimistically (hooks/item.ts): the
+// activity leaves the list it is on at once, held out until the list loads again; a refusal
+// toasts, and the reload puts it back.
 function Act({
 	label,
 	hint,
@@ -56,20 +57,14 @@ function Act({
 	icon: ReactNode;
 	act: () => Promise<ActivityCard>;
 }) {
-	const [busy, setBusy] = useState(false);
-	async function run() {
-		setBusy(true);
-		await attempt(act);
-		setBusy(false);
-	}
+	const { leave } = useItem();
 	return (
 		<IconButton
 			label={label}
 			hint={hint}
 			icon={icon}
 			tone="outline"
-			disabled={busy}
-			onClick={run}
+			onClick={() => startTransition(() => leave(act))}
 		/>
 	);
 }

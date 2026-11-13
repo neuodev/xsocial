@@ -6,15 +6,22 @@ import { Unavailable } from "@/components/common/unavailable";
 import { CoffeeArt } from "@/components/content/art";
 import { Proposal } from "@/components/proposals/proposal";
 import type { Loaded } from "@/hooks/command";
+import { type Item, ItemContext, useLeaving } from "@/hooks/item";
 import { type Pages, usePages } from "@/hooks/pages";
 
 // Writing: the activities Xsocial is writing its suggestion for, each with the skeleton of what is
 // on its way, oldest first, then those it failed to write, with why and Retry. Once written, an
 // activity moves to To review. Both load a page at a time as the list scrolls (hooks/pages.ts):
 // the failed ones only once every one being written is loaded, so they stay at the end.
+//
+// Settling a failed one takes it off at once, and Retry shows its skeleton at once, each held
+// until both lists load again (hooks/item.ts): retried, it moves up among those being written.
 export function Writing() {
-	const [writing, moreWriting] = useProposals("writing");
-	const [failed, moreFailed] = useProposals("failed");
+	const [writing, moreWriting, reloadWriting] = useProposals("writing");
+	const [loadedFailed, moreFailed, reloadFailed] = useProposals("failed");
+	const [failed, itemOf] = useLeaving(loadedFailed, idOf, async () => {
+		await Promise.all([reloadWriting(), reloadFailed()]);
+	});
 	if (writing.state === "loading" || failed.state === "loading") return <WritingSkeleton />;
 	if (writing.state === "failed" || failed.state === "failed") {
 		return <Unavailable what="what Xsocial is writing" />;
@@ -34,7 +41,7 @@ export function Writing() {
 			<More next={writing.data.next} onMore={moreWriting}>
 				<WritingSkeleton />
 			</More>
-			<Failed writing={writing.data} failed={failed.data} onMore={moreFailed} />
+			<Failed writing={writing.data} failed={failed.data} onMore={moreFailed} itemOf={itemOf} />
 		</div>
 	);
 }
@@ -49,7 +56,7 @@ function useProposals(
 			return { items: page.proposals, next: page.next, total: null };
 		},
 		status,
-		(card) => card.proposal.id,
+		idOf,
 	);
 }
 
@@ -59,15 +66,19 @@ function Failed({
 	writing,
 	failed,
 	onMore,
+	itemOf,
 }: {
 	writing: Pages<ProposalCard>;
 	failed: Pages<ProposalCard>;
 	onMore: (from: string) => void;
+	itemOf: (proposalId: string) => Item;
 }) {
 	if (writing.next !== null) return null;
 	return (
 		<>
-			<Cards cards={failed.items} />
+			{failed.items.map((card) => (
+				<FailedCard key={idOf(card)} card={card} item={itemOf(idOf(card))} />
+			))}
 			<More next={failed.next} onMore={onMore}>
 				<WritingSkeleton />
 			</More>
@@ -75,8 +86,22 @@ function Failed({
 	);
 }
 
+// A failed one, its Retry and Settled acting on it in the list (`item`, hooks/item.ts).
+function FailedCard({ card, item }: { card: ProposalCard; item: Item }) {
+	return (
+		<ItemContext value={item}>
+			<Proposal card={card} />
+		</ItemContext>
+	);
+}
+
 function Cards({ cards }: { cards: ProposalCard[] }) {
-	return cards.map((card) => <Proposal key={card.proposal.id} card={card} />);
+	return cards.map((card) => <Proposal key={idOf(card)} card={card} />);
+}
+
+// A card's id in its list: its proposal's.
+function idOf(card: ProposalCard): string {
+	return card.proposal.id;
 }
 
 function WritingSkeleton() {

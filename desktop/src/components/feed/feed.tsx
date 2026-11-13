@@ -176,9 +176,9 @@ function LinkButton({ onClick, children }: { onClick: () => void; children: stri
 
 // The feed for this query, newest first, a page at a time as it scrolls (hooks/pages.ts), and
 // loaded again when a run finds something; the query's key in Activity starts it afresh when it
-// changes.
+// changes. Each card's suggestion holds what is done to it until the feed loads again (answer.tsx).
 function Feed({ query }: { query: FeedQuery }) {
-	const [feed, more] = usePages(
+	const [feed, more, reload] = usePages(
 		async (from) => {
 			const page = await api.feed({ ...query, from });
 			return { items: page.activities, next: page.next, total: null };
@@ -194,7 +194,7 @@ function Feed({ query }: { query: FeedQuery }) {
 		<div className="flex flex-col gap-3">
 			{feed.data.items.map((activity) => (
 				<ActivityCard key={activity.id} activity={activity}>
-					<Answer activity={activity} />
+					<Answer activity={activity} onChanged={reload} />
 				</ActivityCard>
 			))}
 			<More next={feed.data.next} onMore={more}>
