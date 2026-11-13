@@ -85,7 +85,7 @@ export function Leads({ org }: { org: Org | null }) {
 	const search = useSettled(text.trim(), SETTLE_MS);
 	const query: LeadsQuery = { search, ...tab };
 	const key = JSON.stringify({ ...query, archived });
-	const [leads, more] = usePages(
+	const [leads, more, reload] = usePages(
 		async (cursor) => {
 			const page = await pageOf({ query, archived, cursor });
 			return { items: page.leads, next: page.next, total: page.total };
@@ -137,6 +137,7 @@ export function Leads({ org }: { org: Org | null }) {
 					team={team}
 					onOpen={open}
 					onMore={more}
+					reload={reload}
 				/>
 			</div>
 			<Opened leadId={opened} onBack={() => setOpened(null)} />
@@ -370,11 +371,13 @@ type LeadListProps = {
 	team: Team;
 	onOpen: (leadId: string) => void;
 	onMore: (cursor: string) => void;
+	// Loads the list again, settling once it has: what a row's change holds out for.
+	reload: () => Promise<void>;
 };
 
 // The list's state, then the list; an empty tab says what it would hold. Keyed by the search and
 // tab, so a new one starts the list afresh, nothing picked.
-function LeadList({ leads, query, archived, team, onOpen, onMore }: LeadListProps) {
+function LeadList({ leads, query, archived, team, onOpen, onMore, reload }: LeadListProps) {
 	if (leads.state === "loading") return <ListSkeleton />;
 	if (leads.state === "failed") return <Unavailable what="the leads" />;
 	if (leads.data.total === 0) return <None text={emptyText(query, archived)} />;
@@ -386,6 +389,7 @@ function LeadList({ leads, query, archived, team, onOpen, onMore }: LeadListProp
 			team={team}
 			onOpen={onOpen}
 			onMore={onMore}
+			reload={reload}
 		/>
 	);
 }
@@ -414,6 +418,7 @@ type MonitoredProps = {
 	team: Team;
 	onOpen: (leadId: string) => void;
 	onMore: (cursor: string) => void;
+	reload: () => Promise<void>;
 };
 
 // The leads matching the search and tab, loaded so far, under their header, with a selection to
@@ -424,7 +429,7 @@ type MonitoredProps = {
 // leads loaded (filter.ts), so a lead never changes out of sight. Once done, the app says so and
 // the list loads again; the leads assigned stay picked, those archived, unarchived or deleted,
 // which leave the tab, do not.
-function Monitored({ leads, query, archived, team, onOpen, onMore }: MonitoredProps) {
+function Monitored({ leads, query, archived, team, onOpen, onMore, reload }: MonitoredProps) {
 	const [selected, setSelected] = useState<ReadonlySet<string>>(new Set());
 	const shown = leads.items;
 	const picked = pickedAmong(shown, selected);
@@ -464,6 +469,8 @@ function Monitored({ leads, query, archived, team, onOpen, onMore }: MonitoredPr
 				archived={archived}
 				selected={selected}
 				members={team.members}
+				admin={team.org?.role === "admin"}
+				reload={reload}
 				onOpen={onOpen}
 				onToggle={(id) => setSelected(toggled(selected, id))}
 				moves={moves}
@@ -633,13 +640,27 @@ type RowsProps = {
 	archived: boolean;
 	selected: ReadonlySet<string>;
 	members: Loaded<Member[]>;
+	// Whether the user is one of the org's admins, who give a lead to another member from its row.
+	admin: boolean;
+	reload: () => Promise<void>;
 	onOpen: (id: string) => void;
 	onToggle: (id: string) => void;
 	moves: Moves;
 };
 
 // The leads loaded; `none` once the last of them left the tab.
-function Rows({ shown, none, archived, selected, members, onOpen, onToggle, moves }: RowsProps) {
+function Rows({
+	shown,
+	none,
+	archived,
+	selected,
+	members,
+	admin,
+	reload,
+	onOpen,
+	onToggle,
+	moves,
+}: RowsProps) {
 	if (shown.length === 0) return <None text={none} />;
 	return (
 		<ul className="divide-y divide-hairline">
@@ -651,6 +672,8 @@ function Rows({ shown, none, archived, selected, members, onOpen, onToggle, move
 					picked={selected.has(lead.id)}
 					picking={selected.size > 0}
 					members={members}
+					admin={admin}
+					reload={reload}
 					onOpen={() => onOpen(lead.id)}
 					onToggle={() => onToggle(lead.id)}
 					onShelve={() => moves.shelve([lead.id])}
@@ -673,6 +696,11 @@ type LeadRowProps = {
 	// Whether any lead is picked: every box shows then, not only the hovered one's.
 	picking: boolean;
 	members: Loaded<Member[]>;
+	// Whether the user is one of the org's admins: their owner's disc then opens a menu to give
+	// the lead to another member (owner.tsx).
+	admin: boolean;
+	// Loads the list again: what giving the lead to another holds its new owner's disc out for.
+	reload: () => Promise<void>;
 	onOpen: () => void;
 	onToggle: () => void;
 	onShelve: () => void;
@@ -691,6 +719,8 @@ function LeadRow({
 	picked,
 	picking,
 	members,
+	admin,
+	reload,
 	onOpen,
 	onToggle,
 	onShelve,
@@ -747,7 +777,13 @@ function LeadRow({
 						onClick={onRemove}
 					/>
 				</div>
-				<Owner ownerId={lead.ownerId} members={members} />
+				<Owner
+					leadId={lead.id}
+					ownerId={lead.ownerId}
+					members={members}
+					admin={admin}
+					reload={reload}
+				/>
 				<time
 					dateTime={new Date(lead.createdAt).toISOString()}
 					title={`Added ${date(lead.createdAt)}`}
