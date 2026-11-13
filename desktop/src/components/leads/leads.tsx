@@ -8,7 +8,7 @@ import {
 	Search,
 	Trash2,
 } from "lucide-react";
-import { useEffect, useRef, useState } from "react";
+import { startTransition, useEffect, useOptimistic, useRef, useState } from "react";
 
 import {
 	type Added,
@@ -21,7 +21,16 @@ import {
 	type Org,
 } from "@/api";
 import { Unavailable } from "@/components/common/unavailable";
-import { allToggled, pickedAmong, toggled } from "@/components/leads/filter";
+import {
+	allToggled,
+	applied,
+	type Change,
+	type Changes,
+	changed,
+	pickedAmong,
+	toggled,
+	UNCHANGED,
+} from "@/components/leads/filter";
 import { LeadNotes } from "@/components/leads/notes";
 import { AssignTo, Owner } from "@/components/leads/owner";
 import {
@@ -426,18 +435,25 @@ type MonitoredProps = {
 // a member, and the next page's skeleton at the end, which asks for it as it scrolls near (More).
 //
 // The selection holds ids; the header counts, archives, deletes and assigns only the picked
-// leads loaded (filter.ts), so a lead never changes out of sight. Once done, the app says so and
-// the list loads again; the leads assigned stay picked, those archived, unarchived or deleted,
-// which leave the tab, do not.
+// leads loaded (filter.ts), so a lead never changes out of sight. Every move is optimistic: the
+// leads archived, unarchived or deleted leave the list and the selection at once, those assigned
+// show their new owner at once, each held until the list loads again (`reload`), which puts back
+// what the server refused. The leads assigned stay picked.
 function Monitored({ leads, query, archived, team, onOpen, onMore, reload }: MonitoredProps) {
 	const [selected, setSelected] = useState<ReadonlySet<string>>(new Set());
-	const shown = leads.items;
+	const [changes, change] = useOptimistic<Changes, Change>(UNCHANGED, changed);
+	const shown = applied(leads.items, changes);
 	const picked = pickedAmong(shown, selected);
 
-	// Does `action` to the leads `ids`, then drops them from the selection, as they left the tab.
-	async function leave(action: (ids: string[]) => Promise<number>, ids: string[]) {
-		await attempt(() => action(ids));
+	// Hides the leads `ids` and drops them from the selection at once, as they leave the tab, then
+	// does `action` to them and holds that until the list loads again.
+	function leave(action: (ids: string[]) => Promise<number>, ids: string[]) {
 		setSelected((now) => new Set([...now].filter((id) => !ids.includes(id))));
+		startTransition(async () => {
+			change({ kind: "gone", ids });
+			await attempt(() => action(ids));
+			await reload();
+		});
 	}
 
 	const moves: Moves = {
@@ -445,9 +461,14 @@ function Monitored({ leads, query, archived, team, onOpen, onMore, reload }: Mon
 		remove: (ids) => leave(api.removeLeads, ids),
 	};
 
-	async function assign(owner: string) {
+	// Shows the picked leads as `owner`'s at once, gives them, then holds until the list loads.
+	function assign(owner: string) {
 		const ids = picked.map((lead) => lead.id);
-		await attempt(() => api.assignLeads({ ids, owner }));
+		startTransition(async () => {
+			change({ kind: "given", ids, owner });
+			await attempt(() => api.assignLeads({ ids, owner }));
+			await reload();
+		});
 	}
 
 	return (

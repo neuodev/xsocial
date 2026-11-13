@@ -1,7 +1,14 @@
 import { describe, expect, it } from "vitest";
 
 import type { Lead } from "@/api";
-import { allToggled, pickedAmong, toggled } from "@/components/leads/filter";
+import {
+	allToggled,
+	applied,
+	changed,
+	pickedAmong,
+	toggled,
+	UNCHANGED,
+} from "@/components/leads/filter";
 
 const lead = (id: string, name: string | null, slug: string): Lead => ({
 	id,
@@ -45,5 +52,31 @@ describe("allToggled", () => {
 
 	it("leaves the selection be when nothing is shown", () => {
 		expect(allToggled([], new Set([kim.id]))).toEqual(new Set(["c"]));
+	});
+});
+
+describe("applied", () => {
+	it("leaves out the leads gone and shows those given as their new owner's", () => {
+		const moved = changed(changed(UNCHANGED, { kind: "gone", ids: ["b"] }), {
+			kind: "given",
+			ids: ["c"],
+			owner: "jane",
+		});
+
+		expect(applied([jane, sam, kim], moved)).toEqual([jane, { ...kim, ownerId: "jane" }]);
+	});
+
+	it("keeps the later owner of a lead given twice", () => {
+		const twice = changed(changed(UNCHANGED, { kind: "given", ids: ["a"], owner: "jane" }), {
+			kind: "given",
+			ids: ["a"],
+			owner: "lina",
+		});
+
+		expect(applied([jane], twice)).toEqual([{ ...jane, ownerId: "lina" }]);
+	});
+
+	it("shows the leads loaded as they are with no move made", () => {
+		expect(applied([jane, sam], UNCHANGED)).toEqual([jane, sam]);
 	});
 });

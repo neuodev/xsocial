@@ -79,6 +79,61 @@ export function timeline({
 	return entries.sort((one, other) => timeOf(one) - timeOf(other) || rank(one) - rank(other));
 }
 
+// What was just said or taken back in a thread while the server answers, shown at once over the
+// threads loaded until they load again: a comment written (a thread opened, or a reply in one,
+// by its `parentId`), or one deleted.
+export type Spoken = { kind: "said"; said: Said } | { kind: "gone"; id: string };
+
+// The threads loaded, as `spoken` changes them, in order: each comment written ends its thread's
+// replies, or, opening one, the threads; each deleted leaves, a thread with its replies.
+//
+//   [t1 [r1]] + said r2 in t1 → [t1 [r1, r2]]
+//   [t1 [r1]] + said t2       → [t1 [r1], t2 []]
+//   [t1 [r1], t2] + gone r1   → [t1 [], t2]; + gone t1 → [t2]
+export function spokenOver(threads: readonly Opening[], spoken: readonly Spoken[]): Opening[] {
+	return spoken.reduce<Opening[]>((shown, each) => applySpoken(shown, each), [...threads]);
+}
+
+function applySpoken(threads: Opening[], spoken: Spoken): Opening[] {
+	if (spoken.kind === "gone") {
+		return threads
+			.filter((thread) => thread.id !== spoken.id)
+			.map((thread) => ({
+				...thread,
+				replies: thread.replies.filter((reply) => reply.id !== spoken.id),
+			}));
+	}
+	const { said } = spoken;
+	if (said.parentId === null) return [...threads, { ...said, replies: [] }];
+	return threads.map((thread) => {
+		if (thread.id !== said.parentId) return thread;
+		return { ...thread, replies: [...thread.replies, said] };
+	});
+}
+
+// A comment just written, as it shows until the server has it: by `by`, at `at`, its id made up
+// ("pending:<at>") until its own comes back with the reload.
+export function pendingSaid({
+	body,
+	replyTo,
+	by,
+	at,
+}: {
+	body: string;
+	replyTo: string | null;
+	by: string;
+	at: number;
+}): Said {
+	return {
+		id: `pending:${at}`,
+		parentId: replyTo,
+		body,
+		createdBy: by,
+		createdAt: at,
+		updatedAt: at,
+	};
+}
+
 function timeOf(entry: Entry): number {
 	if (entry.kind === "event") return entry.event.at;
 	return entry.comment.createdAt;

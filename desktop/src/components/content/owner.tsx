@@ -1,7 +1,8 @@
 import { Menu } from "@xsocial/ui";
 
-import { api, attempt, type Channel, type Member, type Owner } from "@/api";
+import { api, type Channel, type Member, type Owner } from "@/api";
 import { connectionName } from "@/components/common/connection";
+import { useSaved } from "@/components/settings/saved";
 import type { Loaded } from "@/hooks/command";
 
 // Whose a channel is, at the end of its row on Channels, as a ghost pill naming its owner: the
@@ -10,7 +11,7 @@ import type { Loaded } from "@/hooks/command";
 // says who may (an admin any; a member only takes a channel nobody has, or lets theirs go), and a
 // refusal shows as a toast. The agent writes for a channel in its owner's voice.
 //
-//   (JM)  Jane Mock   @jane-mock          1,234 followers   (jane@acme.com ▾)
+//   (JM)  Jane Mock   @jane-mock          1,234 followers   (Jane Doe ▾)
 export function ChannelOwner({
 	channel,
 	members,
@@ -18,22 +19,35 @@ export function ChannelOwner({
 }: {
 	channel: Channel;
 	members: Loaded<Member[]>;
-	onChanged: () => void;
+	// Loads the channels again, settling once it has: what a change holds out for.
+	onChanged: () => Promise<void>;
 }) {
 	if (members.state !== "ready") return null;
+	return <OwnerMenu channel={channel} members={members.data} reload={onChanged} />;
+}
 
-	async function change(value: string) {
-		const owner = ownerOf(value);
-		if (await attempt(() => api.setChannelOwner({ channel: channel.platformId, owner }))) {
-			onChanged();
-		}
-	}
-
+// The menu, once the members are loaded. Optimistic (settings/saved.ts): the owner picked shows
+// at once and holds until the channels load again; a refusal toasts and the reload puts back
+// whose it was.
+function OwnerMenu({
+	channel,
+	members,
+	reload,
+}: {
+	channel: Channel;
+	members: Member[];
+	reload: () => Promise<void>;
+}) {
+	const [shown, change] = useSaved({
+		saved: optionOf(channel.owner),
+		save: (value) => api.setChannelOwner({ channel: channel.platformId, owner: ownerOf(value) }),
+		reload,
+	});
 	return (
 		<Menu
 			aria-label={`Whose ${connectionName(channel)} is`}
-			value={optionOf(channel.owner)}
-			options={ownerOptions(members.data)}
+			value={shown}
+			options={ownerOptions(members)}
 			onChange={change}
 		/>
 	);

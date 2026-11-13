@@ -44,7 +44,8 @@ export function Org({
 }: {
 	account: AccountStanding;
 	status: Loaded<Status>;
-	onChanged: () => void;
+	// Loads the status again, settling once it has.
+	onChanged: () => Promise<void>;
 }) {
 	if (account.state !== "signed-in") return null;
 	const org = current(account);

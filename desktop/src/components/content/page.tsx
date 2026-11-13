@@ -8,7 +8,7 @@ import {
 	Skeleton,
 } from "@xsocial/ui";
 import { FilePen, Trash2 } from "lucide-react";
-import { type RefObject, useRef } from "react";
+import { type RefObject, startTransition, useOptimistic, useRef } from "react";
 
 import {
 	api,
@@ -84,7 +84,7 @@ export function IdeaPage({
 	// Drafts a post from the idea, as it is written now.
 	onDraft: (idea: Idea) => void;
 }) {
-	const [idea] = useCommand(() => api.idea(id), id);
+	const [idea, reload] = useCommand(() => api.idea(id), id);
 	useDetail(titleOf(idea), onBack);
 	useKey("Escape", onBack);
 	// The text as last written, which the idea loaded may not hold yet (its save waits for a
@@ -92,7 +92,7 @@ export function IdeaPage({
 	const written = useRef<string | null>(null);
 	return (
 		<>
-			<Body idea={idea} groups={groups} tags={tags} written={written} />
+			<Body idea={idea} groups={groups} tags={tags} written={written} reload={reload} />
 			<Actions idea={idea} written={written} onBack={onBack} onDraft={onDraft} />
 		</>
 	);
@@ -129,9 +129,7 @@ function Actions({
 			<IconButton
 				label="Delete this idea"
 				icon={<Trash2 aria-hidden="true" className="size-4" />}
-				onClick={async () => {
-					if (await attempt(() => api.removeIdea(shown.id))) onBack();
-				}}
+				onClick={() => removeAtOnce(shown.id, onBack)}
 			/>
 			<Button
 				variant="primary"
@@ -156,15 +154,27 @@ function Body({
 	groups,
 	tags,
 	written,
+	reload,
 }: {
 	idea: Loaded<Idea>;
 	groups: IdeaGroup[];
 	tags: ContentTag[];
 	written: RefObject<string | null>;
+	// Loads the idea again, settling once it has: what a change to its issues holds out for.
+	reload: () => Promise<void>;
 }) {
 	if (idea.state === "loading") return <Loading />;
 	if (idea.state === "failed") return <Unavailable what="this idea" />;
-	return <Opened loaded={idea.data} groups={groups} tags={tags} written={written} />;
+	return (
+		<Opened loaded={idea.data} groups={groups} tags={tags} written={written} reload={reload} />
+	);
+}
+
+// Deletes the idea optimistically: back to the board at once, which loads again without it; a
+// refusal toasts, and the board's reload shows it still there.
+function removeAtOnce(id: string, onBack: () => void) {
+	onBack();
+	attempt(() => api.removeIdea(id));
 }
 
 // An idea's saves, their answers shared for every window to show (live/fresh.ts): what it says
@@ -182,11 +192,13 @@ function Opened({
 	groups,
 	tags,
 	written,
+	reload,
 }: {
 	loaded: Idea;
 	groups: IdeaGroup[];
 	tags: ContentTag[];
 	written: RefObject<string | null>;
+	reload: () => Promise<void>;
 }) {
 	const live = useLive({ kind: "idea", id: loaded.id }, (doc) => {
 		fillText(doc, PAGE, "page", loaded.body);
@@ -210,7 +222,7 @@ function Opened({
 			</div>
 			<Sidebar label="The idea's properties">
 				<Properties idea={idea} groups={groups} tags={tags} saves={saves} />
-				<IdeaIssues idea={idea} />
+				<IdeaIssues idea={idea} reload={reload} />
 			</Sidebar>
 		</div>
 	);
@@ -293,7 +305,16 @@ function Properties({
 		label: group.name,
 		icon: <Ring at={at} of={groups.length} />,
 	}));
-	const group = groups.find((each) => each.id === idea.groupId);
+	// The group shows as moved at once, held until the move's answer is in (`saves.move` shares
+	// it, so the idea shown has it); a refusal toasts and the group it was in shows again.
+	const [groupId, show] = useOptimistic(idea.groupId);
+	function move(to: string) {
+		startTransition(async () => {
+			show(to);
+			await attempt(() => saves.move(to));
+		});
+	}
+	const group = groups.find((each) => each.id === groupId);
 	return (
 		<Card title="Properties">
 			<Field name="Status">
@@ -302,8 +323,8 @@ function Properties({
 					placeholder="Move to…"
 					look="row"
 					choices={choices}
-					value={idea.groupId}
-					onChange={(groupId) => attempt(() => saves.move(groupId))}
+					value={groupId}
+					onChange={move}
 					trigger={<GroupNamed group={group} groups={groups} />}
 				/>
 			</Field>
