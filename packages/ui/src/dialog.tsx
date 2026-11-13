@@ -4,6 +4,7 @@ import { ChevronRight, X } from "lucide-react";
 import type { ReactNode } from "react";
 
 import { fromAgent } from "@/layer";
+import { Tooltip } from "@/tooltip";
 
 // Linear's modal (DESIGN.md §7): a card 126px from the window's top, centred across it, over the
 // scrim, on the raised surface (a step above the panel), with the popover's edge, rounded 21px and the modal's lift, coming in
@@ -71,12 +72,7 @@ export function Dialog({
 						<Base.Title className="min-w-0 flex-1 truncate text-body-md text-ink">
 							{title}
 						</Base.Title>
-						<Base.Close
-							aria-label="Close"
-							className="flex size-8 shrink-0 cursor-pointer items-center justify-center rounded-full text-mute transition-colors hover:bg-hairline-soft hover:text-ink [&_svg]:size-4"
-						>
-							<X aria-hidden="true" />
-						</Base.Close>
+						<CloseButton />
 					</div>
 					<Description text={description} />
 					<div className="min-h-0 flex-1 overflow-auto">{children}</div>
@@ -99,6 +95,26 @@ const card = cva(
 	"fixed top-[126px] left-1/2 flex max-h-[calc(100vh-160px)] w-[min(64rem,calc(100vw-2rem))] -translate-x-1/2 flex-col gap-4 rounded-modal border border-popover-edge bg-raised px-5 py-4 text-fg-primary shadow-modal transition-[opacity,scale] duration-200 ease-out data-[ending-style]:scale-96 data-[ending-style]:opacity-0 data-[starting-style]:scale-96 data-[starting-style]:opacity-0 data-[size=medium]:w-[min(750px,calc(100vw-2rem))] data-[size=small]:w-[min(480px,calc(100vw-2rem))]",
 	{ variants: { layer: { window: "z-50", agent: "z-[65]" } } },
 );
+
+// The ×, Linear's: a 32px circle around its 16px cross, filled with the menu's highlight grey on
+// hover (lighter than the card, as Linear's), and under it, after a moment, "Close" with its key.
+//
+//   (×)
+//   ┌──────────────────┐
+//   │ Close  [Escape]  │
+//   └──────────────────┘
+function CloseButton() {
+	return (
+		<Tooltip label="Close" keys={["Escape"]} side="bottom">
+			<Base.Close
+				aria-label="Close"
+				className="flex size-8 shrink-0 cursor-pointer items-center justify-center rounded-full text-mute transition-colors hover:bg-menu-highlight hover:text-ink [&_svg]:size-4"
+			>
+				<X aria-hidden="true" />
+			</Base.Close>
+		</Tooltip>
+	);
+}
 
 // What it is in, Linear's team chip, then the path's chevron; nothing without one.
 //
