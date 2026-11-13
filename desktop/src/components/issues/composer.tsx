@@ -26,8 +26,9 @@ export type Seed = {
 };
 
 // Linear's New issue: a title, a description, and its properties as chips, then "Create issue",
-// the dialog's one primary action, which ⌘↵ presses too; the issue made, it closes, saying so
-// in a toast: "#42 created".
+// the dialog's one primary action, which ⌘↵ presses too. Optimistic: it closes at once, the
+// issue showing in its list as it reloads, and says "#42 created" in a toast once made; refused,
+// the toast says why and it opens again with all that was written (`onRefused`).
 //
 //   ┌ (Work) › New issue ──────────────────────────────── [×] ┐
 //   │ Issue title                                             │
@@ -36,19 +37,23 @@ export type Seed = {
 //   │                                         (+ Create issue)│
 //   └─────────────────────────────────────────────────────────┘
 //
-// Mounted only while open (`seed` given), so each opening starts afresh from its seed.
+// Mounted only while open (`opening` given), so each opening starts afresh from it: a seed's
+// empty draft (`draftOf`), or a refused one.
 export function Composer({
-	seed,
+	opening,
 	team,
 	today,
 	onClose,
+	onRefused,
 }: {
-	seed: Seed | null;
+	opening: Draft | null;
 	team: Team;
 	today: Date;
 	onClose: () => void;
+	// Opens it again with `draft`, the app having refused to make it.
+	onRefused: (draft: Draft) => void;
 }) {
-	if (seed === null) return null;
+	if (opening === null) return null;
 	return (
 		<Dialog
 			open
@@ -56,58 +61,55 @@ export function Composer({
 				if (!open) onClose();
 			}}
 			context="Work"
-			title={titleOf(seed)}
+			title={titleOf(opening)}
 			size="medium"
 		>
-			<Form seed={seed} team={team} today={today} onClose={onClose} />
+			<Form opening={opening} team={team} today={today} onClose={onClose} onRefused={onRefused} />
 		</Dialog>
 	);
 }
 
 // The dialog's title: "New sub-issue" for a step of another, else "New issue".
-function titleOf(seed: Seed): string {
-	if (seed.parentId !== null) return "New sub-issue";
+function titleOf(draft: Draft): string {
+	if (draft.parentId !== null) return "New sub-issue";
 	return "New issue";
 }
 
 // What is being written: the issue as it will be made.
-type Draft = NewIssue;
+export type Draft = NewIssue;
+
+// A new issue's empty draft, starting from `seed`: no title, description, due day, label or idea.
+export function draftOf(seed: Seed): Draft {
+	return { title: "", description: null, dueOn: null, labelIds: [], ideaIds: [], ...seed };
+}
 
 function Form({
-	seed,
+	opening,
 	team,
 	today,
 	onClose,
+	onRefused,
 }: {
-	seed: Seed;
+	opening: Draft;
 	team: Team;
 	today: Date;
 	onClose: () => void;
+	onRefused: (draft: Draft) => void;
 }) {
-	const [draft, setDraft] = useState<Draft>({
-		title: "",
-		description: null,
-		dueOn: null,
-		labelIds: [],
-		ideaIds: [],
-		...seed,
-	});
-	const [busy, setBusy] = useState(false);
+	const [draft, setDraft] = useState<Draft>(opening);
 	// Pressed with no title: the title says it needs one, rather than the button being disabled
 	// with no word why; typing clears it.
 	const [untitled, setUntitled] = useState(false);
 	const change = (part: Partial<Draft>) => setDraft((before) => ({ ...before, ...part }));
 
-	// Makes it, says its number, and closes; with no title, says one is needed instead.
+	// Closes at once and makes it, saying its number; refused, opens again with what was written.
+	// With no title, says one is needed instead.
 	async function create() {
-		if (busy) return;
 		if (draft.title.trim() === "") return setUntitled(true);
-		setBusy(true);
-		const made = await madeOrToast(draft);
-		setBusy(false);
-		if (made === null) return;
-		toastDone(`#${made} created`);
 		onClose();
+		const made = await madeOrToast(draft);
+		if (made === null) return onRefused(draft);
+		toastDone(`#${made} created`);
 	}
 
 	return (
@@ -162,7 +164,7 @@ function Form({
 				/>
 			</div>
 			<div className="flex items-center justify-end pt-1">
-				<Button variant="primary" icon={<Plus aria-hidden="true" />} busy={busy} onClick={create}>
+				<Button variant="primary" icon={<Plus aria-hidden="true" />} onClick={create}>
 					Create issue
 				</Button>
 			</div>

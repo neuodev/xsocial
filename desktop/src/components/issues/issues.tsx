@@ -5,7 +5,7 @@ import { useState } from "react";
 import type { AccountStanding, IssueStatus } from "@/api";
 import { Unavailable } from "@/components/common/unavailable";
 import { BarActions } from "@/components/frame";
-import { Composer, type Seed } from "@/components/issues/composer";
+import { Composer, type Draft, draftOf } from "@/components/issues/composer";
 import { filterOf, type Origin, seedOf } from "@/components/issues/grouping";
 import { useKey } from "@/components/issues/keys";
 import { EMPTY, IssueList } from "@/components/issues/list";
@@ -39,7 +39,8 @@ export function Work({ page, account }: { page: WorkPage; account: AccountStandi
 	const [opened, setOpened] = useState<Opened | null>(null);
 	// The project open on Projects, kept here so going back from one of its issues returns to it.
 	const [project, setProject] = useState<string | null>(null);
-	const [seed, setSeed] = useState<Seed | null>(null);
+	// The new issue being written in its dialog, if one is open.
+	const [writing, setWriting] = useState<Draft | null>(null);
 	const open = (id: string) => setOpened({ id, page });
 	// An issue shown from elsewhere (an idea's issues, in Content) opens on its page, from All
 	// issues.
@@ -47,7 +48,8 @@ export function Work({ page, account }: { page: WorkPage; account: AccountStandi
 	const me = signed === null ? null : signed.me;
 	// A new issue on this page: in a group's status (null for the page's own), under an issue (in
 	// its project), or in a project.
-	const make = (origin: Omit<Origin, "page">) => setSeed(seedOf({ page, ...origin }, me));
+	const make = (origin: Omit<Origin, "page">) =>
+		setWriting(draftOf(seedOf({ page, ...origin }, me)));
 	const newIssue = (status: IssueStatus | null) =>
 		make({ status, parentId: null, projectId: null });
 	const newStep = (parentId: string, projectId: string | null) =>
@@ -73,7 +75,13 @@ export function Work({ page, account }: { page: WorkPage; account: AccountStandi
 				onNewInProject={newInProject}
 			/>
 			<NewIssue page={page} opened={shown} onNew={() => newIssue(null)} />
-			<Composing seed={seed} team={team} today={today} onClose={() => setSeed(null)} />
+			<Composing
+				writing={writing}
+				team={team}
+				today={today}
+				onClose={() => setWriting(null)}
+				onRefused={setWriting}
+			/>
 		</>
 	);
 }
@@ -206,18 +214,28 @@ function OpenedFrom({
 }
 
 function Composing({
-	seed,
+	writing,
 	team,
 	today,
 	onClose,
+	onRefused,
 }: {
-	seed: Seed | null;
+	writing: Draft | null;
 	team: Loaded<Team>;
 	today: Date;
 	onClose: () => void;
+	onRefused: (draft: Draft) => void;
 }) {
 	if (team.state !== "ready") return null;
-	return <Composer seed={seed} team={team.data} today={today} onClose={onClose} />;
+	return (
+		<Composer
+			opening={writing}
+			team={team.data}
+			today={today}
+			onClose={onClose}
+			onRefused={onRefused}
+		/>
+	);
 }
 
 // The screen's shape while the team loads: a group's header and a few rows.

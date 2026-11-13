@@ -3,10 +3,12 @@ import type { ReactNode } from "react";
 
 import { api, attempt, type Issue, type IssueChange, type IssueLabel } from "@/api";
 import { Viewers } from "@/components/common/viewers";
+import { changedIssue } from "@/components/issues/changed";
 import { dueName, madeName, overdue } from "@/components/issues/days";
 import { ProgressIcon } from "@/components/issues/icons";
 import type { Team } from "@/components/issues/people";
 import { AssigneePicker, PriorityPicker, StatusPicker } from "@/components/issues/pickers";
+import { useHeld } from "@/hooks/optimistic/held";
 
 // The most labels a row shows before "+2".
 const SHOWN_LABELS = 2;
@@ -20,8 +22,12 @@ const SHOWN_LABELS = 2;
 //
 // The title is the row's button, stretched over the whole row (`after:inset-0`), so the row opens
 // it from the keyboard too; the menus sit above it (`z-10`) to take their own clicks.
+//
+// A change from its menus shows on the row at once (hooks/optimistic/held.ts, changed.ts), until
+// the list loads it again (an issue moved to another status then moves to its group); a refusal
+// toasts and shows the row as it was.
 export function IssueRow({
-	issue,
+	issue: loaded,
 	team,
 	today,
 	onOpen,
@@ -31,7 +37,14 @@ export function IssueRow({
 	today: Date;
 	onOpen: (id: string) => void;
 }) {
-	const save = (change: IssueChange) => attempt(() => api.updateIssue({ key: issue.id, change }));
+	const [issue, hold, drop] = useHeld(loaded);
+
+	// Shows `change` at once, then saves it.
+	async function save(change: IssueChange) {
+		hold(changedIssue(issue, change, team.labels));
+		const saved = await attempt(() => api.updateIssue({ key: issue.id, change }));
+		if (!saved) drop();
+	}
 	return (
 		<li className="relative flex h-9 items-center gap-1.5 rounded-sm px-3 hover:bg-hairline-soft">
 			<Above>
