@@ -7,12 +7,10 @@
 - Once a stage is done, neither commit nor stage it (`git add`, only right before a commit the
   user asked for). Stop, brief the user on what you did (what changed, what was checked, what is
   left open), and wait for their feedback before committing or starting the next stage.
-- Never start the desktop app's or the extension's servers yourself (`pnpm dev`, `tauri dev`,
-  Vite): the user runs them, and checks the screens.
-- Never block on a command that takes a while (tests, checks, typechecks, lints, builds): start
-  it in the background and go on with the plan as if it passed, or answer the user meanwhile.
-  Never wait or poll for it (no `sleep`, no `until` loop); read its result when it reports, and
-  fix what failed then.
+- Never start the app's or the extension's servers (`pnpm dev`, `tauri dev`, Vite): the user does.
+- Never block on a long command (tests, checks, typechecks, lints, builds): run it in the
+  background and go on as if it passed, or answer the user; never wait or poll for it (no `sleep`,
+  no `until` loop): read its result when it reports, and fix what failed then.
 
 ## Workspaces
 
@@ -133,9 +131,8 @@ on this project are not experienced Rust programmers. When writing or changing R
   `if (!value) throw new Error("API_URL must be set");`
 - No placeholder fallbacks (`?? ""`, `|| 0`) over a missing value: handle it, or return `null`.
 - Use `safe` / `safeAsync` from `@xsocial/common` instead of ad-hoc `try`/`catch`.
-- Never cast (`as T`): parse unknown data with a strict zod schema (`z.strictObject`) and derive
-  the type from it (`z.infer<typeof Schema>`). Never index arrays with `[i]`: use `.at(i)` and
-  handle its `undefined`.
+- Never cast (`as T`): parse unknown data with a strict zod schema (`z.strictObject`), its type
+  `z.infer<typeof Schema>`. Never index arrays with `[i]`: `.at(i)`, handling its `undefined`.
 - More than three parameters, or two or more with a boolean or number among them, become one
   object parameter: `saveDraft({ orgId, createdBy, id, draft })`.
 - A ternary only for a simple one-line expression; anything longer (nested, multi-line, JSX
@@ -149,9 +146,10 @@ on this project are not experienced Rust programmers. When writing or changing R
   component per item (`items.map((item) => <Item key={…} item={item} />)`), never inline markup.
 - Loading: a skeleton in the content's shape at first (never "Loading…", but `sr-only`); after,
   the last answer (`useCommand`'s `cache`), reloaded behind a bar `Spinner` (or `Button`'s `busy`).
-- Every action is optimistic: its outcome shows at once (React's `useOptimistic`, set in a
-  `startTransition`), the command runs, then the action awaits the reload (`await reload()`), so
-  the change holds until the truth replaces it; a failure toasts, the reload undoes it.
+- Every action is optimistic, as a rule of thumb: it shows at once (`useOptimistic` in a
+  `startTransition`, or `useSaved`), the command runs, then it awaits the reload, holding until the
+  truth replaces it; a failure toasts, the reload undoes it. Any action that blocks instead (waits
+  on its answer to show it) in a file you touch is made optimistic too, related to the work or not.
 - No `{/* … */}` in JSX: explain markup above the component, or in a small component's name.
 
 ## Desktop
