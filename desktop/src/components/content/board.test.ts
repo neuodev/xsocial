@@ -16,6 +16,7 @@ import {
 	toggled,
 } from "@/components/content/board";
 
+/** An idea named `id` in `groupId`, its body its id, untagged, made at time 0. */
 function idea(id: string, groupId = "g"): Idea {
 	return {
 		id,
@@ -31,10 +32,12 @@ function idea(id: string, groupId = "g"): Idea {
 	};
 }
 
+/** A group named `id`, holding no ideas, made at time 0. */
 function group(id: string): IdeaGroup {
 	return { id, name: id, position: 0, ideas: 0, createdAt: 0 };
 }
 
+/** The ids of ideas or groups, in order, to compare in one line: [a, b] → ["a", "b"]. */
 const ids = (ideas: { id: string }[]) => ideas.map((each) => each.id);
 
 describe("landing", () => {
@@ -48,7 +51,9 @@ describe("landing", () => {
 });
 
 describe("arranged", () => {
+	/** Column g, holding a b c. */
 	const abc = ["a", "b", "c"].map((id) => idea(id));
+	/** The idea moving. */
 	const b = idea("b");
 
 	it("shows a column as loaded with nothing moving", () => {
@@ -76,6 +81,7 @@ describe("arranged", () => {
 });
 
 describe("ordered", () => {
+	/** The groups a b c, as loaded. */
 	const groups = ["a", "b", "c"].map(group);
 
 	it("shows the groups as loaded with no new order", () => {
@@ -89,7 +95,9 @@ describe("ordered", () => {
 });
 
 describe("matching and creatable", () => {
+	/** The tags Hiring and Pricing, each its name as its id. */
 	const tags = ["Hiring", "Pricing"].map((name) => ({ id: name, name, createdAt: 0 }));
+	/** The names of the tags found, in order. */
 	const names = (found: { name: string }[]) => found.map((tag) => tag.name);
 
 	it("finds the tags holding what was typed, whatever its case", () => {
@@ -141,6 +149,7 @@ describe("preview and plain", () => {
 });
 
 describe("regrouped", () => {
+	/** The groups a b. */
 	const ab = [group("a"), group("b")];
 
 	it("adds a group on the right", () => {

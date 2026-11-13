@@ -170,45 +170,56 @@ export function AssigneePicker({
 	);
 }
 
-// Its labels: any of the org's, a new one created from what is typed. A label created shows on it,
-// checked, at once (hooks/optimistic/held.ts), until the labels load again; the app makes it,
-// then it goes on with the ones it has. A refusal toasts and takes it off.
+/**
+ * Its labels: any of the org's, a new one created from what is typed. A label created shows on it,
+ * checked, at once (hooks/optimistic/held.ts), until the labels load again; the app makes it,
+ * then it goes on with the ones it has. A refusal toasts and takes it off.
+ */
 export function LabelsPicker({
 	has,
 	labels,
 	onChange,
 	look = "chip",
 }: {
+	/** The labels it has, checked in the menu. */
 	has: IssueLabel[];
+	/** The org's labels, the menu's choices. */
 	labels: IssueLabel[];
+	/** Hands back the ids of the labels it has once picked. */
 	onChange: (labelIds: string[]) => void;
 	look?: PropertyLook;
 }) {
-	const [shownHas, holdHas, dropHas] = useHeld(has);
-	const [shownLabels, holdLabels, dropLabels] = useHeld(labels);
+	/** The labels it has as shown: `has`, with one just created on it until `has` loads again. */
+	const [checked, holdChecked, dropChecked] = useHeld(has);
+
+	/** The org's labels as shown: `labels`, with one just created until `labels` loads again. */
+	const [listed, holdListed, dropListed] = useHeld(labels);
+
 	const chosen = has.map((label) => label.id);
-	const choices: Choice[] = shownLabels.map((label) => ({
+	const choices: Choice[] = listed.map((label) => ({
 		value: label.id,
 		label: label.name,
 		icon: <Dot />,
 	}));
 
-	// Shows the label `name` made and checked at once; then makes it and puts it on.
+	/** Shows the label `name` made and checked at once; then makes it and puts it on. */
 	async function create(name: string) {
-		const label: IssueLabel = { id: `pending:${name}`, name, createdAt: Date.now() };
-		holdLabels([...labels, label]);
-		holdHas([...has, label]);
+		/** The label as it shows until the app has made it: `pending:Bug` for "Bug". */
+		const pending: IssueLabel = { id: `pending:${name}`, name, createdAt: Date.now() };
+		holdListed([...labels, pending]);
+		holdChecked([...has, pending]);
 
 		/** Adds the label `name` to the org and puts it on with the ones it has. */
 		async function addLabel() {
-			const { id } = await api.addIssueLabel(name);
-			onChange([...chosen, id]);
+			const made = await api.addIssueLabel(name);
+			onChange([...chosen, made.id]);
 		}
 
-		const made = await toastFailure(addLabel());
-		if (made) return;
-		dropLabels();
-		dropHas();
+		/** Refused, the label shown at once goes from the menu and the issue. */
+		const added = await toastFailure(addLabel());
+		if (added) return;
+		dropListed();
+		dropChecked();
 	}
 
 	return (
@@ -217,10 +228,10 @@ export function LabelsPicker({
 			placeholder="Add labels…"
 			look={look}
 			choices={choices}
-			values={shownHas.map((label) => label.id)}
+			values={checked.map((label) => label.id)}
 			onChange={onChange}
 			create={create}
-			trigger={<LabelsNamed has={shownHas} empty={emptyOf(look, "Labels")} />}
+			trigger={<LabelsNamed has={checked} empty={emptyOf(look, "Labels")} />}
 		/>
 	);
 }

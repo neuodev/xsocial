@@ -3,6 +3,7 @@ import { describe, expect, it } from "vitest";
 import type { Note } from "@/api";
 import { noted, pendingNote } from "@/components/leads/noted";
 
+/** A note on the lead jane, saying `text`, made at time 1. */
 function note(id: string, text: string): Note {
 	return { id, leadId: "jane", text, createdAt: 1 };
 }

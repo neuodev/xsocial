@@ -3,47 +3,43 @@ import { Button, IconButton, Menu, Skeleton } from "@xsocial/ui";
 import { X } from "lucide-react";
 import { type FormEvent, startTransition, useOptimistic, useState } from "react";
 
-import {
-	api,
-	type Invitation,
-	type Made,
-	ORG_ROLES,
-	type Org,
-	type OrgRole,
-	toastFailure,
-} from "@/api";
+import { api, type Invitation, type Made, type Org, type OrgRole, toastFailure } from "@/api";
 import { Field } from "@/components/account/field";
 import { Snippet } from "@/components/common/snippet";
 import { Unavailable } from "@/components/common/unavailable";
-import { ROLE_LABELS, ROLE_OPTIONS } from "@/components/org/members";
+import { ROLE_LABELS, ROLE_OPTIONS, roleOf } from "@/components/org/members";
 import { Block, Group } from "@/components/settings/card";
 import { ahead, date } from "@/format";
 import { type Loaded, useCommand } from "@/hooks/command";
 import { toast } from "@/toasts";
 
-// An admin's invitations to the org: making one for an email, with the role it gives, whose code
-// (5 digits) shows once, here, to send to the person invited; and the ones still open, each to
-// take back. A code works once, for a week, for that email only: it makes their account, with
-// only a password to choose, or joins the org if they have one.
-//
-//   Invitations
-//   ┌──────────────────────────────────────────────────────────────────────┐
-//   │ Invite                                                               │
-//   │ Email [omar@acme.com    ]  as (Member ▾)  (Invite)                   │
-//   ├──────────────────────────────────────────────────────────────────────┤
-//   │ Open                                                                 │
-//   │ omar@acme.com · Member · by jane@acme.com · expires in 7 days      × │
-//   └──────────────────────────────────────────────────────────────────────┘
-//
-// Making one waits on the app, as what it shows is the code the app makes. Taking one back is
-// optimistic: it leaves the list at once, held until the invitations load again, which lists it
-// again if the app refused.
+/**
+ * An admin's invitations to the org: making one for an email, with the role it gives, whose code
+ * (5 digits) shows once, here, to send to the person invited; and the ones still open, each to
+ * take back. A code works once, for a week, for that email only: it makes their account, with
+ * only a password to choose, or joins the org if they have one.
+ *
+ *   Invitations
+ *   ┌──────────────────────────────────────────────────────────────────────┐
+ *   │ Invite                                                               │
+ *   │ Email [omar@acme.com    ]  as (Member ▾)  (Invite)                   │
+ *   ├──────────────────────────────────────────────────────────────────────┤
+ *   │ Open                                                                 │
+ *   │ omar@acme.com · Member · by jane@acme.com · expires in 7 days      × │
+ *   └──────────────────────────────────────────────────────────────────────┘
+ *
+ * Making one waits on the app, as what it shows is the code the app makes. Taking one back is
+ * optimistic: it leaves the list at once, held until the invitations load again, which lists it
+ * again if the app refused.
+ */
 export function Invitations({ org }: { org: Org }) {
 	const [loaded, reload] = useCommand(() => api.orgInvitations(org.id), org.id);
 	const [invitations, hide] = useOptimistic(loaded, withoutInvitation);
 
-	// Takes the invitation `id` off the list at once, takes it back, then holds that until the
-	// invitations have loaded again.
+	/**
+	 * Takes the invitation `id` off the list at once, takes it back, then holds that until the
+	 * invitations have loaded again.
+	 */
 	function revoke(id: string) {
 		startTransition(async () => {
 			hide(id);
@@ -64,28 +60,31 @@ export function Invitations({ org }: { org: Org }) {
 	);
 }
 
-// The form to make one, or, once made, its code until the admin is done with it.
+/** The form to make one, or, once made, its code until the admin is done with it. */
 function Invite({ org }: { org: Org }) {
 	const [email, setEmail] = useState("");
 	const [role, setRole] = useState<OrgRole>("member");
 	const [made, setMade] = useState<Made | null>(null);
 	const [busy, setBusy] = useState(false);
 
-	// A failure raises a toast saying why, and keeps the form.
+	/**
+	 * Makes the invitation, showing its code and clearing the email; a failure raises a toast
+	 * saying why, and keeps the form.
+	 */
 	async function make(event: FormEvent) {
 		event.preventDefault();
 		setBusy(true);
-		const result = await safe(() => api.invite({ org: org.id, email, role }));
+		const result = await safe(api.invite({ org: org.id, email, role }));
 		setBusy(false);
-		const error = result.error();
-		if (error) return toast(error.message);
+		if (result.errored()) return toast(result.error().message);
 		setMade(result.unwrap());
 		setEmail("");
 	}
 
+	/** Invites as the role picked; anything the menu can't say as a role is left alone. */
 	function pick(value: string) {
-		const picked = ORG_ROLES.find((each) => each === value);
-		if (picked !== undefined) setRole(picked);
+		const picked = roleOf(value);
+		if (picked !== null) setRole(picked);
 	}
 
 	if (made !== null) return <Code made={made} onDone={() => setMade(null)} />;
@@ -111,7 +110,7 @@ function Invite({ org }: { org: Org }) {
 	);
 }
 
-// The code just made: shown this once, so the admin copies it before moving on.
+/** The code just made: shown this once, so the admin copies it before moving on. */
 function Code({ made, onDone }: { made: Made; onDone: () => void }) {
 	return (
 		<div className="flex flex-col gap-3">
@@ -128,9 +127,11 @@ function Code({ made, onDone }: { made: Made; onDone: () => void }) {
 	);
 }
 
-// The invitations but the one `revoked`; still loading or failed, as they are.
-//
-//   [omar, sara] without omar's → [sara]
+/**
+ * The invitations but the one `revoked`; still loading or failed, as they are.
+ *
+ *   [omar, sara] without omar's → [sara]
+ */
 function withoutInvitation(
 	invitations: Loaded<Invitation[]>,
 	revoked: string,
@@ -139,20 +140,21 @@ function withoutInvitation(
 	return { state: "ready", data: invitations.data.filter((each) => each.id !== revoked) };
 }
 
+/** The open invitations once they load, their shape while they do, or a line saying none are. */
 function OpenList({
 	invitations,
 	onRevoke,
 }: {
+	/** The open invitations, as shown. */
 	invitations: Loaded<Invitation[]>;
+	/** Takes back the invitation of this id. */
 	onRevoke: (id: string) => void;
 }) {
-	if (invitations.state === "loading") {
+	if (invitations.state === "loading")
 		return <Skeleton className="h-8 w-full" label="Loading the invitations" />;
-	}
 	if (invitations.state === "failed") return <Unavailable what="the invitations" />;
-	if (invitations.data.length === 0) {
+	if (invitations.data.length === 0)
 		return <p className="text-body-sm text-mute">No open invitations.</p>;
-	}
 	return (
 		<ul className="flex flex-col gap-2">
 			{invitations.data.map((invitation) => (
@@ -162,11 +164,19 @@ function OpenList({
 	);
 }
 
+/**
+ * One open invitation: who it is for, the role it gives, who made it and when it expires, and
+ * taking it back.
+ *
+ *   omar@acme.com · Member · by jane@acme.com · expires in 7 days      ×
+ */
 function InvitationItem({
 	invitation,
 	onRevoke,
 }: {
+	/** The invitation it shows. */
 	invitation: Invitation;
+	/** Takes back the invitation of this id. */
 	onRevoke: (id: string) => void;
 }) {
 	return (

@@ -35,23 +35,25 @@ import { Updates } from "@/components/settings/updates";
 import { type Loaded, useCommand } from "@/hooks/command";
 import { useSaved } from "@/hooks/optimistic/saved";
 
-// The Settings screen, its pages nested under it in the sidebar (navigation.ts), opening on
-// Account the first time:
-//
-//   Account     the user's account: who is signed in, their password, their sessions
-//   Org         the org: its members, who its new leads go to, its invitations
-//   Collection  the Apify token, whether runs happen at the scheduled times, what they may spend
-//   Publishing  publishing through Publora, reacting and reposting on their own
-//   AI          what the AI engine knows about the user (their instructions, what makes an
-//               activity important, their tags, their material) and the engine itself
-//   Skills      the org's skills, which the agent and the writer follow for one kind of task
-//   GitHub      the token and the repositories the agent reads the product in
-//   App        the window's theme, starting at login, connecting Claude Desktop, the Chrome
-//               extension, the advanced views, and the app's version and its updates
-//
-// Every action is optimistic (AGENTS.md, React): what it changes shows at once, and holds until
-// what it reads loads again. `onChanged` reloads the status, and settles once it has, for the
-// actions on the status's settings to await (saved.ts).
+/**
+ * The Settings screen, its pages nested under it in the sidebar (navigation.ts), opening on
+ * Account the first time:
+ *
+ *   Account     the user's account: who is signed in, their password, their sessions
+ *   Org         the org: its members, who its new leads go to, its invitations
+ *   Collection  the Apify token, whether runs happen at the scheduled times, what they may spend
+ *   Publishing  publishing through Publora, reacting and reposting on their own
+ *   AI          what the AI engine knows about the user (their instructions, what makes an
+ *               activity important, their tags, their material) and the engine itself
+ *   Skills      the org's skills, which the agent and the writer follow for one kind of task
+ *   GitHub      the token and the repositories the agent reads the product in
+ *   App         the window's theme, starting at login, connecting Claude Desktop, the Chrome
+ *               extension, the advanced views, and the app's version and its updates
+ *
+ * Every action is optimistic (AGENTS.md, React): what it changes shows at once, and holds until
+ * what it reads loads again. `onChanged` reloads the status, and settles once it has, for the
+ * actions on the status's settings to await (saved.ts).
+ */
 export function Settings({
 	page: open,
 	status,
@@ -59,11 +61,15 @@ export function Settings({
 	account,
 	onAccountRetry,
 }: {
+	/** The page open, under Settings in the sidebar. */
 	page: SettingsPage;
+	/** The app's status, which most pages' settings read. */
 	status: Loaded<Status>;
+	/** Loads the status again, settling once it has. */
 	onChanged: () => Promise<void>;
+	/** The signed-in user's account, as last loaded. */
 	account: AccountStanding;
-	// Loads the account again, settling once it has, for the Account page's changes to await.
+	/** Loads the account again, settling once it has, for the Account page's changes to await. */
 	onAccountRetry: () => Promise<void>;
 }) {
 	const [knowledge, reloadKnowledge] = useCommand(api.knowledge);
@@ -118,20 +124,23 @@ export function Settings({
 	);
 }
 
-// A settings page's title: its name in the sidebar, "Account", "AI".
+/** A settings page's title: its name in the sidebar, "Account", "AI". */
 function titleOf(page: SettingsPage): string {
 	const found = PAGE_LABELS.settings.find((each) => each.page === page);
 	if (found === undefined) return "Settings";
 	return found.label;
 }
 
-// The cards that read the status, once it is loaded: their skeleton meanwhile, and a note when
-// it could not be loaded (its toast says why).
+/**
+ * The cards that read the status, once it is loaded: their skeleton meanwhile, and a note when
+ * it could not be loaded (its toast says why).
+ */
 function WithStatus({
 	status,
 	children,
 }: {
 	status: Loaded<Status>;
+	/** The cards, given the status once it is loaded. */
 	children: (status: Status) => ReactNode;
 }) {
 	if (status.state === "loading") {
@@ -141,22 +150,24 @@ function WithStatus({
 	return <>{children(status.data)}</>;
 }
 
-// The Collection page: Apify (its token and what one run may spend) and Runs (whether they
-// happen at the scheduled times, and whether they collect comments).
-//
-//   Apify
-//   Each run checks your leads one by one, the most active and important first, …
-//   ┌──────────────────────────────────────────────────────────────┐
-//   │ API token                                                     │
-//   │ [apify_api_4b…NoP6                                   ] (Edit) │
-//   ├──────────────────────────────────────────────────────────────┤
-//   │ Budget per run                              $ [ 1.00 ] (Save) │
-//   └──────────────────────────────────────────────────────────────┘
-//   Runs
-//   ┌──────────────────────────────────────────────────────────────┐
-//   │ Run at the scheduled times                               [ ●] │
-//   │ Collect comments                                         [● ] │
-//   └──────────────────────────────────────────────────────────────┘
+/**
+ * The Collection page: Apify (its token and what one run may spend) and Runs (whether they
+ * happen at the scheduled times, and whether they collect comments).
+ *
+ *   Apify
+ *   Each run checks your leads one by one, the most active and important first, …
+ *   ┌──────────────────────────────────────────────────────────────┐
+ *   │ API token                                                     │
+ *   │ [apify_api_4b…NoP6                                   ] (Edit) │
+ *   ├──────────────────────────────────────────────────────────────┤
+ *   │ Budget per run                              $ [ 1.00 ] (Save) │
+ *   └──────────────────────────────────────────────────────────────┘
+ *   Runs
+ *   ┌──────────────────────────────────────────────────────────────┐
+ *   │ Run at the scheduled times                               [ ●] │
+ *   │ Collect comments                                         [● ] │
+ *   └──────────────────────────────────────────────────────────────┘
+ */
 function Collection({ status, onChanged }: { status: Status; onChanged: () => Promise<void> }) {
 	return (
 		<>
@@ -179,9 +190,19 @@ function Collection({ status, onChanged }: { status: Status; onChanged: () => Pr
 	);
 }
 
-// The Apify token the runs use. A secret, only ever shown as the app's hint of it, so it shows
-// once the app has saved it, not optimistically.
-function ApifyToken({ hint, onChanged }: { hint: string | null; onChanged: () => void }) {
+/**
+ * The Apify token the runs use. A secret, only ever shown as the app's hint of it, so it shows
+ * once the app has saved it, not optimistically.
+ */
+function ApifyToken({
+	hint,
+	onChanged,
+}: {
+	/** The app's hint of the token saved, "apify_api_4b…NoP6"; null before one is. */
+	hint: string | null;
+	/** Loads the status again, once the token is saved. */
+	onChanged: () => void;
+}) {
 	return (
 		<Block
 			label="API token"
@@ -198,12 +219,14 @@ function ApifyToken({ hint, onChanged }: { hint: string | null; onChanged: () =>
 	);
 }
 
-// Whether the runs at the scheduled times happen on their own; Run now works either way. Turned
-// back on, they start with the next scheduled time, skipping one missed while off. The switch
-// turns at once (saved.ts).
-//
-//   Run at the scheduled times                                  [ ●]
-//   Collects your leads' activity at 08:00 and 13:00 every day. …
+/**
+ * Whether the runs at the scheduled times happen on their own; Run now works either way. Turned
+ * back on, they start with the next scheduled time, skipping one missed while off. The switch
+ * turns at once (saved.ts).
+ *
+ *   Run at the scheduled times                                  [ ●]
+ *   Collects your leads' activity at 08:00 and 13:00 every day. …
+ */
 function AutomaticRuns({ status, onChanged }: { status: Status; onChanged: () => Promise<void> }) {
 	const [autoRun, change] = useSaved({
 		saved: status.autoRun,
@@ -220,16 +243,19 @@ function AutomaticRuns({ status, onChanged }: { status: Status; onChanged: () =>
 	);
 }
 
-// Whether the app starts, in the menu bar, when the user logs in, so the scheduled runs happen
-// without opening it; a row of the System group, its switch's shape while the status loads.
-//
-//   Start at login                                              [ ●]
-//   Runs in the menu bar so the 8am and 1pm runs happen with the window closed. …
+/**
+ * Whether the app starts, in the menu bar, when the user logs in, so the scheduled runs happen
+ * without opening it; a row of the System group, its switch's shape while the status loads.
+ *
+ *   Start at login                                              [ ●]
+ *   Runs in the menu bar so the 8am and 1pm runs happen with the window closed. …
+ */
 function LaunchAtLogin({
 	status,
 	onChanged,
 }: {
 	status: Loaded<Status>;
+	/** Loads the status again, settling once it has. */
 	onChanged: () => Promise<void>;
 }) {
 	if (status.state === "failed") return null;
@@ -243,11 +269,13 @@ function LaunchAtLogin({
 	);
 }
 
+/** The start-at-login switch: its shape while the status loads, then the switch itself. */
 function LoginSwitch({
 	status,
 	onChanged,
 }: {
 	status: Loaded<Status>;
+	/** Loads the status again, settling once it has. */
 	onChanged: () => Promise<void>;
 }) {
 	if (status.state !== "ready") {
@@ -256,15 +284,25 @@ function LoginSwitch({
 	return <LoginToggle saved={status.data.launchAtLogin} onChanged={onChanged} />;
 }
 
-// The switch itself, once the status is loaded: it turns at once (saved.ts).
-function LoginToggle({ saved, onChanged }: { saved: boolean; onChanged: () => Promise<void> }) {
+/** The switch itself, once the status is loaded: it turns at once (saved.ts). */
+function LoginToggle({
+	saved,
+	onChanged,
+}: {
+	/** Whether the app starts at login, as the app has it saved. */
+	saved: boolean;
+	/** Loads the status again, settling once it has. */
+	onChanged: () => Promise<void>;
+}) {
 	const [launch, change] = useSaved({ saved, save: api.setLaunchAtLogin, reload: onChanged });
 	return <Switch checked={launch} onChange={change} label="Start Xsocial when you log in" />;
 }
 
-// How to give Claude Desktop (chat and Cowork) access to the app over MCP: one button that
-// writes Xsocial into Claude's config, and the same entry to copy by hand for anyone who prefers.
-// A block of the Connections group.
+/**
+ * How to give Claude Desktop (chat and Cowork) access to the app over MCP: one button that
+ * writes Xsocial into Claude's config, and the same entry to copy by hand for anyone who prefers.
+ * A block of the Connections group.
+ */
 function ConnectClaude() {
 	return (
 		<Block
@@ -277,64 +315,88 @@ function ConnectClaude() {
 	);
 }
 
-// The one-click setup: Add while Xsocial is not in Claude Desktop, Update after the app moved,
-// and once it is there, a note to restart Claude with Remove beside it. Optimistic (AGENTS.md,
-// React): adding shows the note, and removing the button, at once, held until the setup loads
-// again; a refusal toasts, and the reload puts back what is true.
+/**
+ * The one-click setup: Add while Xsocial is not in Claude Desktop, Update after the app moved,
+ * and once it is there, a note to restart Claude with Remove beside it. Optimistic (AGENTS.md,
+ * React): adding shows the note, and removing the button, at once, held until the setup loads
+ * again; a refusal toasts, and the reload puts back what is true.
+ */
 function ClaudeDesktop() {
 	const [setup, reload] = useCommand(api.claudeDesktop);
 	const [shown, show] = useOptimistic(setup, setupAfter);
 
-	// Shows the entry `added` (or removed) at once, runs `action`, then holds it until the setup
-	// has loaded again.
-	function change(added: boolean, action: () => Promise<unknown>) {
+	/**
+	 * Shows the entry `added` (or removed) at once, runs `command`, then holds it until the setup
+	 * has loaded again.
+	 */
+	function changeEntry({
+		added,
+		command,
+	}: {
+		/** Whether the entry is added (or updated), or removed. */
+		added: boolean;
+		/** Asks the app to add or remove it. */
+		command: () => Promise<unknown>;
+	}) {
 		startTransition(async () => {
 			show(added);
-			await toastFailure(action());
+			await toastFailure(command());
 			await reload();
 		});
 	}
 
 	if (shown.state === "loading") return <Skeleton className="h-8 w-56" />;
 	if (shown.state === "failed") return <Unavailable what="the desktop app's setup" />;
-	const { added, current } = shown.data;
-	if (added && current) {
+
+	/** In Claude Desktop, starting this copy: the note to restart Claude, and Remove. */
+	if (shown.data.added && shown.data.current) {
 		return (
 			<div className="flex items-center gap-3">
 				<p className="flex-1 text-body-md text-ink">
 					Added. If the app was open, quit and reopen it to start using Xsocial there.
 				</p>
-				<Button variant="ghost" onClick={() => change(false, api.removeFromClaudeDesktop)}>
+				<Button
+					variant="ghost"
+					onClick={() => changeEntry({ added: false, command: api.removeFromClaudeDesktop })}
+				>
 					Remove
 				</Button>
 			</div>
 		);
 	}
-	const action = added ? "Update in Claude Desktop" : "Add to Claude Desktop";
+
+	/** In Claude Desktop but starting another copy (the app moved): Update; not in it: Add. */
+	const label = shown.data.added ? "Update in Claude Desktop" : "Add to Claude Desktop";
 	return (
 		<div className="flex items-center gap-3">
-			<Button variant="primary" onClick={() => change(true, api.addToClaudeDesktop)}>
-				{action}
+			<Button
+				variant="primary"
+				onClick={() => changeEntry({ added: true, command: api.addToClaudeDesktop })}
+			>
+				{label}
 			</Button>
 			<NotInstalled installed={shown.data.installed} />
 		</div>
 	);
 }
 
-// The setup as it shows once the entry is added (or updated, so it starts this copy) or removed,
-// before Claude Desktop's config is read again; nothing changes while it loads.
-//
-// | before (added, current) | added | after (added, current) |
-// | ----------------------- | ----- | ---------------------- |
-// | false, false            | true  | true, true             |
-// | true, false             | true  | true, true             |
-// | true, true              | false | false, true            |
+/**
+ * The setup as it shows once the entry is added (or updated, so it starts this copy) or removed,
+ * before Claude Desktop's config is read again; nothing changes while it loads.
+ *
+ * | before (added, current) | added | after (added, current) |
+ * | ----------------------- | ----- | ---------------------- |
+ * | false, false            | true  | true, true             |
+ * | true, false             | true  | true, true             |
+ * | true, true              | false | false, true            |
+ */
 function setupAfter(shown: Loaded<ClaudeSetup>, added: boolean): Loaded<ClaudeSetup> {
 	if (shown.state !== "ready") return shown;
 	if (added) return { state: "ready", data: { ...shown.data, added, current: true } };
 	return { state: "ready", data: { ...shown.data, added } };
 }
 
+/** Where to get Claude Desktop, while it does not seem installed; nothing once it is. */
 function NotInstalled({ installed }: { installed: boolean }) {
 	if (installed) return null;
 	return (
@@ -344,7 +406,7 @@ function NotInstalled({ installed }: { installed: boolean }) {
 	);
 }
 
-// The entry to paste into Claude Desktop's config by hand, folded away.
+/** The entry to paste into Claude Desktop's config by hand, folded away. */
 function ByHand() {
 	const [connection] = useCommand(api.mcpConnection);
 	return (
@@ -359,6 +421,10 @@ function ByHand() {
 	);
 }
 
+/**
+ * The entry to paste, with where to paste it: a skeleton while it loads, a note when it could not
+ * be (its toast says why).
+ */
 function ConnectionBody({ connection }: { connection: Loaded<Connection> }) {
 	if (connection.state === "loading") return <Skeleton className="h-24 w-full" />;
 	if (connection.state === "failed") return <Unavailable what="the connection details" />;

@@ -8,19 +8,26 @@ import { type Lookup, useLookup } from "@/panel/lookup";
 import type { Tab } from "@/panel/tab";
 import { updateAdvice } from "@/versions";
 
-const added = new Intl.DateTimeFormat(undefined, { dateStyle: "medium" });
+/** Writes a day as the card says it: "Oct 11, 2026" in English. */
+const dayFormat = new Intl.DateTimeFormat(undefined, { dateStyle: "medium" });
 
-// Where the tab's profile stands with the app, or a hint when the tab is not on a profile. Adding
-// it sends what the profile's header shows (header.ts), read at that moment.
+/**
+ * Where the tab's profile stands with the app, or a hint when the tab is not on a profile. Adding
+ * it sends what the profile's header shows (header.ts), read at that moment.
+ */
 export function Profile({ tab }: { tab: Tab }) {
 	const profile = profileUrl(tab.url);
 	const tabId = tab.id;
 	if (!profile || tabId === undefined) return <NotAProfile />;
+
+	/** Reads what the profile's header shows, once it is added. */
 	const see = () => seenOn(tabId, profile, tab.title);
-	// Keyed by profile, so moving to another profile starts from a fresh lookup.
+
+	/** Keyed by profile, so moving to another profile starts from a fresh lookup. */
 	return <Standing key={profile} profile={profile} name={nameFromTitle(tab.title)} see={see} />;
 }
 
+/** The hint in place of the card, when the tab is on no profile. */
 function NotAProfile() {
 	return (
 		<Notice tone="info" title="Open a LinkedIn profile or an Apollo person">
@@ -30,30 +37,47 @@ function NotAProfile() {
 	);
 }
 
+/** A profile to show where it stands, and how to read its page. */
 type StandingProps = {
+	/** The profile's link: "https://www.linkedin.com/in/jane-doe". */
 	profile: string;
+	/** The person's name as the tab's title gives it, if it does. */
 	name: string | null;
-	// What to send when the profile is added: it and what its page shows about the person.
+	/** What to send when the profile is added: it and what its page shows about the person. */
 	see: () => Promise<Seen>;
 };
 
-// Where one LinkedIn profile stands with the app, whichever page it was found on (a LinkedIn
-// profile, an Apollo person).
+/**
+ * Where one LinkedIn profile stands with the app, whichever page it was found on (a LinkedIn
+ * profile, an Apollo person).
+ */
 export function Standing({ profile, name, see }: StandingProps) {
-	const { lookup, add, shelve, retry } = useLookup(profile, see);
+	const looked = useLookup(profile, see);
 	return (
-		<Card lookup={lookup} profile={profile} name={name} add={add} shelve={shelve} retry={retry} />
+		<Card
+			lookup={looked.lookup}
+			profile={profile}
+			name={name}
+			add={looked.add}
+			shelve={looked.shelve}
+			retry={looked.retry}
+		/>
 	);
 }
 
+/** The profile, where it stands, and what the card's buttons do. */
 type CardProps = Omit<StandingProps, "see"> & {
+	/** Where the profile stands with the app. */
 	lookup: Lookup;
+	/** Adds the profile as a lead. */
 	add: () => void;
-	// Archives the lead (unarchives it, once archived), the card turning at once.
+	/** Archives the lead (unarchives it, once archived), the card turning at once. */
 	shelve: (lead: Lead) => void;
+	/** Asks the app again, after it could not be reached or the extension was updated. */
 	retry: () => void;
 };
 
+/** The card for where the profile stands (lookup.ts, `Lookup`). */
 function Card({ lookup, profile, name, add, shelve, retry }: CardProps) {
 	if (lookup.state === "loading") return <Loading />;
 	if (lookup.state === "failed") return <Unreachable error={lookup.error} retry={retry} />;
@@ -65,7 +89,7 @@ function Card({ lookup, profile, name, add, shelve, retry }: CardProps) {
 	return <Prospect profile={profile} name={name} add={add} />;
 }
 
-// The card's shape while the app answers: picture, name, one line, button.
+/** The card's shape while the app answers: picture, name, one line, button. */
 function Loading() {
 	return (
 		<div className="rounded-md border border-hairline bg-canvas-elevated p-4">
@@ -80,6 +104,7 @@ function Loading() {
 	);
 }
 
+/** The app could not be reached, or refused: why, and "Try again". */
 export function Unreachable({ error, retry }: { error: string; retry: () => void }) {
 	return (
 		<div className="flex flex-col gap-3">
@@ -93,8 +118,10 @@ export function Unreachable({ error, retry }: { error: string; retry: () => void
 	);
 }
 
-// This extension is not the version the app works with, so the panel asks nothing more of the
-// app until it is replaced; "Check again" asks after the user has reloaded it.
+/**
+ * This extension is not the version the app works with, so the panel asks nothing more of the
+ * app until it is replaced; "Check again" asks after the user has reloaded it.
+ */
 export function Outdated({ versions, retry }: { versions: Versions; retry: () => void }) {
 	return (
 		<div className="flex flex-col gap-3">
@@ -108,17 +135,23 @@ export function Outdated({ versions, retry }: { versions: Versions; retry: () =>
 	);
 }
 
-// The person, as the panel can name them: the lead's name from the app, else the tab title's,
-// else the profile's address.
+/**
+ * The person, as the panel can name them: the lead's name from the app, else the tab title's,
+ * else the profile's address.
+ */
 function Person({
 	label,
 	picture,
 	headline,
 	caption,
 }: {
+	/** Their name, or the profile's address: "Jane Doe". */
 	label: string;
+	/** Their picture's link, if known; else their initials. */
 	picture: string | null;
+	/** What they do, one line: "CTO at Acme". */
 	headline: string | null;
+	/** Where they stand, under it: "One of your leads now". */
 	caption: string;
 }) {
 	return (
@@ -133,7 +166,7 @@ function Person({
 	);
 }
 
-// What they do, one line, as the page they were added from showed it.
+/** What they do, one line, as the page they were added from showed it. */
 function Headline({ headline }: { headline: string | null }) {
 	if (headline === null) return null;
 	return (
@@ -143,19 +176,29 @@ function Headline({ headline }: { headline: string | null }) {
 	);
 }
 
-type LeadCardProps = { lead: Lead; name: string | null; shelve: () => void };
+/** A lead, and how to put it aside. */
+type LeadCardProps = {
+	/** The lead, as the app has it. */
+	lead: Lead;
+	/** The person's name as the tab's title gives it, if the app has none. */
+	name: string | null;
+	/** Archives the lead, or unarchives it once archived. */
+	shelve: () => void;
+};
 
-// A lead, as the panel shows it beside their profile: on the list, with an Archive icon at the
-// card's corner; or archived, saying so, with Unarchive as the card's one labelled button. Either
-// turns the card into the other at once (lookup.ts, `shelve`).
-//
-//   (JD) Jane Doe                                    [🗄]
-//        CTO at Acme
-//        One of your leads since Oct 11, 2026
-//
-//   (JD) Jane Doe
-//        Archived Oct 20, 2026: left out of runs and your review
-//   [⟲ Unarchive]
+/**
+ * A lead, as the panel shows it beside their profile: on the list, with an Archive icon at the
+ * card's corner; or archived, saying so, with Unarchive as the card's one labelled button. Either
+ * turns the card into the other at once (lookup.ts, `shelve`).
+ *
+ *   (JD) Jane Doe                                    [🗄]
+ *        CTO at Acme
+ *        One of your leads since Oct 11, 2026
+ *
+ *   (JD) Jane Doe
+ *        Archived Oct 20, 2026: left out of runs and your review
+ *   [⟲ Unarchive]
+ */
 function LeadCard({ lead, name, shelve }: LeadCardProps) {
 	const label = lead.name ?? name ?? lead.linkedinUrl;
 	if (lead.archivedAt !== null) {
@@ -165,7 +208,7 @@ function LeadCard({ lead, name, shelve }: LeadCardProps) {
 					label={label}
 					picture={lead.pictureUrl}
 					headline={lead.headline}
-					caption={`Archived ${added.format(lead.archivedAt)}: left out of runs and your review`}
+					caption={`Archived ${dayFormat.format(lead.archivedAt)}: left out of runs and your review`}
 				/>
 				<Button
 					variant="primary"
@@ -185,7 +228,7 @@ function LeadCard({ lead, name, shelve }: LeadCardProps) {
 					label={label}
 					picture={lead.pictureUrl}
 					headline={lead.headline}
-					caption={`One of your leads since ${added.format(lead.createdAt)}`}
+					caption={`One of your leads since ${dayFormat.format(lead.createdAt)}`}
 				/>
 			</div>
 			<IconButton
@@ -199,12 +242,14 @@ function LeadCard({ lead, name, shelve }: LeadCardProps) {
 	);
 }
 
-// The profile just added, as a lead at once, as its page showed them, while the app adds it; its
-// Archive comes once the app has it.
-//
-//   (JD) Jane Doe
-//        CTO at Acme
-//        One of your leads now
+/**
+ * The profile just added, as a lead at once, as its page showed them, while the app adds it; its
+ * Archive comes once the app has it.
+ *
+ *   (JD) Jane Doe
+ *        CTO at Acme
+ *        One of your leads now
+ */
 function Adding({ seen, name }: { seen: Seen; name: string | null }) {
 	return (
 		<div className="rounded-md border border-hairline bg-canvas-elevated p-4">
@@ -218,8 +263,23 @@ function Adding({ seen, name }: { seen: Seen; name: string | null }) {
 	);
 }
 
-type ProspectProps = { profile: string; name: string | null; add: () => void };
+/** A profile not on the list, and how to add it. */
+type ProspectProps = {
+	/** The profile's link: "https://www.linkedin.com/in/jane-doe". */
+	profile: string;
+	/** The person's name as the tab's title gives it, if it does. */
+	name: string | null;
+	/** Adds the profile as a lead. */
+	add: () => void;
+};
 
+/**
+ * A profile not yet a lead, with "Add to leads":
+ *
+ *   (JD) Jane Doe
+ *        Not one of your leads yet
+ *   [Add to leads]
+ */
 function Prospect({ profile, name, add }: ProspectProps) {
 	return (
 		<div className="flex flex-col gap-4 rounded-md border border-hairline bg-canvas-elevated p-4">
