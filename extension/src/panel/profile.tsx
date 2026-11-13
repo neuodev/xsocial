@@ -1,6 +1,5 @@
 import { Avatar, Button, IconButton, Notice, Skeleton } from "@xsocial/ui";
 import { Archive, ArchiveRestore } from "lucide-react";
-import { useState } from "react";
 
 import type { Lead, Seen, Versions } from "@/desktop";
 import { seenOn } from "@/header";
@@ -50,8 +49,8 @@ export function Standing({ profile, name, see }: StandingProps) {
 type CardProps = Omit<StandingProps, "see"> & {
 	lookup: Lookup;
 	add: () => void;
-	// Archives the lead (unarchives it, once archived), resolving once done.
-	shelve: (lead: Lead) => Promise<void>;
+	// Archives the lead (unarchives it, once archived), the card turning at once.
+	shelve: (lead: Lead) => void;
 	retry: () => void;
 };
 
@@ -62,7 +61,8 @@ function Card({ lookup, profile, name, add, shelve, retry }: CardProps) {
 	if (lookup.state === "found") {
 		return <LeadCard lead={lookup.lead} name={name} shelve={() => shelve(lookup.lead)} />;
 	}
-	return <Prospect profile={profile} name={name} adding={lookup.state === "adding"} add={add} />;
+	if (lookup.state === "adding") return <Adding seen={lookup.seen} name={name} />;
+	return <Prospect profile={profile} name={name} add={add} />;
 }
 
 // The card's shape while the app answers: picture, name, one line, button.
@@ -143,10 +143,11 @@ function Headline({ headline }: { headline: string | null }) {
 	);
 }
 
-type LeadCardProps = { lead: Lead; name: string | null; shelve: () => Promise<void> };
+type LeadCardProps = { lead: Lead; name: string | null; shelve: () => void };
 
 // A lead, as the panel shows it beside their profile: on the list, with an Archive icon at the
-// card's corner; or archived, saying so, with Unarchive as the card's one labelled button.
+// card's corner; or archived, saying so, with Unarchive as the card's one labelled button. Either
+// turns the card into the other at once (lookup.ts, `shelve`).
 //
 //   (JD) Jane Doe                                    [🗄]
 //        CTO at Acme
@@ -157,15 +158,6 @@ type LeadCardProps = { lead: Lead; name: string | null; shelve: () => Promise<vo
 //   [⟲ Unarchive]
 function LeadCard({ lead, name, shelve }: LeadCardProps) {
 	const label = lead.name ?? name ?? lead.linkedinUrl;
-	const [busy, setBusy] = useState(false);
-
-	// Archives or unarchives the lead, held still until the app has answered and it is read again.
-	async function run() {
-		setBusy(true);
-		await shelve();
-		setBusy(false);
-	}
-
 	if (lead.archivedAt !== null) {
 		return (
 			<div className="flex flex-col gap-4 rounded-md border border-hairline bg-canvas-elevated p-4">
@@ -177,8 +169,7 @@ function LeadCard({ lead, name, shelve }: LeadCardProps) {
 				/>
 				<Button
 					variant="primary"
-					onClick={run}
-					busy={busy}
+					onClick={shelve}
 					icon={<ArchiveRestore aria-hidden="true" className="size-4" />}
 					className="self-start"
 				>
@@ -202,16 +193,34 @@ function LeadCard({ lead, name, shelve }: LeadCardProps) {
 				hint="Leaves them out of every run and their posts out of To review, until you unarchive them."
 				icon={<Archive aria-hidden="true" className="size-4" />}
 				tone="outline"
-				disabled={busy}
-				onClick={run}
+				onClick={shelve}
 			/>
 		</div>
 	);
 }
 
-type ProspectProps = { profile: string; name: string | null; adding: boolean; add: () => void };
+// The profile just added, as a lead at once, as its page showed them, while the app adds it; its
+// Archive comes once the app has it.
+//
+//   (JD) Jane Doe
+//        CTO at Acme
+//        One of your leads now
+function Adding({ seen, name }: { seen: Seen; name: string | null }) {
+	return (
+		<div className="rounded-md border border-hairline bg-canvas-elevated p-4">
+			<Person
+				label={seen.name ?? name ?? seen.profile}
+				picture={seen.pictureUrl}
+				headline={seen.headline}
+				caption="One of your leads now"
+			/>
+		</div>
+	);
+}
 
-function Prospect({ profile, name, adding, add }: ProspectProps) {
+type ProspectProps = { profile: string; name: string | null; add: () => void };
+
+function Prospect({ profile, name, add }: ProspectProps) {
 	return (
 		<div className="flex flex-col gap-4 rounded-md border border-hairline bg-canvas-elevated p-4">
 			<Person
@@ -220,14 +229,9 @@ function Prospect({ profile, name, adding, add }: ProspectProps) {
 				headline={null}
 				caption="Not one of your leads yet"
 			/>
-			<Button variant="primary" onClick={add} disabled={adding} className="self-start">
-				<AddLabel adding={adding} />
+			<Button variant="primary" onClick={add} className="self-start">
+				Add to leads
 			</Button>
 		</div>
 	);
-}
-
-function AddLabel({ adding }: { adding: boolean }) {
-	if (adding) return "Adding…";
-	return "Add to leads";
 }

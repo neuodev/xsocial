@@ -14,14 +14,14 @@ import { type Blocked, blocked, desktop } from "@/panel/connection";
 // | `found`    | a lead, on the list or archived              | the lead, and Archive   |
 // |            |                                              | (Unarchive when it is)  |
 // | `missing`  | not on the list (never added, or removed)    | the profile and "Add"   |
-// | `adding`   | being added                                  | the same, button busy   |
+// | `adding`   | being added, as the page showed them         | the lead, at once       |
 // | `failed`   | the app could not be reached, or it refused  | the reason, "Try again" |
 // | `outdated` | this extension is not the app's version      | how to update it        |
 export type Lookup =
 	| { state: "loading" }
 	| { state: "found"; lead: Lead }
 	| { state: "missing" }
-	| { state: "adding" }
+	| { state: "adding"; seen: Seen }
 	| Blocked;
 
 // The state an answer from the app leads to:
@@ -56,17 +56,27 @@ export function useLookup(profile: string, see: () => Promise<Seen>) {
 		setLookup(await lookUp(profile));
 	}, [profile]);
 
+	// Optimistic: the profile shows as a lead at once, as the page shows them, while the app adds
+	// it; refused, the card says why, with "Try again".
 	const add = useCallback(async () => {
-		setLookup({ state: "adding" });
-		setLookup(settled(await safeAsync(async () => desktop().addLead(await see()))));
+		const read = await safeAsync(see);
+		if (read.errored()) return setLookup({ state: "failed", error: read.error().message });
+		const seen = read.unwrap();
+		setLookup({ state: "adding", seen });
+		setLookup(settled(await safeAsync(() => desktop().addLead(seen))));
 	}, [see]);
 
-	// Archives the lead found (unarchives it, if it is archived), then reads it again, without
-	// the skeleton in between; why it could not shows as a toast, the card staying as it was.
+	// Archives the lead found (unarchives it, if it is archived), optimistically: the card turns
+	// at once, then the lead is read again, without the skeleton in between; refused, a toast says
+	// why and the card turns back.
 	const shelve = useCallback(
 		async (lead: Lead) => {
+			setLookup({ state: "found", lead: shelved(lead, Date.now()) });
 			const answer = await safeAsync(() => shelving(lead)(lead.id));
-			if (answer.errored()) return toast(answer.error().message);
+			if (answer.errored()) {
+				toast(answer.error().message);
+				return setLookup({ state: "found", lead });
+			}
 			setLookup(await lookUp(profile));
 		},
 		[profile],
@@ -86,6 +96,15 @@ export function useLookup(profile: string, see: () => Promise<Seen>) {
 	);
 
 	return { lookup, add, shelve, retry: find };
+}
+
+// `lead` as putting it aside at `now` leaves it: archived then if on the list, else back on it.
+//
+//   archivedAt null, now 10:00  → archivedAt 10:00
+//   archivedAt 09:00            → archivedAt null
+export function shelved(lead: Lead, now: number): Lead {
+	if (lead.archivedAt === null) return { ...lead, archivedAt: now };
+	return { ...lead, archivedAt: null };
 }
 
 // What putting `lead` aside does: archive it from the list, or unarchive it once archived.

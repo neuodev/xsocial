@@ -1,6 +1,7 @@
 import type { Chat } from "@xsocial/common";
 import { cva } from "class-variance-authority";
 import { Trash2 } from "lucide-react";
+import { useState } from "react";
 
 import { byDay, type ChatDay, clockOf } from "@/agent/days";
 import { attempt, useLoad, useSource } from "@/agent/source";
@@ -34,6 +35,9 @@ export function Chats({
 //   Which proposals are waiting…    🗑   9:14 AM   ← hovered
 //   Yesterday
 //   Help me write notes about…           1:00 PM
+//
+// Deleting a chat is optimistic: it leaves the list at once (a new chat opening in its place if
+// it was open); refused, a toast says why and it is listed again.
 export function History({
 	current,
 	onOpen,
@@ -43,16 +47,35 @@ export function History({
 }) {
 	const source = useSource();
 	const chats = useLoad(() => source.chats());
+	// The chats deleted, hidden from then on; one refused is taken out again.
+	const [gone, setGone] = useState<ReadonlySet<string>>(new Set());
+
+	// Hides `chat` at once, opening a new chat if it was open, then deletes it.
+	async function remove(chat: Chat) {
+		setGone((ids) => new Set(ids).add(chat.id));
+		if (chat.id === current) onOpen(null);
+		const removed = await attempt(source, () => source.deleteChat(chat.id));
+		if (!removed) setGone((ids) => without(ids, chat.id));
+	}
+
 	if (chats.state === "loading") return <HistorySkeleton />;
 	if (chats.state === "failed") return <Unavailable what="the chats" />;
-	if (chats.data.length === 0) return <Quiet text="No history" />;
+	const shown = chats.data.filter((chat) => !gone.has(chat.id));
+	if (shown.length === 0) return <Quiet text="No history" />;
 	return (
 		<>
-			{byDay(chats.data, Date.now()).map((day) => (
-				<DayGroup key={day.key} day={day} current={current} onOpen={onOpen} />
+			{byDay(shown, Date.now()).map((day) => (
+				<DayGroup key={day.key} day={day} current={current} onOpen={onOpen} onRemove={remove} />
 			))}
 		</>
 	);
+}
+
+// `ids` but `id`.
+function without(ids: ReadonlySet<string>, id: string): ReadonlySet<string> {
+	const left = new Set(ids);
+	left.delete(id);
+	return left;
 }
 
 // A line in grey in place of the chats: none yet.
@@ -68,17 +91,25 @@ function DayGroup({
 	day,
 	current,
 	onOpen,
+	onRemove,
 }: {
 	day: ChatDay;
 	current: string | null;
 	onOpen: (chatId: string | null) => void;
+	onRemove: (chat: Chat) => void;
 }) {
 	return (
 		<section aria-label={day.label} className="flex flex-col">
 			<h3 className="px-2.5 pt-2 pb-1 text-body-sm text-mute">{day.label}</h3>
 			<ul className="flex flex-col">
 				{day.chats.map((chat) => (
-					<ChatRow key={chat.id} chat={chat} current={chat.id === current} onOpen={onOpen} />
+					<ChatRow
+						key={chat.id}
+						chat={chat}
+						current={chat.id === current}
+						onOpen={onOpen}
+						onRemove={onRemove}
+					/>
 				))}
 			</ul>
 		</section>
@@ -102,18 +133,13 @@ function ChatRow({
 	chat,
 	current,
 	onOpen,
+	onRemove,
 }: {
 	chat: Chat;
 	current: boolean;
 	onOpen: (chatId: string | null) => void;
+	onRemove: (chat: Chat) => void;
 }) {
-	const source = useSource();
-
-	async function remove() {
-		const removed = await attempt(source, () => source.deleteChat(chat.id));
-		if (removed && current) onOpen(null);
-	}
-
 	return (
 		<li className={row({ current })}>
 			<button
@@ -135,7 +161,7 @@ function ChatRow({
 					label="Delete this chat"
 					size="sm"
 					icon={<Trash2 aria-hidden="true" />}
-					onClick={remove}
+					onClick={() => onRemove(chat)}
 				/>
 			</span>
 		</li>
