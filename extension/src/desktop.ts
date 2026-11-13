@@ -8,12 +8,14 @@ import {
 	type ChatView,
 	ChatViewSchema,
 	type Company,
+	type CompanyId,
 	CompanyPageSchema,
 	CompanySchema,
 	type Engage,
 	type Followed,
 	FollowedSchema,
 	type Importance,
+	type LeadId,
 	LeadIdSchema,
 	type Message,
 	type MessageImage,
@@ -24,6 +26,7 @@ import {
 	type ReferableKind,
 	type ReferencePage,
 	ReferencePageSchema,
+	SubjectTagIdSchema,
 	type ToReview,
 	ToReviewSchema,
 	UserIdSchema,
@@ -73,7 +76,7 @@ export const LeadSchema = z.strictObject({
 	// When its owner archived it: off the list, out of runs and the review; null while on it.
 	archivedAt: z.int().nullable(),
 	// The org's lead tags it has, by id, in no order.
-	tagIds: z.array(z.string()),
+	tagIds: z.array(SubjectTagIdSchema),
 });
 export type Lead = z.infer<typeof LeadSchema>;
 
@@ -207,23 +210,28 @@ const ChatsSchema = z.strictObject({ chats: z.array(ChatSchema) });
 const OpenedSchema = z.strictObject({ chat: ChatViewSchema.nullable() });
 const DeletedSchema = z.strictObject({ deleted: z.boolean() });
 
-// find_company's answer (src-tauri/src/mcp/companies.rs, `FoundCompany`): the company the org
-// follows at a page, or null.
+/**
+ * find_company's answer (src-tauri/src/mcp/companies.rs, `FoundCompany`): the company the org
+ * follows at a page, or null.
+ */
 const FoundCompanySchema = z.strictObject({ company: CompanySchema.nullable() });
 
-// list_company_leads' answer: a page of a company's leads, in the order they were linked.
+/** list_company_leads' answer: a page of a company's leads, in the order they were linked. */
 const CompanyLeadsSchema = z.strictObject({
 	leads: z.array(LeadSchema),
+	/** How many work there, across every page. */
 	total: z.int(),
-	next: z.string().nullable(),
+	/** The lead the next page starts at; null after the last. */
+	next: LeadIdSchema.nullable(),
 });
 export type CompanyLeads = z.infer<typeof CompanyLeadsSchema>;
 
-// list_lead_companies' answer: the companies a lead works at.
+/** list_lead_companies' answer: the companies a lead works at. */
 const CompanyListSchema = z.strictObject({ companies: z.array(CompanySchema) });
 
-// link_leads_to_company's and unlink_leads_from_company's answers: how many changed.
+/** link_leads_to_company's answer: how many were linked anew. */
 const LinkedSchema = z.strictObject({ linked: z.int() });
+/** unlink_leads_from_company's answer: how many were linked. */
 const UnlinkedSchema = z.strictObject({ unlinked: z.int() });
 // What a tool that only acts answers: what it did, "Opened.".
 const DoneSchema = z.strictObject({ message: z.string() });
@@ -294,23 +302,28 @@ export type Desktop = {
 	archiveLead: (leadId: string) => Promise<boolean>;
 	// Puts an archived lead, by id, back on the list; whether it was archived.
 	unarchiveLead: (leadId: string) => Promise<boolean>;
-	// Stops monitoring a lead, by id, its history kept for when they are added again; whether
-	// there was one.
-	removeLead: (leadId: string) => Promise<boolean>;
-	// The company the org follows at a company page (any of its pages); null for none.
+	/**
+	 * Stops monitoring a lead, by id, its history kept for when they are added again; whether
+	 * there was one.
+	 */
+	removeLead: (leadId: LeadId) => Promise<boolean>;
+	/** The company the org follows at a company page (any of its pages); null for none. */
 	findCompany: (page: string) => Promise<Company | null>;
-	// Follows the company of a page, looked up on LinkedIn behind it; one followed already comes
-	// back as it is (`added` false).
+	/**
+	 * Follows the company of a page, looked up on LinkedIn behind it; one followed already comes
+	 * back as it is (`added` false).
+	 */
 	followCompany: (page: string) => Promise<Followed>;
-	// The companies followed, the latest first, a page of them, for linking a lead to one.
+	/** The companies followed, the latest first, a page of them, for linking a lead to one. */
 	companies: () => Promise<Company[]>;
-	// A page of a company's leads, from the lead `cursor` on (null for the first).
-	companyLeads: (companyId: string, cursor: string | null) => Promise<CompanyLeads>;
-	// Links leads (each an id or a profile) to a company, or unlinks them; how many changed.
-	linkLeads: (companyId: string, leads: string[]) => Promise<number>;
-	unlinkLeads: (companyId: string, leads: string[]) => Promise<number>;
-	// The companies a lead works at.
-	leadCompanies: (leadId: string) => Promise<Company[]>;
+	/** A page of a company's leads, from the lead `cursor` on (null for the first). */
+	companyLeads: (companyId: CompanyId, cursor: LeadId | null) => Promise<CompanyLeads>;
+	/** Links leads to a company; how many were linked anew. */
+	linkLeads: (companyId: CompanyId, leads: LeadId[]) => Promise<number>;
+	/** Unlinks leads from a company; how many were linked. */
+	unlinkLeads: (companyId: CompanyId, leads: LeadId[]) => Promise<number>;
+	/** The companies a lead works at. */
+	leadCompanies: (leadId: LeadId) => Promise<Company[]>;
 	// Adds several profiles in one call, with what their pages show; one already on the list
 	// comes back as it is, with anything it was missing filled in. Fails when every one of them
 	// is on the blocklist, saying so; otherwise the blocked ones are in `blocked`.

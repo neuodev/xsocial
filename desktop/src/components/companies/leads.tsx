@@ -1,41 +1,48 @@
+import type { CompanyId, LeadId } from "@xsocial/common";
 import { Avatar, Button, Dialog, GrowingText, IconButton, More, Skeleton } from "@xsocial/ui";
 import { Link2, Unlink } from "lucide-react";
 import { startTransition, useOptimistic, useState } from "react";
 
-import { type Added, api, attempt, type Lead } from "@/api";
+import { type Added, api, type Lead, toastFailure } from "@/api";
 import { Unavailable } from "@/components/common/unavailable";
 import { leadLabel, plural } from "@/format";
 import { usePages } from "@/hooks/pages";
 import { toastDone } from "@/toasts";
 
-// The leads who work at a company, on its page (page.tsx): a heading with how many, then one
-// line each, their picture, name and headline, opening their profile; on hover, unlinking them
-// (they stay leads). Paged by cursor, as they may be many (hooks/pages.ts).
-//
-//   Leads  3
-//   (JD) Jane Doe     CTO at Neuodev                                   ⊘
-//   (OK) Omar Kamal   Head of Talent                                   ⊘
+/**
+ * The leads who work at a company, on its page (page.tsx): a heading with how many, then one line
+ * each, their picture, name and headline, opening their profile; on hover, unlinking them (they
+ * stay leads). Paged by cursor, as they may be many (hooks/pages.ts).
+ *
+ *   Leads  3
+ *   (JD) Jane Doe     CTO at Neuodev                                   ⊘
+ *   (OK) Omar Kamal   Head of Talent                                   ⊘
+ */
 export function CompanyLeads({
 	companyId,
 	onOpen,
 }: {
-	companyId: string;
-	onOpen: (leadId: string) => void;
+	/** The company whose leads show. */
+	companyId: CompanyId;
+	/** Opens a lead's profile. */
+	onOpen: (leadId: LeadId) => void;
 }) {
 	const [leads, more, reload] = usePages(
 		(from) => api.companyLeads(companyId, from),
 		companyId,
 		(lead) => lead.id,
 	);
-	// The leads unlinked in this visit, hidden at once, until the reload lists them no more.
-	const [unlinked, hide] = useOptimistic<string[], string>([], (now, id) => [...now, id]);
+	/** The leads unlinked in this visit, hidden at once, until the reload lists them no more. */
+	const [unlinked, hide] = useOptimistic<LeadId[], LeadId>([], (now, id) => [...now, id]);
 
-	// Unlinks one optimistically: gone at once, the change sent, held until the list reloads
-	// without them; a refusal toasts, and the reload shows them again.
-	function unlink(leadId: string) {
+	/**
+	 * Unlinks one optimistically: gone at once, the change sent, held until the list reloads
+	 * without them; a refusal toasts, and the reload shows them again.
+	 */
+	function unlink(leadId: LeadId) {
 		startTransition(async () => {
 			hide(leadId);
-			await attempt(() => api.unlinkLeads({ id: companyId, leads: [leadId] }));
+			await toastFailure(api.unlinkLeads({ id: companyId, leads: [leadId] }));
 			await reload();
 		});
 	}
@@ -57,16 +64,16 @@ export function CompanyLeads({
 	);
 }
 
-// The leads shown, or what the company with none says.
-function Rows({
-	shown,
-	onOpen,
-	onUnlink,
-}: {
-	shown: Lead[];
-	onOpen: (leadId: string) => void;
-	onUnlink: (leadId: string) => void;
-}) {
+/** What a list of the company's leads does with a lead: open their profile, or unlink them. */
+type LeadActions = {
+	/** Opens a lead's profile. */
+	onOpen: (leadId: LeadId) => void;
+	/** Unlinks a lead from the company; they stay a lead. */
+	onUnlink: (leadId: LeadId) => void;
+};
+
+/** The leads shown, or what a company with none says. */
+function Rows({ shown, onOpen, onUnlink }: LeadActions & { shown: Lead[] }) {
 	if (shown.length === 0) {
 		return (
 			<p className="py-3 text-body-sm text-mute">
@@ -84,16 +91,8 @@ function Rows({
 	);
 }
 
-// One lead: their picture, name and headline, opening their profile; unlinking them on hover.
-function LeadRow({
-	lead,
-	onOpen,
-	onUnlink,
-}: {
-	lead: Lead;
-	onOpen: (leadId: string) => void;
-	onUnlink: (leadId: string) => void;
-}) {
+/** One lead: their picture, name and headline, opening their profile; unlinking them on hover. */
+function LeadRow({ lead, onOpen, onUnlink }: LeadActions & { lead: Lead }) {
 	const name = leadLabel(lead);
 	return (
 		<li className="group flex h-10 items-center gap-2 rounded-sm px-3 hover:bg-hairline-soft/50">
@@ -120,6 +119,7 @@ function LeadRow({
 	);
 }
 
+/** What they do, in grey after their name; nothing without it. */
 function Headline({ headline }: { headline: string | null }) {
 	if (headline === null) return null;
 	return (
@@ -129,23 +129,28 @@ function Headline({ headline }: { headline: string | null }) {
 	);
 }
 
-// Linking leads to the company (@xsocial/ui's `Dialog`), as Add leads is (leads/add.tsx): their
-// LinkedIn profiles pasted, one or several; each not yet a lead is added as one (to the user, or
-// the member the org gives new leads to), then all are linked. Closes saying how many, unless
-// some lines were refused: then it stays, saying which.
-//
-//   ╭──────────────────────────────────────────────────────────────╮
-//   │ (Neuodev) › Link leads                                   [×] │
-//   │ Paste LinkedIn profiles…                                     │
-//   │ Each not yet a lead is added as one.        (🔗 Link leads)  │
-//   ╰──────────────────────────────────────────────────────────────╯
+/**
+ * Linking leads to the company (@xsocial/ui's `Dialog`), as Add leads is (leads/add.tsx): their
+ * LinkedIn profiles pasted, one or several; each not yet a lead is added as one (to the user, or
+ * the member the org gives new leads to), then all are linked. Closes saying how many, unless
+ * some lines were refused: then it stays, saying which.
+ *
+ *   ╭──────────────────────────────────────────────────────────────╮
+ *   │ (Company) › Link leads                                   [×] │
+ *   │ Paste LinkedIn profiles…                                     │
+ *   │ Each not yet a lead is added as one.        (🔗 Link leads)  │
+ *   ╰──────────────────────────────────────────────────────────────╯
+ */
 export function LinkLeads({
 	companyId,
 	open,
 	onClose,
 }: {
-	companyId: string;
+	/** The company the leads are linked to. */
+	companyId: CompanyId;
+	/** Whether the dialog shows. */
 	open: boolean;
+	/** Closes it. */
 	onClose: () => void;
 }) {
 	if (!open) return null;
@@ -164,25 +169,34 @@ export function LinkLeads({
 	);
 }
 
-function LinkForm({ companyId, onClose }: { companyId: string; onClose: () => void }) {
+/** The field of profiles and Link leads; refused lines stay said under the field. */
+function LinkForm({ companyId, onClose }: { companyId: CompanyId; onClose: () => void }) {
 	const [text, setText] = useState("");
 	const [busy, setBusy] = useState(false);
 	const [refused, setRefused] = useState<Added | null>(null);
 
-	// Adds the profiles pasted as leads (those already leads stay as they are), links them all,
-	// then closes saying how many; with some lines refused, stays, emptied, saying which.
+	/**
+	 * Adds the profiles pasted as leads (those already leads stay as they are), links them all,
+	 * then closes saying how many; with some lines refused, stays, emptied, saying which.
+	 */
 	async function link() {
 		if (busy || text.trim() === "") return;
 		setBusy(true);
-		await attempt(async () => {
+
+		/** Adds the profiles as leads, links them, and says what came of it. */
+		async function addAndLink() {
 			const added = await api.addLeads(text);
-			const ids = added.leads.map((lead) => lead.id);
-			const linked = await api.linkLeads({ id: companyId, leads: ids });
+			const linked = await api.linkLeads({
+				id: companyId,
+				leads: added.leads.map((lead) => lead.id),
+			});
 			setText("");
 			toastDone(`Linked ${plural(linked, "lead", "leads")}.`);
 			if (added.rejected.length > 0 || added.blocked.length > 0) return setRefused(added);
 			onClose();
-		});
+		}
+
+		await toastFailure(addAndLink());
 		setBusy(false);
 	}
 
@@ -212,8 +226,10 @@ function LinkForm({ companyId, onClose }: { companyId: string; onClose: () => vo
 	);
 }
 
-// Under the field: what happens to a profile not yet a lead, in grey; or, after a link, which
-// lines were refused, in red.
+/**
+ * Under the field: what happens to a profile not yet a lead, in grey; or, after a link, which
+ * lines were refused, in red.
+ */
 function Refused({ added }: { added: Added | null }) {
 	if (added === null) {
 		return (
@@ -223,15 +239,15 @@ function Refused({ added }: { added: Added | null }) {
 			</p>
 		);
 	}
-	const lines = [...added.rejected, ...added.blocked];
 	return (
 		<p role="alert" className="text-body-sm text-error">
-			Not linked, not a profile or on your blocklist: {lines.join(", ")}
+			Not linked, not a profile or on your blocklist:{" "}
+			{[...added.rejected, ...added.blocked].join(", ")}
 		</p>
 	);
 }
 
-// The section's shape while it loads.
+/** The section's shape while it loads. */
 function LeadsSkeleton() {
 	return (
 		<div className="flex flex-col gap-1">
@@ -243,6 +259,7 @@ function LeadsSkeleton() {
 	);
 }
 
+/** One lead's row's shape while it loads. */
 function RowSkeleton() {
 	return (
 		<div className="flex h-10 items-center gap-2.5">

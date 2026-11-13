@@ -29,6 +29,10 @@ export const InvitationIdSchema = ID.brand("InvitationId");
 export const LeadIdSchema = ID.brand("LeadId");
 /** What the user taught Claude about engaging with a lead. */
 export const NoteIdSchema = ID.brand("NoteId");
+/** A LinkedIn company page the org follows, the leads who work there linked to it. */
+export const CompanyIdSchema = ID.brand("CompanyId");
+/** A tag of the org's leads, or of its companies (apart from its activities' tags). */
+export const SubjectTagIdSchema = ID.brand("SubjectTagId");
 /** A lead's post, comment or reaction, collected once. */
 export const ActivityIdSchema = ID.brand("ActivityId");
 /** What Claude suggested for an activity. */
@@ -62,6 +66,8 @@ export type SessionId = z.infer<typeof SessionIdSchema>;
 export type InvitationId = z.infer<typeof InvitationIdSchema>;
 export type LeadId = z.infer<typeof LeadIdSchema>;
 export type NoteId = z.infer<typeof NoteIdSchema>;
+export type CompanyId = z.infer<typeof CompanyIdSchema>;
+export type SubjectTagId = z.infer<typeof SubjectTagIdSchema>;
 export type ActivityId = z.infer<typeof ActivityIdSchema>;
 export type ProposalId = z.infer<typeof ProposalIdSchema>;
 export type ScheduleId = z.infer<typeof ScheduleIdSchema>;

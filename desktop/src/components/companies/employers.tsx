@@ -1,42 +1,55 @@
-import { type Company, companiesOffered, companyName } from "@xsocial/common";
+import {
+	type Company,
+	type CompanyId,
+	CompanyIdSchema,
+	companiesOffered,
+	companyName,
+	type LeadId,
+} from "@xsocial/common";
 import { Avatar, type Choice, PropertySet } from "@xsocial/ui";
 import { Building } from "lucide-react";
 import { startTransition, useOptimistic } from "react";
+import { difference } from "remeda";
 
-import { api, attempt } from "@/api";
+import { api, toastFailure } from "@/api";
 import { useCommand } from "@/hooks/command";
 
-// The companies a lead works at, on their profile (profile/profile.tsx): each with its logo and
-// name, and Linear's menu (@xsocial/ui's `PropertySet`) to link them to more of the companies
-// followed, or unlink them, as the company page links its leads from its side (leads.tsx).
-//
-//   Companies   🏢 Neuodev, Acme
-//   ┌──────────────────────────────┐
-//   │ Link to a company…           │
-//   │ (N) Neuodev               ✓  │
-//   │ (A) Acme                  ✓  │
-//   │ (G) Globex                   │
-//   └──────────────────────────────┘
-//
-// The menu lists the companies followed latest, a page of them (50), and the lead's own beside
-// them; typing narrows them. Every pick is optimistic: it shows at once, each link or unlink is
-// sent, and it holds until the lead's companies load again; a refusal toasts, and the reload
-// puts back what is true.
-export function Employers({ leadId }: { leadId: string }) {
+/**
+ * The companies a lead works at, on their profile (profile/profile.tsx): each with its logo and
+ * name, and Linear's menu (@xsocial/ui's `PropertySet`) to link them to more of the companies
+ * followed, or unlink them, as the company page links its leads from its side (leads.tsx).
+ *
+ *   Companies   🏢 Neuodev, Acme
+ *   ┌──────────────────────────────┐
+ *   │ Link to a company…           │
+ *   │ (N) Neuodev               ✓  │
+ *   │ (A) Acme                  ✓  │
+ *   │ (G) Globex                   │
+ *   └──────────────────────────────┘
+ *
+ * The menu lists the companies followed latest, a page of them (50), and the lead's own beside
+ * them; typing narrows them. Every pick is optimistic: it shows at once, each link or unlink is
+ * sent, and it holds until the lead's companies load again; a refusal toasts, and the reload puts
+ * back what is true.
+ */
+export function Employers({ leadId }: { leadId: LeadId }) {
 	const [linked, reload] = useCommand(() => api.leadCompanies(leadId), leadId);
 	const [followed] = useCommand(() => api.companies({}, null), "followed");
 	const own = linked.state === "ready" ? linked.data : [];
 	const latest = followed.state === "ready" ? followed.data.items : [];
-	const [shown, setShown] = useOptimistic(own.map((company) => company.id));
+	const [shown, setShown] = useOptimistic<CompanyId[]>(own.map((company) => company.id));
 
-	// Links the lead to each company newly picked, and unlinks them from each left, then reloads.
-	//
-	//   linked [a, b], picked [b, c] → link to c, unlink from a
-	function pick(next: string[]) {
+	/**
+	 * Links the lead to each company newly picked and unlinks them from each left, then reloads.
+	 *
+	 *   linked [a, b], picked [b, c] → link to c, unlink from a
+	 */
+	function pick(picked: string[]) {
+		const next = picked.map((id) => CompanyIdSchema.parse(id));
 		const before = own.map((company) => company.id);
 		startTransition(async () => {
 			setShown(next);
-			await attempt(() => relinked({ leadId, before, next }));
+			await toastFailure(relinked({ leadId, before, next }));
 			await reload();
 		});
 	}
@@ -60,25 +73,27 @@ export function Employers({ leadId }: { leadId: string }) {
 	);
 }
 
-// The links and unlinks that take the lead from `before` to `next`, one after the other.
+/**
+ * The links and unlinks that take the lead from the companies `before` to those `next`, sent
+ * together.
+ *
+ *   before [a, b], next [b, c] → link to c, unlink from a
+ */
 async function relinked({
 	leadId,
 	before,
 	next,
 }: {
-	leadId: string;
-	before: string[];
-	next: string[];
+	leadId: LeadId;
+	before: CompanyId[];
+	next: CompanyId[];
 }): Promise<void> {
-	for (const id of next.filter((each) => !before.includes(each))) {
-		await api.linkLeads({ id, leads: [leadId] });
-	}
-	for (const id of before.filter((each) => !next.includes(each))) {
-		await api.unlinkLeads({ id, leads: [leadId] });
-	}
+	const links = difference(next, before).map((id) => api.linkLeads({ id, leads: [leadId] }));
+	const unlinks = difference(before, next).map((id) => api.unlinkLeads({ id, leads: [leadId] }));
+	await Promise.all([...links, ...unlinks]);
 }
 
-// The trigger: the companies' names, or "Link to a company" in grey while there is none.
+/** The trigger: the companies' names, or "Link to a company" in grey while there is none. */
 function Named({ has }: { has: Company[] }) {
 	const icon = <Building className="size-3.5 shrink-0 text-body" aria-hidden="true" />;
 	if (has.length === 0) {

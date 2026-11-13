@@ -1,4 +1,4 @@
-import type { Company } from "@xsocial/common";
+import { type Company, CompanyIdSchema, UserIdSchema } from "@xsocial/common";
 import { describe, expect, it } from "vitest";
 
 import {
@@ -13,8 +13,9 @@ import {
 	siteOf,
 } from "@/components/companies/facts";
 
+/** A company still being looked up, followed by jane, with what `known` says of it. */
 const company = (known: Partial<Company>): Company => ({
-	id: "c",
+	id: CompanyIdSchema.parse("c"),
 	linkedinUrl: "https://www.linkedin.com/company/neuodev",
 	linkedinId: null,
 	name: null,
@@ -32,7 +33,7 @@ const company = (known: Partial<Company>): Company => ({
 	companyType: null,
 	phone: null,
 	assigneeId: null,
-	createdBy: "jane",
+	createdBy: UserIdSchema.parse("jane"),
 	lookedUpAt: null,
 	leadCount: 0,
 	tagIds: [],

@@ -1,4 +1,4 @@
-import { type Company, companyName } from "@xsocial/common";
+import { type Company, type CompanyId, companyName, type UserId } from "@xsocial/common";
 import {
 	Avatar,
 	Button,
@@ -29,27 +29,29 @@ import { usePages } from "@/hooks/pages";
 import { useRemembered } from "@/hooks/remembered";
 import { useSettled } from "@/hooks/settled";
 
-// How long typing must pause before the search is asked of the native side.
+/** How long typing must pause before the search is asked of the native side, in milliseconds. */
 const SETTLE_MS = 300;
 
-// Leads › Companies, Linear's table: the companies the org follows, the latest followed first, a
-// page at a time as it scrolls (hooks/pages.ts), each row opening the company's page in the
-// table's place (page.tsx), "Companies" in the path going back. In the bar, the find (⌘F), the
-// filter button (F) holding the assignee, and "+ Follow company", the page's one primary
-// action, opening its dialog (follow.tsx).
-//
-//   Leads › Companies                  ╭ 🔍 Find in view… ╮  (≡)  (+ Follow company)
-//   Name                                         Industry       Size      Leads  Assignee  Added
-//   (N) Neuodev  Hiring, done well               Software       11-50         3  (j) jane  Nov 12
-//   (A) acme     Looking up on LinkedIn…                                     0  (o) omar  Nov 14
-//
-// The assignee picked is remembered, so the screen reopens on it (hooks/remembered.ts); a
-// company's page is not.
+/**
+ * Leads › Companies, Linear's table: the companies the org follows, the latest followed first, a
+ * page at a time as it scrolls (hooks/pages.ts), each row opening the company's page in the
+ * table's place (page.tsx), "Companies" in the path going back. In the bar, the find (⌘F), the
+ * filter button (F) holding the assignee, and "+ Follow company", the page's one primary action,
+ * opening its dialog (follow.tsx).
+ *
+ *   Leads › Companies                  ╭ 🔍 Find in view… ╮  (≡)  (+ Follow company)
+ *   Name                                         Industry       Size      Leads  Assignee  Added
+ *   (N) Neuodev  Hiring, done well               Software       11-50         3  (j) jane  Nov 12
+ *   (A) acme     Looking up on LinkedIn…                                     0  (o) omar  Nov 14
+ *
+ * The assignee picked is remembered, so the screen reopens on it (hooks/remembered.ts); a
+ * company's page is not.
+ */
 export function Companies({ account }: { account: AccountStanding }) {
 	const team = loadedTeam(useTeam(account));
 	const [text, setText] = useState("");
 	const [assignee, setAssignee] = useRemembered("companies-assignee", z.string(), ANYONE);
-	const [opened, setOpened] = useState<string | null>(null);
+	const [opened, setOpened] = useState<CompanyId | null>(null);
 	const [following, setFollowing] = useState(false);
 	const search = useSettled(text.trim(), SETTLE_MS);
 	const filters = companyFilters({ team, assignee, onAssignee: setAssignee });
@@ -90,17 +92,22 @@ export function Companies({ account }: { account: AccountStanding }) {
 	);
 }
 
-// The list's one filter, Linear's (@xsocial/ui's `FilterMenu`, and its bar `FilterBar`): whose
-// companies, the user's own first, then those of no one, then each member's, the user first.
-//
-//   Assignee: Any assignee, Assigned to me ✓, No assignee, Jane Doe, Omar Kamal
+/**
+ * The list's one filter, Linear's (@xsocial/ui's `FilterMenu`, and its bar `FilterBar`): whose
+ * companies, the user's own first, then those of no one, then each member's, the user first.
+ *
+ *   Assignee: Any assignee, Assigned to me ✓, No assignee, Jane Doe, Omar Kamal
+ */
 function companyFilters({
 	team,
 	assignee,
 	onAssignee,
 }: {
+	/** The org's members and who is asking; null until loaded, when only the first three show. */
 	team: Team | null;
+	/** The filter's value: "anyone", "me", "none" or a member's user id. */
 	assignee: string;
+	/** Picks another. */
 	onAssignee: (assignee: string) => void;
 }): FilterGroup[] {
 	const members = team === null ? [] : ordered(team.members, team.me);
@@ -125,11 +132,14 @@ function companyFilters({
 	];
 }
 
-// The table's columns, the same for its names and every row, so they line up: the name taking
-// what is left, then industry, size, leads, assignee and the day it was followed.
+/**
+ * The table's columns, the same for its names and every row, so they line up: the name taking
+ * what is left, then industry, size, leads, assignee and the day it was followed.
+ */
 const COLUMNS =
 	"grid grid-cols-[minmax(0,1fr)_10rem_6rem_3.5rem_9rem_4rem] items-center gap-3 px-3";
 
+/** The companies matching the search and filter, a page at a time; why none, when none do. */
 function CompanyTable({
 	search,
 	assignee,
@@ -137,10 +147,15 @@ function CompanyTable({
 	onOpen,
 	onFollow,
 }: {
+	/** The words searched, once typing paused. */
 	search: string;
+	/** The assignee filter's value. */
 	assignee: string;
+	/** The org's members and who is asking; null until loaded. */
 	team: Team | null;
-	onOpen: (id: string) => void;
+	/** Opens a company's page. */
+	onOpen: (id: CompanyId) => void;
+	/** Opens the dialog following a company. */
 	onFollow: () => void;
 }) {
 	const filter = filterOf(search, assignee);
@@ -169,7 +184,7 @@ function CompanyTable({
 	);
 }
 
-// The columns' names, in grey, staying at the top as the rows scroll under them.
+/** The columns' names, in grey, staying at the top as the rows scroll under them. */
 function Names() {
 	return (
 		<div
@@ -186,17 +201,22 @@ function Names() {
 	);
 }
 
-// One company's row: its logo and name, its tagline in grey (or, while HarvestAPI is still being
-// asked, that it is), then its first industry, the size it declares, how many leads work there,
-// who it is assigned to and the day it was followed. The whole row opens it.
+/**
+ * One company's row: its logo and name, its tagline in grey (or, while HarvestAPI is still being
+ * asked, that it is), then its first industry, the size it declares, how many leads work there,
+ * who it is assigned to and the day it was followed. The whole row opens it.
+ */
 function CompanyRow({
 	company,
 	team,
 	onOpen,
 }: {
+	/** The company. */
 	company: Company;
+	/** The org's members, to name its assignee; null until loaded. */
 	team: Team | null;
-	onOpen: (id: string) => void;
+	/** Opens its page. */
+	onOpen: (id: CompanyId) => void;
 }) {
 	const name = companyName(company);
 	return (
@@ -231,8 +251,10 @@ function CompanyRow({
 	);
 }
 
-// What it is about, in grey after its name: its tagline or industries; while HarvestAPI is still
-// being asked, that it is, fainter.
+/**
+ * What it is about, in grey after its name: its tagline or industries; while HarvestAPI is still
+ * being asked, that it is, fainter.
+ */
 function About({ company }: { company: Company }) {
 	if (company.lookedUpAt === null) {
 		return <span className="min-w-0 truncate text-faint">Looking up on LinkedIn…</span>;
@@ -246,8 +268,8 @@ function About({ company }: { company: Company }) {
 	);
 }
 
-// Its assignee's disc and name; nothing for no one.
-function Assignee({ team, assigneeId }: { team: Team | null; assigneeId: string | null }) {
+/** Its assignee's disc and name; an empty cell for no one, or while the team loads. */
+function Assignee({ team, assigneeId }: { team: Team | null; assigneeId: UserId | null }) {
 	const member = team === null ? null : memberOf(team.members, assigneeId);
 	if (member === null) return <span />;
 	return (
@@ -258,8 +280,10 @@ function Assignee({ team, assigneeId }: { team: Team | null; assigneeId: string 
 	);
 }
 
-// The list with nothing in it: why, when a search or filter narrows it; else Linear's empty
-// state, saying what a company is for, with Follow company.
+/**
+ * The list with nothing in it: why, when a search or filter narrows it; else Linear's empty
+ * state, saying what a company is for, with Follow company.
+ */
 function NoCompanies({ none, onFollow }: { none: string | null; onFollow: () => void }) {
 	if (none !== null) return <p className="px-6 py-14 text-center text-body-md text-mute">{none}</p>;
 	return (
@@ -276,7 +300,7 @@ function NoCompanies({ none, onFollow }: { none: string | null; onFollow: () => 
 	);
 }
 
-// The table's shape while it loads: its columns' names and a few rows.
+/** The table's shape while it loads: its columns' names and a few rows. */
 function TableSkeleton() {
 	return (
 		<div className="flex flex-col px-2">
@@ -291,6 +315,7 @@ function TableSkeleton() {
 	);
 }
 
+/** One row's shape while it loads. */
 function RowSkeleton() {
 	return (
 		<div className="flex h-10 items-center gap-3 px-3">

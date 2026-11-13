@@ -1,14 +1,16 @@
 import { Tile } from "@/components/content/art";
 
-// The Companies screen's empty state's art: the tile (content/art.tsx) with a building, centred
-// on (70, 60): its outline in ink, from y 42 to 78; two rows of windows in grey; and its door in
-// the middle of its foot.
-//
-//   ┌───────┐
-//   │ ▫   ▫ │   windows: x 62 to 64 and 76 to 78, at y 50 and 59
-//   │ ▫   ▫ │
-//   │  ▯▯   │   door: x 67 to 73, from y 70 down
-//   └───────┘
+/**
+ * The Companies screen's empty state's art: the tile (content/art.tsx) with a building, centred
+ * on (70, 60): its outline in ink, from y 42 to 78; two rows of windows in grey; and its door in
+ * the middle of its foot.
+ *
+ *   ┌───────┐
+ *   │ ▫   ▫ │   windows: x 62 to 64 and 76 to 78, at y 50 and 59
+ *   │ ▫   ▫ │
+ *   │  ▯▯   │   door: x 67 to 73, from y 70 down
+ *   └───────┘
+ */
 export function BuildingArt() {
 	return (
 		<Tile>
