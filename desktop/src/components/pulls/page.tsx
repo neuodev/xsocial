@@ -1,3 +1,4 @@
+import type { RepositoryId } from "@xsocial/common";
 import { Button, Dialog, IconButton, Menu, Notice, Skeleton, Spinner } from "@xsocial/ui";
 import { ExternalLink, ListOrdered } from "lucide-react";
 import { startTransition, useMemo, useOptimistic, useState } from "react";
@@ -248,7 +249,7 @@ async function shownOf({
 }: {
 	waiting: boolean;
 	diff: Diff | null;
-	pull: { repositoryId: string; number: number };
+	pull: { repositoryId: RepositoryId; number: number };
 }): Promise<Shown | null> {
 	if (waiting) return null;
 	if (diff !== null) {

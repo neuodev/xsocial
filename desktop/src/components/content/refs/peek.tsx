@@ -1,4 +1,4 @@
-import { RefSchema } from "@xsocial/common";
+import { type ContentTagId, type RefId, RefSchema } from "@xsocial/common";
 import {
 	Button,
 	Clamped,
@@ -73,7 +73,8 @@ export function RefPeek({
 	const note = useLiveText(live, { part: PAGE, format: "page", saved: textOf(saved.note) });
 
 	/** Tags the ref with all of `tagIds`, sharing the answer with everyone in the room. */
-	const tag = async (tagIds: string[]) => answered(await api.tagRef({ id: saved.id, tagIds }));
+	const tag = async (tagIds: ContentTagId[]) =>
+		answered(await api.tagRef({ id: saved.id, tagIds }));
 	const frame = useFrame();
 	const [previewing, setPreviewing] = useState(false);
 	const preview = () => setPreviewing(true);
@@ -169,7 +170,7 @@ function Bar({
 	/** The org's content tags. */
 	tags: ContentTag[];
 	/** Tags it with all of `tagIds` from now on, its answer shared. */
-	onTag: (tagIds: string[]) => Promise<void>;
+	onTag: (tagIds: ContentTagId[]) => Promise<void>;
 	/** Opens a file whole over the window. */
 	onPreview: () => void;
 	/** Closes the peek. */
@@ -184,7 +185,7 @@ function Bar({
 	 * leaves the list at once, held out until it loads again; a refusal toasts, and the reload
 	 * lists it again.
 	 */
-	function remove(id: string) {
+	function remove(id: RefId) {
 		startTransition(async () => {
 			onClose();
 			await item.leave(api.removeRef(id));

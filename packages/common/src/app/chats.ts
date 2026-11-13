@@ -1,12 +1,14 @@
 import { z } from "zod";
 
+import { ChatIdSchema, ProposalIdSchema } from "@/ids";
+
 // Chats with the Xsocial agent as the desktop app answers them, to the window (its commands) and
 // to the extension's panel (its MCP chat tools) alike; mirrors src-tauri/src/models/chats.rs and
 // messages.rs.
 
 // A conversation with the Xsocial agent.
 export const ChatSchema = z.strictObject({
-	id: z.string(),
+	id: ChatIdSchema,
 	// The start of its first message; null until the user writes in it.
 	title: z.string().nullable(),
 	createdAt: z.int(),
@@ -100,7 +102,7 @@ export type ReferencePage = z.infer<typeof ReferencePageSchema>;
 
 export const MessageSchema = z.strictObject({
 	id: z.string(),
-	chatId: z.string(),
+	chatId: ChatIdSchema,
 	// `claude`: the agent's answer; `error`: why it could not answer the message before it;
 	// `tool`: a tool it called while answering, whose name is the text; `compaction`: the chat so
 	// far compacted (`/compact`), the text its summary, which the agent goes on from.
@@ -114,7 +116,7 @@ export const MessageSchema = z.strictObject({
 	// returned, and null for one recorded before the app kept it.
 	toolOutput: z.string().nullable(),
 	// The proposal it carries, shown as its card.
-	proposalId: z.string().nullable(),
+	proposalId: ProposalIdSchema.nullable(),
 	// The images the user sent with it, in order, without their bytes (read each with
 	// `MessageImageSchema`'s command or tool); none for any other message.
 	images: z.array(z.strictObject({ id: z.string(), mediaType: z.string() })),

@@ -1,3 +1,4 @@
+import { type ChatId, ChatIdSchema } from "@xsocial/common";
 import { Dialog, IconButton, Json, Skeleton } from "@xsocial/ui";
 import { Braces } from "lucide-react";
 import { useState } from "react";
@@ -42,14 +43,17 @@ export function RawMessages({ chatId }: { chatId: string }) {
 				title="Raw messages"
 				description="This chat's messages as the app keeps them: what you wrote, each tool the agent called with what it was given and returned, and its answers."
 			>
-				<Body chatId={chatId} />
+				<Body chatId={ChatIdSchema.parse(chatId)} />
 			</Dialog>
 		</>
 	);
 }
 
-// The chat's messages, read when the dialog opens.
-function Body({ chatId }: { chatId: string }) {
+/**
+ * The chat's messages, read when the dialog opens. Its id is branded where it enters the window:
+ * the agent's UI (packages/ui's `AgentSource`) passes `RawMessages` a plain string.
+ */
+function Body({ chatId }: { chatId: ChatId }) {
 	const [chat] = useCommand(() => api.chat(chatId), chatId);
 	if (chat.state === "loading") return <BodySkeleton />;
 	if (chat.state === "failed") return <Unavailable what="the messages" />;

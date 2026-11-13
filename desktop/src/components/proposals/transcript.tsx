@@ -1,4 +1,4 @@
-import { safe } from "@xsocial/common";
+import { type ProposalId, safe } from "@xsocial/common";
 import { Dialog, IconButton, Json, Markdown, Skeleton } from "@xsocial/ui";
 import { Braces, ChevronRight } from "lucide-react";
 import { type ReactNode, useState } from "react";
@@ -18,7 +18,7 @@ import { useCommand } from "@/hooks/command";
 // writing it, in a dialog. Only with the advanced setting on (Settings, then Advanced); nothing
 // otherwise. Where the button sits, and its size, is up to the caller: the composer's toolbar
 // (`sm`, beside its other actions), or a failed proposal's Retry (`md`).
-export function Transcript({ proposalId, size }: { proposalId: string; size: "sm" | "md" }) {
+export function Transcript({ proposalId, size }: { proposalId: ProposalId; size: "sm" | "md" }) {
 	const advanced = useAdvanced();
 	const [open, setOpen] = useState(false);
 	if (!advanced) return null;
@@ -44,7 +44,7 @@ export function Transcript({ proposalId, size }: { proposalId: string; size: "sm
 }
 
 // The transcript, read when the dialog opens.
-function Body({ proposalId }: { proposalId: string }) {
+function Body({ proposalId }: { proposalId: ProposalId }) {
 	const [transcript] = useCommand(() => api.proposalTranscript(proposalId), proposalId);
 	if (transcript.state === "loading") return <BodySkeleton />;
 	if (transcript.state === "failed") return <Unavailable what="the transcript" />;

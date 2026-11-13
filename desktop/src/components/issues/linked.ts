@@ -1,3 +1,5 @@
+import type { RepositoryId } from "@xsocial/common";
+
 import type { Pull, PullLinks } from "@/api";
 import type { Loaded } from "@/hooks/command";
 
@@ -9,7 +11,7 @@ import type { Loaded } from "@/hooks/command";
 // (null when it can't be seen), as the app answers it, or as an optimistic link makes it from
 // the pull request picked.
 export type Line = {
-	repositoryId: string;
+	repositoryId: RepositoryId;
 	owner: string;
 	name: string;
 	number: number;

@@ -1,3 +1,4 @@
+import { type LeadId, LeadIdSchema, type UserId } from "@xsocial/common";
 import {
 	Avatar,
 	Button,
@@ -113,7 +114,7 @@ export function Leads({ org }: { org: Org | null }) {
 	// Whether the Archived tab is open, in the tier tabs' place; not remembered, as a profile is
 	// not: Leads always reopens on the list.
 	const [archived, setArchived] = useState(false);
-	const [opened, setOpened] = useState<string | null>(null);
+	const [opened, setOpened] = useState<LeadId | null>(null);
 	// Whether the dialog adding leads is open, opened by Add leads in the bar (add.tsx).
 	const [adding, setAdding] = useState(false);
 	const returnTo = useRef(0);
@@ -143,13 +144,14 @@ export function Leads({ org }: { org: Org | null }) {
 		scroller?.scrollTo(0, opened === null ? returnTo.current : 0);
 	}, [opened, scroller]);
 
-	function open(leadId: string) {
+	function open(leadId: LeadId) {
 		if (scroller !== null) returnTo.current = scroller.scrollTop;
 		setOpened(leadId);
 	}
 
-	// A lead asked for from elsewhere (found in the spotlight) opens its profile (showing.ts).
-	useShowing("leads", open);
+	// A lead asked for from elsewhere (found in the spotlight) opens its profile (showing.ts); its
+	// id comes on a window event as a plain string, so branded here.
+	useShowing("leads", (id) => open(LeadIdSchema.parse(id)));
 
 	// The list's filters: its status (a tier, or Archived), the band within a tier, and the
 	// assignee.
@@ -216,7 +218,7 @@ async function archivedTotal(search: string): Promise<number> {
 }
 
 // The profile of the lead opened; nothing while none is.
-function Opened({ leadId, onBack }: { leadId: string | null; onBack: () => void }) {
+function Opened({ leadId, onBack }: { leadId: LeadId | null; onBack: () => void }) {
 	if (leadId === null) return null;
 	return <LeadProfile leadId={leadId} onBack={onBack} />;
 }
@@ -475,7 +477,7 @@ type LeadListProps = {
 	// Whether the Archived tab is open: the archived leads, the search alone narrowing them.
 	archived: boolean;
 	team: Team;
-	onOpen: (leadId: string) => void;
+	onOpen: (leadId: LeadId) => void;
 	onMore: (cursor: string) => void;
 	// Loads the list again, settling once it has: what a row's change holds out for.
 	reload: () => Promise<void>;
@@ -515,14 +517,14 @@ function emptyText(query: LeadsQuery, archived: boolean): string {
 
 // What the list's buttons do to leads, by id: archive them (unarchive them under Archived), and
 // delete them; each picked one done with leaves the selection.
-type Moves = { shelve: (ids: string[]) => void; remove: (ids: string[]) => void };
+type Moves = { shelve: (ids: LeadId[]) => void; remove: (ids: LeadId[]) => void };
 
 type MonitoredProps = {
 	leads: Pages<Lead>;
 	query: LeadsQuery;
 	archived: boolean;
 	team: Team;
-	onOpen: (leadId: string) => void;
+	onOpen: (leadId: LeadId) => void;
 	onMore: (cursor: string) => void;
 	reload: () => Promise<void>;
 };
@@ -537,14 +539,14 @@ type MonitoredProps = {
 // show their new owner at once, each held until the list loads again (`reload`), which puts back
 // what the server refused. The leads assigned stay picked.
 function Monitored({ leads, query, archived, team, onOpen, onMore, reload }: MonitoredProps) {
-	const [selected, setSelected] = useState<ReadonlySet<string>>(new Set());
+	const [selected, setSelected] = useState<ReadonlySet<LeadId>>(new Set());
 	const [changes, change] = useOptimistic<Changes, Change>(UNCHANGED, changed);
 	const shown = applied(leads.items, changes);
 	const picked = pickedAmong(shown, selected);
 
 	// Hides the leads `ids` and drops them from the selection at once, as they leave the tab, then
 	// does `action` to them and holds that until the list loads again.
-	function leave(action: (ids: string[]) => Promise<number>, ids: string[]) {
+	function leave(action: (ids: LeadId[]) => Promise<number>, ids: LeadId[]) {
 		setSelected((now) => new Set([...now].filter((id) => !ids.includes(id))));
 		startTransition(async () => {
 			change({ kind: "gone", ids });
@@ -559,7 +561,7 @@ function Monitored({ leads, query, archived, team, onOpen, onMore, reload }: Mon
 	};
 
 	// Shows the picked leads as `owner`'s at once, gives them, then holds until the list loads.
-	function assign(owner: string) {
+	function assign(owner: UserId) {
 		const ids = picked.map((lead) => lead.id);
 		startTransition(async () => {
 			change({ kind: "given", ids, owner });
@@ -602,7 +604,7 @@ function Monitored({ leads, query, archived, team, onOpen, onMore, reload }: Mon
 
 // What putting leads aside does in the tab open: archive them from the list; unarchive them
 // under Archived.
-function shelving(archived: boolean): (ids: string[]) => Promise<number> {
+function shelving(archived: boolean): (ids: LeadId[]) => Promise<number> {
 	if (archived) return api.unarchiveLeads;
 	return api.archiveLeads;
 }
@@ -616,7 +618,7 @@ type HeaderProps = {
 	team: Team;
 	onToggleAll: () => void;
 	moves: Moves;
-	onAssign: (owner: string) => void;
+	onAssign: (owner: UserId) => void;
 };
 
 // The list's header, Linear's group header: a band of the group grey, lit at its start (a
@@ -763,8 +765,8 @@ type RowsProps = {
 	// Whether the user is one of the org's admins, who give a lead to another member from its row.
 	admin: boolean;
 	reload: () => Promise<void>;
-	onOpen: (id: string) => void;
-	onToggle: (id: string) => void;
+	onOpen: (id: LeadId) => void;
+	onToggle: (id: LeadId) => void;
 	moves: Moves;
 };
 

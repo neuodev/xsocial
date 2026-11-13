@@ -1,4 +1,4 @@
-import { safe } from "@xsocial/common";
+import { LeadIdSchema, safe, UserIdSchema } from "@xsocial/common";
 import { describe, expect, it } from "vitest";
 
 import type { Lead } from "@/desktop";
@@ -6,8 +6,8 @@ import { settled, shelved } from "@/panel/lookup";
 
 /** Jane Doe, a lead on the list (not archived), added at 1791000000000. */
 const lead: Lead = {
-	id: "1",
-	ownerId: "omar",
+	id: LeadIdSchema.parse("1"),
+	ownerId: UserIdSchema.parse("omar"),
 	linkedinUrl: "https://www.linkedin.com/in/jane-doe",
 	name: "Jane Doe",
 	pictureUrl: null,

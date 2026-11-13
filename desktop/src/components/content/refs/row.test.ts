@@ -1,3 +1,4 @@
+import { AssetIdSchema, RefIdSchema, UserIdSchema } from "@xsocial/common";
 import { describe, expect, it } from "vitest";
 
 import type { Ref, RefFile } from "@/api";
@@ -7,7 +8,7 @@ import { altOf, fromOf, hostOf, restOf, titleOf } from "@/components/content/ref
 // A ref of `kind`, with `changes`; empty otherwise.
 function ref(kind: Ref["kind"], changes: Partial<Ref> = {}): Ref {
 	return {
-		id: "r",
+		id: RefIdSchema.parse("r"),
 		kind,
 		urn: null,
 		url: null,
@@ -28,7 +29,7 @@ function ref(kind: Ref["kind"], changes: Partial<Ref> = {}): Ref {
 		activityId: null,
 		note: null,
 		tags: [],
-		savedBy: "jane",
+		savedBy: UserIdSchema.parse("jane"),
 		createdAt: 1,
 		updatedAt: 1,
 		...changes,
@@ -63,7 +64,8 @@ describe("a ref's row", () => {
 
 	it("titles a file by what the user said it is, else its name, and says where it comes from", () => {
 		const deck: RefFile = { name: "deck.pdf", kind: "file", mime: "application/pdf", bytes: 9 };
-		const file = (changes: Partial<Ref>) => ref("file", { assetId: "a", file: deck, ...changes });
+		const assetId = AssetIdSchema.parse("a");
+		const file = (changes: Partial<Ref>) => ref("file", { assetId, file: deck, ...changes });
 		expect(titleOf(file({ title: "Acme's hiring deck" }))).toBe("Acme's hiring deck");
 		expect(titleOf(file({}))).toBe("deck.pdf");
 		expect(titleOf(ref("file"))).toBe("A file");

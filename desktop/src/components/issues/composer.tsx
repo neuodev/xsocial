@@ -1,4 +1,4 @@
-import { safe } from "@xsocial/common";
+import { type IssueId, type ProjectId, safe, type UserId } from "@xsocial/common";
 import { Button, Dialog, TextEditor } from "@xsocial/ui";
 import { Plus } from "lucide-react";
 import { useState } from "react";
@@ -25,11 +25,11 @@ export type Seed = {
 	/** Its priority: "none". */
 	priority: IssuePriority;
 	/** Who has it: the one asking on My issues, else no one (null). */
-	assigneeId: string | null;
+	assigneeId: UserId | null;
 	/** The issue it is a step of, made from that issue's page; else null. */
-	parentId: string | null;
+	parentId: IssueId | null;
 	/** The project it is in, made from that project (or under one of its issues); else null. */
-	projectId: string | null;
+	projectId: ProjectId | null;
 };
 
 /**

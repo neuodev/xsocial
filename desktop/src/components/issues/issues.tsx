@@ -1,3 +1,4 @@
+import type { IssueId, ProjectId } from "@xsocial/common";
 import { Button, Skeleton } from "@xsocial/ui";
 import { Plus } from "lucide-react";
 import { useState } from "react";
@@ -43,7 +44,7 @@ export function Work({ page, account }: { page: WorkPage; account: AccountStandi
 	const [opened, setOpened] = useState<Opened | null>(null);
 
 	/** The project open on Projects, kept here so going back from one of its issues returns to it. */
-	const [project, setProject] = useState<string | null>(null);
+	const [project, setProject] = useState<ProjectId | null>(null);
 
 	/** The new issue being written in its dialog, if one is open. */
 	const [writing, setWriting] = useState<Draft | null>(null);
@@ -72,11 +73,11 @@ export function Work({ page, account }: { page: WorkPage; account: AccountStandi
 		make({ status, parentId: null, projectId: null });
 
 	/** A new sub-issue of `parentId`, in its project. */
-	const newStep = (parentId: string, projectId: string | null) =>
+	const newStep = (parentId: IssueId, projectId: ProjectId | null) =>
 		make({ status: null, parentId, projectId });
 
 	/** A new issue in the project `projectId`, in the group `status` (null for the page's own). */
-	const newInProject = (projectId: string, status: IssueStatus | null) =>
+	const newInProject = (projectId: ProjectId, status: IssueStatus | null) =>
 		make({ status, parentId: null, projectId });
 
 	useKey("c", () => newIssue(null));
@@ -176,15 +177,15 @@ function Lists({
 	/** The issue shown on its page, if one is. */
 	opened: string | null;
 	/** The project open on Projects, if one is. */
-	project: string | null;
+	project: ProjectId | null;
 	onOpen: (id: string) => void;
 	/** Opens a project on Projects; null goes back to their list. */
-	onOpenProject: (id: string | null) => void;
+	onOpenProject: (id: ProjectId | null) => void;
 	/** Closes the issue's page, back to what it was opened from. */
 	onBack: () => void;
 	onNew: (status: IssueStatus | null) => void;
-	onNewStep: (parentId: string, projectId: string | null) => void;
-	onNewInProject: (projectId: string, status: IssueStatus | null) => void;
+	onNewStep: (parentId: IssueId, projectId: ProjectId | null) => void;
+	onNewInProject: (projectId: ProjectId, status: IssueStatus | null) => void;
 }) {
 	if (team.state === "loading") return <TeamSkeleton />;
 	if (team.state === "failed") return <Unavailable what="the org's members and labels" />;
@@ -250,7 +251,7 @@ function OpenedFrom({
 }: {
 	page: WorkPage;
 	/** The project open on Projects, if one is. */
-	project: string | null;
+	project: ProjectId | null;
 	/** Back to the list of projects. */
 	onList: () => void;
 	/** Back to the project's overview. */

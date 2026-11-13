@@ -1,3 +1,5 @@
+import { type LeadId, NoteIdSchema } from "@xsocial/common";
+
 import type { Note } from "@/api";
 
 /**
@@ -53,11 +55,11 @@ export function pendingNote({
 	at,
 }: {
 	/** The lead it is about. */
-	leadId: string;
+	leadId: LeadId;
 	/** What it says, as typed. */
 	text: string;
 	/** When it was added, in milliseconds since the epoch, which its stand-in id is made of. */
 	at: number;
 }): Note {
-	return { id: `pending:${at}`, leadId, text, createdAt: at };
+	return { id: NoteIdSchema.parse(`pending:${at}`), leadId, text, createdAt: at };
 }

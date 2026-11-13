@@ -1,3 +1,4 @@
+import type { SessionId } from "@xsocial/common";
 import { Button, Skeleton } from "@xsocial/ui";
 import { startTransition, useOptimistic } from "react";
 import { partition } from "remeda";
@@ -32,7 +33,7 @@ export function Sessions() {
 	 * Takes the session `id` off the list at once, ends it, then holds that until the devices have
 	 * loaded again.
 	 */
-	function end(id: string) {
+	function end(id: SessionId) {
 		startTransition(async () => {
 			hide(id);
 			await toastFailure(api.endSession(id));
@@ -54,7 +55,7 @@ export function Sessions() {
  *
  *   [this Mac, the iMac] without the iMac's → [this Mac]
  */
-function withoutSession(sessions: Loaded<Session[]>, ended: string): Loaded<Session[]> {
+function withoutSession(sessions: Loaded<Session[]>, ended: SessionId): Loaded<Session[]> {
 	if (sessions.state !== "ready") return sessions;
 	return { state: "ready", data: sessions.data.filter((session) => session.id !== ended) };
 }
@@ -67,7 +68,7 @@ function SessionList({
 	/** The user's sessions, as shown. */
 	sessions: Loaded<Session[]>;
 	/** Signs out the session of this id. */
-	onEnd: (id: string) => void;
+	onEnd: (id: SessionId) => void;
 }) {
 	if (sessions.state === "loading")
 		return <Skeleton className="h-12 w-full" label="Loading your devices" />;
@@ -97,7 +98,7 @@ function thisFirst(sessions: Session[]): Session[] {
  *   Xsocial on Office-iMac                       (Sign out)
  *   Signed in Oct 2, 2026, 9:14 AM · used 3 days ago
  */
-function SessionItem({ session, onEnd }: { session: Session; onEnd: (id: string) => void }) {
+function SessionItem({ session, onEnd }: { session: Session; onEnd: (id: SessionId) => void }) {
 	return (
 		<li className="flex items-center gap-3">
 			<div className="min-w-0 flex-1">
@@ -125,7 +126,7 @@ function ThisDevice({ current }: { current: boolean }) {
 }
 
 /** Signs another device out; none for this one. */
-function End({ session, onEnd }: { session: Session; onEnd: (id: string) => void }) {
+function End({ session, onEnd }: { session: Session; onEnd: (id: SessionId) => void }) {
 	if (session.current) return null;
 	return (
 		<Button variant="ghost" onClick={() => onEnd(session.id)}>

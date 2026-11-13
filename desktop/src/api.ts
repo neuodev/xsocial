@@ -1,45 +1,80 @@
 import { convertFileSrc, invoke } from "@tauri-apps/api/core";
 import {
 	ActivityCardSchema,
+	type ActivityId,
 	ActivitySchema,
+	type AssetId,
+	AssetIdSchema,
 	BriefSchema,
 	type ByHand,
 	CardPageSchema,
+	type ChatId,
 	ChatSchema,
 	ChatViewSchema,
+	type ContentTagId,
 	ContentTagSchema,
 	type Engage,
 	EngagementSchema,
 	FindingSchema,
 	historySchema,
+	type IdeaGroupId,
+	IdeaGroupIdSchema,
+	type IdeaId,
+	IdeaIdSchema,
 	type Importance,
 	ImportanceCountsSchema,
+	type InvitationId,
+	InvitationIdSchema,
+	type IssueId,
+	IssueIdSchema,
+	type IssueLabelId,
+	IssueLabelIdSchema,
 	type Kind,
+	type LeadId,
+	LeadIdSchema,
 	type MemberStrategy,
 	MemberStrategyDraftSchema,
 	MemberStrategySchema,
 	type MessageImage,
 	MessageImageSchema,
 	MessageSchema,
+	type NoteId,
+	NoteIdSchema,
+	type OrgId,
+	OrgIdSchema,
 	PLATFORMS,
 	PresenceSchema,
+	type ProjectId,
+	ProjectIdSchema,
 	ProposalCardSchema,
+	type ProposalId,
 	ProposalPageSchema,
 	ProposalSchema,
 	type ProposalStatus,
 	type ReferableKind,
 	ReferencePageSchema,
+	type RefId,
+	RefIdSchema,
 	type RefKind,
 	RefSchema,
+	type RepositoryId,
+	RepositoryIdSchema,
+	type RunId,
+	RunIdSchema,
 	type Said,
+	type ScheduleId,
 	SchedulePageSchema,
 	type ScheduleStatus,
+	type SessionId,
+	SessionIdSchema,
 	type Strategy,
 	StrategyDraftSchema,
 	StrategySchema,
 	safe,
 	type Task,
 	ToReviewSchema,
+	type UserId,
+	UserIdSchema,
 	VersionedMemberStrategySchema,
 	VersionedStrategySchema,
 } from "@xsocial/common";
@@ -142,10 +177,10 @@ export const EFFORTS = ["low", "medium", "high", "xhigh", "max"] as const;
 export type Effort = (typeof EFFORTS)[number];
 
 export const LeadSchema = z.strictObject({
-	id: z.string(),
+	id: LeadIdSchema,
 	// The member who owns it, by user id: whose review its activities go to and whose desktop
 	// writes its proposals.
-	ownerId: z.string(),
+	ownerId: UserIdSchema,
 	linkedinUrl: z.string(),
 	name: z.string().nullable(),
 	// Their LinkedIn profile picture; the link expires after a few weeks, so it may not load.
@@ -310,7 +345,7 @@ export type FeedQuery = {
 };
 
 export const RunSchema = z.strictObject({
-	id: z.string(),
+	id: RunIdSchema,
 	trigger: z.enum(["scheduled", "manual"]),
 	slot: z.string().nullable(),
 	status: z.enum(RUN_STATUSES),
@@ -394,7 +429,7 @@ const StatusSchema = z.strictObject({
 	// What one run may spend on Apify, in US cents: 100 for $1.00.
 	runBudgetCents: z.int(),
 	// The member the org's new leads go to, by user id; null for whoever adds them.
-	defaultOwnerId: z.string().nullable(),
+	defaultOwnerId: UserIdSchema.nullable(),
 	// The saved Publora API key with its middle hidden; null when none is saved. The key itself
 	// never reaches the window.
 	publoraKeyHint: z.string().nullable(),
@@ -431,7 +466,7 @@ export type Status = z.infer<typeof StatusSchema>;
 
 // One run on the usage chart (src-tauri/src/budget.rs, `RunSpend`).
 const RunSpendSchema = z.strictObject({
-	runId: z.string(),
+	runId: RunIdSchema,
 	// When it started, in milliseconds.
 	startedAt: z.int(),
 	// What Apify charged for checking its leads, in US dollars.
@@ -621,7 +656,7 @@ const PagePartSchema = z.strictObject({
 // A group of the Ideas board, with how many ideas it holds (`IdeaGroup` in
 // packages/core/src/ideas.rs).
 const IdeaGroupSchema = z.strictObject({
-	id: z.string(),
+	id: IdeaGroupIdSchema,
 	name: z.string(),
 	position: z.number(),
 	ideas: z.number(),
@@ -645,11 +680,11 @@ export type IssueStatus = (typeof ISSUE_STATUSES)[number];
 // An issue carrying an idea out, named in the idea's answer (`LinkedIssue` in
 // packages/core/src/issues/issue.rs): who is on it, and how far.
 const LinkedIssueSchema = z.strictObject({
-	id: z.string(),
+	id: IssueIdSchema,
 	number: z.int(),
 	title: z.string(),
 	status: z.enum(ISSUE_STATUSES),
-	assigneeId: z.string().nullable(),
+	assigneeId: UserIdSchema.nullable(),
 });
 
 export type LinkedIssue = z.infer<typeof LinkedIssueSchema>;
@@ -658,13 +693,13 @@ export type LinkedIssue = z.infer<typeof LinkedIssueSchema>;
 // refs that go with it and the issues that carry it out (`Idea` in packages/core/src/ideas.rs).
 // Exported for the board's drags, which carry one (components/content/drag.ts).
 export const IdeaSchema = z.strictObject({
-	id: z.string(),
-	groupId: z.string(),
+	id: IdeaIdSchema,
+	groupId: IdeaGroupIdSchema,
 	position: z.number(),
 	body: z.string(),
-	createdBy: z.string(),
+	createdBy: UserIdSchema,
 	tags: z.array(ContentTagSchema),
-	refIds: z.array(z.string()),
+	refIds: z.array(RefIdSchema),
 	issues: z.array(LinkedIssueSchema),
 	createdAt: z.number(),
 	updatedAt: z.number(),
@@ -692,7 +727,7 @@ export type IssuePriority = (typeof ISSUE_PRIORITIES)[number];
 // One of the org's issue labels ("Bug", "Design"), apart from the leads' tags and the content
 // tags (`IssueLabel` in packages/core/src/issues/label.rs).
 const IssueLabelSchema = z.strictObject({
-	id: z.string(),
+	id: IssueLabelIdSchema,
 	name: z.string(),
 	createdAt: z.number(),
 });
@@ -701,7 +736,7 @@ export type IssueLabel = z.infer<typeof IssueLabelSchema>;
 
 // The issue another is a step of, named in its answer (`Brief` in issue.rs).
 const IssueBriefSchema = z.strictObject({
-	id: z.string(),
+	id: IssueIdSchema,
 	number: z.int(),
 	title: z.string(),
 	status: z.enum(ISSUE_STATUSES),
@@ -722,7 +757,7 @@ export type ProjectStatus = (typeof PROJECT_STATUSES)[number];
 
 // The project an issue belongs to, named in its answer (`ProjectBrief` in project.rs).
 const ProjectBriefSchema = z.strictObject({
-	id: z.string(),
+	id: ProjectIdSchema,
 	name: z.string(),
 	status: z.enum(PROJECT_STATUSES),
 });
@@ -734,17 +769,17 @@ export type ProjectBrief = z.infer<typeof ProjectBriefSchema>;
 // days ("2026-11-02"), and how far its issues are (done of all but the canceled). Exported for
 // its page's live copy, which holds the freshest one (live/fresh.ts).
 export const ProjectSchema = z.strictObject({
-	id: z.string(),
+	id: ProjectIdSchema,
 	name: z.string(),
 	summary: z.string().nullable(),
 	description: z.string().nullable(),
 	status: z.enum(PROJECT_STATUSES),
 	priority: z.enum(ISSUE_PRIORITIES),
-	leadId: z.string().nullable(),
+	leadId: UserIdSchema.nullable(),
 	startOn: z.string().nullable(),
 	targetOn: z.string().nullable(),
 	issues: z.strictObject({ done: z.int(), total: z.int() }),
-	createdBy: z.string(),
+	createdBy: UserIdSchema,
 	createdAt: z.number(),
 	updatedAt: z.number(),
 });
@@ -762,7 +797,7 @@ export type NewProject = {
 	summary: string | null;
 	status: ProjectStatus;
 	priority: IssuePriority;
-	leadId: string | null;
+	leadId: UserId | null;
 	startOn: string | null;
 	targetOn: string | null;
 };
@@ -775,7 +810,7 @@ export type ProjectChange = {
 	description?: string | null;
 	status?: ProjectStatus;
 	priority?: IssuePriority;
-	leadId?: string | null;
+	leadId?: UserId | null;
 	startOn?: string | null;
 	targetOn?: string | null;
 };
@@ -786,20 +821,20 @@ export type ProjectChange = {
 // sub-issues are (done of all but the canceled), and when it started and completed. Exported for
 // its page's live copy, which holds the freshest one (live/fresh.ts).
 export const IssueSchema = z.strictObject({
-	id: z.string(),
+	id: IssueIdSchema,
 	number: z.int(),
 	title: z.string(),
 	description: z.string().nullable(),
 	status: z.enum(ISSUE_STATUSES),
 	priority: z.enum(ISSUE_PRIORITIES),
-	assigneeId: z.string().nullable(),
+	assigneeId: UserIdSchema.nullable(),
 	dueOn: z.string().nullable(),
 	labels: z.array(IssueLabelSchema),
 	parent: IssueBriefSchema.nullable(),
 	project: ProjectBriefSchema.nullable(),
-	ideas: z.array(z.strictObject({ id: z.string(), title: z.string() })),
+	ideas: z.array(z.strictObject({ id: IdeaIdSchema, title: z.string() })),
 	subIssues: z.strictObject({ done: z.int(), total: z.int() }),
-	createdBy: z.string(),
+	createdBy: UserIdSchema,
 	startedAt: z.number().nullable(),
 	completedAt: z.number().nullable(),
 	createdAt: z.number(),
@@ -876,12 +911,12 @@ export type NewIssue = {
 	description: string | null;
 	status: IssueStatus;
 	priority: IssuePriority;
-	assigneeId: string | null;
+	assigneeId: UserId | null;
 	dueOn: string | null;
-	labelIds: string[];
-	parentId: string | null;
-	projectId: string | null;
-	ideaIds: string[];
+	labelIds: IssueLabelId[];
+	parentId: IssueId | null;
+	projectId: ProjectId | null;
+	ideaIds: IdeaId[];
 };
 
 // What changes of an issue: each part given replaces what it had; null takes off a description,
@@ -891,13 +926,13 @@ export type IssueChange = {
 	description?: string | null;
 	status?: IssueStatus;
 	priority?: IssuePriority;
-	assigneeId?: string | null;
+	assigneeId?: UserId | null;
 	dueOn?: string | null;
-	labelIds?: string[];
-	parentId?: string | null;
-	projectId?: string | null;
+	labelIds?: IssueLabelId[];
+	parentId?: IssueId | null;
+	projectId?: ProjectId | null;
 	// All the ideas it carries out from now on.
-	ideaIds?: string[];
+	ideaIds?: IdeaId[];
 };
 
 // Where a pull request stands (`State` in packages/core/src/pulls.rs): GitHub's open, told apart
@@ -909,7 +944,7 @@ export type PullState = (typeof PULL_STATES)[number];
 // packages/core/src/pulls.rs): "acme/app#118", its title and state, who opened it (null once
 // their account is gone), its branches and head commit, and its size.
 const PullSchema = z.strictObject({
-	repositoryId: z.string(),
+	repositoryId: RepositoryIdSchema,
 	owner: z.string(),
 	name: z.string(),
 	number: z.int(),
@@ -935,7 +970,7 @@ const PullsSchema = z.strictObject({ pulls: z.array(PullSchema), next: z.string(
 // An issue's link to a pull request (`Linked`): which, who linked it and when, and the PR now,
 // null when GitHub can't see it.
 const LinkedPullSchema = z.strictObject({
-	repositoryId: z.string(),
+	repositoryId: RepositoryIdSchema,
 	owner: z.string(),
 	name: z.string(),
 	number: z.int(),
@@ -975,7 +1010,7 @@ export type AssetUse = (typeof ASSET_USES)[number];
 // An image, a video or a file of the org's library (`Asset` in packages/core/src/assets.rs),
 // shown through `assetUrl`. `shippedAt` is when it first went out in a published post.
 const AssetSchema = z.strictObject({
-	id: z.string(),
+	id: AssetIdSchema,
 	kind: z.enum(ASSET_KINDS),
 	name: z.string(),
 	mime: z.string(),
@@ -1051,7 +1086,7 @@ export type MediumKind = (typeof MEDIUM_KINDS)[number];
 // on Publora's app); `ready` once Publora has it (`Medium` in core's publications.rs).
 const MediumSchema = z.strictObject({
 	id: z.string(),
-	assetId: z.string().nullable(),
+	assetId: AssetIdSchema.nullable(),
 	name: z.string().nullable(),
 	kind: z.enum(MEDIUM_KINDS).nullable(),
 	mime: z.string().nullable(),
@@ -1081,8 +1116,8 @@ const PublicationSchema = z.strictObject({
 	firstComment: z.string().nullable(),
 	media: z.array(MediumSchema),
 	posts: z.array(ChannelPostSchema),
-	ideaId: z.string().nullable(),
-	refIds: z.array(z.string()),
+	ideaId: IdeaIdSchema.nullable(),
+	refIds: z.array(RefIdSchema),
 	tags: z.array(ContentTagSchema),
 	createdBy: z.string().nullable(),
 });
@@ -1099,7 +1134,7 @@ const ListedSchema = z.strictObject({
 	media: z.number(),
 	createdAt: z.number(),
 	updatedAt: z.number(),
-	ideaId: z.string().nullable(),
+	ideaId: IdeaIdSchema.nullable(),
 	tags: z.array(ContentTagSchema),
 });
 
@@ -1432,7 +1467,7 @@ export type OpenedSkill = z.infer<typeof OpenedSkillSchema>;
 // product (packages/core, `github::Repository`): "acme/app", what it is, and what to know when
 // reading it.
 const RepositorySchema = z.strictObject({
-	id: z.string(),
+	id: RepositoryIdSchema,
 	owner: z.string(),
 	name: z.string(),
 	description: z.string(),
@@ -1476,7 +1511,7 @@ export type LayerFiles = z.infer<typeof LayerFilesSchema>;
 // groups; how many files it read, and whether GitHub listed only its first 3,000.
 const DiffSchema = z.strictObject({
 	id: z.string(),
-	repositoryId: z.string(),
+	repositoryId: RepositoryIdSchema,
 	number: z.int(),
 	headSha: z.string(),
 	baseSha: z.string(),
@@ -1573,7 +1608,7 @@ export type AnnotationReply = z.infer<typeof AnnotationReplySchema>;
 // (`annotations::Annotation`, docs/pulls.md §6.5).
 const AnnotationSchema = z.strictObject({
 	id: z.string(),
-	repositoryId: z.string(),
+	repositoryId: RepositoryIdSchema,
 	number: z.number(),
 	path: z.string(),
 	side: z.enum(["head", "base"]),
@@ -1638,8 +1673,8 @@ export type ExtensionVersions = z.infer<typeof ExtensionVersionsSchema>;
 
 export const ScrapeSchema = z.strictObject({
 	id: z.string(),
-	runId: z.string(),
-	leadId: z.string(),
+	runId: RunIdSchema,
+	leadId: LeadIdSchema,
 	source: z.enum(SOURCES),
 	status: z.enum(SCRAPE_STATUSES),
 	apifyRunId: z.string().nullable(),
@@ -1716,8 +1751,8 @@ export type Guide = "terminal" | "install";
 
 // One thing the user taught Claude about engaging with a lead (src-tauri/src/models/notes.rs).
 const NoteSchema = z.strictObject({
-	id: z.string(),
-	leadId: z.string(),
+	id: NoteIdSchema,
+	leadId: LeadIdSchema,
 	text: z.string(),
 	createdAt: z.int(),
 });
@@ -1789,7 +1824,7 @@ export type OrgRole = (typeof ORG_ROLES)[number];
 
 // An org the user belongs to, with their role in it (cloud.rs, `Org`).
 const OrgSchema = z.strictObject({
-	id: z.string(),
+	id: OrgIdSchema,
 	name: z.string(),
 	role: z.enum(ORG_ROLES),
 });
@@ -1800,7 +1835,7 @@ export type Org = z.infer<typeof OrgSchema>;
 // local part until they change it), `pictureAt` when their picture was set, null when their
 // initials show; it is the `v` of the picture's address (`pictureOf`).
 const UserSchema = z.strictObject({
-	id: z.string(),
+	id: UserIdSchema,
 	email: z.string(),
 	name: z.string(),
 	pictureAt: z.int().nullable(),
@@ -1813,7 +1848,7 @@ export type User = z.infer<typeof UserSchema>;
 const SignedSchema = z.strictObject({
 	user: UserSchema,
 	orgs: z.array(OrgSchema),
-	org: z.string().nullable(),
+	org: OrgIdSchema.nullable(),
 });
 
 export type Signed = z.infer<typeof SignedSchema>;
@@ -1907,7 +1942,7 @@ export type Backup = z.infer<typeof BackupSchema>;
 // A device the user is signed in on (cloud.rs, `Session`), "Xsocial on Janes-MacBook-Pro";
 // `current` for this one.
 const SessionSchema = z.strictObject({
-	id: z.string(),
+	id: SessionIdSchema,
 	device: z.string(),
 	createdAt: z.int(),
 	usedAt: z.int(),
@@ -1919,7 +1954,7 @@ export type Session = z.infer<typeof SessionSchema>;
 // A member of an org (cloud.rs, `Member`): `name` and `pictureAt` as the `User`'s; `createdAt` is
 // when they joined.
 const MemberSchema = z.strictObject({
-	userId: z.string(),
+	userId: UserIdSchema,
 	email: z.string(),
 	name: z.string(),
 	pictureAt: z.int().nullable(),
@@ -1932,7 +1967,7 @@ export type Member = z.infer<typeof MemberSchema>;
 // An invitation just made (cloud.rs, `Made`), with its code (5 digits): the only time the code
 // is seen. `email` is whom it is for; no other account can use it.
 const MadeSchema = z.strictObject({
-	id: z.string(),
+	id: InvitationIdSchema,
 	code: z.string(),
 	email: z.string(),
 	role: z.enum(ORG_ROLES),
@@ -1944,7 +1979,7 @@ export type Made = z.infer<typeof MadeSchema>;
 // One of an org's open invitations, without its code (cloud.rs, `Invitation`): `email` is whom
 // it is for, `createdBy` the email of the admin who made it.
 const InvitationSchema = z.strictObject({
-	id: z.string(),
+	id: InvitationIdSchema,
 	email: z.string(),
 	role: z.enum(ORG_ROLES),
 	createdBy: z.string(),
@@ -2029,29 +2064,29 @@ export const api = {
 	listLeads: (query: LeadsQuery & { cursor: string | null; limit: number }) =>
 		call(LeadPageSchema, "list_leads", { query: { ...query, order: "run" } }),
 	// A lead's profile page, removed or not; refused for an unknown id.
-	leadProfile: (id: string) => call(ProfileSchema, "lead_profile", { id }),
+	leadProfile: (id: LeadId) => call(ProfileSchema, "lead_profile", { id }),
 	// A page of a lead's activities, the latest done first, each as the review shows it, from the
 	// activity `from` on: the previous page's `next`, or null for the first (hooks/pages.ts).
-	leadActivities: (id: string, from: string | null) =>
+	leadActivities: (id: LeadId, from: string | null) =>
 		call(CardPageSchema, "lead_activities", { id, from }),
 	// How many leads match `search`, and are `owner`'s when given, in each tier and band: the
 	// Leads screen's status filter.
 	countLeads: (query: { search: string; owner: string | null }) =>
 		call(LeadCountsSchema, "count_leads", { query }),
 	addLeads: (text: string) => call(AddedSchema, "add_leads", { text }),
-	removeLead: (id: string) => call(z.boolean(), "remove_lead", { id }),
+	removeLead: (id: LeadId) => call(z.boolean(), "remove_lead", { id }),
 	// How many of the leads were removed (deleted), on the list or archived.
-	removeLeads: (ids: string[]) => call(z.int(), "remove_leads", { ids }),
+	removeLeads: (ids: LeadId[]) => call(z.int(), "remove_leads", { ids }),
 	// Archives leads: out of runs and the review until unarchived; how many were on the list.
-	archiveLeads: (ids: string[]) => call(z.int(), "archive_leads", { ids }),
+	archiveLeads: (ids: LeadId[]) => call(z.int(), "archive_leads", { ids }),
 	// Puts archived leads back on the list; how many were archived.
-	unarchiveLeads: (ids: string[]) => call(z.int(), "unarchive_leads", { ids }),
+	unarchiveLeads: (ids: LeadId[]) => call(z.int(), "unarchive_leads", { ids }),
 	// A page of the archived leads matching `search` (every word, as listLeads), oldest added
 	// first, from the lead `from` on: the previous page's `next`, or null for the first.
 	archivedLeads: (search: string, from: string | null) =>
 		call(LeadPageSchema, "archived_leads", { search: searchOrNull(search), from }),
 	// Gives leads to a member (admins only); how many changed hands.
-	assignLeads: (leads: { ids: string[]; owner: string }) => call(z.int(), "assign_leads", leads),
+	assignLeads: (leads: { ids: LeadId[]; owner: UserId }) => call(z.int(), "assign_leads", leads),
 	// The posts saved as refs from the extension's panel, the latest saved first.
 	channels: () => call(z.array(ChannelSchema), "channels"),
 	// Makes `owner` whose the channel is (the org, or a member), or nobody's for null; the
@@ -2064,14 +2099,14 @@ export const api = {
 		const page = await call(IdeaPageSchema, "ideas", { filter, from });
 		return { items: page.ideas, next: page.next, total: null };
 	},
-	idea: (id: string) => call(IdeaSchema, "idea", { id }),
-	addIdea: (idea: { body: string; groupId: string; tagIds: string[] }) =>
+	idea: (id: IdeaId) => call(IdeaSchema, "idea", { id }),
+	addIdea: (idea: { body: string; groupId: IdeaGroupId; tagIds: ContentTagId[] }) =>
 		call(IdeaSchema, "add_idea", { idea: { ...idea, refIds: [] } }),
-	updateIdea: (update: { id: string; change: IdeaChange }) =>
+	updateIdea: (update: { id: IdeaId; change: IdeaChange }) =>
 		call(IdeaSchema, "update_idea", update),
-	moveIdea: (move: { id: string; groupId: string; index: number }) =>
+	moveIdea: (move: { id: IdeaId; groupId: IdeaGroupId; index: number }) =>
 		call(IdeaSchema, "move_idea", move),
-	removeIdea: (id: string) => call(z.boolean(), "remove_idea", { id }),
+	removeIdea: (id: IdeaId) => call(z.boolean(), "remove_idea", { id }),
 	// A page of an idea's threads, oldest first, each with its replies, for `usePages`.
 	ideaComments: async (id: string, from: string | null) => {
 		const page = await call(IdeaCommentPageSchema, "idea_comments", { id, from });
@@ -2087,15 +2122,16 @@ export const api = {
 	removeIdeaComment: (id: string) => call(z.boolean(), "remove_idea_comment", { id }),
 	ideaGroups: () => call(z.array(IdeaGroupSchema), "idea_groups"),
 	addIdeaGroup: (name: string) => call(IdeaGroupSchema, "add_idea_group", { name }),
-	renameIdeaGroup: (group: { id: string; name: string }) =>
+	renameIdeaGroup: (group: { id: IdeaGroupId; name: string }) =>
 		call(IdeaGroupSchema, "rename_idea_group", group),
-	orderIdeaGroups: (ids: string[]) => call(z.array(IdeaGroupSchema), "order_idea_groups", { ids }),
-	removeIdeaGroup: (id: string) => call(z.boolean(), "remove_idea_group", { id }),
+	orderIdeaGroups: (ids: IdeaGroupId[]) =>
+		call(z.array(IdeaGroupSchema), "order_idea_groups", { ids }),
+	removeIdeaGroup: (id: IdeaGroupId) => call(z.boolean(), "remove_idea_group", { id }),
 	contentTags: () => call(z.array(ContentTagSchema), "content_tags"),
 	addContentTag: (name: string) => call(ContentTagSchema, "add_content_tag", { name }),
-	renameContentTag: (tag: { id: string; name: string }) =>
+	renameContentTag: (tag: { id: ContentTagId; name: string }) =>
 		call(ContentTagSchema, "rename_content_tag", tag),
-	removeContentTag: (id: string) => call(z.boolean(), "remove_content_tag", { id }),
+	removeContentTag: (id: ContentTagId) => call(z.boolean(), "remove_content_tag", { id }),
 	// A page of issues in the lists' order (by status, then priority, then newest), for
 	// `usePages`.
 	issues: async (filter: IssueFilter, from: string | null) => {
@@ -2113,12 +2149,12 @@ export const api = {
 		const page = await call(ProjectPageSchema, "projects", { statuses, from });
 		return { items: page.projects, next: page.next, total: null };
 	},
-	project: (id: string) => call(ProjectSchema, "project", { id }),
+	project: (id: ProjectId) => call(ProjectSchema, "project", { id }),
 	addProject: (project: NewProject) => call(ProjectSchema, "add_project", { project }),
-	updateProject: (update: { id: string; change: ProjectChange }) =>
+	updateProject: (update: { id: ProjectId; change: ProjectChange }) =>
 		call(ProjectSchema, "update_project", update),
 	// Its issues stay, belonging to none.
-	removeProject: (id: string) => call(z.boolean(), "remove_project", { id }),
+	removeProject: (id: ProjectId) => call(z.boolean(), "remove_project", { id }),
 	// A page of an issue's threads, oldest first, each with its replies, for `usePages`.
 	issueComments: async (key: string, from: string | null) => {
 		const page = await call(IssueCommentPageSchema, "issue_comments", { key, from });
@@ -2134,9 +2170,9 @@ export const api = {
 	removeIssueComment: (id: string) => call(z.boolean(), "remove_issue_comment", { id }),
 	issueLabels: () => call(z.array(IssueLabelSchema), "issue_labels"),
 	addIssueLabel: (name: string) => call(IssueLabelSchema, "add_issue_label", { name }),
-	renameIssueLabel: (label: { id: string; name: string }) =>
+	renameIssueLabel: (label: { id: IssueLabelId; name: string }) =>
 		call(IssueLabelSchema, "rename_issue_label", label),
-	removeIssueLabel: (id: string) => call(z.boolean(), "remove_issue_label", { id }),
+	removeIssueLabel: (id: IssueLabelId) => call(z.boolean(), "remove_issue_label", { id }),
 	// A page of the listed repositories' pull requests `filter` keeps, latest updated first, from
 	// GitHub's cursor, for `usePages`.
 	searchPulls: async (filter: PullFilter, cursor: string | null) => {
@@ -2146,19 +2182,19 @@ export const api = {
 	// An issue's pull requests, by its id or its number, each read live from GitHub.
 	issuePulls: (key: string) => call(PullLinksSchema, "issue_pulls", { key }),
 	// Links the pull request of `repositoryId` numbered `number` to the issue `key`.
-	linkPull: (link: { key: string; repositoryId: string; number: number }) =>
+	linkPull: (link: { key: string; repositoryId: RepositoryId; number: number }) =>
 		call(LinkedPullSchema, "link_pull", {
 			key: link.key,
 			pull: { repositoryId: link.repositoryId, number: link.number },
 		}),
-	unlinkPull: (link: { key: string; repositoryId: string; number: number }) =>
+	unlinkPull: (link: { key: string; repositoryId: RepositoryId; number: number }) =>
 		call(z.boolean(), "unlink_pull", link),
 	// Starts ordering a pull request's changed files at its head now, superseding the diff under
 	// way: one of the member's desktops then builds it.
-	startDiff: (pull: { repositoryId: string; number: number }) =>
+	startDiff: (pull: { repositoryId: RepositoryId; number: number }) =>
 		call(DiffSchema, "start_diff", pull),
 	// A pull request's latest diffs, newest first.
-	pullDiffs: (pull: { repositoryId: string; number: number }) =>
+	pullDiffs: (pull: { repositoryId: RepositoryId; number: number }) =>
 		call(DiffsSchema, "pull_diffs", pull),
 	diff: (id: string) => call(DiffSchema, "diff", { id }),
 	// A diff's files, each with its patch, as GitHub listed them when it started.
@@ -2169,19 +2205,19 @@ export const api = {
 	markDiffViews: (marking: { id: string; paths: string[]; viewed: boolean }) =>
 		call(ViewedSchema, "mark_diff_views", marking),
 	// A repository's file at a commit: a pull request's SVG drawn at its base and its head.
-	repositoryContent: (asked: { repositoryId: string; path: string; commit: string }) =>
+	repositoryContent: (asked: { repositoryId: RepositoryId; path: string; commit: string }) =>
 		call(ContentSchema, "repository_content", asked),
 	// A pull request's files as GitHub lists them now: its page before it is prepared for review.
-	pullFiles: (pull: { repositoryId: string; number: number }) =>
+	pullFiles: (pull: { repositoryId: RepositoryId; number: number }) =>
 		call(PullFilesSchema, "pull_files", pull),
 	// How far the diff this desktop builds is; null while it builds none.
 	diffProgress: () => call(ProgressSchema.nullable(), "diff_progress"),
 	// A pull request's annotations on its lines, oldest first, each with its replies; making one,
 	// its comment edited (null to only highlight), resolving it or opening it again, removing it;
 	// replying under it, a reply edited, and removed.
-	annotations: (pull: { repositoryId: string; number: number }) =>
+	annotations: (pull: { repositoryId: RepositoryId; number: number }) =>
 		call(AnnotationsSchema, "annotations", pull),
-	annotate: (made: { repositoryId: string; number: number; annotation: NewAnnotation }) =>
+	annotate: (made: { repositoryId: RepositoryId; number: number; annotation: NewAnnotation }) =>
 		call(AnnotationSchema, "annotate", made),
 	editAnnotation: (edited: { id: string; body: string | null }) =>
 		call(AnnotationSchema, "edit_annotation", edited),
@@ -2213,7 +2249,7 @@ export const api = {
 		call(MemberStrategyDraftSchema.nullable(), "save_own_strategy_draft", { strategy }),
 	discardOwnStrategyDraft: () => call(z.null(), "discard_own_strategy_draft"),
 	// Another member's strategy, by their user id, to read.
-	memberStrategy: (memberId: string) =>
+	memberStrategy: (memberId: UserId) =>
 		call(VersionedMemberStrategySchema, "member_strategy", { memberId }),
 	// A page of the org's strategy's versions, or the member's own, the latest first, for
 	// `usePages`.
@@ -2241,7 +2277,7 @@ export const api = {
 		return { items: page.assets, next: page.next, total: null };
 	},
 	// The asset `id`; null once removed.
-	asset: (id: string) => call(AssetSchema.nullable(), "asset", { id }),
+	asset: (id: AssetId) => call(AssetSchema.nullable(), "asset", { id }),
 	// Opens the system's file picker, for images and videos (`media`) or any file, and adds what
 	// is chosen for `purpose`; none when cancelled.
 	pickAssets: (request: { purpose: Purpose; media: boolean }) =>
@@ -2259,12 +2295,12 @@ export const api = {
 	// Fetches the file at a web address, natively, and adds it for `purpose`.
 	addAssetUrl: (request: { url: string; purpose: Purpose }) =>
 		call(AssetSchema, "add_asset_url", request),
-	updateAsset: (update: { id: string; change: AssetChange }) =>
+	updateAsset: (update: { id: AssetId; change: AssetChange }) =>
 		call(AssetSchema, "update_asset", update),
-	removeAsset: (id: string) => call(z.boolean(), "remove_asset", { id }),
+	removeAsset: (id: AssetId) => call(z.boolean(), "remove_asset", { id }),
 	// Saves the asset `id` into the user's Downloads folder, under a name of its own there
 	// ("deck (1).pdf" when "deck.pdf" is taken); the path it was saved to.
-	downloadAsset: (id: string) => call(z.string(), "download_asset", { id }),
+	downloadAsset: (id: AssetId) => call(z.string(), "download_asset", { id }),
 	// A page of the org's publications in a status (every one when null), the latest made first
 	// (the scheduled, soonest first), for `usePages`.
 	publications: async (status: PublicationStatus | null, from: string | null) => {
@@ -2282,7 +2318,7 @@ export const api = {
 		call(PublicationSchema, "update_publication", update),
 	// False when there was none.
 	deletePublication: (id: string) => call(z.boolean(), "delete_publication", { id }),
-	addPublicationMedium: (medium: { id: string; assetId: string }) =>
+	addPublicationMedium: (medium: { id: string; assetId: AssetId }) =>
 		call(PublicationSchema, "add_publication_medium", medium),
 	removePublicationMedium: (medium: { id: string; mediaId: string }) =>
 		call(PublicationSchema, "remove_publication_medium", medium),
@@ -2319,18 +2355,18 @@ export const api = {
 			headers: { "x-name": encodeURIComponent(file.name), "x-mime": file.type },
 		}),
 	// Changes a file ref's title, address or source: each given replaces it, "" takes it off.
-	updateRef: (update: { id: string; change: RefChange }) => call(RefSchema, "update_ref", update),
+	updateRef: (update: { id: RefId; change: RefChange }) => call(RefSchema, "update_ref", update),
 	// The part of a link's page from character `from` on.
-	readRef: (request: { id: string; from: number }) => call(PagePartSchema, "read_ref", request),
+	readRef: (request: { id: RefId; from: number }) => call(PagePartSchema, "read_ref", request),
 	// A blank note, or null, takes it off.
-	setRefNote: (ref: { id: string; note: string | null }) => call(RefSchema, "set_ref_note", ref),
+	setRefNote: (ref: { id: RefId; note: string | null }) => call(RefSchema, "set_ref_note", ref),
 	// All its tags from now on.
-	tagRef: (ref: { id: string; tagIds: string[] }) => call(RefSchema, "tag_ref", ref),
-	removeRef: (id: string) => call(z.boolean(), "remove_ref", { id }),
+	tagRef: (ref: { id: RefId; tagIds: ContentTagId[] }) => call(RefSchema, "tag_ref", ref),
+	removeRef: (id: RefId) => call(z.boolean(), "remove_ref", { id }),
 	feed: (query: FeedQuery) => call(FeedPageSchema, "feed", { query }),
 	// How many activities the feed holds at each importance, for a kind (every kind when null) and
 	// some leads (every lead when empty): the counts of the feed's sub-tabs.
-	countFeed: (kind: Kind | null, leadIds: string[]) =>
+	countFeed: (kind: Kind | null, leadIds: LeadId[]) =>
 		call(ImportanceCountsSchema, "count_feed", { kind, leadIds }),
 	claudeCode: () => call(ClaudeCodeSetupSchema, "claude_code"),
 	openGuide: (guide: Guide) => call(z.null(), "open_guide", { guide }),
@@ -2339,15 +2375,15 @@ export const api = {
 	// null for the first page (hooks/pages.ts).
 	runs: (from: string | null) => call(RunPageSchema, "runs", { from }),
 	// Null for an unknown run.
-	runDetails: (runId: string) => call(RunDetailsSchema.nullable(), "run_details", { runId }),
+	runDetails: (runId: RunId) => call(RunDetailsSchema.nullable(), "run_details", { runId }),
 	// A page of a run's checks, from the check `from` on: the previous page's `next`, or null for
 	// the first page (hooks/pages.ts).
-	runChecks: (runId: string, from: string | null) =>
+	runChecks: (runId: RunId, from: string | null) =>
 		call(CheckPageSchema, "run_checks", { runId, from }),
 	runNow: () => call(z.null(), "run_now"),
 	// Ends a run now, wherever it runs: one stuck on a computer that slept or quit. Refused for
 	// another member's unless an admin, or one ended already.
-	endRun: (runId: string) => call(RunSchema, "end_run", { runId }),
+	endRun: (runId: RunId) => call(RunSchema, "end_run", { runId }),
 	checkForUpdate: () => call(UpdateSchema, "check_for_update"),
 	// Never resolves when it succeeds: the app restarts into the new version.
 	installUpdate: () => call(z.null(), "install_update"),
@@ -2375,7 +2411,7 @@ export const api = {
 	setAutoRun: (enabled: boolean) => call(z.null(), "set_auto_run", { enabled }),
 	// What the AI engine was given and did while writing a proposal (src-tauri/src/transcript.rs);
 	// null when there is none (still being written, or written before transcripts were kept).
-	proposalTranscript: (id: string) =>
+	proposalTranscript: (id: ProposalId) =>
 		call(TranscriptSchema.nullable(), "proposal_transcript", { id }),
 	// Between 1 and 50, or null for no limit; a toast says why otherwise.
 	setDailyLimit: (limit: number | null) => call(z.null(), "set_daily_limit", { limit }),
@@ -2472,15 +2508,15 @@ export const api = {
 	// page's `next`, or null for the first page (hooks/pages.ts).
 	proposals: (status: ProposalStatus, from: string | null) =>
 		call(ProposalPageSchema, "proposals", { status, from }),
-	activityProposal: (activityId: string) =>
+	activityProposal: (activityId: ActivityId) =>
 		call(ProposalSchema.nullable(), "activity_proposal", { activityId }),
-	proposal: (id: string) => call(ProposalCardSchema.nullable(), "proposal", { id }),
+	proposal: (id: ProposalId) => call(ProposalCardSchema.nullable(), "proposal", { id }),
 	// What the user made by hand on LinkedIn on an activity, as they marked it themselves: an
 	// engagement whose source is "manual". What was scheduled for the same part is cancelled.
-	recordEngagement: (request: { activityId: string; made: ByHand }) =>
+	recordEngagement: (request: { activityId: ActivityId; made: ByHand }) =>
 		call(ActivityCardSchema, "record_engagement", request),
 	// What was done on LinkedIn on an activity, the earliest first, whoever made it.
-	engagements: (activityId: string) =>
+	engagements: (activityId: ActivityId) =>
 		call(z.array(EngagementSchema), "list_engagements", { activityId }),
 	// Deletes an engagement recorded by mistake; refused for one made through Publora.
 	deleteEngagement: (id: string) => call(z.null(), "delete_engagement", { id }),
@@ -2493,31 +2529,32 @@ export const api = {
 		call(CardPageSchema, "review", { importance, from }),
 	// Schedules the engagement the user chose for an activity, paced in the queue, or sent at once
 	// with `now`.
-	scheduleEngagement: (request: { activityId: string; engage: Engage; now: boolean }) =>
+	scheduleEngagement: (request: { activityId: ActivityId; engage: Engage; now: boolean }) =>
 		call(ActivityCardSchema, "schedule_engagement", request),
 	// Settles an activity: it leaves the review.
-	settleActivity: (activityId: string) =>
+	settleActivity: (activityId: ActivityId) =>
 		call(ActivityCardSchema, "settle_activity", { activityId }),
 	// A page of the activities snoozed out of the review until later (To review's Snoozed
 	// sub-tab), from the activity `from` on: the previous page's `next`, or null for the first.
 	snoozed: (from: string | null) => call(CardPageSchema, "snoozed", { from }),
 	// Snoozes an activity out of the review until tomorrow, when it is back on its own; refused
 	// for one settled.
-	snoozeActivity: (activityId: string) =>
+	snoozeActivity: (activityId: ActivityId) =>
 		call(ActivityCardSchema, "snooze_activity", { activityId }),
 	// Wakes a snoozed activity: back in the review now; refused for one not snoozed.
-	wakeActivity: (activityId: string) => call(ActivityCardSchema, "wake_activity", { activityId }),
+	wakeActivity: (activityId: ActivityId) =>
+		call(ActivityCardSchema, "wake_activity", { activityId }),
 	// A page of the activities archived out of the review (To review's Archived sub-tab), from the
 	// activity `from` on: the previous page's `next`, or null for the first.
 	archived: (from: string | null) => call(CardPageSchema, "archived", { from }),
 	// Archives an activity out of the review until unarchived or deleted; refused for one settled.
-	archiveActivity: (activityId: string) =>
+	archiveActivity: (activityId: ActivityId) =>
 		call(ActivityCardSchema, "archive_activity", { activityId }),
 	// Unarchives an activity: back in the review now; refused for one not archived.
-	unarchiveActivity: (activityId: string) =>
+	unarchiveActivity: (activityId: ActivityId) =>
 		call(ActivityCardSchema, "unarchive_activity", { activityId }),
 	// Deletes an activity for good: out of every list, never collected again.
-	deleteActivity: (activityId: string) =>
+	deleteActivity: (activityId: ActivityId) =>
 		call(ActivityCardSchema, "delete_activity", { activityId }),
 	// A page of the schedules in any of `statuses`, each with its activity (the queue is
 	// ["scheduled", "sending"]), from the schedule `from` on: the previous page's `next`, or null
@@ -2525,17 +2562,17 @@ export const api = {
 	schedules: (statuses: ScheduleStatus[], from: string | null) =>
 		call(SchedulePageSchema, "schedules", { statuses, from }),
 	// Sends a failed schedule again, due now.
-	retrySchedule: (id: string) => call(z.null(), "retry_schedule", { id }),
+	retrySchedule: (id: ScheduleId) => call(z.null(), "retry_schedule", { id }),
 	// Cancels a schedule still waiting.
-	cancelSchedule: (id: string) => call(z.null(), "cancel_schedule", { id }),
-	retryProposal: (id: string) => call(z.boolean(), "retry_proposal", { id }),
-	leadNotes: (leadId: string) => call(z.array(NoteSchema), "lead_notes", { leadId }),
-	addNote: (note: { leadId: string; text: string }) => call(NoteSchema, "add_note", note),
-	updateNote: (note: { id: string; text: string }) => call(NoteSchema, "update_note", note),
-	removeNote: (id: string) => call(z.boolean(), "remove_note", { id }),
+	cancelSchedule: (id: ScheduleId) => call(z.null(), "cancel_schedule", { id }),
+	retryProposal: (id: ProposalId) => call(z.boolean(), "retry_proposal", { id }),
+	leadNotes: (leadId: LeadId) => call(z.array(NoteSchema), "lead_notes", { leadId }),
+	addNote: (note: { leadId: LeadId; text: string }) => call(NoteSchema, "add_note", note),
+	updateNote: (note: { id: NoteId; text: string }) => call(NoteSchema, "update_note", note),
+	removeNote: (id: NoteId) => call(z.boolean(), "remove_note", { id }),
 	chats: () => call(z.array(ChatSchema), "chats"),
 	startChat: () => call(ChatSchema, "start_chat"),
-	chat: (id: string) => call(ChatViewSchema.nullable(), "chat", { id }),
+	chat: (id: ChatId) => call(ChatViewSchema.nullable(), "chat", { id }),
 	// The agent's answer arrives later, with the `monitor-changed` event.
 	// With `proposalId`, the message carries that proposal and the agent is given all of it; with
 	// `attachments`, the ideas and posts its text references, each read and kept with it as it
@@ -2553,9 +2590,9 @@ export const api = {
 	// An image sent with a message, by the id its message lists, for the chat to show.
 	messageImage: (id: string) => call(MessageImageSchema, "message_image", { id }),
 	// Opens a file sent with a message of the chat in the system's own app for it.
-	openMessageFile: (file: { chatId: string; fileId: string }) =>
+	openMessageFile: (file: { chatId: ChatId; fileId: string }) =>
 		call(z.null(), "open_message_file", file),
-	deleteChat: (id: string) => call(z.boolean(), "delete_chat", { id }),
+	deleteChat: (id: ChatId) => call(z.boolean(), "delete_chat", { id }),
 	// What "@" offers in the message box for what was typed after it: what holds its words, of
 	// `kind` only, a page from `from`, or of every kind for null, as one page
 	// (src-tauri/src/state/references.rs).
@@ -2581,27 +2618,27 @@ export const api = {
 	// Signs this device out even when the server can't be reached.
 	signOut: () => call(z.null(), "sign_out"),
 	// Works in another of the user's orgs, on this device.
-	switchOrg: (org: string) => call(SignedSchema, "switch_org", { org }),
+	switchOrg: (org: OrgId) => call(SignedSchema, "switch_org", { org }),
 	// The user becomes its admin, and works in it.
 	createOrg: (name: string) => call(SignedSchema, "create_org", { name }),
 	// With an org's invitation code; the user works in it.
 	joinOrg: (code: string) => call(SignedSchema, "join_org", { code }),
-	orgMembers: (org: string) => call(z.array(MemberSchema), "org_members", { org }),
+	orgMembers: (org: OrgId) => call(z.array(MemberSchema), "org_members", { org }),
 	// Admins only; refused when it would leave the org without an admin.
-	setMemberRole: (change: { org: string; user: string; role: OrgRole }) =>
+	setMemberRole: (change: { org: OrgId; user: string; role: OrgRole }) =>
 		call(z.null(), "set_member_role", change),
 	// Removes a member (admins only), or leaves the org when `user` is the user; refused when it
 	// would leave the org without an admin.
-	removeMember: (member: { org: string; user: string }) => call(z.null(), "remove_member", member),
+	removeMember: (member: { org: OrgId; user: string }) => call(z.null(), "remove_member", member),
 	// Admins only. The code it answers is shown this once, for the admin to pass on.
-	invite: (invitation: { org: string; email: string; role: OrgRole }) =>
+	invite: (invitation: { org: OrgId; email: string; role: OrgRole }) =>
 		call(MadeSchema, "invite", invitation),
-	orgInvitations: (org: string) => call(z.array(InvitationSchema), "org_invitations", { org }),
-	revokeInvitation: (invitation: { org: string; id: string }) =>
+	orgInvitations: (org: OrgId) => call(z.array(InvitationSchema), "org_invitations", { org }),
+	revokeInvitation: (invitation: { org: OrgId; id: InvitationId }) =>
 		call(z.null(), "revoke_invitation", invitation),
 	sessions: () => call(z.array(SessionSchema), "sessions"),
 	// Signs that device out.
-	endSession: (id: string) => call(z.null(), "end_session", { id }),
+	endSession: (id: SessionId) => call(z.null(), "end_session", { id }),
 	// Signs every other device out.
 	changePassword: (change: { current: string; password: string }) =>
 		call(z.null(), "change_password", change),

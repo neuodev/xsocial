@@ -1,3 +1,4 @@
+import { RepositoryIdSchema } from "@xsocial/common";
 import { describe, expect, it } from "vitest";
 
 import type { ChangedFile, Diff, Snapshot } from "@/api";
@@ -23,7 +24,7 @@ const snapshot: Snapshot = {
 // A diff of the snapshot, as `change` says.
 function diff(change: Partial<Diff>): Diff {
 	const waiting = pendingDiff({
-		repositoryId: "r1",
+		repositoryId: RepositoryIdSchema.parse("r1"),
 		number: 118,
 		headSha: "9f3c",
 		me: "jane",

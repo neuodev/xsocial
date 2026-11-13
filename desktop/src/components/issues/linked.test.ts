@@ -1,12 +1,16 @@
+import { RepositoryIdSchema } from "@xsocial/common";
 import { describe, expect, it } from "vitest";
 
 import type { Pull, PullLinks } from "@/api";
 import { type Change, changed, keyOf, type Shown, shownOf } from "@/components/issues/linked";
 
+/** The repository acme/app, its id "app", every pull request here is in. */
+const APP = RepositoryIdSchema.parse("app");
+
 // A pull request of acme/app numbered `number`, merged.
 function pull(number: number): Pull {
 	return {
-		repositoryId: "app",
+		repositoryId: APP,
 		owner: "acme",
 		name: "app",
 		number,
@@ -28,7 +32,7 @@ function pull(number: number): Pull {
 // What the app answers for an issue linked to `numbers`, in that order.
 function answered(...numbers: number[]): PullLinks {
 	const pulls = numbers.map((number) => ({
-		repositoryId: "app",
+		repositoryId: APP,
 		owner: "acme",
 		name: "app",
 		number,
@@ -61,7 +65,7 @@ describe("changed", () => {
 	});
 
 	it("takes a pull request unlinked away, from the answer and from a fresh one alike", () => {
-		const unlink: Change = { kind: "unlink", key: keyOf({ repositoryId: "app", number: 75 }) };
+		const unlink: Change = { kind: "unlink", key: keyOf({ repositoryId: APP, number: 75 }) };
 
 		expect(numbers(changed(ready(answered(75, 69)), unlink))).toEqual([69]);
 		expect(numbers(changed(ready(answered(69)), unlink))).toEqual([69]);

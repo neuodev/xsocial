@@ -1,3 +1,5 @@
+import { type AssetId, AssetIdSchema } from "@xsocial/common";
+
 import type {
 	Idea,
 	Listed,
@@ -19,7 +21,7 @@ export type Seed = {
 	ideaId: string | null;
 	refIds: string[];
 	tagIds: string[];
-	assetIds: string[];
+	assetIds: AssetId[];
 };
 
 export const EMPTY_SEED: Seed = { content: "", ideaId: null, refIds: [], tagIds: [], assetIds: [] };
@@ -38,7 +40,11 @@ const EMBED = /!\[[^\]]*\]\(asset:([^)\s]+)\)/g;
 // | ------------------------------------------------- | ------------------ | -------- |
 // | "# Why we hire\n\n![t.png](asset:a1)\n- **slow**" | "Why we hire\n\n• slow" | a1  |
 export function seedOfIdea(idea: Idea): Seed {
-	const assetIds = [...idea.body.matchAll(EMBED)].flatMap((found) => found.slice(1, 2));
+	// Each embed's id, read out of the idea's text, so branded as it leaves it (EMBED takes none
+	// empty): "![t.png](asset:a1)" → the AssetId "a1".
+	const assetIds = [...idea.body.matchAll(EMBED)].flatMap((found) =>
+		found.slice(1, 2).map((id) => AssetIdSchema.parse(id)),
+	);
 	return {
 		content: postOf(idea.body),
 		ideaId: idea.id,

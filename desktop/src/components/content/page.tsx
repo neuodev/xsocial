@@ -1,3 +1,4 @@
+import type { IdeaGroupId, IdeaId } from "@xsocial/common";
 import {
 	Button,
 	type Choice,
@@ -75,7 +76,7 @@ export function IdeaPage({
 	onBack,
 	onDraft,
 }: {
-	id: string;
+	id: IdeaId;
 	// The board's groups, in its order, the statuses an idea moves through.
 	groups: IdeaGroup[];
 	tags: ContentTag[];
@@ -172,7 +173,7 @@ function Body({
 
 // Deletes the idea optimistically: back to the board at once, which loads again without it; a
 // refusal toasts, and the board's reload shows it still there.
-function removeAtOnce(id: string, onBack: () => void) {
+function removeAtOnce(id: IdeaId, onBack: () => void) {
 	onBack();
 	toastFailure(api.removeIdea(id));
 }
@@ -181,7 +182,7 @@ function removeAtOnce(id: string, onBack: () => void) {
 // and its tags (`update_idea`), and the group it is in (`move_idea`).
 type Saves = {
 	update: (change: IdeaChange) => Promise<void>;
-	move: (groupId: string) => Promise<void>;
+	move: (groupId: IdeaGroupId) => Promise<void>;
 };
 
 // The loaded idea's two columns, written live by everyone with it open (live/): its text shared
@@ -308,10 +309,12 @@ function Properties({
 	// The group shows as moved at once, held until the move's answer is in (`saves.move` shares
 	// it, so the idea shown has it); a refusal toasts and the group it was in shows again.
 	const [groupId, show] = useOptimistic(idea.groupId);
-	function move(to: string) {
+	function move(picked: string) {
+		const to = groups.find((group) => group.id === picked);
+		if (to === undefined) return;
 		startTransition(async () => {
-			show(to);
-			await toastFailure(saves.move(to));
+			show(to.id);
+			await toastFailure(saves.move(to.id));
 		});
 	}
 	const group = groups.find((each) => each.id === groupId);

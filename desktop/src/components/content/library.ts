@@ -1,4 +1,4 @@
-import { safe } from "@xsocial/common";
+import { AssetIdSchema, safe } from "@xsocial/common";
 import type { Embed, Library } from "@xsocial/ui";
 
 import { type Asset, api, assetUrl, type Purpose } from "@/api";
@@ -15,8 +15,9 @@ const WRITTEN: Purpose = "content";
 // dropped added, the system's picker opened. A failure shows as a toast, and the editor is told
 // nothing came of it.
 export const library: Library = {
+	// The editor gives the id as it read it in the markdown, a plain string: branded here.
 	find: async (id) => {
-		const asset = await api.asset(id);
+		const asset = await api.asset(AssetIdSchema.parse(id));
 		if (asset === null) return null;
 		return embedOf(asset);
 	},

@@ -1,3 +1,4 @@
+import { RepositoryIdSchema } from "@xsocial/common";
 import { describe, expect, it } from "vitest";
 
 import type { ChangedFile } from "@/api";
@@ -26,7 +27,11 @@ describe("sidesOf", () => {
 });
 
 describe("whereOn", () => {
-	const commits = { repositoryId: "r1", head: "9f3c1d2", base: "1d5fe91" };
+	const commits = {
+		repositoryId: RepositoryIdSchema.parse("r1"),
+		head: "9f3c1d2",
+		base: "1d5fe91",
+	};
 
 	it("reads each side at its commit, a renamed file's base at its path before", () => {
 		const renamed = { ...file("renamed"), path: "b/a.svg", previous: "a.svg" };

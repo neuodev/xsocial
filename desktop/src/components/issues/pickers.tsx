@@ -1,3 +1,11 @@
+import {
+	type IdeaId,
+	type IssueId,
+	type IssueLabelId,
+	IssueLabelIdSchema,
+	type ProjectId,
+	type UserId,
+} from "@xsocial/common";
 import { type Choice, Property, type PropertyLook, PropertySet } from "@xsocial/ui";
 import { Box, CalendarDays, CircleUserRound, Lightbulb, ListTree, Tag } from "lucide-react";
 import type { ReactNode } from "react";
@@ -139,16 +147,23 @@ export function AssigneePicker({
 	look,
 	kind = "assignee",
 }: {
-	assigneeId: string | null;
+	assigneeId: UserId | null;
 	members: Member[];
 	// The member asking, listed first.
-	me: string | null;
-	onChange: (assigneeId: string | null) => void;
+	me: UserId | null;
+	onChange: (assigneeId: UserId | null) => void;
 	look: PropertyLook;
 	kind?: Kind;
 }) {
 	const words = KINDS[kind];
 	const assignee = memberOf(members, assigneeId);
+
+	/** The member picked by their menu value, their id; no one for "No assignee", or one gone. */
+	function pick(value: string) {
+		const picked = members.find((member) => member.userId === value);
+		if (picked === undefined) return onChange(null);
+		onChange(picked.userId);
+	}
 	const choices: Choice[] = [
 		{ value: NOBODY, label: words.none, icon: <Nobody /> },
 		...ordered(members, me).map((member) => ({
@@ -164,7 +179,7 @@ export function AssigneePicker({
 			look={look}
 			choices={choices}
 			value={assignee === null ? NOBODY : assignee.userId}
-			onChange={(value) => onChange(value === NOBODY ? null : value)}
+			onChange={pick}
 			trigger={<Who look={look} assignee={assignee} empty={emptyOf(look, words.label)} />}
 		/>
 	);
@@ -186,7 +201,7 @@ export function LabelsPicker({
 	/** The org's labels, the menu's choices. */
 	labels: IssueLabel[];
 	/** Hands back the ids of the labels it has once picked. */
-	onChange: (labelIds: string[]) => void;
+	onChange: (labelIds: IssueLabelId[]) => void;
 	look?: PropertyLook;
 }) {
 	/** The labels it has as shown: `has`, with one just created on it until `has` loads again. */
@@ -205,7 +220,11 @@ export function LabelsPicker({
 	/** Shows the label `name` made and checked at once; then makes it and puts it on. */
 	async function create(name: string) {
 		/** The label as it shows until the app has made it: `pending:Bug` for "Bug". */
-		const pending: IssueLabel = { id: `pending:${name}`, name, createdAt: Date.now() };
+		const pending: IssueLabel = {
+			id: IssueLabelIdSchema.parse(`pending:${name}`),
+			name,
+			createdAt: Date.now(),
+		};
 		holdListed([...labels, pending]);
 		holdChecked([...has, pending]);
 
@@ -222,6 +241,11 @@ export function LabelsPicker({
 		dropChecked();
 	}
 
+	/** The labels checked in the menu, by their values, as the org's labels' ids. */
+	function pick(values: string[]) {
+		onChange(labels.filter((label) => values.includes(label.id)).map((label) => label.id));
+	}
+
 	return (
 		<PropertySet
 			aria-label="Labels"
@@ -229,7 +253,7 @@ export function LabelsPicker({
 			look={look}
 			choices={choices}
 			values={checked.map((label) => label.id)}
-			onChange={onChange}
+			onChange={pick}
 			create={create}
 			trigger={<LabelsNamed has={checked} empty={emptyOf(look, "Labels")} />}
 		/>
@@ -314,14 +338,21 @@ export function ProjectPicker({
 	onChange,
 	look = "chip",
 }: {
-	projectId: string | null;
+	projectId: ProjectId | null;
 	known: ProjectBrief | null;
-	onChange: (projectId: string | null) => void;
+	onChange: (projectId: ProjectId | null) => void;
 	look?: PropertyLook;
 }) {
 	const [projects] = useCommand(() => api.projects([], null), "projects");
 	const listed = projects.state === "ready" ? projects.data.items : [];
 	const project = briefOf(listed, projectId, known);
+
+	/** The project picked by its menu value, its id; none for "No project". */
+	function pick(value: string) {
+		const picked = [...listed, ...knownOf(known)].find((each) => each.id === value);
+		if (picked === undefined) return onChange(null);
+		onChange(picked.id);
+	}
 	const choices: Choice[] = [
 		{ value: NO_PROJECT, label: "No project", icon: <Nobody /> },
 		...ownProject(listed, project),
@@ -338,7 +369,7 @@ export function ProjectPicker({
 			look={look}
 			choices={choices}
 			value={project === null ? NO_PROJECT : project.id}
-			onChange={(value) => onChange(value === NO_PROJECT ? null : value)}
+			onChange={pick}
 			trigger={<ProjectNamed project={project} empty={emptyOf(look, "Project")} />}
 		/>
 	);
@@ -348,7 +379,7 @@ export function ProjectPicker({
 // not loaded yet).
 function briefOf(
 	listed: Project[],
-	projectId: string | null,
+	projectId: ProjectId | null,
 	known: ProjectBrief | null,
 ): ProjectBrief | null {
 	if (projectId === null) return null;
@@ -360,6 +391,12 @@ function briefOf(
 
 // What stands for "no project" among the choices, apart from any project's id.
 const NO_PROJECT = "no-project";
+
+// The project the caller knows, as a list: it alone, or none.
+function knownOf(known: ProjectBrief | null): ProjectBrief[] {
+	if (known === null) return [];
+	return [known];
+}
 
 // The project the menu doesn't list (past the first page), as a choice of its own.
 function ownProject(listed: Project[], project: ProjectBrief | null): Choice[] {
@@ -432,13 +469,19 @@ export function IdeasPicker({
 	look = "chip",
 }: {
 	has: IdeaTitle[];
-	onChange: (ideaIds: string[]) => void;
+	onChange: (ideaIds: IdeaId[]) => void;
 	look?: PropertyLook;
 }) {
 	const [ideas] = useCommand(() => api.ideas(EVERY_IDEA, null), "ideas-to-link");
 	const listed = ideas.state === "ready" ? ideas.data.items : [];
 	const icon = <Lightbulb className="size-3.5" aria-hidden="true" />;
 	const unlisted = has.filter((idea) => !listed.some((each) => each.id === idea.id));
+
+	/** The ideas checked in the menu, by their values, as their ids. */
+	function pick(values: string[]) {
+		const offered = [...unlisted.map((idea) => idea.id), ...listed.map((idea) => idea.id)];
+		onChange(offered.filter((id) => values.includes(id)));
+	}
 	const choices: Choice[] = [
 		...unlisted.map((idea) => ({ value: idea.id, label: idea.title, icon })),
 		...listed.map((idea) => ({ value: idea.id, label: summary(idea.body), icon })),
@@ -450,14 +493,14 @@ export function IdeasPicker({
 			look={look}
 			choices={choices}
 			values={has.map((idea) => idea.id)}
-			onChange={onChange}
+			onChange={pick}
 			trigger={<IdeasNamed count={has.length} empty={emptyOf(look, "Ideas")} />}
 		/>
 	);
 }
 
 // An idea an issue names: its id and its first line.
-type IdeaTitle = { id: string; title: string };
+type IdeaTitle = { id: IdeaId; title: string };
 
 // Every idea on the board, in its order.
 const EVERY_IDEA = { group: null, tag: null, search: null };
@@ -492,12 +535,20 @@ export function ParentPicker({
 	look = "chip",
 }: {
 	issue: Issue;
-	onChange: (parentId: string | null) => void;
+	onChange: (parentId: IssueId | null) => void;
 	look?: PropertyLook;
 }) {
 	const [open] = useCommand(() => api.issues(OPEN_ISSUES, null), "open-issues");
 	const candidates = open.state === "ready" ? open.data.items : [];
 	const others = candidates.filter((each) => each.id !== issue.id);
+
+	/** The issue picked by its menu value, its id; none for "No parent issue". */
+	function pick(value: string) {
+		const parents = [...others, ...parentOf(issue)];
+		const picked = parents.find((each) => each.id === value);
+		if (picked === undefined) return onChange(null);
+		onChange(picked.id);
+	}
 	const choices: Choice[] = [
 		{ value: TOP, label: "No parent issue", icon: <Nobody /> },
 		...ownParent(others, issue.parent),
@@ -514,7 +565,7 @@ export function ParentPicker({
 			look={look}
 			choices={choices}
 			value={issue.parent === null ? TOP : issue.parent.id}
-			onChange={(value) => onChange(value === TOP ? null : value)}
+			onChange={pick}
 			trigger={<ParentNamed parent={issue.parent} empty={emptyOf(look, "Parent")} />}
 		/>
 	);
@@ -525,6 +576,12 @@ const OPEN_ISSUES = { ...filterOf("all"), statuses: OPEN_STATUSES };
 
 // What stands for "no parent" among the choices, apart from any issue's id.
 const TOP = "top";
+
+// The issue's parent as a list: it alone, or none.
+function parentOf(issue: Issue): IssueBrief[] {
+	if (issue.parent === null) return [];
+	return [issue.parent];
+}
 
 // The parent the menu doesn't list (closed, or past the first page), as a choice of its own.
 function ownParent(listed: Issue[], parent: IssueBrief | null): Choice[] {

@@ -1,3 +1,5 @@
+import type { IssueId, ProjectId, UserId } from "@xsocial/common";
+
 import {
 	ISSUE_STATUSES,
 	type Issue,
@@ -72,8 +74,8 @@ export function startOf(page: WorkPage): IssueStatus {
 export type Origin = {
 	page: WorkPage;
 	status: IssueStatus | null;
-	parentId: string | null;
-	projectId: string | null;
+	parentId: IssueId | null;
+	projectId: ProjectId | null;
 };
 
 // What a new issue starts with: the page's status, no priority, no one (the member, on My
@@ -89,13 +91,13 @@ export type Origin = {
 // | projects | none      | none   | Hiring  | todo, no one's, in Hiring           |
 export function seedOf(
 	{ page, status, parentId, projectId }: Origin,
-	me: string | null,
+	me: UserId | null,
 ): {
 	status: IssueStatus;
 	priority: IssuePriority;
-	assigneeId: string | null;
-	parentId: string | null;
-	projectId: string | null;
+	assigneeId: UserId | null;
+	parentId: IssueId | null;
+	projectId: ProjectId | null;
 } {
 	const assigneeId = page === "mine" ? me : null;
 	const starts = statusOf(page, status, parentId);
@@ -103,7 +105,7 @@ export function seedOf(
 }
 
 // A new issue's status: the group's, else todo for a sub-issue, else the page's.
-function statusOf(page: WorkPage, status: IssueStatus | null, parentId: string | null) {
+function statusOf(page: WorkPage, status: IssueStatus | null, parentId: IssueId | null) {
 	if (status !== null) return status;
 	if (parentId !== null) return "todo";
 	return startOf(page);

@@ -1,3 +1,5 @@
+import { RepositoryIdSchema } from "@xsocial/common";
+
 import type { Repository } from "@/api";
 
 /**
@@ -93,7 +95,7 @@ export function pendingRepository({
 		.split("/")
 		.filter((part) => part !== "");
 	return {
-		id: `${PENDING_PREFIX}${at}`,
+		id: RepositoryIdSchema.parse(`${PENDING_PREFIX}${at}`),
 		owner: lastOf(parts, OWNER_FROM_END),
 		name: lastOf(parts, NAME_FROM_END),
 		description,

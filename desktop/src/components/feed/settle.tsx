@@ -1,3 +1,4 @@
+import type { ActivityId } from "@xsocial/common";
 import { IconButton } from "@xsocial/ui";
 import { Check } from "lucide-react";
 import { startTransition, useOptimistic } from "react";
@@ -15,7 +16,7 @@ import { useItem } from "@/hooks/optimistic/item";
  * goes where the activity stays (the Feed), each held until the list loads again; a refusal
  * toasts, and the reload puts them back.
  */
-export function Settle({ activityId, hint }: { activityId: string; hint: string }) {
+export function Settle({ activityId, hint }: { activityId: ActivityId; hint: string }) {
 	const item = useItem();
 	const [settled, markSettled] = useOptimistic(false);
 

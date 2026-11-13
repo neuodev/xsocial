@@ -1,3 +1,4 @@
+import type { ActivityId } from "@xsocial/common";
 import { IconButton } from "@xsocial/ui";
 import { AlarmClock, Undo2 } from "lucide-react";
 import { startTransition } from "react";
@@ -12,7 +13,7 @@ import { useItem } from "@/hooks/optimistic/item";
  * Settled on each card. Optimistic (hooks/optimistic/item.ts): the activity leaves To review at
  * once, held out until the list loads again, which puts it back if the app refused.
  */
-export function Snooze({ activityId }: { activityId: string }) {
+export function Snooze({ activityId }: { activityId: ActivityId }) {
 	const item = useItem();
 	return (
 		<IconButton
@@ -32,7 +33,7 @@ export function Snooze({ activityId }: { activityId: string }) {
  *
  *   until Thu 12:00 AM → "Snoozed until Thu 12:00 AM; puts it back in To review now."
  */
-export function Wake({ activityId, until }: { activityId: string; until: number | null }) {
+export function Wake({ activityId, until }: { activityId: ActivityId; until: number | null }) {
 	const item = useItem();
 	return (
 		<IconButton

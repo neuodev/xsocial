@@ -1,3 +1,4 @@
+import type { ProjectId } from "@xsocial/common";
 import { Button, EmptyState, More, Skeleton } from "@xsocial/ui";
 import { Plus } from "lucide-react";
 import { useState } from "react";
@@ -42,11 +43,11 @@ export function Projects({
 	today: Date;
 	// The project open on its page; null for the table. Kept by the screen, so going back from one
 	// of its issues' pages returns to it.
-	opened: string | null;
-	onOpen: (id: string | null) => void;
+	opened: ProjectId | null;
+	onOpen: (id: ProjectId | null) => void;
 	onOpenIssue: (id: string) => void;
 	// Makes an issue in the project `projectId`, in this status (the page's own when null).
-	onNewIssue: (projectId: string, status: IssueStatus | null) => void;
+	onNewIssue: (projectId: ProjectId, status: IssueStatus | null) => void;
 }) {
 	const [creating, setCreating] = useState(false);
 	if (opened !== null) {
@@ -101,7 +102,7 @@ function ProjectTable({
 }: {
 	team: Team;
 	today: Date;
-	onOpen: (id: string) => void;
+	onOpen: (id: ProjectId) => void;
 	onNew: () => void;
 }) {
 	const [projects, more] = usePages(
@@ -161,7 +162,7 @@ function ProjectRow({
 	project: Project;
 	team: Team;
 	today: Date;
-	onOpen: (id: string) => void;
+	onOpen: (id: ProjectId) => void;
 }) {
 	return (
 		<li>

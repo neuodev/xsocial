@@ -1,5 +1,13 @@
 import { z } from "zod";
 
+import {
+	ActivityIdSchema,
+	AssetIdSchema,
+	ContentTagIdSchema,
+	RefIdSchema,
+	UserIdSchema,
+} from "@/ids";
+
 // What a post shows besides its text, as the page showed it, by its kind; mirrors `Media` in
 // packages/core/src/refs.rs (not an activity's `Media`, read from Apify in another shape).
 // LinkedIn's image links stop working after a few weeks, so a ref keeps each picture's copy in
@@ -83,7 +91,7 @@ export type RefFile = z.infer<typeof RefFileSchema>;
 // One of the org's content tags, on its ideas, refs and assets (`ContentTag` in
 // packages/core/src/ideas.rs).
 export const ContentTagSchema = z.strictObject({
-	id: z.string(),
+	id: ContentTagIdSchema,
 	name: z.string(),
 	createdAt: z.int(),
 });
@@ -109,11 +117,11 @@ export type ContentTag = z.infer<typeof ContentTagSchema>;
 // and each: its note (why it was saved, what to take from it), its tags, who saved it first,
 // and when it was saved and last brought up to date.
 export const RefSchema = z.strictObject({
-	id: z.string(),
+	id: RefIdSchema,
 	kind: z.enum(REF_KINDS),
 	urn: z.string().nullable(),
 	url: z.string().nullable(),
-	assetId: z.string().nullable(),
+	assetId: AssetIdSchema.nullable(),
 	file: RefFileSchema.nullable(),
 	source: z.string().nullable(),
 	author: PostSchema.shape.author,
@@ -127,10 +135,10 @@ export const RefSchema = z.strictObject({
 	imageUrl: z.string().nullable(),
 	pageLength: z.int().nullable(),
 	pageUrl: z.string().nullable(),
-	activityId: z.string().nullable(),
+	activityId: ActivityIdSchema.nullable(),
 	note: z.string().nullable(),
 	tags: z.array(ContentTagSchema),
-	savedBy: z.string(),
+	savedBy: UserIdSchema,
 	createdAt: z.int(),
 	updatedAt: z.int(),
 });

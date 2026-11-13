@@ -1,4 +1,4 @@
-import { safe } from "@xsocial/common";
+import { type AssetId, AssetIdSchema, safe } from "@xsocial/common";
 import { type Embed, useLatest } from "@xsocial/ui";
 import { useRef, useState } from "react";
 
@@ -71,7 +71,7 @@ export function useDraft({
 		setSaved(publication);
 	}
 
-	function wait(assetIds: string[]) {
+	function wait(assetIds: AssetId[]) {
 		current.current.waiting = assetIds;
 		setWaiting(assetIds);
 	}
@@ -151,7 +151,9 @@ export function useDraft({
 		toastFailure(
 			run(async () => {
 				const now = current.current.saved;
-				const ids = embeds.map((embed) => embed.id);
+				// The files' ids as the library's picker (packages/ui's `Embed`) gives them, plain
+				// strings, branded where they enter the draft: "a1" → the AssetId "a1".
+				const ids = embeds.map((embed) => AssetIdSchema.parse(embed.id));
 				if (now === null) {
 					const before = current.current.waiting;
 					wait([...before, ...ids.filter((id) => !before.includes(id))]);
@@ -174,7 +176,7 @@ export function useDraft({
 		toastFailure(run(() => api.removePublicationMedium({ id: now.id, mediaId })));
 	}
 
-	function removeWaiting(assetId: string) {
+	function removeWaiting(assetId: AssetId) {
 		toastFailure(
 			run(async () => {
 				wait(current.current.waiting.filter((id) => id !== assetId));

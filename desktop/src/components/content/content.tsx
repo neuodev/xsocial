@@ -1,3 +1,5 @@
+import type { OrgId } from "@xsocial/common";
+
 import { Assets } from "@/components/content/assets/assets";
 import { Channels } from "@/components/content/channels";
 import { Drafts } from "@/components/content/drafts/drafts";
@@ -27,7 +29,7 @@ import type { ContentPage } from "@/components/navigation";
 //   Strategy  the org's strategy and the user's own, everything is written to, a column of cards
 //
 // `org` is the org this device works in (null while it is unknown), whose members own channels.
-export function Content({ page, org }: { page: ContentPage; org: string | null }) {
+export function Content({ page, org }: { page: ContentPage; org: OrgId | null }) {
 	if (page === "ideas") return <Ideas />;
 	if (page === "drafts") return <Drafts />;
 	if (page === "scheduled") return <Scheduled />;

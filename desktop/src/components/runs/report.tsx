@@ -1,3 +1,4 @@
+import type { RunId } from "@xsocial/common";
 import { Button, More, Skeleton } from "@xsocial/ui";
 import { useState } from "react";
 
@@ -18,7 +19,7 @@ import { usePages } from "@/hooks/pages";
 //   Quiet     80 of 200   ████░░░░░░  40%
 //   NEW FROM  Jane Doe +2 · Omar Ali +1
 //   [Show all 252 checks]
-export function RunReport({ runId, leads }: { runId: string; leads: Loaded<Lead[]> }) {
+export function RunReport({ runId, leads }: { runId: RunId; leads: Loaded<Lead[]> }) {
 	const [details] = useCommand(() => api.runDetails(runId), runId);
 	if (details.state === "loading") return <Skeleton className="h-24" label="Loading the run" />;
 	if (details.state === "failed") return <Unavailable what="this run" />;
@@ -126,7 +127,7 @@ function AllChecks({
 	checks,
 	leads,
 }: {
-	runId: string;
+	runId: RunId;
 	checks: number;
 	leads: Loaded<Lead[]>;
 }) {
@@ -146,7 +147,7 @@ function AllChecks({
 
 // The run's checks, in the order they started, a page at a time as the list scrolls
 // (hooks/pages.ts).
-function Checks({ runId, leads }: { runId: string; leads: Loaded<Lead[]> }) {
+function Checks({ runId, leads }: { runId: RunId; leads: Loaded<Lead[]> }) {
 	const [checks, more] = usePages(
 		async (from) => {
 			const page = await api.runChecks(runId, from);

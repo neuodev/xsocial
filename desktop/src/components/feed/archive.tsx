@@ -1,3 +1,4 @@
+import type { ActivityId } from "@xsocial/common";
 import { IconButton } from "@xsocial/ui";
 import { Archive as ArchiveIcon, ArchiveRestore, Trash2 } from "lucide-react";
 import { type ReactNode, startTransition } from "react";
@@ -9,7 +10,7 @@ import { useItem } from "@/hooks/optimistic/item";
  * Archives an activity out of To review (or Snoozed) onto Archived, until the user unarchives or
  * deletes it: for one they won't engage with but want to keep. Beside Snooze on each card.
  */
-export function Archive({ activityId }: { activityId: string }) {
+export function Archive({ activityId }: { activityId: ActivityId }) {
 	return (
 		<Act
 			label="Archive"
@@ -21,7 +22,7 @@ export function Archive({ activityId }: { activityId: string }) {
 }
 
 /** Unarchives an activity: back in To review now. On each card under Archived. */
-export function Unarchive({ activityId }: { activityId: string }) {
+export function Unarchive({ activityId }: { activityId: ActivityId }) {
 	return (
 		<Act
 			label="Unarchive"
@@ -36,7 +37,7 @@ export function Unarchive({ activityId }: { activityId: string }) {
  * Deletes an archived activity for good: out of every list, the feed and its lead's profile too,
  * and never collected again. Only under Archived, so deleting takes two steps.
  */
-export function Delete({ activityId }: { activityId: string }) {
+export function Delete({ activityId }: { activityId: ActivityId }) {
 	return (
 		<Act
 			label="Delete"

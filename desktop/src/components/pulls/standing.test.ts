@@ -1,3 +1,4 @@
+import { RepositoryIdSchema } from "@xsocial/common";
 import { ago } from "@xsocial/ui";
 import { describe, expect, it } from "vitest";
 
@@ -10,7 +11,7 @@ const MINUTE = 60_000;
 // A diff of acme/app#118 at 9f3c1d2, jane's, started 6 minutes ago, as `change` says.
 function diff(change: Partial<Diff>): Diff {
 	const started = pendingDiff({
-		repositoryId: "r1",
+		repositoryId: RepositoryIdSchema.parse("r1"),
 		number: 118,
 		headSha: "9f3c1d2",
 		me: "jane",

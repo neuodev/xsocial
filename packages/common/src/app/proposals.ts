@@ -2,6 +2,7 @@ import { z } from "zod";
 
 import { ActivitySchema } from "@/app/activities";
 import { PROPOSAL_STATUSES, REACTIONS, type Reaction } from "@/app/enums";
+import { ActivityIdSchema, ProposalIdSchema } from "@/ids";
 
 // An engagement proposal as the desktop app answers it, to the window and through MCP alike;
 // mirrors src-tauri/src/models/proposals/.
@@ -48,8 +49,8 @@ export type ByHand =
 	| { part: "comment"; text: string; urn: string | null };
 
 export const ProposalSchema = z.strictObject({
-	id: z.string(),
-	activityId: z.string(),
+	id: ProposalIdSchema,
+	activityId: ActivityIdSchema,
 	// A comment on the lead's post, or a reply to the lead's comment.
 	kind: z.enum(["comment", "reply"]),
 	status: z.enum(PROPOSAL_STATUSES),

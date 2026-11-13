@@ -1,3 +1,5 @@
+import type { RepositoryId } from "@xsocial/common";
+
 import type { ChangedFile, Side } from "@/api";
 
 // What a pull request's page draws as a picture rather than as its patch: an SVG, before and
@@ -23,7 +25,7 @@ export function sidesOf(file: ChangedFile): Side[] {
 
 // The commits a pull request's files are read at: its repository, and the head and base its files
 // were listed at (its diff's, once prepared; GitHub's now, before).
-export type Commits = { repositoryId: string; head: string; base: string };
+export type Commits = { repositoryId: RepositoryId; head: string; base: string };
 
 // Where a file is read on `side`: its path at that side's commit, its path before on the base of
 // one renamed or copied; none where it isn't (an added file's base, a removed file's head).
@@ -38,7 +40,7 @@ export function whereOn(
 	file: ChangedFile,
 	side: Side,
 	commits: Commits,
-): { repositoryId: string; path: string; commit: string } | null {
+): { repositoryId: RepositoryId; path: string; commit: string } | null {
 	if (side === "head") {
 		if (file.status === "removed") return null;
 		return { repositoryId: commits.repositoryId, path: file.path, commit: commits.head };

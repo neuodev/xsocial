@@ -1,3 +1,4 @@
+import { ChatIdSchema } from "@xsocial/common";
 import type { AgentSource, Mention } from "@xsocial/ui";
 
 import { api } from "@/api";
@@ -14,19 +15,20 @@ import { toast } from "@/toasts";
 export const SOURCE: AgentSource = {
 	chats: api.chats,
 	startChat: api.startChat,
-	chat: api.chat,
+	// The agent's UI passes a chat's id as a plain string: branded here, where it enters the window.
+	chat: (id) => api.chat(ChatIdSchema.parse(id)),
 	// The window offers no mentions, so there are none to send; the ideas and posts referenced,
 	// the images and the files go as they are.
 	sendMessage: ({ chatId, text, proposalId, attachments, images, files }) =>
 		api.sendMessage({ chatId, text, proposalId, attachments, images, files }),
 	messageImage: api.messageImage,
-	deleteChat: api.deleteChat,
+	deleteChat: (id) => api.deleteChat(ChatIdSchema.parse(id)),
 	searchReferences: api.searchReferences,
 	openLink: async (url) => {
 		await api.openLink(url);
 	},
-	openFile: async (file) => {
-		await api.openMessageFile(file);
+	openFile: async ({ chatId, fileId }) => {
+		await api.openMessageFile({ chatId: ChatIdSchema.parse(chatId), fileId });
 	},
 	// The agent's loaders show the chats alone (a proposal's card loads itself): every other
 	// change, the extension recording a lead's activity, leaves them.

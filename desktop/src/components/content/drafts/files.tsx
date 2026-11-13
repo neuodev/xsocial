@@ -1,3 +1,4 @@
+import type { AssetId } from "@xsocial/common";
 import { type Embed, IconButton, Picker, Skeleton } from "@xsocial/ui";
 import { Paperclip, X } from "lucide-react";
 import { useRef, useState } from "react";
@@ -101,7 +102,7 @@ function kindName(kind: Medium["kind"]): string {
 
 // A file of the library waiting to go in, read from it; a row of its shape while it loads, and
 // what it was once it is gone from the library.
-function WaitingFile({ assetId, onRemove }: { assetId: string; onRemove: () => void }) {
+function WaitingFile({ assetId, onRemove }: { assetId: AssetId; onRemove: () => void }) {
 	const [asset] = useCommand(() => api.asset(assetId), assetId);
 	if (asset.state === "loading") return <RowSkeleton />;
 	if (asset.state === "failed" || asset.data === null) {

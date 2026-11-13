@@ -1,5 +1,7 @@
 import { z } from "zod";
 
+import { RefIdSchema } from "@/ids";
+
 // The org's strategy and each member's (docs/strategy.md), as the app answers them: each schema
 // mirrors its struct in packages/core/src/strategy/, whose serde writes every field, a missing
 // value as null and an empty list as []. Saved whole, from the window's form, in the same shape.
@@ -97,7 +99,7 @@ export type Style = z.infer<typeof StyleSchema>;
 
 // A post done right or wrong: a ref or a text, and why.
 export const ExampleSchema = z.strictObject({
-	refId: z.string().nullable(),
+	refId: RefIdSchema.nullable(),
 	text: z.string().nullable(),
 	verdict: z.enum(["good", "bad"]),
 	pillarId: z.string().nullable(),

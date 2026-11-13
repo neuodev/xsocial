@@ -1,4 +1,4 @@
-import type { LiveItem } from "@xsocial/common";
+import type { IssueId, LiveItem, ProjectId } from "@xsocial/common";
 import { IconButton, MarkdownEditor, More, quoteSource, Skeleton } from "@xsocial/ui";
 import { Lightbulb, Plus, Trash2 } from "lucide-react";
 import { startTransition, useOptimistic, useState } from "react";
@@ -86,7 +86,7 @@ export function IssuePage({
 	// Opens another issue in its place: its parent, one of its sub-issues.
 	onOpen: (id: string) => void;
 	// Makes a sub-issue of the issue `parentId`, in its project `projectId`.
-	onNewStep: (parentId: string, projectId: string | null) => void;
+	onNewStep: (parentId: IssueId, projectId: ProjectId | null) => void;
 	// Back to the list it was opened from.
 	onBack: () => void;
 }) {
@@ -158,7 +158,7 @@ function Remove({ id, onRemoved }: { id: string; onRemoved: () => void }) {
 
 type Opening = {
 	onOpen: (id: string) => void;
-	onNewStep: (parentId: string, projectId: string | null) => void;
+	onNewStep: (parentId: IssueId, projectId: ProjectId | null) => void;
 	// Opens one of its pull requests on its own page.
 	onOpenPull: (pull: Line) => void;
 };
@@ -414,7 +414,7 @@ function IdeaLink({ idea }: { idea: Issue["ideas"][number] }) {
 
 // The project an issue belongs to, by its id; none for none. A sub-issue made from it starts in
 // the same one.
-function projectIdOf(issue: Issue): string | null {
+function projectIdOf(issue: Issue): ProjectId | null {
 	if (issue.project === null) return null;
 	return issue.project.id;
 }

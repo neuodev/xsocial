@@ -2,11 +2,12 @@ import { describe, expect, it } from "vitest";
 
 import type { Proposal } from "@/app/proposals";
 import { type Draft, engageOf, isEmpty, suggested } from "@/engage";
+import { ActivityIdSchema, ProposalIdSchema } from "@/ids";
 
 // A post Xsocial suggests reacting to with Insightful and commenting on, its pick "Agreed.".
 const post: Proposal = {
-	id: "p",
-	activityId: "a",
+	id: ProposalIdSchema.parse("p"),
+	activityId: ActivityIdSchema.parse("a"),
 	kind: "comment",
 	status: "written",
 	choices: [

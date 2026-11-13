@@ -1,3 +1,4 @@
+import { RepositoryIdSchema } from "@xsocial/common";
 import { describe, expect, it } from "vitest";
 
 import type { Diff } from "@/api";
@@ -6,7 +7,7 @@ import { builtOf, pickedOf, versionName } from "@/components/pulls/versions";
 function diff(id: string, status: Diff["status"], headSha: string): Diff {
 	return {
 		id,
-		repositoryId: "r1",
+		repositoryId: RepositoryIdSchema.parse("r1"),
 		number: 73,
 		headSha,
 		baseSha: "1d5fe91",

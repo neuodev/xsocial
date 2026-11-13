@@ -1,4 +1,4 @@
-import { type Result, safe } from "@xsocial/common";
+import { type RepositoryId, type Result, safe } from "@xsocial/common";
 import { useEffect, useState } from "react";
 
 import { api, type Content } from "@/api";
@@ -9,7 +9,7 @@ import { api, type Content } from "@/api";
 // once, never asked twice.
 
 // Which file: the repository's file at `path`, at commit `commit`.
-export type Asked = { repositoryId: string; path: string; commit: string };
+export type Asked = { repositoryId: RepositoryId; path: string; commit: string };
 
 // A file as fetched: its text (null where the commit has no such file), or why it couldn't be
 // (too large, not text, GitHub unreachable), said in place rather than toasted, one per picture.

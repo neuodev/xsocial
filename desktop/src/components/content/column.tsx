@@ -1,5 +1,6 @@
 import { SortableContext, useSortable, verticalListSortingStrategy } from "@dnd-kit/sortable";
 import { CSS } from "@dnd-kit/utilities";
+import type { IdeaId } from "@xsocial/common";
 import { Editable, GrowingText, IconButton, More, Skeleton } from "@xsocial/ui";
 import { cva, type VariantProps } from "class-variance-authority";
 import { Plus, Trash2 } from "lucide-react";
@@ -74,7 +75,7 @@ export function Column({
 	/** Whether a card being dragged is over this lane. */
 	over: boolean;
 	/** Opens an idea on its page. */
-	onOpen: (id: string) => void;
+	onOpen: (id: IdeaId) => void;
 	/** Removes the lane, off the board at once (ideas.tsx). */
 	onRemove: () => void;
 }) {
@@ -353,7 +354,7 @@ function IdeaList({
 	/** The `Item` each card's actions act on. */
 	itemOf: (id: string) => Item;
 	/** Opens an idea on its page. */
-	onOpen: (id: string) => void;
+	onOpen: (id: IdeaId) => void;
 }) {
 	if (ideas.state === "loading") return <Loading />;
 	if (ideas.state === "failed") return <Unavailable what="its ideas" />;
@@ -381,7 +382,7 @@ function Cards({
 	/** The `Item` each card's actions act on. */
 	itemOf: (id: string) => Item;
 	/** Opens an idea on its page. */
-	onOpen: (id: string) => void;
+	onOpen: (id: IdeaId) => void;
 }) {
 	if (shown.length === 0) return null;
 	return (
@@ -417,7 +418,7 @@ function Card({
 	/** What its actions do to it in the lane. */
 	item: Item;
 	/** Opens the idea on its page. */
-	onOpen: (id: string) => void;
+	onOpen: (id: IdeaId) => void;
 }) {
 	return (
 		<ItemContext value={item}>
