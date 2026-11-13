@@ -15,7 +15,7 @@ import {
 	sortableKeyboardCoordinates,
 } from "@dnd-kit/sortable";
 import { type IdeaGroupId, type IdeaId, IdeaIdSchema } from "@xsocial/common";
-import { Button, GrowingText, Menu, Skeleton } from "@xsocial/ui";
+import { Button, GrowingText, Menu, SEARCH, Skeleton } from "@xsocial/ui";
 import { Plus, Search } from "lucide-react";
 import { type ReactNode, startTransition, useOptimistic, useState } from "react";
 import { api, type ContentTag, type IdeaGroup, toastFailure } from "@/api";
@@ -223,7 +223,7 @@ function SearchBox({ text, onChange }: { text: string; onChange: (text: string) 
 				value={text}
 				onChange={(event) => onChange(event.currentTarget.value)}
 				placeholder="Search ideas"
-				className="h-8 w-full rounded-sm border border-hairline bg-transparent ps-8 pe-2 text-body-md text-ink placeholder:text-faint focus:border-mute focus:outline-none"
+				className={`${SEARCH} w-full`}
 			/>
 		</div>
 	);

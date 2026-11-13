@@ -1,4 +1,4 @@
-import { Button } from "@xsocial/ui";
+import { Button, INPUT } from "@xsocial/ui";
 import { Upload } from "lucide-react";
 import { type FormEvent, useState } from "react";
 
@@ -69,7 +69,7 @@ function FromGithub() {
 					value={address}
 					onChange={(event) => setAddress(event.currentTarget.value)}
 					placeholder="https://github.com/anthropics/skills/tree/main/skills/pptx"
-					className="h-8 min-w-0 flex-1 rounded-sm border border-hairline bg-canvas-elevated px-3 text-body-md text-ink placeholder:text-faint"
+					className={`${INPUT} min-w-0 flex-1`}
 				/>
 				<Button variant="ghost" type="submit" busy={importing} disabled={address.trim() === ""}>
 					Import

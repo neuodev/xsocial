@@ -161,8 +161,10 @@ const trigger = cva(
 	},
 );
 
+// DESIGN.md's menu (§7): the popover surface, a 0.5px edge, rounded 12px, the menu's lift, 13px
+// text, opening as menus do (styles.css, `.menu-pop`: in over 150ms, out at once).
 const popup =
-	"flex max-h-[min(22rem,var(--available-height))] w-60 flex-col overflow-hidden rounded-md border border-hairline bg-canvas-elevated text-body-md text-ink shadow-[0_2px_2px_rgba(0,0,0,0.04),0_8px_16px_-4px_rgba(0,0,0,0.08)] outline-none";
+	"menu-pop flex max-h-[min(22rem,var(--available-height))] w-60 flex-col overflow-hidden rounded-md border-half border-popover-edge bg-popover text-ui text-ink shadow-menu outline-none";
 
 const list = "overflow-y-auto overscroll-contain p-1 empty:hidden";
 

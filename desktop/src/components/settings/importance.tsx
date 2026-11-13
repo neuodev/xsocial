@@ -1,4 +1,4 @@
-import { Button, Skeleton } from "@xsocial/ui";
+import { Button, Skeleton, TEXTAREA } from "@xsocial/ui";
 import { startTransition, useOptimistic, useState } from "react";
 
 import { api, type ImportanceLevels, toastFailure } from "@/api";
@@ -166,7 +166,7 @@ function LevelField({
 				value={boxed(value)}
 				onChange={(event) => onChange(event.currentTarget.value)}
 				placeholder={placeholder}
-				className="rounded-sm border border-hairline bg-canvas-elevated p-3 text-body-md text-ink placeholder:text-faint"
+				className={TEXTAREA}
 			/>
 		</Block>
 	);

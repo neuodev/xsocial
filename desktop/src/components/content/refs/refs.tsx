@@ -1,5 +1,5 @@
 import { safe } from "@xsocial/common";
-import { Chip, EmptyState, GrowingText, Menu, More, Skeleton } from "@xsocial/ui";
+import { Chip, EmptyState, GrowingText, Menu, More, SEARCH, Skeleton } from "@xsocial/ui";
 import { Link2, Plus, Quote, Search } from "lucide-react";
 import { type ReactNode, useCallback, useState } from "react";
 import { z } from "zod";
@@ -256,7 +256,7 @@ export function SearchBox({
 				value={text}
 				onChange={(event) => onChange(event.currentTarget.value)}
 				placeholder={label}
-				className="h-8 w-full rounded-sm border border-hairline bg-transparent ps-8 pe-2 text-body-md text-ink placeholder:text-faint focus:border-mute focus:outline-none"
+				className={`${SEARCH} w-full`}
 			/>
 		</div>
 	);
