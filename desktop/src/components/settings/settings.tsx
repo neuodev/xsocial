@@ -4,10 +4,10 @@ import { type ReactNode, startTransition, useOptimistic } from "react";
 import {
 	type AccountStanding,
 	api,
-	attempt,
 	type ClaudeSetup,
 	type Connection,
 	type Status,
+	toastFailure,
 } from "@/api";
 import { Account } from "@/components/account/account";
 import { Snippet } from "@/components/common/snippet";
@@ -290,7 +290,7 @@ function ClaudeDesktop() {
 	function change(added: boolean, action: () => Promise<unknown>) {
 		startTransition(async () => {
 			show(added);
-			await attempt(action);
+			await toastFailure(action());
 			await reload();
 		});
 	}

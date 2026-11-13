@@ -1,4 +1,4 @@
-import { safeAsync } from "@xsocial/common";
+import { safe } from "@xsocial/common";
 import { memo, useEffect, useMemo, useState } from "react";
 
 import { coloredOf, highlightPatch, type Token } from "@/highlight";
@@ -78,7 +78,7 @@ function useHighlighted(
 		// A newer patch or language, or the patch gone, cancels what this one would do.
 		let current = true;
 		const settled = setTimeout(async () => {
-			const result = await safeAsync(() => highlightPatch(patch, hunks, language));
+			const result = await safe(() => highlightPatch(patch, hunks, language));
 			if (current && !result.error()) setColored({ hunks, tokens: result.unwrap() });
 		}, SETTLE_MS);
 		return () => {

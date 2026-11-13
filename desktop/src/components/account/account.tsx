@@ -1,6 +1,6 @@
 import { Button } from "@xsocial/ui";
 
-import { type AccountStanding, api, attempt, type User } from "@/api";
+import { type AccountStanding, api, toastFailure, type User } from "@/api";
 import { Details } from "@/components/account/details";
 import { ChangePassword } from "@/components/account/password";
 import { Sessions } from "@/components/account/sessions";
@@ -87,7 +87,7 @@ function SignedIn({ user, reload }: { user: User; reload: () => Promise<void> })
 
 function SignOut() {
 	return (
-		<Button variant="ghost" onClick={() => attempt(api.signOut)}>
+		<Button variant="ghost" onClick={() => toastFailure(api.signOut())}>
 			Sign out
 		</Button>
 	);

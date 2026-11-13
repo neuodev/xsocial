@@ -17,7 +17,7 @@ import {
 import { Button, GrowingText, Menu, Skeleton } from "@xsocial/ui";
 import { Plus, Search } from "lucide-react";
 import { type ReactNode, startTransition, useOptimistic, useState } from "react";
-import { api, attempt, type ContentTag, type IdeaGroup } from "@/api";
+import { api, type ContentTag, type IdeaGroup, toastFailure } from "@/api";
 import { Unavailable } from "@/components/common/unavailable";
 import {
 	type GroupChange,
@@ -79,7 +79,7 @@ export function Ideas() {
 	function regrouping(next: GroupChange, act: () => Promise<unknown>) {
 		startTransition(async () => {
 			change(next);
-			await attempt(act);
+			await toastFailure(act());
 			await reloadGroups();
 		});
 	}
@@ -348,7 +348,7 @@ function Columns({
 		if (groupId === from.groupId && index === from.index) return;
 		const next: Moving = { idea: from.idea, groupId, index };
 		setMoving(next);
-		const saved = await attempt(() => api.moveIdea({ id: from.idea.id, groupId, index }));
+		const saved = await toastFailure(api.moveIdea({ id: from.idea.id, groupId, index }));
 		settle(saved, () => setMoving((current) => keepOther(current, next)));
 	}
 
@@ -359,7 +359,7 @@ function Columns({
 		if (fromIndex === -1 || toIndex === -1 || fromIndex === toIndex) return;
 		const next = arrayMove(ids, fromIndex, toIndex);
 		setOrder(next);
-		const saved = await attempt(() => api.orderIdeaGroups(next));
+		const saved = await toastFailure(api.orderIdeaGroups(next));
 		settle(saved, () => setOrder((current) => keepOther(current, next)));
 	}
 

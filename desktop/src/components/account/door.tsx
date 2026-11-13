@@ -1,6 +1,6 @@
 import { Button, Skeleton } from "@xsocial/ui";
 
-import { api, attempt } from "@/api";
+import { api, toastFailure } from "@/api";
 import { Entry } from "@/components/account/entry";
 import { Welcome } from "@/components/account/welcome";
 import { Create } from "@/components/org/join";
@@ -44,7 +44,7 @@ function SignedInAs({ email }: { email: string }) {
 			Signed in as <span className="text-body">{email}</span> ·{" "}
 			<button
 				type="button"
-				onClick={() => attempt(api.signOut)}
+				onClick={() => toastFailure(api.signOut())}
 				className="cursor-pointer hover:text-ink"
 			>
 				Sign out

@@ -1,4 +1,4 @@
-import { type ActivityCard, safeAsync } from "@xsocial/common";
+import { type ActivityCard, safe } from "@xsocial/common";
 import { useCallback, useEffect, useState } from "react";
 
 import { onEngaged } from "@/messages";
@@ -59,7 +59,7 @@ function leadActivities(count: number): string {
 // none.
 async function answered(answers: number, comments: string[]): Promise<Shown> {
 	if (comments.length === 0) return { state: "ready", answers, cards: [] };
-	const cards = await safeAsync(() => desktop().activitiesForComments(comments));
+	const cards = await safe(() => desktop().activitiesForComments(comments));
 	if (cards.errored()) return { state: "failed", error: cards.error().message };
 	return { state: "ready", answers, cards: cards.unwrap() };
 }

@@ -4,7 +4,6 @@ import type { ReactNode } from "react";
 
 import {
 	api,
-	attempt,
 	ISSUE_PRIORITIES,
 	ISSUE_STATUSES,
 	type Issue,
@@ -17,6 +16,7 @@ import {
 	type Project,
 	type ProjectBrief,
 	type ProjectStatus,
+	toastFailure,
 } from "@/api";
 import { summary } from "@/components/content/board";
 import { dueName, duePresets, overdue } from "@/components/issues/days";
@@ -198,10 +198,14 @@ export function LabelsPicker({
 		const label: IssueLabel = { id: `pending:${name}`, name, createdAt: Date.now() };
 		holdLabels([...labels, label]);
 		holdHas([...has, label]);
-		const made = await attempt(async () => {
+
+		/** Adds the label `name` to the org and puts it on with the ones it has. */
+		async function addLabel() {
 			const { id } = await api.addIssueLabel(name);
 			onChange([...chosen, id]);
-		});
+		}
+
+		const made = await toastFailure(addLabel());
 		if (made) return;
 		dropLabels();
 		dropHas();

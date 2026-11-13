@@ -2,7 +2,7 @@ import { Button, IconButton, Menu, Patch, Skeleton } from "@xsocial/ui";
 import { Pencil, Trash2 } from "lucide-react";
 import { type FormEvent, startTransition, useOptimistic, useState } from "react";
 
-import { api, attempt, type Repository, type Status } from "@/api";
+import { api, type Repository, type Status, toastFailure } from "@/api";
 import { SIZES, setCodeSize, useCodeSize } from "@/code";
 import { Unavailable } from "@/components/common/unavailable";
 import { Block, Group, Row } from "@/components/settings/card";
@@ -73,7 +73,7 @@ export function Github({ status, onChanged }: { status: Status; onChanged: () =>
 	const act: Act = (made, command, onRefused) => {
 		startTransition(async () => {
 			change(made);
-			const done = await attempt(command);
+			const done = await toastFailure(command());
 			if (!done) onRefused?.();
 			await reload();
 		});

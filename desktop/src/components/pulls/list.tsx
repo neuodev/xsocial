@@ -1,5 +1,5 @@
 import { useVirtualizer, type Virtualizer } from "@tanstack/react-virtual";
-import { safeAsync } from "@xsocial/common";
+import { safe } from "@xsocial/common";
 import {
 	coloredOf,
 	colouredExactly,
@@ -482,13 +482,13 @@ async function colour({
 }) {
 	const { patch, language } = asked;
 	if (coloredOf(patch, language) === null) {
-		await safeAsync(() => highlightPatch(patch, hunks, language));
+		await safe(() => highlightPatch(patch, hunks, language));
 		redraw();
 	}
 	if (commits === null || colouredExactly(patch, language)) return;
 	const sides = await sidesOf(file, commits);
 	if (sides === null) return;
-	await safeAsync(() => highlightFromFiles({ patch, hunks, language, sides }));
+	await safe(() => highlightFromFiles({ patch, hunks, language, sides }));
 	redraw();
 }
 

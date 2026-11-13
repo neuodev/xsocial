@@ -1,4 +1,4 @@
-import { safeAsync } from "@xsocial/common";
+import { safe } from "@xsocial/common";
 import { z } from "zod";
 
 import { log } from "@/log";
@@ -110,7 +110,7 @@ async function pageOf(tabId: number): Promise<Captured | null> {
 
 // Reads the page of a LinkedIn tab that has just loaded, and hands it to `onCaptured`.
 export async function readPage({ tabId, onCaptured }: { tabId: number; onCaptured: OnCaptured }) {
-	const page = await safeAsync(() => pageOf(tabId));
+	const page = await safe(() => pageOf(tabId));
 	const request = page.errored() ? null : page.unwrap();
 	if (request === null) return log("warn", "page-unreadable", { tabId });
 	onCaptured({ tabId, request });

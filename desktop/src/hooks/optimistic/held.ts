@@ -7,7 +7,8 @@ import { useState } from "react";
 //
 //   const [chosen, hold, drop] = useHeld(tagIds);
 //   hold([...chosen, id]);                 // checked at once
-//   if (!(await attempt(save))) drop();    // unchecked again on a refusal
+//   const saved = await toastFailure(save());
+//   if (!saved) drop();                    // unchecked again on a refusal
 //
 // | value  | hold     | shows | value then | shows  |
 // | ------ | -------- | ----- | ---------- | ------ |

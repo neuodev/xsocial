@@ -1,6 +1,6 @@
 import { useLatest } from "@xsocial/ui";
 import { useCallback, useEffect, useRef } from "react";
-import { attempt } from "@/api";
+import { toastFailure } from "@/api";
 
 // How long after the last keystroke what is written is saved.
 const SAVE_MS = 600;
@@ -28,7 +28,7 @@ export function useAutosave<T>(save: (value: T) => Promise<unknown>, key: string
 		const waiting = pending.current;
 		pending.current = null;
 		if (waiting === null) return;
-		attempt(() => latest.current(waiting.value));
+		toastFailure(latest.current(waiting.value));
 	}, [key, latest]);
 
 	// What is still waiting is saved as the editor goes.

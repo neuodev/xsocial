@@ -84,7 +84,7 @@ function caughtUp(live: Live | null): Room | null {
 // The room's last save, read by `schema`; null for none, or one that doesn't read.
 function baseOf<T>(saved: string | null, schema: z.ZodType<T>): T | null {
 	if (saved === null) return null;
-	const json = safe((): unknown => JSON.parse(saved));
+	const json = safe(() => JSON.parse(saved));
 	if (json.errored()) return null;
 	const parsed = schema.safeParse(json.unwrap());
 	if (!parsed.success) return null;

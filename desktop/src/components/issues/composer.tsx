@@ -1,4 +1,4 @@
-import { safeAsync } from "@xsocial/common";
+import { safe } from "@xsocial/common";
 import { Button, Dialog, TextEditor } from "@xsocial/ui";
 import { Plus } from "lucide-react";
 import { useState } from "react";
@@ -184,7 +184,7 @@ function Untitled({ shown }: { shown: boolean }) {
 
 // The number of the issue made from `draft`; null when it failed, said in a toast.
 async function madeOrToast(draft: Draft): Promise<number | null> {
-	const result = await safeAsync(() => api.addIssue({ ...draft, title: draft.title.trim() }));
+	const result = await safe(() => api.addIssue({ ...draft, title: draft.title.trim() }));
 	const error = result.error();
 	if (error) {
 		toast(error.message);

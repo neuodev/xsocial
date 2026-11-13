@@ -1,4 +1,4 @@
-import { safeAsync } from "@xsocial/common";
+import { safe } from "@xsocial/common";
 import { z } from "zod";
 
 // What the service worker tells an open side panel:
@@ -16,7 +16,7 @@ const EngagedSchema = z.strictObject({ type: z.literal("engaged") });
 // Tells any open panel. Nothing is listening when no panel is open, which Chrome reports as an
 // error; that is fine, so it is dropped.
 async function announce(message: object): Promise<void> {
-	await safeAsync(() => chrome.runtime.sendMessage(message));
+	await safe(() => chrome.runtime.sendMessage(message));
 }
 
 export async function announceAdded(profile: string): Promise<void> {

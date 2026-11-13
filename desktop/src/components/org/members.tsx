@@ -2,7 +2,7 @@ import { Button, IconButton, Menu, Skeleton } from "@xsocial/ui";
 import { UserMinus } from "lucide-react";
 import { startTransition, useOptimistic } from "react";
 
-import { api, attempt, type Member, ORG_ROLES, type Org, type OrgRole } from "@/api";
+import { api, type Member, ORG_ROLES, type Org, type OrgRole, toastFailure } from "@/api";
 import { Unavailable } from "@/components/common/unavailable";
 import { MemberAvatar } from "@/components/org/avatar";
 import { Block, Group } from "@/components/settings/card";
@@ -58,7 +58,7 @@ function Listed({ members, org, userId, reload }: { members: Member[] } & Listin
 	function remove(user: string) {
 		startTransition(async () => {
 			hide(user);
-			await attempt(() => api.removeMember({ org: org.id, user }));
+			await toastFailure(api.removeMember({ org: org.id, user }));
 			await reload();
 		});
 	}

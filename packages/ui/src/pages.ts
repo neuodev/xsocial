@@ -1,4 +1,4 @@
-import { safeAsync } from "@xsocial/common";
+import { safe } from "@xsocial/common";
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 
 import type { Loaded } from "@/agent/source";
@@ -82,7 +82,7 @@ export function usePages<T>({
 			coalesced(() =>
 				enqueue(async () => {
 					const count = loadedCount(current.current, key);
-					const result = await safeAsync(() => walk(latest.current.load, count));
+					const result = await safe(() => walk(latest.current.load, count));
 					const error = result.error();
 					if (error) {
 						latest.current.report(error.message);
@@ -116,7 +116,7 @@ export function usePages<T>({
 				const now = current.current;
 				if (now === null || now.key !== key || now.loaded.state !== "ready") return;
 				if (now.loaded.data.next !== from) return;
-				const result = await safeAsync(() => latest.current.load(from));
+				const result = await safe(() => latest.current.load(from));
 				const error = result.error();
 				if (error) return latest.current.report(error.message);
 				const walked = appended(now.loaded.data, result.unwrap());

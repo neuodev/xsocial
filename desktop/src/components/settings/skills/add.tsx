@@ -2,7 +2,7 @@ import { Button } from "@xsocial/ui";
 import { Upload } from "lucide-react";
 import { type FormEvent, useState } from "react";
 
-import { api, attempt } from "@/api";
+import { api, toastFailure } from "@/api";
 import { Block, Group, Row } from "@/components/settings/card";
 
 // The ways to add a skill, one row each: a file chosen with the system's picker (the page's
@@ -31,7 +31,7 @@ function FromFile() {
 	const [adding, setAdding] = useState(false);
 	async function pick() {
 		setAdding(true);
-		await attempt(api.pickSkill);
+		await toastFailure(api.pickSkill());
 		setAdding(false);
 	}
 	return (
@@ -53,7 +53,8 @@ function FromGithub() {
 	async function submit(event: FormEvent) {
 		event.preventDefault();
 		setImporting(true);
-		if (await attempt(() => api.importSkill(address))) setAddress("");
+		const imported = await toastFailure(api.importSkill(address));
+		if (imported) setAddress("");
 		setImporting(false);
 	}
 

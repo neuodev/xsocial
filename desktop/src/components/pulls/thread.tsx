@@ -12,7 +12,7 @@ import {
 import { Check, ChevronsDownUp, Highlighter, Pencil, RotateCcw, Trash2 } from "lucide-react";
 import { type FormEvent, type MouseEvent, type ReactNode, useState } from "react";
 
-import { type Annotation, type AnnotationReply, api, attempt } from "@/api";
+import { type Annotation, type AnnotationReply, api, toastFailure } from "@/api";
 import { memberOf, nameOf, type Team } from "@/components/issues/people";
 import { MemberAvatar } from "@/components/org/avatar";
 import { type Annotating, isPending, type Made } from "@/components/pulls/annotating";
@@ -293,7 +293,7 @@ function Comment({
 	if (annotation.body === null) {
 		return <p className="text-body-sm text-mute">Highlighted, without a comment.</p>;
 	}
-	return <Markdown text={annotation.body} openLink={(url) => attempt(() => api.openLink(url))} />;
+	return <Markdown text={annotation.body} openLink={(url) => toastFailure(api.openLink(url))} />;
 }
 
 // What a box shows of a text: the text; for none (nothing written yet, lines only highlighted),
@@ -434,7 +434,7 @@ function ReplyText({
 			/>
 		);
 	}
-	return <Markdown text={reply.body} openLink={(url) => attempt(() => api.openLink(url))} />;
+	return <Markdown text={reply.body} openLink={(url) => toastFailure(api.openLink(url))} />;
 }
 
 // What is written in a box, kept by `key` in `writing` as it is typed, so the box scrolled out of

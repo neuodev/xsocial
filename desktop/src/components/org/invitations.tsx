@@ -1,9 +1,17 @@
-import { safeAsync } from "@xsocial/common";
+import { safe } from "@xsocial/common";
 import { Button, IconButton, Menu, Skeleton } from "@xsocial/ui";
 import { X } from "lucide-react";
 import { type FormEvent, startTransition, useOptimistic, useState } from "react";
 
-import { api, attempt, type Invitation, type Made, ORG_ROLES, type Org, type OrgRole } from "@/api";
+import {
+	api,
+	type Invitation,
+	type Made,
+	ORG_ROLES,
+	type Org,
+	type OrgRole,
+	toastFailure,
+} from "@/api";
 import { Field } from "@/components/account/field";
 import { Snippet } from "@/components/common/snippet";
 import { Unavailable } from "@/components/common/unavailable";
@@ -39,7 +47,7 @@ export function Invitations({ org }: { org: Org }) {
 	function revoke(id: string) {
 		startTransition(async () => {
 			hide(id);
-			await attempt(() => api.revokeInvitation({ org: org.id, id }));
+			await toastFailure(api.revokeInvitation({ org: org.id, id }));
 			await reload();
 		});
 	}
@@ -67,7 +75,7 @@ function Invite({ org }: { org: Org }) {
 	async function make(event: FormEvent) {
 		event.preventDefault();
 		setBusy(true);
-		const result = await safeAsync(() => api.invite({ org: org.id, email, role }));
+		const result = await safe(() => api.invite({ org: org.id, email, role }));
 		setBusy(false);
 		const error = result.error();
 		if (error) return toast(error.message);

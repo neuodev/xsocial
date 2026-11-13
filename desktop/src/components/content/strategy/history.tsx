@@ -11,7 +11,7 @@ import {
 import { RotateCcw, Trash2 } from "lucide-react";
 import { useState } from "react";
 
-import { attempt } from "@/api";
+import { toastFailure } from "@/api";
 import { Unavailable } from "@/components/common/unavailable";
 import { SnapshotsArt } from "@/components/content/strategy/art";
 import { memberOf } from "@/components/issues/people";
@@ -141,7 +141,7 @@ function restoring<T>(
 
 // Deleting a version at once: its row goes as Delete is pressed (`gone`, the ids on their way
 // out), before the API answers; the list then reloads without it as the app says it changed. Back
-// in its place, with a toast saying why (`attempt`), should the API refuse it.
+// in its place, with a toast saying why (`toastFailure`), should the API refuse it.
 //
 //   pressed      → gone: {v2}   the row hidden
 //   API refused  → gone: {}     the row back, a toast
@@ -155,7 +155,7 @@ function useDeleting(onDelete: ((id: string) => Promise<unknown>) | null): {
 	async function deleteAtOnce(id: string) {
 		if (onDelete === null) return;
 		setGone((was) => new Set([...was, id]));
-		const deleted = await attempt(() => onDelete(id));
+		const deleted = await toastFailure(onDelete(id));
 		if (deleted) return;
 		setGone((was) => new Set([...was].filter((each) => each !== id)));
 	}

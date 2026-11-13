@@ -1,14 +1,15 @@
 import { Button } from "@xsocial/ui";
 import { useState } from "react";
 
-import { attempt } from "@/api";
+import { toastFailure } from "@/api";
 
 // A block of text with a button that copies it: a config entry, a command to run.
 export function Snippet({ label, text }: { label: string; text: string }) {
 	const [done, setDone] = useState(false);
 
 	async function copy() {
-		if (await attempt(() => navigator.clipboard.writeText(text))) setDone(true);
+		const copied = await toastFailure(navigator.clipboard.writeText(text));
+		if (copied) setDone(true);
 		setTimeout(() => setDone(false), 2000);
 	}
 

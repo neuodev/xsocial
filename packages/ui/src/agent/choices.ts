@@ -1,4 +1,4 @@
-import { type Referable, type ReferableKind, type ReferencePage, safeAsync } from "@xsocial/common";
+import { type Referable, type ReferableKind, type ReferencePage, safe } from "@xsocial/common";
 
 import type { Command } from "@/agent/commands";
 import type { Reference } from "@/agent/reference";
@@ -185,7 +185,7 @@ async function searched({
 	search: () => Promise<ReferencePage>;
 	report: (error: string) => void;
 }): Promise<ReferencePage> {
-	const page = await safeAsync(search);
+	const page = await safe(search);
 	if (page.errored()) {
 		report(page.error().message);
 		return { found: [], next: null };

@@ -1,4 +1,4 @@
-import { safeAsync } from "@xsocial/common";
+import { safe } from "@xsocial/common";
 import { Chip, EmptyState, GrowingText, Menu, More, Skeleton } from "@xsocial/ui";
 import { Link2, Plus, Quote, Search } from "lucide-react";
 import { type ReactNode, useCallback, useState } from "react";
@@ -6,12 +6,12 @@ import { z } from "zod";
 
 import {
 	api,
-	attempt,
 	type ContentTag,
 	REF_KINDS,
 	type Ref,
 	type RefFilter,
 	type RefKind,
+	toastFailure,
 } from "@/api";
 import { Unavailable } from "@/components/common/unavailable";
 import { Composer, type Opening, openNew } from "@/components/content/drafts/composer";
@@ -94,7 +94,7 @@ export function Refs() {
 		const uploads = files.map((file) => ({ id: crypto.randomUUID(), file }));
 		setUploading((pending) => [...pending, ...uploads]);
 		for (const upload of uploads) {
-			const saved = await safeAsync(() => api.addFileRef(upload.file));
+			const saved = await safe(() => api.addFileRef(upload.file));
 			setUploading((pending) => pending.filter((each) => each.id !== upload.id));
 			if (saved.errored()) toast(saved.error().message);
 			else setOpened(saved.unwrap().id);
@@ -251,7 +251,7 @@ function AddRow() {
 		const words = typed;
 		setPending(words);
 		setTyped("");
-		const saved = await attempt(() => api.addRefs(refs));
+		const saved = await toastFailure(api.addRefs(refs));
 		setPending(null);
 		if (!saved) setTyped(words);
 	}

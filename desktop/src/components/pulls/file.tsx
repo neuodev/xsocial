@@ -1,7 +1,7 @@
 import { Checkbox, MarkdownLine, Segmented } from "@xsocial/ui";
 import { ChevronRight, MessageSquare } from "lucide-react";
 
-import { api, attempt, type ChangedFile } from "@/api";
+import { api, type ChangedFile, toastFailure } from "@/api";
 import { folderOf } from "@/components/pulls/folders";
 import { LinesChanged } from "@/components/pulls/lines";
 import { baseName } from "@/components/pulls/order";
@@ -160,7 +160,7 @@ function Why({ why }: { why: string | null }) {
 	if (why === null) return null;
 	return (
 		<p className="px-3 pb-2 ps-9 text-fg-secondary text-ui">
-			<MarkdownLine text={why} openLink={(url) => attempt(() => api.openLink(url))} />
+			<MarkdownLine text={why} openLink={(url) => toastFailure(api.openLink(url))} />
 		</p>
 	);
 }

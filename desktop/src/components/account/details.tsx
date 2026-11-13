@@ -2,7 +2,7 @@ import { Avatar, Editable, Tooltip } from "@xsocial/ui";
 import { Pencil } from "lucide-react";
 import { startTransition, useOptimistic, useTransition } from "react";
 
-import { api, attempt, pictureOf, type User } from "@/api";
+import { api, pictureOf, toastFailure, type User } from "@/api";
 import { Row } from "@/components/settings/card";
 
 // What the org sees the user by, in the Account group's first rows: their picture, on their disc
@@ -40,12 +40,15 @@ function Picture({ user, reload }: { user: User; reload: () => Promise<void> }) 
 	// The picker is the system's, so the new picture shows once it is up: its `pictureAt`, held
 	// until the account loads again. Cancelled, nothing changes.
 	function change() {
+		/** Opens the system's picker and shows the picture picked, if any. */
+		async function pick() {
+			const picked = await api.pickPicture();
+			if (picked === null) return;
+			startTransition(() => show(picked.pictureAt));
+		}
+
 		startPicking(async () => {
-			await attempt(async () => {
-				const picked = await api.pickPicture();
-				if (picked === null) return;
-				startTransition(() => show(picked.pictureAt));
-			});
+			await toastFailure(pick());
 			await reload();
 		});
 	}
@@ -94,7 +97,7 @@ function EditOverlay() {
 // account loads again with it.
 function Name({ user, reload }: { user: User; reload: () => Promise<void> }) {
 	async function save(name: string): Promise<boolean> {
-		const saved = await attempt(() => api.updateAccount({ name }));
+		const saved = await toastFailure(api.updateAccount({ name }));
 		await reload();
 		return saved;
 	}

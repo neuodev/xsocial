@@ -1,7 +1,7 @@
 import { Button, Skeleton } from "@xsocial/ui";
 import { useState } from "react";
 
-import { api, attempt, type Status, type Update } from "@/api";
+import { api, type Status, toastFailure, type Update } from "@/api";
 import { Unavailable } from "@/components/common/unavailable";
 import { Block, Group, Row } from "@/components/settings/card";
 import type { Loaded } from "@/hooks/command";
@@ -89,7 +89,7 @@ function Ready({ version, newer }: { version: string; newer: string }) {
 
 	async function install() {
 		setInstalling(true);
-		await attempt(api.installUpdate);
+		await toastFailure(api.installUpdate());
 		setInstalling(false);
 	}
 
@@ -120,7 +120,7 @@ function Check({
 
 	async function check() {
 		setChecking(true);
-		await attempt(api.checkForUpdate);
+		await toastFailure(api.checkForUpdate());
 		setChecking(false);
 		onChanged();
 	}

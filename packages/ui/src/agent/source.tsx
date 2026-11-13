@@ -6,7 +6,7 @@ import {
 	type MessageImage,
 	type ReferableKind,
 	type ReferencePage,
-	safeAsync,
+	safe,
 } from "@xsocial/common";
 import {
 	type ComponentType,
@@ -136,7 +136,7 @@ export function useLoad<T>(load: () => Promise<T>, key = ""): Loaded<T> {
 	const reload = useMemo(
 		() =>
 			coalesced(async () => {
-				const result = await safeAsync(() => latestLoad.current());
+				const result = await safe(() => latestLoad.current());
 				const error = result.error();
 				if (error) {
 					if (!failed.current) latestSource.current.report(error.message);
@@ -169,9 +169,14 @@ export function useLoad<T>(load: () => Promise<T>, key = ""): Loaded<T> {
 	return answer.loaded;
 }
 
-// Runs an action, reporting why it failed; resolves with whether it succeeded.
-export async function attempt(source: AgentSource, action: () => Promise<unknown>) {
-	const result = await safeAsync(action);
+/**
+ * Shows the failure of a command as the app's toast (`source.report`), once it settles; true when
+ * it worked, false once the toast said why it didn't.
+ *
+ *   const removed = await toastFailure(source, source.deleteChat(chat.id));
+ */
+export async function toastFailure(source: AgentSource, command: Promise<unknown>) {
+	const result = await safe(command);
 	const error = result.error();
 	if (error) source.report(error.message);
 	return error === undefined;

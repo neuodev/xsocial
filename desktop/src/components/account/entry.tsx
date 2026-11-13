@@ -1,8 +1,8 @@
-import { safeAsync } from "@xsocial/common";
+import { safe } from "@xsocial/common";
 import { Button } from "@xsocial/ui";
 import { type FormEvent, type ReactNode, useState } from "react";
 
-import { api, attempt, type Invited } from "@/api";
+import { api, type Invited, toastFailure } from "@/api";
 import { Field } from "@/components/account/field";
 import { ROLE_LABELS } from "@/components/org/members";
 import { toast } from "@/toasts";
@@ -32,7 +32,7 @@ function SignIn({ onCreate }: { onCreate: () => void }) {
 	async function submit(event: FormEvent) {
 		event.preventDefault();
 		setBusy(true);
-		await attempt(() => api.signIn({ email, password }));
+		await toastFailure(api.signIn({ email, password }));
 		setBusy(false);
 	}
 
@@ -85,7 +85,7 @@ function CodeStep({ onRead, onBack }: { onRead: (read: Read) => void; onBack: ()
 		event.preventDefault();
 		setBusy(true);
 		const typed = code.trim();
-		const result = await safeAsync(() => api.lookUpInvitation(typed));
+		const result = await safe(() => api.lookUpInvitation(typed));
 		setBusy(false);
 		const error = result.error();
 		if (error) return toast(error.message);
@@ -128,7 +128,7 @@ function PasswordStep({ read, onOther }: { read: Read; onOther: () => void }) {
 	async function submit(event: FormEvent) {
 		event.preventDefault();
 		setBusy(true);
-		await attempt(() => api.acceptInvitation({ code, password }));
+		await toastFailure(api.acceptInvitation({ code, password }));
 		setBusy(false);
 	}
 

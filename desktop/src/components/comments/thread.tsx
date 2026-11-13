@@ -20,7 +20,7 @@ import {
 	useState,
 } from "react";
 
-import { api, attempt, type Member } from "@/api";
+import { api, type Member, toastFailure } from "@/api";
 import {
 	type Entry,
 	type Opening,
@@ -135,7 +135,7 @@ function sayingOf({
 		new Promise<boolean>((settled) => {
 			startTransition(async () => {
 				if (spoken !== null) speak(spoken);
-				const done = await attempt(ask);
+				const done = await toastFailure(ask());
 				settled(done);
 				await reload();
 			});
@@ -469,12 +469,12 @@ function Text({
 				label="The comment"
 				format="markdown"
 				focusOnMount
-				save={(body) => attempt(() => talk.edit({ id: comment.id, body }))}
+				save={(body) => toastFailure(talk.edit({ id: comment.id, body }))}
 				onDone={onDone}
 			/>
 		);
 	}
-	return <Markdown text={comment.body} openLink={(url) => attempt(() => api.openLink(url))} />;
+	return <Markdown text={comment.body} openLink={(url) => toastFailure(api.openLink(url))} />;
 }
 
 // What is being written in a box, and sending it: opening a thread, or in reply in the thread

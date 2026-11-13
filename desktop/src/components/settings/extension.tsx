@@ -1,4 +1,4 @@
-import { safeAsync } from "@xsocial/common";
+import { safe } from "@xsocial/common";
 import { Button, Skeleton } from "@xsocial/ui";
 import { useState } from "react";
 
@@ -24,7 +24,7 @@ export function ChromeExtension() {
 	const [folder, setFolder] = useState<string | null>(null);
 
 	async function download() {
-		const saved = await safeAsync(api.downloadExtension);
+		const saved = await safe(api.downloadExtension);
 		if (saved.errored()) return toast(saved.error().message);
 		setFolder(saved.unwrap());
 	}

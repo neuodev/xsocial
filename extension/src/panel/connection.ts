@@ -1,4 +1,4 @@
-import { safeAsync } from "@xsocial/common";
+import { safe } from "@xsocial/common";
 
 import { connect, type Desktop, type Versions } from "@/desktop";
 
@@ -20,7 +20,7 @@ export type Blocked =
 
 // What stops the panel from using the app, or null when nothing does.
 export async function blocked(): Promise<Blocked | null> {
-	const versions = await safeAsync(() => desktop().checkVersion());
+	const versions = await safe(() => desktop().checkVersion());
 	if (versions.errored()) return { state: "failed", error: versions.error().message };
 	if (!versions.unwrap().current) return { state: "outdated", versions: versions.unwrap() };
 	return null;

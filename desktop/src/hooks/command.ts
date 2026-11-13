@@ -1,5 +1,5 @@
 import { listen } from "@tauri-apps/api/event";
-import { safeAsync } from "@xsocial/common";
+import { safe } from "@xsocial/common";
 import { coalesced, onRetry, useLatest } from "@xsocial/ui";
 import { useContext, useEffect, useMemo, useState } from "react";
 
@@ -77,7 +77,7 @@ export function useCommand<T>(
 	const reload = useMemo(
 		() =>
 			coalesced(async () => {
-				const result = await safeAsync(() => latest.current());
+				const result = await safe(() => latest.current());
 				if (shown.current !== key) return;
 				const error = result.error();
 				if (error && quiet) return setAnswer((before) => kept(before, key, error.message));

@@ -1,7 +1,7 @@
 import { Button } from "@xsocial/ui";
 import { type FormEvent, useState } from "react";
 
-import { api, attempt } from "@/api";
+import { api, toastFailure } from "@/api";
 import { Field } from "@/components/account/field";
 
 // The longest org name the server takes (api/src/orgs.rs).
@@ -39,7 +39,7 @@ function Join({ onDone }: { onDone: () => void }) {
 	async function submit(event: FormEvent) {
 		event.preventDefault();
 		setBusy(true);
-		const joined = await attempt(() => api.joinOrg(code.trim()));
+		const joined = await toastFailure(api.joinOrg(code.trim()));
 		setBusy(false);
 		if (!joined) return;
 		setCode("");
@@ -96,7 +96,7 @@ export function Create({ label, onDone }: { label: string; onDone?: () => void }
 	async function submit(event: FormEvent) {
 		event.preventDefault();
 		setBusy(true);
-		const created = await attempt(() => api.createOrg(name));
+		const created = await toastFailure(api.createOrg(name));
 		setBusy(false);
 		if (!created) return;
 		setName("");

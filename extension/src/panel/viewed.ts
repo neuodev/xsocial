@@ -1,4 +1,4 @@
-import { safeAsync } from "@xsocial/common";
+import { safe } from "@xsocial/common";
 import { useCallback, useEffect, useState } from "react";
 
 import type { LeadViews } from "@/desktop";
@@ -63,7 +63,7 @@ export function whenViewed(
 // The leads among the page's viewers; none to ask for when it lists none.
 async function among(viewers: number, profiles: string[]): Promise<Seen> {
 	if (profiles.length === 0) return { state: "ready", viewers, leads: [] };
-	const leads = await safeAsync(() => desktop().profileViewers(profiles));
+	const leads = await safe(() => desktop().profileViewers(profiles));
 	if (leads.errored()) return { state: "failed", error: leads.error().message };
 	return { state: "ready", viewers, leads: leads.unwrap() };
 }

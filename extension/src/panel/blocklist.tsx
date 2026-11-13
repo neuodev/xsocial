@@ -1,4 +1,4 @@
-import { safe, safeAsync } from "@xsocial/common";
+import { safe } from "@xsocial/common";
 import { Button, IconButton, Skeleton, toast } from "@xsocial/ui";
 import { X } from "lucide-react";
 import {
@@ -24,7 +24,7 @@ function useBlocklist() {
 	const [loaded, setLoaded] = useState<Loaded>({ state: "loading" });
 
 	const reload = useCallback(async () => {
-		const read = await safeAsync(() => desktop().listBlocklist());
+		const read = await safe(() => desktop().listBlocklist());
 		if (read.errored()) setLoaded({ state: "failed", error: read.error().message });
 		else setLoaded({ state: "ready", blocked: read.unwrap() });
 	}, []);
@@ -51,7 +51,7 @@ export function Blocklist() {
 	function unblock(url: string) {
 		startTransition(async () => {
 			hide(url);
-			const result = await safeAsync(() => desktop().unblock(url));
+			const result = await safe(() => desktop().unblock(url));
 			if (result.errored()) toast(result.error().message);
 			await reload();
 		});
@@ -82,7 +82,7 @@ function BlockForm({ onBlocked }: { onBlocked: () => void }) {
 		event.preventDefault();
 		const profiles = draft.split(/[\s,]+/).filter((entry) => entry.length > 0);
 		if (profiles.length === 0) return;
-		const result = await safeAsync(() => desktop().block(profiles));
+		const result = await safe(() => desktop().block(profiles));
 		if (result.errored()) return setSaid(result.error().message);
 		setDraft("");
 		setSaid(blockedLine(result.unwrap()));

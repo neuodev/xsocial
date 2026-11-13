@@ -1,4 +1,4 @@
-import { safeAsync } from "@xsocial/common";
+import { safe } from "@xsocial/common";
 import { z } from "zod";
 
 // The page in a tab, as the Xsocial agent gets it when a message mentions "@page": the app keeps
@@ -26,7 +26,7 @@ export type Page = z.infer<typeof PageSchema>;
 //       html: "<html lang=\"en\">…</html>", text: "Jane Doe\nFounder at Acme\n…",
 //       links: [{ text: "Acme", href: "https://www.linkedin.com/company/acme/" }, …] }
 export async function capture(tabId: number): Promise<Page> {
-	const injected = await safeAsync(() =>
+	const injected = await safe(() =>
 		chrome.scripting.executeScript({ target: { tabId }, func: read }),
 	);
 	const error = injected.error();

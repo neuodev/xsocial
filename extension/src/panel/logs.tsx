@@ -1,4 +1,4 @@
-import { safeAsync } from "@xsocial/common";
+import { safe } from "@xsocial/common";
 import { Button, Notice, Skeleton } from "@xsocial/ui";
 import { useCallback, useEffect, useState } from "react";
 
@@ -17,7 +17,7 @@ export function Logs() {
 
 	const refresh = useCallback(async () => {
 		await requestFlush();
-		const counted = await safeAsync(countLogs);
+		const counted = await safe(countLogs);
 		if (counted.errored()) return setError(counted.error().message);
 		setCount(counted.unwrap());
 	}, []);
@@ -28,14 +28,14 @@ export function Logs() {
 
 	async function exportLogs() {
 		await requestFlush();
-		const entries = await safeAsync(readLogs);
+		const entries = await safe(readLogs);
 		if (entries.errored()) return setError(entries.error().message);
 		download(toJsonLines(entries.unwrap()));
 		await refresh();
 	}
 
 	async function clear() {
-		const cleared = await safeAsync(clearLogs);
+		const cleared = await safe(clearLogs);
 		if (cleared.errored()) return setError(cleared.error().message);
 		await refresh();
 	}

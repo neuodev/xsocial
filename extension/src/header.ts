@@ -1,4 +1,4 @@
-import { safeAsync } from "@xsocial/common";
+import { safe } from "@xsocial/common";
 
 import { type Seen, unseen } from "@/desktop";
 import { nameFromTitle } from "@/linkedin";
@@ -81,7 +81,7 @@ export async function seenOn(
 // helpers, so it gathers the raw strings for `details`. Null when the tab is not on LinkedIn or
 // has closed, or the page has no header yet.
 export async function read(tabId: number): Promise<Header | null> {
-	const injected = await safeAsync(() =>
+	const injected = await safe(() =>
 		chrome.scripting.executeScript({
 			target: { tabId },
 			func: () => {

@@ -1,6 +1,6 @@
 import { startTransition, useOptimistic } from "react";
 
-import { attempt } from "@/api";
+import { toastFailure } from "@/api";
 
 // One setting as it shows, and changing it optimistically (AGENTS.md, React): the new value shows
 // at once, `save` asks the app for it (a refusal a toast), then `reload` loads the truth, which the
@@ -27,7 +27,7 @@ export function useSaved<T>({
 	function change(value: T) {
 		startTransition(async () => {
 			show(value);
-			await attempt(() => save(value));
+			await toastFailure(save(value));
 			await reload();
 		});
 	}

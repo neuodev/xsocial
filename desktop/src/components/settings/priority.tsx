@@ -2,7 +2,7 @@ import { IconButton, Pill, Skeleton } from "@xsocial/ui";
 import { ArrowDown, ArrowUp, X } from "lucide-react";
 import { startTransition, useOptimistic } from "react";
 
-import { api, attempt, type Tag } from "@/api";
+import { api, type Tag, toastFailure } from "@/api";
 import { Unavailable } from "@/components/common/unavailable";
 import { Block, Group } from "@/components/settings/card";
 import { type Loaded, useCommand } from "@/hooks/command";
@@ -33,7 +33,7 @@ export function Priority() {
 	function rank(ids: string[]) {
 		startTransition(async () => {
 			show(ids);
-			await attempt(() => api.setPriorityTags(ids));
+			await toastFailure(api.setPriorityTags(ids));
 			await reload();
 		});
 	}

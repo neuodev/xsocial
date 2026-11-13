@@ -2,7 +2,7 @@ import {
 	type ActivityCard,
 	type Engage,
 	type Importance,
-	safeAsync,
+	safe,
 	type ToReview,
 } from "@xsocial/common";
 import { type Loaded, type Pages, toast, usePages } from "@xsocial/ui";
@@ -104,7 +104,7 @@ export function useReview(tab: Tab) {
 				const to = DESTINATIONS[name];
 				setGone((ids) => new Set(ids).add(id));
 				adjust((now) => moved(now, { importance: card.activity.importance, from: tab.shelf, to }));
-				const answer = await safeAsync(() => action(id));
+				const answer = await safe(() => action(id));
 				if (answer.errored()) toast(answer.error().message);
 				recount();
 				await reload();
@@ -125,7 +125,7 @@ export function useReview(tab: Tab) {
 	// again, its card showing the schedules.
 	const schedule: Schedule = useCallback(
 		async (request) => {
-			const answer = await safeAsync(() => desktop().scheduleEngagement(request));
+			const answer = await safe(() => desktop().scheduleEngagement(request));
 			reload();
 			if (answer.errored()) return answer.error().message;
 			return null;
@@ -186,7 +186,7 @@ export function useWaiting(): number | null {
 	const [waiting, setWaiting] = useState<number | null>(null);
 	const read = useCallback(async () => {
 		if (await blocked()) return setWaiting(null);
-		const counts = await safeAsync(() => desktop().countToReview());
+		const counts = await safe(() => desktop().countToReview());
 		if (counts.errored()) return setWaiting(null);
 		setWaiting(waitingOf(counts.unwrap()));
 	}, []);
@@ -209,7 +209,7 @@ function waitingOf(counts: ToReview): number | null {
 function useCounts(): [ToReview | null, () => void, (change: (now: ToReview) => ToReview) => void] {
 	const [counts, setCounts] = useState<ToReview | null>(null);
 	const recount = useCallback(async () => {
-		const answer = await safeAsync(() => desktop().countToReview());
+		const answer = await safe(() => desktop().countToReview());
 		if (answer.errored()) return toast(answer.error().message);
 		setCounts(answer.unwrap());
 	}, []);

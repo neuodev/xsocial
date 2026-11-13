@@ -2,7 +2,7 @@ import { Avatar, IconButton, Skeleton, Unavailable } from "@xsocial/ui";
 import { ExternalLink, Eye, Heart, MessageCircle } from "lucide-react";
 import type { ReactNode } from "react";
 
-import { api, attempt, type Channel, type PostMetrics } from "@/api";
+import { api, type Channel, type PostMetrics, toastFailure } from "@/api";
 import { connectionName } from "@/components/common/connection";
 import { PLATFORM_NAMES } from "@/components/content/channels";
 import { reasonOf, totalsOf, wordsOf } from "@/components/content/drafts/figures";
@@ -104,7 +104,7 @@ function OpenPost({ post }: { post: PostMetrics }) {
 				label={`Open on ${PLATFORM_NAMES[post.platform]}`}
 				size="sm"
 				icon={<ExternalLink aria-hidden="true" />}
-				onClick={() => attempt(() => api.openLink(link))}
+				onClick={() => toastFailure(api.openLink(link))}
 			/>
 		</span>
 	);

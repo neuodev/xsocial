@@ -1,7 +1,7 @@
 import { Button, Dialog } from "@xsocial/ui";
 import { type FormEvent, useState } from "react";
 
-import { api, attempt } from "@/api";
+import { api, toastFailure } from "@/api";
 import { MIN_PASSWORD, NewPassword } from "@/components/account/entry";
 import { Field } from "@/components/account/field";
 import { toastDone } from "@/toasts";
@@ -52,7 +52,7 @@ function PasswordForm({ onChanged }: { onChanged: () => void }) {
 	async function submit(event: FormEvent) {
 		event.preventDefault();
 		setBusy(true);
-		const done = await attempt(() => api.changePassword({ current, password }));
+		const done = await toastFailure(api.changePassword({ current, password }));
 		setBusy(false);
 		if (done) onChanged();
 	}

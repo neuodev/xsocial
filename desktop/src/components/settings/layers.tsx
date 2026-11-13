@@ -18,7 +18,7 @@ import { Button, Editable, IconButton, Skeleton, TextEditor } from "@xsocial/ui"
 import { GripVertical, Trash2 } from "lucide-react";
 import { type FormEvent, startTransition, useOptimistic, useState } from "react";
 
-import { api, attempt, type Layer } from "@/api";
+import { api, type Layer, toastFailure } from "@/api";
 import { Unavailable } from "@/components/common/unavailable";
 import { Block } from "@/components/settings/card";
 import {
@@ -67,7 +67,7 @@ export function RepositoryLayers({ repository }: { repository: string }) {
 	function act(next: Line[]) {
 		startTransition(async () => {
 			show(next);
-			await attempt(() => api.setRepositoryLayers({ repository, layers: savedOf(next) }));
+			await toastFailure(api.setRepositoryLayers({ repository, layers: savedOf(next) }));
 			await reload();
 		});
 	}

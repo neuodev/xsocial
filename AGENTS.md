@@ -78,10 +78,10 @@ turbo, which rebuilds its dependencies first: each is a `turbo.json` task and a 
   shown on hover (`//` only for a one-line aside), in Rust `///` (`//` in bodies, where `///`
   can't sit). Every edge case and calculation gets an example in real values (`4 steps → (1200 −
   2 × 80 − 3 × 60) / 4 = 215 px`); a body too long to document so is split into named functions.
-- Names: a function's says what it does (`askClaude`, `writeJson`; never `attempt`, `keep`); a
-  field, parameter or tool input is one word when one says it, nesting what shares a word
-  (`{ instructions: { md, html } }`, not `instructionsMd`); a map (`Record`, `Map`) is
-  `<value>By<key>`, the value singular (`capByStage`, `PRICE_BY_STAGE`; never `caps`).
+- Names: a function's says the one thing it does (`askClaude`, `toastFailure`; never `attempt`,
+  `keep`, or two things, `runOrToast`); a field, parameter or tool input is one word when one
+  says it, nesting what shares a word (`{ instructions: { md, html } }`, not `instructionsMd`); a
+  map (`Record`, `Map`) is `<value>By<key>`, the value singular (`capByStage`; never `caps`).
 - No magic numbers: one that means something (a threshold, a limit) is a named constant giving
   its unit (`if (gap > MAX_GAP_MONTHS)`); plain arithmetic needs none (`i + 1`).
 - Migrate as you go: much of the code predates these rules (and the TypeScript and React ones).
@@ -193,7 +193,7 @@ on this project are not experienced Rust programmers. When writing or changing R
   (`models/proposals/read.rs`, `page`). The window and the panel load it with `usePages`
   (`@xsocial/ui`; the window's `hooks/pages.ts`), ending with `More`, asking for the next page.
 - Errors not tied to one field show as toasts (`toast()` in `desktop/src/toasts.ts`, which
-  `useCommand` and `attempt` raise for you); something done that shows nowhere else, `toastDone()`.
+  `useCommand` and `toastFailure` raise for you); done showing nowhere else, `toastDone()`.
 - The app bundles its channel's built extension (`bundle.resources` in `tauri.conf.json` and
   `tauri.dev.conf.json`), so `extension/dist` and `extension/dist-dev` must exist before any
   `cargo` command: turbo builds them for `pnpm desktop …`; else run `pnpm extension build`.

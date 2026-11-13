@@ -1,5 +1,5 @@
 import { listen } from "@tauri-apps/api/event";
-import { type Presence, PresenceSchema, safe, safeAsync, ToldSchema } from "@xsocial/common";
+import { type Presence, PresenceSchema, safe, ToldSchema } from "@xsocial/common";
 import { takingTurns, type Wire } from "@xsocial/ui";
 import { z } from "zod";
 
@@ -18,7 +18,7 @@ import { api } from "@/api";
 // edits, which the next update or the socket coming back carries anyway.
 export const wire: Wire = {
 	say: (said) => {
-		void safeAsync(() => api.say(said));
+		void safe(() => api.say(said));
 	},
 	hear: (listener) =>
 		stopping(

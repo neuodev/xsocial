@@ -1,8 +1,8 @@
-import { safeAsync } from "@xsocial/common";
+import { safe } from "@xsocial/common";
 import { type Embed, useLatest } from "@xsocial/ui";
 import { useRef, useState } from "react";
 
-import { api, attempt, type Publication, type PublicationChange } from "@/api";
+import { api, type Publication, type PublicationChange, toastFailure } from "@/api";
 import {
 	changeOf,
 	newOf,
@@ -82,7 +82,7 @@ export function useDraft({
 		const next = queue.current.then(async () => {
 			if (gone.current) return;
 			setBusy((count) => count + 1);
-			const done = await safeAsync(task);
+			const done = await safe(task);
 			setBusy((count) => count - 1);
 			if (done.errored()) throw done.error();
 			const answer = done.unwrap();
@@ -148,7 +148,7 @@ export function useDraft({
 	// Files of the library put in: into the draft, one by one; waiting, before it is made (each
 	// once).
 	function addFiles(embeds: Embed[]) {
-		attempt(() =>
+		toastFailure(
 			run(async () => {
 				const now = current.current.saved;
 				const ids = embeds.map((embed) => embed.id);
@@ -171,11 +171,11 @@ export function useDraft({
 	function removeMedium(mediaId: string) {
 		const now = current.current.saved;
 		if (now === null) return;
-		attempt(() => run(() => api.removePublicationMedium({ id: now.id, mediaId })));
+		toastFailure(run(() => api.removePublicationMedium({ id: now.id, mediaId })));
 	}
 
 	function removeWaiting(assetId: string) {
-		attempt(() =>
+		toastFailure(
 			run(async () => {
 				wait(current.current.waiting.filter((id) => id !== assetId));
 				return null;
@@ -201,7 +201,7 @@ export function useDraft({
 		const now = current.current.saved;
 		if (now === null) return true;
 		await queue.current;
-		const deleted = await attempt(() => api.deletePublication(now.id));
+		const deleted = await toastFailure(api.deletePublication(now.id));
 		if (deleted) gone.current = true;
 		return deleted;
 	}
@@ -211,7 +211,7 @@ export function useDraft({
 	// saved before the last pause. Whether it went (a refusal is a toast: a time passed, a limit
 	// broken).
 	function send(sending: Sending): Promise<boolean> {
-		return attempt(() =>
+		return toastFailure(
 			run(async () => {
 				const made = await persist(current.current.written);
 				if (made !== null) keep(made);

@@ -14,7 +14,7 @@ import { ChevronLeft, ChevronRight } from "lucide-react";
 import { useState } from "react";
 import { z } from "zod";
 
-import { api, attempt, type Listed, type Span } from "@/api";
+import { api, type Listed, type Span, toastFailure } from "@/api";
 import { Unavailable } from "@/components/common/unavailable";
 import {
 	movedTo,
@@ -80,7 +80,7 @@ export function Calendar({ onOpen }: { onOpen: (id: string) => void }) {
 		}
 		// Shown there at once; refused, it goes back, its toast saying why.
 		setMoving({ id, at });
-		const moved = await attempt(() => api.schedulePublication({ id, at }));
+		const moved = await toastFailure(api.schedulePublication({ id, at }));
 		if (!moved) setMoving(null);
 	}
 

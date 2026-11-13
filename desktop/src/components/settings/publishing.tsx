@@ -1,4 +1,4 @@
-import { safeAsync } from "@xsocial/common";
+import { safe } from "@xsocial/common";
 import { Avatar, Button, Skeleton, Switch } from "@xsocial/ui";
 import { useEffect, useState } from "react";
 
@@ -254,7 +254,7 @@ function useAccounts(source: string | null): Loaded<Linkedin[]> {
 
 // Asks Publora for the accounts; a failure (a wrong key, no network) is raised as a toast.
 async function loadAccounts(): Promise<Loaded<Linkedin[]>> {
-	const result = await safeAsync(api.publoraConnections);
+	const result = await safe(api.publoraConnections);
 	const error = result.error();
 	if (!error) return { state: "ready", data: result.unwrap() };
 	toast(error.message);

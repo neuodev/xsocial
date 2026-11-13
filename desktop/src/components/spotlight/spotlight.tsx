@@ -1,4 +1,4 @@
-import { safeAsync } from "@xsocial/common";
+import { safe } from "@xsocial/common";
 import {
 	isMac,
 	isShortcut,
@@ -21,7 +21,7 @@ import {
 import { useEffect, useState } from "react";
 import { z } from "zod";
 
-import { api, attempt } from "@/api";
+import { api, toastFailure } from "@/api";
 import type { Tab } from "@/components/navigation";
 import { PageIcon, TabIcon } from "@/components/sidebar";
 import { found, PLACES, type Place } from "@/components/spotlight/places";
@@ -172,7 +172,7 @@ function useThings(
 		if (wanted === null) return;
 		let current = true;
 		const settled = setTimeout(async () => {
-			const page = await safeAsync(() => api.searchReferences({ query: words, kind, from: null }));
+			const page = await safe(() => api.searchReferences({ query: words, kind, from: null }));
 			if (!current) return;
 			const things = page.errored() ? [] : page.unwrap().found.filter(isThing);
 			setFound({ for: wanted, things });
@@ -306,10 +306,12 @@ function openThing(
 	if (thing.kind === "idea") return request({ kind: "idea", id: thing.id, page: "ideas" });
 	if (thing.kind === "lead") return request({ kind: "lead", id: thing.id, page: "leads" });
 	if (thing.kind === "publication") {
-		attempt(async () => {
+		/** Reads the post for its status, then opens it on the page where it stands. */
+		async function openPublication() {
 			const post = await api.publication(thing.id);
 			request({ kind: "publication", id: thing.id, page: postPageOf(post.status) });
-		});
+		}
+		toastFailure(openPublication());
 		return;
 	}
 	const page = pageOfThing(thing);

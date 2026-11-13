@@ -61,7 +61,7 @@ import {
 } from "react";
 import { z } from "zod";
 
-import { type AccountStanding, api, attempt, type Status } from "@/api";
+import { type AccountStanding, api, type Status, toastFailure } from "@/api";
 import {
 	type ActivityView,
 	type ContentPage,
@@ -481,7 +481,7 @@ function UpdateNow({ status }: { status: Loaded<Status> }) {
 	const installing = asked || update.state === "installing";
 	async function install() {
 		setAsked(true);
-		await attempt(api.installUpdate);
+		await toastFailure(api.installUpdate());
 		setAsked(false);
 	}
 	// Collapsed, its icon alone, ringed in the accent blue, its label in its tooltip.
