@@ -1,9 +1,14 @@
-//! Accounts: an email address and a password's Argon2id hash (password.rs).
+//! Accounts: an email address, a password's Argon2id hash (password.rs), and the name the org
+//! sees them by (names.rs), which starts as the email's local part:
+//!
+//! | email            | name     | password            |
+//! | ---------------- | -------- | ------------------- |
+//! | jane@example.com | Jane Doe | $argon2id$v=19$m=…  |
 
 use serde::Deserialize;
 use worker::{D1PreparedStatement, D1Type};
 
-use super::{Db, ms};
+use super::{Db, ms, optional};
 
 pub struct Users<'a> {
     pub(super) db: &'a Db,
@@ -14,6 +19,7 @@ pub struct Users<'a> {
 pub struct User {
     pub id: String,
     pub email: String,
+    pub name: String,
     /// The PHC string, never sent anywhere.
     pub password: String,
 }
@@ -23,7 +29,7 @@ impl Users<'_> {
     pub async fn by_email(&self, email: &str) -> worker::Result<Option<User>> {
         self.db
             .statement(
-                "SELECT id, email, password FROM users WHERE email = ?1",
+                "SELECT id, email, name, password FROM users WHERE email = ?1",
                 &[D1Type::Text(email)],
             )?
             .first(None)
@@ -34,7 +40,7 @@ impl Users<'_> {
     pub async fn by_id(&self, id: &str) -> worker::Result<Option<User>> {
         self.db
             .statement(
-                "SELECT id, email, password FROM users WHERE id = ?1",
+                "SELECT id, email, name, password FROM users WHERE id = ?1",
                 &[D1Type::Text(id)],
             )?
             .first(None)
@@ -51,12 +57,13 @@ impl Users<'_> {
         now: i64,
     ) -> worker::Result<D1PreparedStatement> {
         self.db.statement(
-            "INSERT INTO users (id, email, password, created_at, updated_at)
-             SELECT ?1, ?2, ?3, ?4, ?4 FROM invitations
-             WHERE id = ?5 AND accepted_at IS NULL AND revoked_at IS NULL AND expires_at > ?4",
+            "INSERT INTO users (id, email, name, password, created_at, updated_at)
+             SELECT ?1, ?2, ?3, ?4, ?5, ?5 FROM invitations
+             WHERE id = ?6 AND accepted_at IS NULL AND revoked_at IS NULL AND expires_at > ?5",
             &[
                 D1Type::Text(new.id),
                 D1Type::Text(new.email),
+                D1Type::Text(new.name),
                 D1Type::Text(new.password),
                 ms(now),
                 D1Type::Text(invitation),
@@ -76,12 +83,34 @@ impl Users<'_> {
             &[D1Type::Text(id), D1Type::Text(password), ms(now)],
         )
     }
+
+    /// Changes what `change` gives of the account `id` at `now`, each field left out kept
+    /// (`coalesce(null, name)` is the name it had): `{ name: Some("Jane Doe") }` renames it.
+    /// A field joins `UserChange` and this statement together, as `?2` does for the name.
+    pub async fn update(&self, id: &str, change: &UserChange<'_>, now: i64) -> worker::Result<()> {
+        self.db
+            .statement(
+                "UPDATE users SET name = coalesce(?2, name), updated_at = ?3 WHERE id = ?1",
+                &[D1Type::Text(id), optional(change.name), ms(now)],
+            )?
+            .run()
+            .await?;
+        Ok(())
+    }
+}
+
+/// What changes of an account (accounts.rs, `update`), checked by the caller; `None` keeps it.
+pub struct UserChange<'a> {
+    /// As `names::check` gives it: "Jane Doe".
+    pub name: Option<&'a str>,
 }
 
 /// An account about to be created.
 pub struct NewUser<'a> {
     pub id: &'a str,
     pub email: &'a str,
+    /// Its email's local part (`names::from_email`), until its user changes it.
+    pub name: &'a str,
     /// The PHC string.
     pub password: &'a str,
 }

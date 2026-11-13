@@ -1,5 +1,6 @@
 //! The account actions (routes.rs): reading an invitation's code, creating an account with it,
-//! signing in and out, the user's sessions, and changing one's password (docs/cloud.md, §3).
+//! signing in and out, the user's sessions, and changing one's password or name (docs/cloud.md,
+//! §3).
 //!
 //! Bodies and answers are JSON, their fields camelCase. An invitation is made out to one email,
 //! so creating an account takes only its code and a password: the code is read first, to show
@@ -11,12 +12,15 @@
 //! 200                          { "email": "jane@example.com", "org": { "id": "…", "name": "Acme" },
 //!                                "role": "member", "hasAccount": false }
 //! POST /v1/accounts            { "code": "04821", "password": "…", "device": "Jane's Mac" }
-//! 201                          { "token": "q3Z…", "user": { "id": "…", "email": "jane@example.com" },
-//!                                "orgId": "…" }
+//! 201                          { "token": "q3Z…", "user": { "id": "…", "email": "jane@example.com",
+//!                                "name": "jane" }, "orgId": "…" }
+//! PUT /v1/me                   { "name": "Jane Doe" }
+//! 200                          { "id": "…", "email": "jane@example.com", "name": "Jane Doe" }
 //! ```
 
 use serde::{Deserialize, Serialize};
-use worker::{Request, Response};
+use worker::{Request, Response, console_error};
+use xsocial_core::changes::Topic;
 
 use crate::Call;
 use crate::auth;
@@ -25,8 +29,8 @@ use crate::models::invitations::{Invitation, Standing};
 use crate::models::members::Role;
 use crate::models::sessions::Listed;
 use crate::models::throttles::{code_key, email_key, ip_key};
-use crate::models::users::NewUser;
-use crate::{email, password, random, secrets, throttle};
+use crate::models::users::{NewUser, User, UserChange};
+use crate::{email, names, object, password, random, secrets, throttle};
 
 /// `POST /v1/accounts`: the account's email is its invitation's.
 #[derive(Deserialize)]
@@ -90,11 +94,32 @@ struct Started {
     org_id: Option<String>,
 }
 
+/// `PUT /v1/me`: the details to change, each `None` (left out) kept. A new one is a field here,
+/// checked in `update`, and in `UserChange` (models/users.rs).
+#[derive(Deserialize)]
+#[serde(deny_unknown_fields)]
+struct AccountChange {
+    name: Option<String>,
+}
+
 /// Who is signed in.
 #[derive(Serialize)]
 struct Account {
     id: String,
     email: String,
+    /// What the org sees them by (names.rs).
+    name: String,
+}
+
+impl From<User> for Account {
+    /// The account as its user sees it: all but the password's hash.
+    fn from(user: User) -> Self {
+        Account {
+            id: user.id,
+            email: user.email,
+            name: user.name,
+        }
+    }
 }
 
 /// The user's sessions, the one asking marked `current`.
@@ -153,9 +178,12 @@ pub async fn create(request: &mut Request, call: &Call<'_>) -> Result<Response, 
     let session = random::id()?;
     let token = secrets::token()?;
     let stored = password::hash(&body.password, &random::bytes()?)?;
+    // Named by its email until its user changes it: jane@acme.com → "jane".
+    let name = names::from_email(&email);
     let new = NewUser {
         id: &user,
         email: &email,
+        name: &name,
         password: &stored,
     };
 
@@ -184,7 +212,11 @@ pub async fn create(request: &mut Request, call: &Call<'_>) -> Result<Response, 
         201,
         &Started {
             token: token.text,
-            user: Account { id: user, email },
+            user: Account {
+                id: user,
+                email,
+                name,
+            },
             org_id: invitation.org_id,
         },
     )?)
@@ -240,10 +272,7 @@ pub async fn sign_in(request: &mut Request, call: &Call<'_>) -> Result<Response,
         201,
         &Started {
             token: token.text,
-            user: Account {
-                id: user.id,
-                email: user.email,
-            },
+            user: Account::from(user),
             org_id: None,
         },
     )?)
@@ -252,13 +281,59 @@ pub async fn sign_in(request: &mut Request, call: &Call<'_>) -> Result<Response,
 /// `GET /v1/me`: who is signed in.
 pub async fn me(request: &mut Request, call: &Call<'_>) -> Result<Response, Refusal> {
     let signed = auth::signed_in(request, call.db, call.now).await?;
-    Ok(http::json(
-        200,
-        &Account {
-            id: signed.user,
-            email: signed.email,
-        },
-    )?)
+    let user = account(call, &signed.user).await?;
+    Ok(http::json(200, &Account::from(user))?)
+}
+
+/// `PUT /v1/me`: changes the user's details, each one left out kept, and answers the account as
+/// `GET /v1/me` does: `{ "name": "  Jane Doe " }` renames them "Jane Doe"; `{}` changes nothing.
+/// A 400 for a blank name or one over 100 characters, or a field it doesn't know. Each of their
+/// orgs' desktops is told its members changed, to show the new details.
+pub async fn update(request: &mut Request, call: &Call<'_>) -> Result<Response, Refusal> {
+    let signed = auth::signed_in(request, call.db, call.now).await?;
+    let body: AccountChange = http::body(request).await?;
+
+    // Each field given, checked: a name trimmed, in 1 to 100 characters.
+    let name = body
+        .name
+        .map(|name| names::check(&name))
+        .transpose()
+        .map_err(|problem| Refusal::bad_request(problem.message()))?;
+
+    let change = UserChange {
+        name: name.as_deref(),
+    };
+    call.db
+        .users()
+        .update(&signed.user, &change, call.now)
+        .await?;
+    tell_orgs(call, &signed.user).await?;
+
+    let user = account(call, &signed.user).await?;
+    Ok(http::json(200, &Account::from(user))?)
+}
+
+/// Tells each org `user` belongs to that its members changed. One that can't be told is only
+/// logged: its desktops show the old details until its members next change.
+async fn tell_orgs(call: &Call<'_>, user: &str) -> Result<(), Refusal> {
+    for org in call.db.orgs().of_user(user).await? {
+        if let Err(error) = object::tell_changed(call.objects, &org.id, &[Topic::Members]).await {
+            console_error!(
+                "org {}'s desktops weren't told of a member's new details: {error}",
+                org.id
+            );
+        }
+    }
+    Ok(())
+}
+
+/// The account `user`, signed in; gone since (removed while asking), a 401.
+async fn account(call: &Call<'_>, user: &str) -> Result<User, Refusal> {
+    call.db
+        .users()
+        .by_id(user)
+        .await?
+        .ok_or_else(Refusal::signed_out)
 }
 
 /// `GET /v1/sessions`: the user's open sessions, the most recently used first.
@@ -310,12 +385,7 @@ pub async fn change_password(request: &mut Request, call: &Call<'_>) -> Result<R
     let keys = throttle_keys(Some(&signed.email), call.ip.as_deref());
     hold_back(call, &keys).await?;
 
-    let user = call
-        .db
-        .users()
-        .by_id(&signed.user)
-        .await?
-        .ok_or_else(Refusal::signed_out)?;
+    let user = account(call, &signed.user).await?;
     if !password::verify(&body.current, &user.password) {
         let refusal = Refusal::new(403, "The current password is incorrect.");
         return Err(failed(call, &keys, refusal).await?);
