@@ -193,6 +193,8 @@ export const LeadSchema = z.strictObject({
 	removedAt: z.int().nullable(),
 	// When its owner archived it: off the list, out of runs and the review; null while on it.
 	archivedAt: z.int().nullable(),
+	// The org's lead tags it has, by id, in no order.
+	tagIds: z.array(z.string()),
 });
 
 export type Lead = z.infer<typeof LeadSchema>;

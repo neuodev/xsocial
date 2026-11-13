@@ -8,6 +8,7 @@ pub mod annotations;
 pub mod assets;
 pub mod blocks;
 pub mod bulk;
+pub mod companies;
 pub mod content;
 pub mod diffs;
 pub mod drafting;
@@ -26,6 +27,7 @@ pub mod references;
 pub mod refs;
 pub mod skills;
 pub mod strategy;
+pub mod tagging;
 
 use std::fmt;
 use std::path::{Path, PathBuf};

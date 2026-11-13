@@ -29,6 +29,10 @@ pub struct Lead {
     /// When its owner archived it: off the list, out of runs and their review, listed under
     /// Archived until unarchived. `None` while on the list.
     pub archived_at: Option<i64>,
+    /// The org's lead tags it has (models/tagging.rs), by id, in no order; none from an API
+    /// that tags no leads yet.
+    #[serde(default)]
+    pub tag_ids: Vec<String>,
 }
 
 /// One profile's [`Details`], as `add_leads` takes them alongside its list of profiles: the

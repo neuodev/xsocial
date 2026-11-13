@@ -33,6 +33,7 @@ const lead = (slug: string): Lead => ({
 	createdAt: 1791000000000,
 	removedAt: null,
 	archivedAt: null,
+	tagIds: [],
 });
 
 describe("profilesKey", () => {

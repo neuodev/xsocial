@@ -12,6 +12,7 @@
 pub mod activities;
 pub mod blocklist;
 pub mod chats;
+pub mod companies;
 pub mod engagements;
 pub mod folders;
 pub mod images;
@@ -27,6 +28,7 @@ pub mod runs;
 pub mod schedules;
 pub mod scrapes;
 pub mod settings;
+pub mod tagging;
 pub mod tags;
 pub mod viewings;
 

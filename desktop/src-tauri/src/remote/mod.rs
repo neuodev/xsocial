@@ -14,6 +14,7 @@ pub mod assets;
 pub mod channels;
 pub mod chats;
 pub mod collection;
+pub mod companies;
 pub mod diffs;
 pub mod engagements;
 pub mod github;
@@ -32,6 +33,7 @@ pub mod schedules;
 pub mod settings;
 pub mod skills;
 pub mod strategy;
+pub mod tagging;
 pub mod tags;
 pub mod views;
 
@@ -90,6 +92,19 @@ impl Remote {
         body: Value,
     ) -> Result<Option<T>, Error> {
         match self.call(Method::PUT, path, Some(body)).await {
+            Err(Refused::NotFound(_)) => Ok(None),
+            answer => self.account.checked(answer).map(Some),
+        }
+    }
+
+    /// `POST` `body` to the org's `path`, `None` when what it names isn't there (404): leads
+    /// linked to a company removed meanwhile.
+    pub async fn post_or_missing<T: DeserializeOwned>(
+        &self,
+        path: &str,
+        body: Value,
+    ) -> Result<Option<T>, Error> {
+        match self.call(Method::POST, path, Some(body)).await {
             Err(Refused::NotFound(_)) => Ok(None),
             answer => self.account.checked(answer).map(Some),
         }
