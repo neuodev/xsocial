@@ -46,6 +46,9 @@ const card = cva(
 //       │ Activity │
 //       └──────────┘
 //
+// With `side` "bottom", it hangs under the element, for one at the top of a card, such as a
+// dialog's ×, as Linear's.
+//
 // Base UI runs the behaviour: the delay, the position (flipped when there is no room above),
 // and the `aria-describedby` that reads it to screen readers. `children` is the one element it
 // describes, such as a button, which receives the trigger's props.
@@ -61,7 +64,7 @@ export function Tooltip({
 	hint?: string;
 	points?: readonly string[];
 	keys?: readonly string[];
-	side?: "top" | "right";
+	side?: "top" | "right" | "bottom";
 	children: ReactElement;
 }) {
 	return (
