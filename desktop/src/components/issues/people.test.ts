@@ -1,3 +1,4 @@
+import { UserIdSchema } from "@xsocial/common";
 import { describe, expect, it } from "vitest";
 
 import type { Member } from "@/api";
@@ -5,7 +6,14 @@ import { memberOf, nameOf, ordered } from "@/components/issues/people";
 
 function member(userId: string, name: string): Member {
 	const email = `${userId}@acme.com`;
-	return { userId, email, name, pictureAt: null, role: "member", createdAt: 1 };
+	return {
+		userId: UserIdSchema.parse(userId),
+		email,
+		name,
+		pictureAt: null,
+		role: "member",
+		createdAt: 1,
+	};
 }
 
 const jane = member("u1", "Jane Doe");
@@ -29,7 +37,7 @@ describe("memberOf", () => {
 
 describe("ordered", () => {
 	it("puts the member asking first, the rest by name", () => {
-		expect(ordered([jane, omar, lina], "u2")).toEqual([omar, jane, lina]);
+		expect(ordered([jane, omar, lina], UserIdSchema.parse("u2"))).toEqual([omar, jane, lina]);
 		expect(ordered([omar, jane], null)).toEqual([jane, omar]);
 	});
 });

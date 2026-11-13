@@ -1,3 +1,4 @@
+import type { LeadId } from "@xsocial/common";
 import { AgentIcon, GrowingText, IconButton, Skeleton, useAgent } from "@xsocial/ui";
 import { Pencil, Plus, Trash2 } from "lucide-react";
 import { startTransition, useOptimistic, useState } from "react";
@@ -168,7 +169,7 @@ function EditNote({ note, onNote, onDone }: { note: Note; onNote: Noting; onDone
  * "+ Add a note…", quiet: Enter adds what was written, listed at once, and clears the line for
  * the next; Escape clears it.
  */
-function AddNote({ leadId, onNote }: { leadId: string; onNote: Noting }) {
+function AddNote({ leadId, onNote }: { leadId: LeadId; onNote: Noting }) {
 	const [text, setText] = useState("");
 
 	/** Lists the note written at once, clears the line, and adds it; only spaces, nothing. */

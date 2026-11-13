@@ -1,3 +1,4 @@
+import type { OrgId, UserId } from "@xsocial/common";
 import { createContext, useContext } from "react";
 
 import { type AccountStanding, api, type Member } from "@/api";
@@ -10,7 +11,7 @@ import { type Loaded, useCommand } from "@/hooks/command";
 // ideas' issues, loads the account too (`useOwnTeam`) and hands the team down (`TeamContext`).
 
 // Who is signed in, and the org they work in; null while signed out or out of reach.
-export function signedOf(account: AccountStanding): { me: string; org: string | null } | null {
+export function signedOf(account: AccountStanding): { me: UserId; org: OrgId | null } | null {
 	if (account.state !== "signed-in") return null;
 	return { me: account.user.id, org: account.org };
 }
@@ -50,7 +51,7 @@ export function loadedTeam(team: Loaded<Team>): Team | null {
 }
 
 // The org's members; none while there is no org to have them.
-async function membersOf(org: string | null): Promise<Member[]> {
+async function membersOf(org: OrgId | null): Promise<Member[]> {
 	if (org === null) return [];
 	return api.orgMembers(org);
 }

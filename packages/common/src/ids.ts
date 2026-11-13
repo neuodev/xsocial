@@ -3,52 +3,58 @@ import { z } from "zod";
 /**
  * Every id, branded by its kind (AGENTS.md, TypeScript): a distinct type, so a `LeadId` cannot be
  * passed where an `IdeaId` is expected, nor any plain string, and the only way to one from a
- * string is through its schema, which checks it once where it enters (an answer, a row, an
- * event). The app and the API make each a UUID v4 (`db.rs`'s `new_id`, the API's `random.rs`).
+ * string is through its schema, where it enters (an answer, a row, an event).
  *
- *   LeadIdSchema.parse("6f1c…-4…")  → a LeadId
- *   LeadIdSchema.parse("jane")      → throws: not a UUID
+ * Its text is not checked: the app and the API make every id (mostly UUIDs, from `db.rs`'s
+ * `new_id` and the API's `random.rs`, but not all: sessions and chats have their own), and a
+ * check that turned one down would fail the whole answer it came in. Only an empty one is refused.
+ *
+ *   LeadIdSchema.parse("6f1c3a2e-…")  → a LeadId
+ *   LeadIdSchema.parse("")            → throws: empty
  *
  * Kinds are added as code comes to read them; a new one follows the same two lines.
  */
 
+/** An id's text: never empty. */
+const ID = z.string().min(1);
+
 /** A member of Xsocial, across their orgs. */
-export const UserIdSchema = z.uuid().brand("UserId");
-export const OrgIdSchema = z.uuid().brand("OrgId");
+export const UserIdSchema = ID.brand("UserId");
+export const OrgIdSchema = ID.brand("OrgId");
 /** A device signed in to an account. */
-export const SessionIdSchema = z.uuid().brand("SessionId");
-export const InvitationIdSchema = z.uuid().brand("InvitationId");
+export const SessionIdSchema = ID.brand("SessionId");
+export const InvitationIdSchema = ID.brand("InvitationId");
 
 /** A LinkedIn profile the org follows. */
-export const LeadIdSchema = z.uuid().brand("LeadId");
+export const LeadIdSchema = ID.brand("LeadId");
 /** What the user taught Claude about engaging with a lead. */
-export const NoteIdSchema = z.uuid().brand("NoteId");
+export const NoteIdSchema = ID.brand("NoteId");
 /** A lead's post, comment or reaction, collected once. */
-export const ActivityIdSchema = z.uuid().brand("ActivityId");
+export const ActivityIdSchema = ID.brand("ActivityId");
 /** What Claude suggested for an activity. */
-export const ProposalIdSchema = z.uuid().brand("ProposalId");
+export const ProposalIdSchema = ID.brand("ProposalId");
 /** One part of an engagement the app sends through Publora. */
-export const ScheduleIdSchema = z.uuid().brand("ScheduleId");
+export const ScheduleIdSchema = ID.brand("ScheduleId");
 /** One monitor run. */
-export const RunIdSchema = z.uuid().brand("RunId");
+export const RunIdSchema = ID.brand("RunId");
 
-export const IdeaIdSchema = z.uuid().brand("IdeaId");
+export const IdeaIdSchema = ID.brand("IdeaId");
 /** A lane of the Ideas board. */
-export const IdeaGroupIdSchema = z.uuid().brand("IdeaGroupId");
+export const IdeaGroupIdSchema = ID.brand("IdeaGroupId");
 /** A tag of the org's content: ideas, refs, assets, posts. */
-export const ContentTagIdSchema = z.uuid().brand("ContentTagId");
+export const ContentTagIdSchema = ID.brand("ContentTagId");
 /** Something the org saved to learn from for its own posts. */
-export const RefIdSchema = z.uuid().brand("RefId");
+export const RefIdSchema = ID.brand("RefId");
 /** A file of the org's library. */
-export const AssetIdSchema = z.uuid().brand("AssetId");
+export const AssetIdSchema = ID.brand("AssetId");
 
-export const IssueIdSchema = z.uuid().brand("IssueId");
-export const IssueLabelIdSchema = z.uuid().brand("IssueLabelId");
-export const ProjectIdSchema = z.uuid().brand("ProjectId");
+export const IssueIdSchema = ID.brand("IssueId");
+export const IssueLabelIdSchema = ID.brand("IssueLabelId");
+export const ProjectIdSchema = ID.brand("ProjectId");
 /** A GitHub repository the agent reads. */
-export const RepositoryIdSchema = z.uuid().brand("RepositoryId");
+export const RepositoryIdSchema = ID.brand("RepositoryId");
 /** A chat with the agent. */
-export const ChatIdSchema = z.uuid().brand("ChatId");
+export const ChatIdSchema = ID.brand("ChatId");
 
 export type UserId = z.infer<typeof UserIdSchema>;
 export type OrgId = z.infer<typeof OrgIdSchema>;

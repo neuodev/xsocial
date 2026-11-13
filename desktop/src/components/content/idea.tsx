@@ -1,5 +1,6 @@
 import { useSortable } from "@dnd-kit/sortable";
 import { CSS } from "@dnd-kit/utilities";
+import type { IdeaId } from "@xsocial/common";
 import { IconButton } from "@xsocial/ui";
 import { cva } from "class-variance-authority";
 import { Trash2 } from "lucide-react";
@@ -49,7 +50,7 @@ export function IdeaCard({
 	/** The org's content tags, to pick from. */
 	tags: ContentTag[];
 	/** Opens an idea on its page. */
-	onOpen: (id: string) => void;
+	onOpen: (id: IdeaId) => void;
 }) {
 	/** What dragging the card carries, for the board to move it (ideas.tsx). */
 	const carried: Dragged = { type: "idea", groupId: idea.groupId, index, idea };

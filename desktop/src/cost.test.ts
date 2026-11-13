@@ -1,3 +1,4 @@
+import { RunIdSchema } from "@xsocial/common";
 import { describe, expect, it } from "vitest";
 
 import { monthlyCeiling, quietChecks, totalSpent } from "@/cost";
@@ -24,7 +25,8 @@ describe("monthlyCeiling", () => {
 
 describe("totalSpent", () => {
 	it("adds up what each run spent", () => {
-		const run = (spentUsd: number) => ({ runId: "run", startedAt: 1, spentUsd });
+		const runId = RunIdSchema.parse("run");
+		const run = (spentUsd: number) => ({ runId, startedAt: 1, spentUsd });
 
 		expect(totalSpent([run(0.3), run(1.2)])).toBeCloseTo(1.5);
 		expect(totalSpent([])).toBe(0);

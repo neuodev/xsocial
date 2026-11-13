@@ -1,6 +1,7 @@
 import { z } from "zod";
 
 import { IMPORTANCES, KINDS, PROPOSAL_STATUSES, REACTIONS } from "@/app/enums";
+import { ActivityIdSchema, LeadIdSchema, ProposalIdSchema } from "@/ids";
 
 // A lead's activity as the desktop app answers it, to the window and through MCP alike; mirrors
 // `Activity` in src-tauri/src/models/activities.rs.
@@ -49,8 +50,8 @@ export type MediaImage = Media["images"][number];
 export type MediaCard = NonNullable<Media["card"]>;
 
 export const ActivitySchema = z.strictObject({
-	id: z.string(),
-	leadId: z.string(),
+	id: ActivityIdSchema,
+	leadId: LeadIdSchema,
 	leadName: z.string().nullable(),
 	leadUrl: z.string(),
 	leadPicture: z.string().nullable(),
@@ -94,7 +95,7 @@ export const ActivitySchema = z.strictObject({
 	// in it.
 	archivedAt: z.int().nullable(),
 	// The proposal answering it, and where it stands; both null when it has none.
-	proposalId: z.string().nullable(),
+	proposalId: ProposalIdSchema.nullable(),
 	proposalStatus: z.enum(PROPOSAL_STATUSES).nullable(),
 });
 

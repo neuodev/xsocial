@@ -1,3 +1,4 @@
+import { RepositoryIdSchema } from "@xsocial/common";
 import { describe, expect, it } from "vitest";
 
 import type { Repository } from "@/api";
@@ -10,7 +11,15 @@ import {
 
 /** A saved repository, its id its name, without context: acme/app "API". */
 function repository(owner: string, name: string, description = "It"): Repository {
-	return { id: name, owner, name, description, context: null, createdAt: 0, updatedAt: 0 };
+	return {
+		id: RepositoryIdSchema.parse(name),
+		owner,
+		name,
+		description,
+		context: null,
+		createdAt: 0,
+		updatedAt: 0,
+	};
 }
 
 /** acme/app, "API". */

@@ -1,3 +1,4 @@
+import type { RepositoryId } from "@xsocial/common";
 import { IconButton, Skeleton } from "@xsocial/ui";
 import { MessageSquarePlus } from "lucide-react";
 
@@ -81,7 +82,7 @@ function AnnotateRead({
 	side,
 	onAnnotate,
 }: {
-	asked: { repositoryId: string; path: string; commit: string };
+	asked: { repositoryId: RepositoryId; path: string; commit: string };
 	side: Side;
 	onAnnotate: OnAnnotate;
 }) {
@@ -126,7 +127,7 @@ function Shown({
 	asked,
 	side,
 }: {
-	asked: { repositoryId: string; path: string; commit: string };
+	asked: { repositoryId: RepositoryId; path: string; commit: string };
 	side: Side;
 }) {
 	const fetched = useFile(asked);

@@ -5,6 +5,7 @@ import { EngagementSchema } from "@/app/engagements";
 import { REACTIONS, SCHEDULE_STATUSES } from "@/app/enums";
 import { ProposalSchema } from "@/app/proposals";
 import { ResponseSchema } from "@/app/responses";
+import { ProposalIdSchema, ScheduleIdSchema } from "@/ids";
 
 // One part of an approved proposal that the app sends through Publora, as the desktop app
 // answers it, to the window and through MCP alike; mirrors `Schedule` in
@@ -15,8 +16,8 @@ import { ResponseSchema } from "@/app/responses";
 //   { part: "repost", status: "done", engagementId: "…", … }
 //   { part: "comment", text: "Well said!", status: "failed", error: "Publora is down", … }
 const fields = {
-	id: z.string(),
-	proposalId: z.string(),
+	id: ScheduleIdSchema,
+	proposalId: ProposalIdSchema,
 	// When it is to be sent.
 	dueAt: z.int(),
 	status: z.enum(SCHEDULE_STATUSES),

@@ -6,6 +6,7 @@ import {
 	PointerSensor,
 	pointerWithin,
 } from "@dnd-kit/core";
+import { IdeaGroupIdSchema } from "@xsocial/common";
 import { z } from "zod";
 
 import { IdeaSchema } from "@/api";
@@ -18,10 +19,15 @@ import { summary } from "@/components/content/board";
 // its name (for screen readers) and how many cards it shows. Not strict: dnd-kit adds its own
 // `sortable` field to each.
 const DraggedSchema = z.discriminatedUnion("type", [
-	z.object({ type: z.literal("idea"), groupId: z.string(), index: z.number(), idea: IdeaSchema }),
+	z.object({
+		type: z.literal("idea"),
+		groupId: IdeaGroupIdSchema,
+		index: z.number(),
+		idea: IdeaSchema,
+	}),
 	z.object({
 		type: z.literal("group"),
-		groupId: z.string(),
+		groupId: IdeaGroupIdSchema,
 		name: z.string(),
 		count: z.number(),
 	}),

@@ -1,3 +1,4 @@
+import { ProposalIdSchema } from "@xsocial/common";
 import { ChoiceList, Skeleton } from "@xsocial/ui";
 
 import { type Activity, api, type Proposal } from "@/api";
@@ -17,7 +18,10 @@ const STATUS_LABELS: Record<Proposal["status"], string> = {
 // editor and no buttons: in a chat the user acts by asking the agent, or on the Activity screen's
 // To review. Read live, so a revision the agent makes shows here at once.
 export function ProposalInChat({ proposalId }: { proposalId: string }) {
-	const [card] = useCommand(() => api.proposal(proposalId), proposalId);
+	// The id as the agent's UI (packages/ui's `AgentSource`) passes it, a plain string, branded
+	// where it enters the window: "p-1" → the ProposalId "p-1".
+	const id = ProposalIdSchema.parse(proposalId);
+	const [card] = useCommand(() => api.proposal(id), id);
 	if (card.state === "loading") {
 		return <Skeleton className="h-40 w-full rounded-md" label="Loading the suggestions" />;
 	}

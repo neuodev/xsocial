@@ -1,3 +1,4 @@
+import type { ProjectId } from "@xsocial/common";
 import { Button, Chip, IconButton, MarkdownEditor, quoteSource, Skeleton } from "@xsocial/ui";
 import { ArrowRight, Box, Plus, Trash2 } from "lucide-react";
 import { startTransition, useOptimistic } from "react";
@@ -66,7 +67,7 @@ export function ProjectPage({
 	onOpenIssue,
 	onNewIssue,
 }: {
-	id: string;
+	id: ProjectId;
 	team: Team;
 	today: Date;
 	// Back to the list of projects.
@@ -128,7 +129,7 @@ export function ProjectSteps({
 	onList,
 	onOverview,
 }: {
-	id: string;
+	id: ProjectId;
 	onList: () => void;
 	onOverview: () => void;
 }) {
@@ -168,7 +169,7 @@ function titleOf(project: Loaded<Project>): string | null {
  * Deletes the project, its issues staying with none, optimistically: back to the list at once,
  * which loads again without it; a refusal toasts, and the list's reload shows it still there.
  */
-function Remove({ id, onRemoved }: { id: string; onRemoved: () => void }) {
+function Remove({ id, onRemoved }: { id: ProjectId; onRemoved: () => void }) {
 	/** Goes back to the list at once, then deletes the project. */
 	function remove() {
 		onRemoved();

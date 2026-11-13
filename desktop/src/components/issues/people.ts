@@ -1,8 +1,10 @@
+import type { UserId } from "@xsocial/common";
+
 import type { IssueLabel, Member } from "@/api";
 
 // What every issue's row, page and dialog picks from: the org's members and labels, and the
 // member asking (null while unknown), loaded once by the screen (issues.tsx).
-export type Team = { members: Member[]; labels: IssueLabel[]; me: string | null };
+export type Team = { members: Member[]; labels: IssueLabel[]; me: UserId | null };
 
 // What a member is called wherever the window names them: the name they gave themselves in
 // Account ("Jane Doe"; their email's part before the @ until they do); "someone" for one who
@@ -23,7 +25,7 @@ export function memberOf(members: Member[], id: string | null): Member | null {
 // The members, the one asking first (Linear's "Assign to me" sits on top), the rest by name.
 //
 //   me Omar, [Jane, Omar, Lina] → [Omar, Jane, Lina]
-export function ordered(members: Member[], me: string | null): Member[] {
+export function ordered(members: Member[], me: UserId | null): Member[] {
 	const byName = [...members].sort((a, b) => a.name.localeCompare(b.name));
 	const mine = byName.filter((member) => member.userId === me);
 	const others = byName.filter((member) => member.userId !== me);

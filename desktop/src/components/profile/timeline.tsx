@@ -1,3 +1,4 @@
+import type { LeadId } from "@xsocial/common";
 import { Clamped, More, REACTION_LOOKS, Skeleton } from "@xsocial/ui";
 import { MessageCircleReply, ThumbsUp } from "lucide-react";
 import type { ReactNode } from "react";
@@ -14,7 +15,7 @@ import { type Pages, usePages } from "@/hooks/pages";
 // A lead's activities, the latest done first, each as the feed shows it, then your engagements
 // with it on LinkedIn and the responses to them; a page at a time as the list scrolls
 // (hooks/pages.ts).
-export function Timeline({ leadId }: { leadId: string }) {
+export function Timeline({ leadId }: { leadId: LeadId }) {
 	const [cards, more] = usePages(
 		async (from) => {
 			const page = await api.leadActivities(leadId, from);

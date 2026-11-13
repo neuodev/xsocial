@@ -1,3 +1,4 @@
+import { LeadIdSchema, UserIdSchema } from "@xsocial/common";
 import { describe, expect, it } from "vitest";
 
 import type { Lead } from "@/desktop";
@@ -22,8 +23,8 @@ const person = (slug: string): Person => ({
 });
 
 const lead = (slug: string): Lead => ({
-	id: slug,
-	ownerId: "omar",
+	id: LeadIdSchema.parse(slug),
+	ownerId: UserIdSchema.parse("omar"),
 	linkedinUrl: `https://www.linkedin.com/in/${slug}`,
 	name: null,
 	pictureUrl: null,

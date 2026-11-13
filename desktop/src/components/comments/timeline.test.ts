@@ -1,3 +1,4 @@
+import { IssueIdSchema, UserIdSchema } from "@xsocial/common";
 import { describe, expect, it } from "vitest";
 
 import type { Issue, IssueComment, IssueStatus } from "@/api";
@@ -22,7 +23,7 @@ function issue({
 	completedAt: number | null;
 }): Issue {
 	return {
-		id: "i1",
+		id: IssueIdSchema.parse("i1"),
 		number: 1,
 		title: "Write part 1",
 		description: null,
@@ -35,7 +36,7 @@ function issue({
 		project: null,
 		ideas: [],
 		subIssues: { done: 0, total: 0 },
-		createdBy: "jane",
+		createdBy: UserIdSchema.parse("jane"),
 		startedAt,
 		completedAt,
 		createdAt: 1,

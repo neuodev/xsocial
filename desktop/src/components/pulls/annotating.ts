@@ -1,3 +1,4 @@
+import type { RepositoryId } from "@xsocial/common";
 import { startTransition, useOptimistic, useRef, useState } from "react";
 
 import { type Annotation, api, type Side, toastFailure } from "@/api";
@@ -61,7 +62,7 @@ export function useAnnotating({
 	key,
 	team,
 }: {
-	pull: { repositoryId: string; number: number };
+	pull: { repositoryId: RepositoryId; number: number };
 	key: string;
 	team: Team;
 }): Annotating {
@@ -145,7 +146,7 @@ function addedOf({
 	stamp,
 }: {
 	asked: Made;
-	pull: { repositoryId: string; number: number };
+	pull: { repositoryId: RepositoryId; number: number };
 	stamp: { id: string; createdBy: string; createdAt: number; updatedAt: number } | null;
 }): Change | null {
 	if (stamp === null) return null;

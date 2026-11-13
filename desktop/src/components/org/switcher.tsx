@@ -20,7 +20,15 @@ export function OrgSwitcher({ account }: { account: AccountStanding }) {
 	if (account.state !== "signed-in") return null;
 	const org = current(account);
 	if (org === null) return null;
-	const options = account.orgs.map((each) => ({ value: each.id, label: each.name }));
+	const orgs = account.orgs;
+	const options = orgs.map((each) => ({ value: each.id, label: each.name }));
+
+	/** Works in the org picked, found by its menu value; none for one no longer listed. */
+	function pick(value: string) {
+		const picked = orgs.find((each) => each.id === value);
+		if (picked !== undefined) toastFailure(api.switchOrg(picked.id));
+	}
+
 	return (
 		<>
 			<Menu
@@ -29,7 +37,7 @@ export function OrgSwitcher({ account }: { account: AccountStanding }) {
 				icon={<OrgMark name={org.name} />}
 				value={org.id}
 				options={options}
-				onChange={(id) => toastFailure(api.switchOrg(id))}
+				onChange={pick}
 				actions={[{ label: "Join or create an org", onClick: () => setJoining(true) }]}
 			/>
 			<Dialog

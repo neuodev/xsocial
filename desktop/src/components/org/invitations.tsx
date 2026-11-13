@@ -1,4 +1,4 @@
-import { safe } from "@xsocial/common";
+import { type InvitationId, safe } from "@xsocial/common";
 import { Button, IconButton, Menu, Skeleton } from "@xsocial/ui";
 import { X } from "lucide-react";
 import { type FormEvent, startTransition, useOptimistic, useState } from "react";
@@ -40,7 +40,7 @@ export function Invitations({ org }: { org: Org }) {
 	 * Takes the invitation `id` off the list at once, takes it back, then holds that until the
 	 * invitations have loaded again.
 	 */
-	function revoke(id: string) {
+	function revoke(id: InvitationId) {
 		startTransition(async () => {
 			hide(id);
 			await toastFailure(api.revokeInvitation({ org: org.id, id }));
@@ -134,7 +134,7 @@ function Code({ made, onDone }: { made: Made; onDone: () => void }) {
  */
 function withoutInvitation(
 	invitations: Loaded<Invitation[]>,
-	revoked: string,
+	revoked: InvitationId,
 ): Loaded<Invitation[]> {
 	if (invitations.state !== "ready") return invitations;
 	return { state: "ready", data: invitations.data.filter((each) => each.id !== revoked) };
@@ -148,7 +148,7 @@ function OpenList({
 	/** The open invitations, as shown. */
 	invitations: Loaded<Invitation[]>;
 	/** Takes back the invitation of this id. */
-	onRevoke: (id: string) => void;
+	onRevoke: (id: InvitationId) => void;
 }) {
 	if (invitations.state === "loading")
 		return <Skeleton className="h-8 w-full" label="Loading the invitations" />;
@@ -177,7 +177,7 @@ function InvitationItem({
 	/** The invitation it shows. */
 	invitation: Invitation;
 	/** Takes back the invitation of this id. */
-	onRevoke: (id: string) => void;
+	onRevoke: (id: InvitationId) => void;
 }) {
 	return (
 		<li className="flex items-center gap-3">

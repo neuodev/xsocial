@@ -1,3 +1,4 @@
+import type { OrgId } from "@xsocial/common";
 import { createContext, useContext } from "react";
 
 import { type AccountStanding, api, type Member } from "@/api";
@@ -31,13 +32,13 @@ export function useLoadedDirectory(account: AccountStanding): Member[] {
 const NOT_MEMBERS: readonly Topic[] = TOPICS.filter((topic) => topic !== "members");
 
 // The org this device works in; null while signed out, out of reach, or in none.
-function orgOf(account: AccountStanding): string | null {
+function orgOf(account: AccountStanding): OrgId | null {
 	if (account.state !== "signed-in") return null;
 	return account.org;
 }
 
 // The org's members; none while there is no org to have them.
-async function membersOf(org: string | null): Promise<Member[]> {
+async function membersOf(org: OrgId | null): Promise<Member[]> {
 	if (org === null) return [];
 	return api.orgMembers(org);
 }

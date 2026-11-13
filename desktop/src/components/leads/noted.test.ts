@@ -1,11 +1,15 @@
+import { LeadIdSchema, NoteIdSchema } from "@xsocial/common";
 import { describe, expect, it } from "vitest";
 
 import type { Note } from "@/api";
 import { noted, pendingNote } from "@/components/leads/noted";
 
+/** The lead jane, every note here is on. */
+const JANE = LeadIdSchema.parse("jane");
+
 /** A note on the lead jane, saying `text`, made at time 1. */
 function note(id: string, text: string): Note {
-	return { id, leadId: "jane", text, createdAt: 1 };
+	return { id: NoteIdSchema.parse(id), leadId: JANE, text, createdAt: 1 };
 }
 
 describe("noted", () => {
@@ -33,7 +37,7 @@ describe("noted", () => {
 
 describe("pendingNote", () => {
 	it("stands in under a pending id until the reload", () => {
-		expect(pendingNote({ leadId: "jane", text: "Short", at: 5 })).toEqual({
+		expect(pendingNote({ leadId: JANE, text: "Short", at: 5 })).toEqual({
 			id: "pending:5",
 			leadId: "jane",
 			text: "Short",

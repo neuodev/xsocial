@@ -9,6 +9,7 @@ import {
 	ChatViewSchema,
 	type Engage,
 	type Importance,
+	LeadIdSchema,
 	type Message,
 	type MessageImage,
 	MessageImageSchema,
@@ -20,6 +21,7 @@ import {
 	ReferencePageSchema,
 	type ToReview,
 	ToReviewSchema,
+	UserIdSchema,
 } from "@xsocial/common";
 import type { AttachmentRef, FileToSend } from "@xsocial/ui";
 import { z } from "zod";
@@ -50,9 +52,9 @@ const HOST = channelFor(import.meta.env.MODE).host;
 
 // What the app knows about a lead; mirrors `Lead` in src-tauri/src/models/leads.rs.
 export const LeadSchema = z.strictObject({
-	id: z.string(),
+	id: LeadIdSchema,
 	// The member who owns it, by user id.
-	ownerId: z.string(),
+	ownerId: UserIdSchema,
 	linkedinUrl: z.string(),
 	// Null until a scrape names them.
 	name: z.string().nullable(),
@@ -160,7 +162,7 @@ const UnarchivedCountSchema = z.strictObject({ unarchived: z.int() });
 //     headline: "EBU Solutions Architect & Business Analyst @ e&", createdAt: 1791000000500 }
 export const ProfileViewSchema = z.strictObject({
 	id: z.string(),
-	leadId: z.string(),
+	leadId: LeadIdSchema,
 	viewedAt: z.int(),
 	precision: z.int(),
 	headline: z.string().nullable(),

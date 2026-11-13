@@ -1,3 +1,4 @@
+import { ContentTagIdSchema, IdeaGroupIdSchema, IdeaIdSchema, UserIdSchema } from "@xsocial/common";
 import { describe, expect, it } from "vitest";
 
 import type { Idea, IdeaGroup } from "@/api";
@@ -19,11 +20,11 @@ import {
 /** An idea named `id` in `groupId`, its body its id, untagged, made at time 0. */
 function idea(id: string, groupId = "g"): Idea {
 	return {
-		id,
-		groupId,
+		id: IdeaIdSchema.parse(id),
+		groupId: IdeaGroupIdSchema.parse(groupId),
 		position: 0,
 		body: id,
-		createdBy: "u",
+		createdBy: UserIdSchema.parse("u"),
 		tags: [],
 		refIds: [],
 		issues: [],
@@ -34,7 +35,7 @@ function idea(id: string, groupId = "g"): Idea {
 
 /** A group named `id`, holding no ideas, made at time 0. */
 function group(id: string): IdeaGroup {
-	return { id, name: id, position: 0, ideas: 0, createdAt: 0 };
+	return { id: IdeaGroupIdSchema.parse(id), name: id, position: 0, ideas: 0, createdAt: 0 };
 }
 
 /** The ids of ideas or groups, in order, to compare in one line: [a, b] → ["a", "b"]. */
@@ -42,11 +43,13 @@ const ids = (ideas: { id: string }[]) => ideas.map((each) => each.id);
 
 describe("landing", () => {
 	it("takes the place of the card dropped on", () => {
-		expect(landing({ type: "idea", groupId: "b", index: 2 })).toEqual({ groupId: "b", index: 2 });
+		const groupId = IdeaGroupIdSchema.parse("b");
+		expect(landing({ type: "idea", groupId, index: 2 })).toEqual({ groupId: "b", index: 2 });
 	});
 
 	it("goes to the bottom of a column dropped on itself", () => {
-		expect(landing({ type: "group", groupId: "c", count: 4 })).toEqual({ groupId: "c", index: 4 });
+		const groupId = IdeaGroupIdSchema.parse("c");
+		expect(landing({ type: "group", groupId, count: 4 })).toEqual({ groupId: "c", index: 4 });
 	});
 });
 
@@ -96,7 +99,11 @@ describe("ordered", () => {
 
 describe("matching and creatable", () => {
 	/** The tags Hiring and Pricing, each its name as its id. */
-	const tags = ["Hiring", "Pricing"].map((name) => ({ id: name, name, createdAt: 0 }));
+	const tags = ["Hiring", "Pricing"].map((name) => ({
+		id: ContentTagIdSchema.parse(name),
+		name,
+		createdAt: 0,
+	}));
 	/** The names of the tags found, in order. */
 	const names = (found: { name: string }[]) => found.map((tag) => tag.name);
 
@@ -171,7 +178,10 @@ describe("pending", () => {
 	});
 
 	it("stands an idea in under a pending id, untagged, in its group", () => {
-		expect(pendingIdea({ body: "Hire slowly", groupId: "g", by: "u", at: 7 })).toEqual({
+		const groupId = IdeaGroupIdSchema.parse("g");
+		const by = UserIdSchema.parse("u");
+
+		expect(pendingIdea({ body: "Hire slowly", groupId, by, at: 7 })).toEqual({
 			...idea("pending:7"),
 			body: "Hire slowly",
 			createdAt: 7,

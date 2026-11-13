@@ -1,3 +1,4 @@
+import { RepositoryIdSchema } from "@xsocial/common";
 import { hunksOf } from "@xsocial/ui";
 import { describe, expect, it } from "vitest";
 
@@ -24,12 +25,16 @@ const rows = rowsOf(laid, false, {
 	hunksOf: (file) => hunksOf(file.patch ?? ""),
 	renderedOf: () => null,
 });
-const commits = { repositoryId: "r1", head: "9f3c1d2aaaa", base: "1d5fe91bbbb" };
+const commits = {
+	repositoryId: RepositoryIdSchema.parse("r1"),
+	head: "9f3c1d2aaaa",
+	base: "1d5fe91bbbb",
+};
 
 function annotation(id: string, change: Partial<Annotation>): Annotation {
 	return {
 		id,
-		repositoryId: "r1",
+		repositoryId: RepositoryIdSchema.parse("r1"),
 		number: 118,
 		path: "b.sql",
 		side: "head",

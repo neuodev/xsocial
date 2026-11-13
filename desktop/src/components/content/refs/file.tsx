@@ -1,3 +1,4 @@
+import type { AssetId } from "@xsocial/common";
 import { IconButton } from "@xsocial/ui";
 import { Eye, Globe, Link2, type LucideIcon, Type } from "lucide-react";
 import { useRef, useState } from "react";
@@ -105,7 +106,7 @@ function Attachment({
 	onPreview,
 }: {
 	file: RefFile;
-	assetId: string;
+	assetId: AssetId;
 	onPreview: () => void;
 }) {
 	return (

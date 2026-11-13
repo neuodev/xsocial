@@ -1,3 +1,4 @@
+import type { LeadId, UserId } from "@xsocial/common";
 import { Menu, Property } from "@xsocial/ui";
 
 import { api, type Member, type Org } from "@/api";
@@ -22,9 +23,9 @@ export function Owner({
 	reload,
 }: {
 	/** The lead it shows the owner of. */
-	leadId: string;
+	leadId: LeadId;
 	/** The id of the member who owns it. */
-	ownerId: string;
+	ownerId: UserId;
 	/** The org's members, as loaded. */
 	members: Loaded<Member[]>;
 	/** Whether the user is one of the org's admins, who alone may give a lead to another member. */
@@ -67,9 +68,9 @@ function Reassign({
 	reload,
 }: {
 	/** The lead it gives. */
-	leadId: string;
+	leadId: LeadId;
 	/** The id of the member who owns it, as loaded. */
-	ownerId: string;
+	ownerId: UserId;
 	/** The org's members, to give it to. */
 	members: Member[];
 	/** Loads the leads again, settling once it has. */
@@ -81,6 +82,12 @@ function Reassign({
 		reload,
 	});
 	const owner = memberOf(members, shown);
+
+	/** The member picked by their menu value, by their id; none for one no longer listed. */
+	function pick(value: string) {
+		const member = members.find((each) => each.userId === value);
+		if (member !== undefined) give(member.userId);
+	}
 
 	/** Each member by name, with their disc. */
 	const choices = ordered(members, null).map((member) => ({
@@ -96,7 +103,7 @@ function Reassign({
 				look="bare"
 				choices={choices}
 				value={shown}
-				onChange={give}
+				onChange={pick}
 				trigger={<MemberAvatar member={owner} size="sm" />}
 			/>
 		</span>
@@ -125,18 +132,26 @@ export function AssignTo({
 	/** How many leads are picked. */
 	picked: number;
 	/** Gives the picked leads to the member of this id. */
-	onAssign: (owner: string) => void;
+	onAssign: (owner: UserId) => void;
 }) {
 	if (org === null || org.role !== "admin") return null;
 	if (picked === 0 || members.state !== "ready") return null;
-	const options = members.data.map((member) => ({ value: member.userId, label: member.name }));
+	const listed = members.data;
+	const options = listed.map((member) => ({ value: member.userId, label: member.name }));
+
+	/** The member picked by their menu value, by their id; none for one no longer listed. */
+	function assign(value: string) {
+		const member = listed.find((each) => each.userId === value);
+		if (member !== undefined) onAssign(member.userId);
+	}
+
 	return (
 		<Menu
 			aria-label="Assign the picked leads to"
 			placeholder="Assign to…"
 			value=""
 			options={options}
-			onChange={onAssign}
+			onChange={assign}
 		/>
 	);
 }

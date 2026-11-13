@@ -1,4 +1,4 @@
-import { IMPORTANCES } from "@xsocial/common";
+import { IMPORTANCES, type LeadId, LeadIdSchema } from "@xsocial/common";
 import { type FilterGroup, FilterMenu, IMPORTANCE_NAMES, Select } from "@xsocial/ui";
 import { Archive, ChartNoAxesColumnIncreasing, Shapes } from "lucide-react";
 import { z } from "zod";
@@ -35,7 +35,7 @@ export type Shelf = (typeof SHELVES)[number];
 // shelf of To review open instead, Snoozed or Archived (To review only; null for none).
 export type Narrowed = {
 	view: View;
-	leadIds: string[];
+	leadIds: LeadId[];
 	importance: Importance | null;
 	shelf: Shelf | null;
 };
@@ -51,7 +51,7 @@ type FeedView = Exclude<View, "review" | "writing">;
 
 export const KeptSchema: z.ZodType<Kept> = z.strictObject({
 	feed: z.enum(["all", ...KINDS]),
-	leadIds: z.array(z.string()),
+	leadIds: z.array(LeadIdSchema),
 	importance: z.enum(IMPORTANCES).nullable(),
 	shelf: z.enum(SHELVES).nullable(),
 });
@@ -283,7 +283,7 @@ async function feedCounts({
 }: {
 	view: View;
 	kind: Kind | null;
-	leadIds: string[];
+	leadIds: LeadId[];
 }): Promise<ImportanceCounts | null> {
 	if (!isFeed(view)) return null;
 	return api.countFeed(kind, leadIds);
@@ -305,22 +305,37 @@ function LeadSelect({
 	leads,
 }: {
 	view: View;
-	leadIds: string[];
-	onLeads: (leadIds: string[]) => void;
+	leadIds: LeadId[];
+	onLeads: (leadIds: LeadId[]) => void;
 	leads: Loaded<Lead[]>;
 }) {
 	if (!isFeed(view)) return null;
 	if (leads.state !== "ready" || leads.data.length === 0) return null;
-	const options = leads.data.map((lead) => ({ value: lead.id, label: leadLabel(lead) }));
+	const all = leads.data;
+	const options = all.map((lead) => ({ value: lead.id, label: leadLabel(lead) }));
 	return (
 		<Select
 			aria-label="Leads"
 			className="w-56"
 			values={leadIds}
 			options={options}
-			onChange={onLeads}
+			onChange={(values) => onLeads(pickedLeads(all, values))}
 			placeholder="Every lead"
 			clearable
 		/>
 	);
+}
+
+/**
+ * The ids of the leads a Select's picked `values` name, in the order picked: the Select gives
+ * plain strings, so each is looked up in the leads it listed, and one naming none is left out.
+ *
+ *   leads [Jane (l-1), Omar (l-2)], values ["l-2", "l-9"] → [l-2]
+ */
+function pickedLeads(leads: Lead[], values: string[]): LeadId[] {
+	return values.flatMap((value) => {
+		const lead = leads.find((each) => each.id === value);
+		if (lead === undefined) return [];
+		return [lead.id];
+	});
 }

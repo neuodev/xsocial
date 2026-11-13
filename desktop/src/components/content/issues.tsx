@@ -1,3 +1,4 @@
+import type { IdeaId } from "@xsocial/common";
 import { type Choice, IconButton, Property } from "@xsocial/ui";
 import { Link2, Plus, X } from "lucide-react";
 import { startTransition, useOptimistic } from "react";
@@ -238,8 +239,13 @@ function LinkIssue({
 	function pick(id: string) {
 		const issue = unlinked.find((each) => each.id === id);
 		if (issue === undefined) return;
-		const { number, title, status, assigneeId } = issue;
-		onLink({ id, number, title, status, assigneeId });
+		onLink({
+			id: issue.id,
+			number: issue.number,
+			title: issue.title,
+			status: issue.status,
+			assigneeId: issue.assigneeId,
+		});
 	}
 
 	return (
@@ -256,7 +262,7 @@ function LinkIssue({
 }
 
 // Adds the idea to the issue's ideas, keeping those it has.
-async function link(issue: string, idea: string) {
+async function link(issue: string, idea: IdeaId) {
 	const shown = await api.issue(issue);
 	const ideaIds = [...shown.ideas.map((each) => each.id), idea];
 	await api.updateIssue({ key: issue, change: { ideaIds } });

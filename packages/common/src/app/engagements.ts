@@ -1,6 +1,7 @@
 import { z } from "zod";
 
 import { ENGAGEMENT_SOURCES, REACTIONS } from "@/app/enums";
+import { ActivityIdSchema } from "@/ids";
 
 // One thing done on LinkedIn on a lead's post or comment, as the desktop app answers it, to the
 // window and through MCP alike; mirrors `Engagement` in src-tauri/src/models/engagements.rs. What
@@ -12,7 +13,7 @@ import { ENGAGEMENT_SOURCES, REACTIONS } from "@/app/enums";
 const fields = {
 	id: z.string(),
 	// The lead's post or comment it is on.
-	activityId: z.string(),
+	activityId: ActivityIdSchema,
 	// The post or comment it made on LinkedIn, when known (always through Publora but for a
 	// reaction).
 	linkedinUrn: z.string().nullable(),

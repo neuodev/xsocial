@@ -1,3 +1,4 @@
+import type { LeadId } from "@xsocial/common";
 import {
 	Avatar,
 	Button,
@@ -53,7 +54,7 @@ import { useSaved } from "@/hooks/optimistic/saved";
  *
  * The panel's bar names the lead after the screen: "Leads › Jane Doe", "Leads" going back.
  */
-export function LeadProfile({ leadId, onBack }: { leadId: string; onBack: () => void }) {
+export function LeadProfile({ leadId, onBack }: { leadId: LeadId; onBack: () => void }) {
 	const [profile, reload] = useCommand(() => api.leadProfile(leadId), leadId);
 	useDetail(titleOf(profile), onBack);
 	return <Body profile={profile} reload={reload} />;
@@ -243,7 +244,7 @@ function Shelve({ lead, reload }: { lead: Lead; reload: () => Promise<void> }) {
 }
 
 /** What archiving (`archive`) or unarchiving a lead asks the app. */
-function shelveCommand(archive: boolean): (ids: string[]) => Promise<number> {
+function shelveCommand(archive: boolean): (ids: LeadId[]) => Promise<number> {
 	if (archive) return api.archiveLeads;
 	return api.unarchiveLeads;
 }

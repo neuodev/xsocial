@@ -1,3 +1,4 @@
+import type { OrgId } from "@xsocial/common";
 import { Avatar, Button, EmptyState, IconButton, LinkedinIcon, Skeleton } from "@xsocial/ui";
 import { ExternalLink, TriangleAlert } from "lucide-react";
 
@@ -48,7 +49,7 @@ export const PLATFORM_NAMES: Record<Platform, string> = {
 //
 // Each row ends with whose the channel is (owner.tsx): the org's, a member's, or nobody's yet,
 // picked from the org's members (`org`, the org this device works in; none while it is unknown).
-export function Channels({ org }: { org: string | null }) {
+export function Channels({ org }: { org: OrgId | null }) {
 	const [channels, reload] = useCommand(api.channels);
 	const [members] = useCommand(() => membersOf(org), org ?? "");
 	const owning: Owning = { members, onChanged: reload };
@@ -71,7 +72,7 @@ export function Channels({ org }: { org: string | null }) {
 type Owning = { members: Loaded<Member[]>; onChanged: () => Promise<void> };
 
 // The org's members; none while the org is unknown (the server out of reach).
-function membersOf(org: string | null): Promise<Member[]> {
+function membersOf(org: OrgId | null): Promise<Member[]> {
 	if (org === null) return Promise.resolve([]);
 	return api.orgMembers(org);
 }

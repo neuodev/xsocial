@@ -1,3 +1,4 @@
+import type { OrgId } from "@xsocial/common";
 import {
 	AgentContext,
 	AgentPanel,
@@ -237,7 +238,7 @@ function quoteToAgent(ask: Ask, quote: Quote) {
 
 // The id of the org this device works in; null while it is unknown (signed out, or the server
 // out of reach).
-function orgIdOf(account: AccountStanding): string | null {
+function orgIdOf(account: AccountStanding): OrgId | null {
 	const org = orgOf(account);
 	if (org === null) return null;
 	return org.id;

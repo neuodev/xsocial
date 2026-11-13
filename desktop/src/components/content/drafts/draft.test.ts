@@ -1,3 +1,10 @@
+import {
+	ContentTagIdSchema,
+	IdeaGroupIdSchema,
+	IdeaIdSchema,
+	RefIdSchema,
+	UserIdSchema,
+} from "@xsocial/common";
 import { describe, expect, it } from "vitest";
 
 import type { Idea, Listed, Publication } from "@/api";
@@ -56,7 +63,7 @@ function saved(changes: Partial<Publication> = {}): Publication {
 	};
 }
 
-const HIRING = { id: "t", name: "Hiring", createdAt: 0 };
+const HIRING = { id: ContentTagIdSchema.parse("t"), name: "Hiring", createdAt: 0 };
 
 describe("a draft", () => {
 	it("reads an idea's markdown as a post's plain text", () => {
@@ -75,13 +82,13 @@ describe("a draft", () => {
 
 	it("starts from an idea: its text, refs, tags and the files it embeds, each once", () => {
 		const idea: Idea = {
-			id: "i",
-			groupId: "g",
+			id: IdeaIdSchema.parse("i"),
+			groupId: IdeaGroupIdSchema.parse("g"),
 			position: 0,
 			body: "# Why we hire\n\n![t.png](asset:a1)\n- **slow**\n![t.png](asset:a1)\n![v](asset:a2)",
-			createdBy: "jane",
+			createdBy: UserIdSchema.parse("jane"),
 			tags: [HIRING],
-			refIds: ["r"],
+			refIds: [RefIdSchema.parse("r")],
 			issues: [],
 			createdAt: 0,
 			updatedAt: 0,

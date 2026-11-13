@@ -1,3 +1,5 @@
+import type { LeadId, UserId } from "@xsocial/common";
+
 import type { Lead } from "@/api";
 
 // The rules behind the Leads screen's selection, kept apart from React so they are tested on
@@ -8,7 +10,7 @@ import type { Lead } from "@/api";
 //
 //   toggled({a}, "b") → {a, b}
 //   toggled({a}, "a") → {}
-export function toggled(selected: ReadonlySet<string>, id: string): ReadonlySet<string> {
+export function toggled(selected: ReadonlySet<LeadId>, id: LeadId): ReadonlySet<LeadId> {
 	if (selected.has(id)) return new Set([...selected].filter((other) => other !== id));
 	return new Set([...selected, id]);
 }
@@ -17,18 +19,18 @@ export function toggled(selected: ReadonlySet<string>, id: string): ReadonlySet<
 // is neither counted nor removed, so a search never removes someone out of sight.
 //
 //   shown [a, b], selected {b, c} → [b]
-export function pickedAmong(shown: Lead[], selected: ReadonlySet<string>): Lead[] {
+export function pickedAmong(shown: Lead[], selected: ReadonlySet<LeadId>): Lead[] {
 	return shown.filter((lead) => selected.has(lead.id));
 }
 
 // What the list's moves changed while the server answers, applied over the leads loaded until
 // they load again: the leads gone (archived, unarchived or deleted) and the owners given.
-export type Changes = { gone: ReadonlySet<string>; given: ReadonlyMap<string, string> };
+export type Changes = { gone: ReadonlySet<LeadId>; given: ReadonlyMap<LeadId, UserId> };
 
 // One move, as it shows at once: leads gone from the tab, or given to `owner`.
 export type Change =
-	| { kind: "gone"; ids: string[] }
-	| { kind: "given"; ids: string[]; owner: string };
+	| { kind: "gone"; ids: LeadId[] }
+	| { kind: "given"; ids: LeadId[]; owner: UserId };
 
 export const UNCHANGED: Changes = { gone: new Set(), given: new Map() };
 
@@ -56,7 +58,7 @@ export function applied(leads: Lead[], changes: Changes): Lead[] {
 }
 
 // `lead`, owned by whom it was given to, if it was.
-function ownedAsGiven(lead: Lead, given: ReadonlyMap<string, string>): Lead {
+function ownedAsGiven(lead: Lead, given: ReadonlyMap<LeadId, UserId>): Lead {
 	const owner = given.get(lead.id);
 	if (owner === undefined) return lead;
 	return { ...lead, ownerId: owner };
@@ -68,7 +70,7 @@ function ownedAsGiven(lead: Lead, given: ReadonlyMap<string, string>): Lead {
 //   shown [a, b], selected {}        → {a, b}
 //   shown [a, b], selected {a}       → {a, b}
 //   shown [a, b], selected {a, b, c} → {c}
-export function allToggled(shown: Lead[], selected: ReadonlySet<string>): ReadonlySet<string> {
+export function allToggled(shown: Lead[], selected: ReadonlySet<LeadId>): ReadonlySet<LeadId> {
 	const ids = shown.map((lead) => lead.id);
 	if (ids.every((id) => selected.has(id))) {
 		return new Set([...selected].filter((id) => !ids.includes(id)));

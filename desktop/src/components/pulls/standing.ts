@@ -1,3 +1,4 @@
+import type { RepositoryId } from "@xsocial/common";
 import { ago } from "@xsocial/ui";
 
 import type { Diff } from "@/api";
@@ -91,7 +92,7 @@ export function stopQuestion(
 // The diff shown the moment the member starts one, before the app answers (AGENTS.md, React):
 // waiting for their own desktop, at the PR's head now, its layers and groups not known yet.
 export function pendingDiff(pending: {
-	repositoryId: string;
+	repositoryId: RepositoryId;
 	number: number;
 	headSha: string;
 	me: string;

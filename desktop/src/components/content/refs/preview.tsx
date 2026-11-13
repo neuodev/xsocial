@@ -1,4 +1,4 @@
-import { safe } from "@xsocial/common";
+import { type AssetId, safe } from "@xsocial/common";
 import { Button, IconButton, Skeleton, sizeOf, Unavailable, Viewer } from "@xsocial/ui";
 import { Download } from "lucide-react";
 import { useState } from "react";
@@ -137,7 +137,7 @@ export function FileViewer({
 	open,
 	onOpenChange,
 }: {
-	assetId: string;
+	assetId: AssetId;
 	file: RefFile;
 	alt: string;
 	open: boolean;
@@ -158,7 +158,7 @@ export function FileViewer({
 
 // The file as its type shows: an image whole, a video or a sound playing, a PDF in the system's
 // own viewer, a text file as text; any other, what it is and the way to download it.
-function Previewed({ file, assetId, alt }: { file: RefFile; assetId: string; alt: string }) {
+function Previewed({ file, assetId, alt }: { file: RefFile; assetId: AssetId; alt: string }) {
 	const url = assetUrl(assetId);
 	const look = lookOf(file.mime, file.name);
 	if (look === "image") {
@@ -231,7 +231,7 @@ function TextSkeleton() {
 //        No preview available
 //          2.4 MB · KEY
 //          (⤓ Download)
-function NoPreview({ file, assetId }: { file: RefFile; assetId: string }) {
+function NoPreview({ file, assetId }: { file: RefFile; assetId: AssetId }) {
 	return (
 		<div className="flex max-w-sm flex-col items-center gap-1 p-6 text-center">
 			<span className="mb-2 flex size-10 items-center justify-center rounded-md border border-hairline bg-canvas-elevated">
@@ -248,7 +248,7 @@ function NoPreview({ file, assetId }: { file: RefFile; assetId: string }) {
 
 // Download, as an icon in a bar (or, `sm`, in a row): saves the file to the user's Downloads
 // folder.
-export function DownloadButton({ assetId, size }: { assetId: string; size?: "sm" }) {
+export function DownloadButton({ assetId, size }: { assetId: AssetId; size?: "sm" }) {
 	const [saving, setSaving] = useState(false);
 	return (
 		<IconButton
@@ -274,7 +274,7 @@ function iconSize(size: "sm" | undefined): string {
 }
 
 // Download, as a quiet button with its icon and word on one line, busy while the file is saved.
-function DownloadAction({ assetId }: { assetId: string }) {
+function DownloadAction({ assetId }: { assetId: AssetId }) {
 	const [saving, setSaving] = useState(false);
 	return (
 		<Button
@@ -295,7 +295,7 @@ function DownloadAction({ assetId }: { assetId: string }) {
 
 // Saves the asset `assetId` to Downloads, natively, and says where: "Saved deck (1).pdf to
 // Downloads."; a failure says why.
-export async function download(assetId: string) {
+export async function download(assetId: AssetId) {
 	const saved = await safe(() => api.downloadAsset(assetId));
 	if (saved.errored()) return toast(saved.error().message);
 	toastDone(`Saved ${fileName(saved.unwrap())} to Downloads.`);

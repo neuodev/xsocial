@@ -1,3 +1,4 @@
+import { IssueIdSchema, ProjectIdSchema, UserIdSchema } from "@xsocial/common";
 import { describe, expect, it } from "vitest";
 
 import type { Issue, IssueStatus } from "@/api";
@@ -11,9 +12,12 @@ import {
 } from "@/components/issues/grouping";
 import type { WorkPage } from "@/components/navigation";
 
+/** Jane, the member signed in, who made every issue here. */
+const JANE = UserIdSchema.parse("jane");
+
 function issue(number: number, status: IssueStatus): Issue {
 	return {
-		id: `i${number}`,
+		id: IssueIdSchema.parse(`i${number}`),
 		number,
 		title: `Issue ${number}`,
 		description: null,
@@ -26,7 +30,7 @@ function issue(number: number, status: IssueStatus): Issue {
 		project: null,
 		ideas: [],
 		subIssues: { done: 0, total: 0 },
-		createdBy: "jane",
+		createdBy: JANE,
 		startedAt: null,
 		completedAt: null,
 		createdAt: number,
@@ -61,23 +65,24 @@ describe("seedOf", () => {
 	const on = (page: WorkPage) => ({ page, status: null, parentId: null, projectId: null });
 
 	it("starts on the page's status, the member's own on My issues", () => {
-		expect(seedOf(on("mine"), "jane")).toEqual({
+		expect(seedOf(on("mine"), JANE)).toEqual({
 			status: "todo",
 			priority: "none",
 			assigneeId: "jane",
 			parentId: null,
 			projectId: null,
 		});
-		expect(seedOf(on("backlog"), "jane").status).toBe("backlog");
-		expect(seedOf(on("all"), "jane").assigneeId).toBeNull();
+		expect(seedOf(on("backlog"), JANE).status).toBe("backlog");
+		expect(seedOf(on("all"), JANE).assigneeId).toBeNull();
 	});
 
 	it("starts in the group it is added in", () => {
-		expect(seedOf({ ...on("all"), status: "in-review" }, "jane").status).toBe("in-review");
+		expect(seedOf({ ...on("all"), status: "in-review" }, JANE).status).toBe("in-review");
 	});
 
 	it("starts a sub-issue ready to do, under its parent", () => {
-		expect(seedOf({ ...on("backlog"), parentId: "p" }, "jane")).toMatchObject({
+		const parentId = IssueIdSchema.parse("p");
+		expect(seedOf({ ...on("backlog"), parentId }, JANE)).toMatchObject({
 			status: "todo",
 			parentId: "p",
 		});
@@ -86,9 +91,10 @@ describe("seedOf", () => {
 
 describe("seedOf, in a project", () => {
 	it("starts ready to do, in the project", () => {
-		const origin = { page: "projects" as const, status: null, parentId: null, projectId: "h" };
+		const projectId = ProjectIdSchema.parse("h");
+		const origin = { page: "projects" as const, status: null, parentId: null, projectId };
 
-		expect(seedOf(origin, "jane")).toMatchObject({ status: "todo", projectId: "h" });
+		expect(seedOf(origin, JANE)).toMatchObject({ status: "todo", projectId: "h" });
 	});
 });
 

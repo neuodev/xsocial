@@ -1,3 +1,4 @@
+import { UserIdSchema } from "@xsocial/common";
 import { describe, expect, it } from "vitest";
 
 import type { Member, Owner } from "@/api";
@@ -7,7 +8,7 @@ describe("whose a channel is", () => {
 	it("offers nobody, the org, then each member", () => {
 		const members: Member[] = [
 			{
-				userId: "u1",
+				userId: UserIdSchema.parse("u1"),
 				email: "jane@acme.com",
 				name: "Jane Doe",
 				pictureAt: null,

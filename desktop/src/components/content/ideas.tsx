@@ -14,6 +14,7 @@ import {
 	SortableContext,
 	sortableKeyboardCoordinates,
 } from "@dnd-kit/sortable";
+import { type IdeaGroupId, type IdeaId, IdeaIdSchema } from "@xsocial/common";
 import { Button, GrowingText, Menu, Skeleton } from "@xsocial/ui";
 import { Plus, Search } from "lucide-react";
 import { type ReactNode, startTransition, useOptimistic, useState } from "react";
@@ -105,12 +106,12 @@ export function Ideas() {
 	/** The lane whose field is open for a new idea, if any. */
 	const [adding, setAdding] = useState<string | null>(null);
 	/** The idea open on its page, if any. */
-	const [opened, setOpened] = useState<string | null>(null);
+	const [opened, setOpened] = useState<IdeaId | null>(null);
 	/**
 	 * An idea shown from elsewhere (its card in the agent's chat, an issue's ideas) opens on its
-	 * page.
+	 * page; its id comes on a window event as a plain string, so branded here.
 	 */
-	useShowing("ideas", setOpened);
+	useShowing("ideas", (id) => setOpened(IdeaIdSchema.parse(id)));
 	/** A post being drafted from an idea, on its page in the board's place. */
 	const [drafting, setDrafting] = useState<Opening | null>(null);
 	/** The org's members, for who is on each idea's issues (components/content/issues.tsx). */
@@ -167,7 +168,7 @@ type GroupActs = {
 	/** Adds a group named `name` on the right. */
 	add: (name: string) => void;
 	/** Removes a group, by id. */
-	remove: (id: string) => void;
+	remove: (id: IdeaGroupId) => void;
 };
 
 /** The groups loaded with `change` shown on them; still loading or failed, as they are. */
@@ -312,7 +313,7 @@ type Lanes = {
 	/** Opens a lane's field for a new idea, or closes it (null). */
 	onAdding: (group: string | null) => void;
 	/** Opens an idea on its page. */
-	onOpen: (id: string) => void;
+	onOpen: (id: IdeaId) => void;
 };
 
 /** The board: its lanes once the groups load, their shape while they do. */
@@ -352,7 +353,7 @@ function Columns({
 	onOpen,
 }: Lanes & { groups: IdeaGroup[] }) {
 	const [moving, setMoving] = useState<Moving | null>(null);
-	const [order, setOrder] = useState<string[] | null>(null);
+	const [order, setOrder] = useState<IdeaGroupId[] | null>(null);
 	/** What is being dragged, if anything, and the lane it is over. */
 	const [active, setActive] = useState<Dragged | null>(null);
 	const [overGroup, setOverGroup] = useState<string | null>(null);
@@ -413,7 +414,7 @@ function Columns({
 	 * Shows the lane `from` in the place of the lane `to` at once, and saves the new order: lanes
 	 * a b c, b dropped on a → b a c. Unmoved, or either lane gone, nothing.
 	 */
-	async function reorder(from: string, to: string) {
+	async function reorder(from: IdeaGroupId, to: IdeaGroupId) {
 		const ids = shown.map((group) => group.id);
 		const fromIndex = ids.indexOf(from);
 		const toIndex = ids.indexOf(to);

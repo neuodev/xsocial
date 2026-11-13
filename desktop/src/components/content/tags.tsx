@@ -1,3 +1,4 @@
+import { type ContentTagId, ContentTagIdSchema } from "@xsocial/common";
 import { Editable, GrowingText, IconButton, Popover } from "@xsocial/ui";
 import { Check, Pencil, Plus, Tag, Trash2 } from "lucide-react";
 import { useState } from "react";
@@ -46,7 +47,7 @@ export function TagMenu({
 	/** The org's tags. */
 	tags: ContentTag[];
 	/** Saves the tags it has from now on, by id. */
-	onTag: (tagIds: string[]) => Promise<unknown>;
+	onTag: (tagIds: ContentTagId[]) => Promise<unknown>;
 	/** Its button's size: `sm` on a card or a page's sidebar, `md` in a side peek's bar (a ref's). */
 	size?: "sm" | "md";
 }) {
@@ -78,7 +79,7 @@ function TagSearch({
 	/** The org's tags. */
 	tags: ContentTag[];
 	/** Saves the tags it has from now on, by id. */
-	onTag: (tagIds: string[]) => Promise<unknown>;
+	onTag: (tagIds: ContentTagId[]) => Promise<unknown>;
 }) {
 	const [query, setQuery] = useState("");
 	/**
@@ -91,7 +92,7 @@ function TagSearch({
 	const name = creatable(shown, query);
 
 	/** Checks or unchecks the tag `id`, at once. */
-	async function toggle(id: string) {
+	async function toggle(id: ContentTagId) {
 		const next = toggled(chosen, id);
 		holdChosen(next);
 		const tagged = await toastFailure(onTag(next));
@@ -103,7 +104,11 @@ function TagSearch({
 	 * A refusal toasts, and puts back the list and what was typed.
 	 */
 	async function create(name: string) {
-		const tag: ContentTag = { id: `pending:${name}`, name, createdAt: Date.now() };
+		const tag: ContentTag = {
+			id: ContentTagIdSchema.parse(`pending:${name}`),
+			name,
+			createdAt: Date.now(),
+		};
 		holdTags([...shown, tag]);
 		holdChosen([...chosen, tag.id]);
 		setQuery("");
@@ -125,7 +130,7 @@ function TagSearch({
 	 * Takes the tag `id` off the list at once, then removes it from the org (off every idea and
 	 * ref that has it); a refusal toasts and lists it again.
 	 */
-	async function remove(id: string) {
+	async function remove(id: ContentTagId) {
 		holdTags(shown.filter((tag) => tag.id !== id));
 		const removed = await toastFailure(api.removeContentTag(id));
 		if (!removed) dropTags();

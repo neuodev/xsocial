@@ -1,4 +1,4 @@
-import { safe } from "@xsocial/common";
+import { type ProjectId, safe } from "@xsocial/common";
 import { Button, Dialog, TextEditor } from "@xsocial/ui";
 import { Plus } from "lucide-react";
 import { useState } from "react";
@@ -38,7 +38,7 @@ export function ProjectComposer({
 	team: Team;
 	today: Date;
 	onClose: () => void;
-	onCreated: (id: string) => void;
+	onCreated: (id: ProjectId) => void;
 }) {
 	if (!open) return null;
 	return (
@@ -62,7 +62,7 @@ function Form({
 }: {
 	team: Team;
 	today: Date;
-	onCreated: (id: string) => void;
+	onCreated: (id: ProjectId) => void;
 }) {
 	const [draft, setDraft] = useState<NewProject>({
 		name: "",

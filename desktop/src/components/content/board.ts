@@ -1,3 +1,4 @@
+import { type IdeaGroupId, IdeaGroupIdSchema, IdeaIdSchema, type UserId } from "@xsocial/common";
 import { sortBy } from "remeda";
 
 import type { ContentTag, Idea, IdeaGroup } from "@/api";
@@ -16,7 +17,7 @@ export type Over =
 			/** A card. */
 			type: "idea";
 			/** The column the card is in. */
-			groupId: string;
+			groupId: IdeaGroupId;
 			/** The card's place in its column as shown, from 0. */
 			index: number;
 	  }
@@ -24,7 +25,7 @@ export type Over =
 			/** A column's empty space. */
 			type: "group";
 			/** The column. */
-			groupId: string;
+			groupId: IdeaGroupId;
 			/** How many cards the column shows. */
 			count: number;
 	  };
@@ -41,7 +42,7 @@ export type Over =
  */
 export function landing(over: Over): {
 	/** The group it goes into. */
-	groupId: string;
+	groupId: IdeaGroupId;
 	/** Its place there, from 0. */
 	index: number;
 } {
@@ -154,7 +155,8 @@ export function pendingGroup({
 	/** When it was added, in milliseconds since the epoch, which its stand-in id is made of. */
 	at: number;
 }): IdeaGroup {
-	return { id: `pending:${at}`, name, position: Number.MAX_SAFE_INTEGER, ideas: 0, createdAt: at };
+	const id = IdeaGroupIdSchema.parse(`pending:${at}`);
+	return { id, name, position: Number.MAX_SAFE_INTEGER, ideas: 0, createdAt: at };
 }
 
 /**
@@ -170,14 +172,14 @@ export function pendingIdea({
 	/** Its markdown, as typed. */
 	body: string;
 	/** The group it goes on top of. */
-	groupId: string;
-	/** The id of the member who added it. */
-	by: string;
+	groupId: IdeaGroupId;
+	/** The member who added it. */
+	by: UserId;
 	/** When it was added, in milliseconds since the epoch, which its stand-in id is made of. */
 	at: number;
 }): Idea {
 	return {
-		id: `pending:${at}`,
+		id: IdeaIdSchema.parse(`pending:${at}`),
 		groupId,
 		position: 0,
 		body,
@@ -296,7 +298,7 @@ export function creatable(tags: ContentTag[], query: string): string | null {
  * | a b | b  | a       |
  * | a   | b  | a b     |
  */
-export function toggled(ids: string[], id: string): string[] {
+export function toggled<Id extends string>(ids: Id[], id: Id): Id[] {
 	if (ids.includes(id)) return ids.filter((each) => each !== id);
 	return [...ids, id];
 }
