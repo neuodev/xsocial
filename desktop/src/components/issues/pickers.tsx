@@ -152,7 +152,7 @@ export function AssigneePicker({
 		{ value: NOBODY, label: words.none, icon: <Nobody /> },
 		...ordered(members, me).map((member) => ({
 			value: member.userId,
-			label: nameOf(member.email),
+			label: nameOf(member),
 			icon: <MemberAvatar member={member} size="xs" />,
 		})),
 	];
@@ -560,7 +560,7 @@ function Who({
 		<Named
 			look={look}
 			icon={<MemberAvatar member={assignee} size="xs" />}
-			name={nameOf(assignee.email)}
+			name={nameOf(assignee)}
 		/>
 	);
 }

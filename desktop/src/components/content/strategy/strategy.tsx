@@ -161,7 +161,7 @@ function MemberRow({
 		<li>
 			<Row open={open} onOpen={onOpen}>
 				<MemberAvatar member={member} size="sm" />
-				<span className="min-w-0 flex-1 truncate text-ink">{member.email}</span>
+				<span className="min-w-0 flex-1 truncate text-ink">{member.name}</span>
 				<You you={you} />
 				<span className="shrink-0 text-body-sm text-mute">{ROLE_LABELS[member.role]}</span>
 			</Row>
@@ -480,7 +480,7 @@ function MemberEditor({
 				onRestore={restoreIf(mine, setEdited)}
 				onDelete={deleteIf(mine, api.deleteOwnStrategyVersion)}
 			/>
-			<Title name={member.email} about={memberAbout(saved.version, mine, drafting.dirty)} />
+			<Title name={member.name} about={memberAbout(saved.version, mine, drafting.dirty)} />
 			<Editing.Provider value={mine}>
 				<AboutCard strategy={edited} onChange={setEdited} />
 				<PicksCard strategy={edited} onChange={setEdited} orgPillars={orgPillars} />
@@ -549,14 +549,14 @@ function peeksIf(mine: boolean, open: (peek: Peek) => void): ((peek: Peek) => vo
 	return open;
 }
 
-// Who a user id is, among the org's members: their email; "Someone no longer in the org" for an
-// id none has, or while they load.
+// Who a user id is, among the org's members: their name; "Someone no longer in the org" for an
+// id none has; "A member" while they load.
 function namesOf(members: Loaded<Member[]>): (userId: string) => string {
 	return (userId) => {
 		if (members.state !== "ready") return "A member";
 		const found = members.data.find((member) => member.userId === userId);
 		if (found === undefined) return "Someone no longer in the org";
-		return found.email;
+		return found.name;
 	};
 }
 

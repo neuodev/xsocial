@@ -63,7 +63,7 @@ function Choice({
 
 	const options = [
 		{ value: ADDER, label: "Whoever adds them" },
-		...members.data.map((member) => ({ value: member.userId, label: member.email })),
+		...members.data.map((member) => ({ value: member.userId, label: member.name })),
 	];
 	return (
 		<Menu

@@ -18,7 +18,7 @@ describe("whose a channel is", () => {
 		expect(ownerOptions(members).map((option) => option.label)).toEqual([
 			"Nobody yet",
 			"The org",
-			"jane@acme.com",
+			"Jane Doe",
 		]);
 	});
 

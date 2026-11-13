@@ -12,7 +12,7 @@ import {
 import { Check, ChevronsDownUp, Highlighter, Pencil, RotateCcw, Trash2 } from "lucide-react";
 import { type FormEvent, type MouseEvent, type ReactNode, useState } from "react";
 
-import { type Annotation, type AnnotationReply, api, attempt, type Member } from "@/api";
+import { type Annotation, type AnnotationReply, api, attempt } from "@/api";
 import { memberOf, nameOf, type Team } from "@/components/issues/people";
 import { MemberAvatar } from "@/components/org/avatar";
 import { type Annotating, isPending, type Made } from "@/components/pulls/annotating";
@@ -164,7 +164,7 @@ function Opening({
 		<div className="group/comment flex flex-col gap-1.5 px-4 py-3">
 			<div className="flex min-h-6 items-center gap-2 text-body-sm text-mute">
 				<MemberAvatar member={maker} size="xs" />
-				<span className="text-label-sm text-ink">{nameOf(emailOf(maker))}</span>
+				<span className="text-label-sm text-ink">{nameOf(maker)}</span>
 				<span>· {sitsSaid(annotation, sits)}</span>
 				<span>· {ago(annotation.createdAt, now)}</span>
 				<Flag shown={sits.moved}>· From an earlier commit</Flag>
@@ -350,7 +350,7 @@ function ReplyItem({
 			<div className="group/comment flex flex-col gap-1.5 px-4 py-3">
 				<div className="flex min-h-6 items-center gap-2 text-body-sm text-mute">
 					<MemberAvatar member={writer} size="xs" />
-					<span className="text-label-sm text-ink">{nameOf(emailOf(writer))}</span>
+					<span className="text-label-sm text-ink">{nameOf(writer)}</span>
 					<span>{ago(reply.createdAt, now)}</span>
 					<Flag shown={reply.updatedAt > reply.createdAt}>(edited)</Flag>
 					<span className="ms-auto">
@@ -604,16 +604,10 @@ function focusText(event: MouseEvent<HTMLElement>) {
 	if (text instanceof HTMLElement) text.focus();
 }
 
-// A member's name by their id: "jane"; "a former member" once they left; "someone" for none.
+// A member's name by their id: "Jane Doe"; "a former member" once they left; "someone" for none.
 function nameFor(team: Team, id: string | null): string {
 	if (id === null) return "someone";
 	const member = memberOf(team.members, id);
 	if (member === null) return "a former member";
-	return nameOf(member.email);
-}
-
-// The writer's email, as their name is made from it; "someone" for one who left the org.
-function emailOf(writer: Member | null): string {
-	if (writer === null) return "someone";
-	return writer.email;
+	return nameOf(member);
 }

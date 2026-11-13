@@ -3,21 +3,19 @@ import { describe, expect, it } from "vitest";
 import type { Member } from "@/api";
 import { memberOf, nameOf, ordered } from "@/components/issues/people";
 
-function member(userId: string, email: string): Member {
-	// Named as a new account is: its email's part before the @.
-	const name = email.split("@").at(0) ?? email;
+function member(userId: string, name: string): Member {
+	const email = `${userId}@acme.com`;
 	return { userId, email, name, pictureAt: null, role: "member", createdAt: 1 };
 }
 
-const jane = member("u1", "jane@acme.com");
-const omar = member("u2", "omar@acme.com");
-const lina = member("u3", "lina@acme.com");
+const jane = member("u1", "Jane Doe");
+const omar = member("u2", "Omar Ali");
+const lina = member("u3", "Lina");
 
 describe("nameOf", () => {
-	it("names a member by their email's part before the @", () => {
-		expect(nameOf("jane@acme.com")).toBe("jane");
-		expect(nameOf("omar.ali@acme.com")).toBe("omar.ali");
-		expect(nameOf("nobody")).toBe("nobody");
+	it("names a member by the name they gave, and one who left as someone", () => {
+		expect(nameOf(jane)).toBe("Jane Doe");
+		expect(nameOf(null)).toBe("someone");
 	});
 });
 

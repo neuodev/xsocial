@@ -39,6 +39,7 @@ import {
 	type Tab,
 	trailOf,
 } from "@/components/navigation";
+import { DirectoryContext, useLoadedDirectory } from "@/components/org/directory";
 import { current, orgOf } from "@/components/org/org";
 import { Runs } from "@/components/runs/runs";
 import { Schedules } from "@/components/schedules/schedules";
@@ -138,6 +139,7 @@ function Workspace({
 	const [tab, setTab] = useRemembered("screen", ScreenSchema, "activity");
 	const [pages, setPages] = useRemembered("pages", PagesSchema, FIRST_PAGES);
 	const [status, reloadStatus] = useCommand(api.status, "", { unshown: NOT_IN_STATUS });
+	const directory = useLoadedDirectory(account);
 	const [agent, setAgent] = useAgentState();
 	const ask = useAsk(setAgent);
 	// Where the agent opens: docked in `slot`, the window's column at its right, `width` wide.
@@ -168,45 +170,47 @@ function Workspace({
 	}
 
 	return (
-		<AgentContext.Provider value={ask}>
-			<ShowingContext.Provider value={{ shown, taken }}>
-				<AdvancedContext.Provider value={advanced(status)}>
-					<div className="flex h-screen overflow-hidden bg-canvas">
-						<Sidebar screen={tab} pages={pages} onGo={go} status={status} account={account} />
-						<Spotlight onGo={go} onAsk={(draft) => ask({ draft, proposalId: null })} />
-						<Quoting onQuote={(quote) => quoteToAgent(ask, quote)} />
-						<div className="flex min-w-0 flex-1 flex-col">
-							<div className="flex min-h-0 flex-1">
-								<Frame trail={trailOf(tab, pages, null)} screen={placeOf(tab, pages)}>
-									<UnshownContext.Provider value={unshownOn(tab)}>
-										<Screen
-											tab={tab}
-											pages={pages}
-											status={status}
-											account={account}
-											agent={agent}
-											onTab={go}
-											onChat={showChat}
-											onSettingsChanged={reloadStatus}
-											onAccountRetry={onAccountRetry}
-										/>
-									</UnshownContext.Provider>
-								</Frame>
-								<div ref={setSlot} className="flex shrink-0 empty:hidden" />
+		<DirectoryContext.Provider value={directory}>
+			<AgentContext.Provider value={ask}>
+				<ShowingContext.Provider value={{ shown, taken }}>
+					<AdvancedContext.Provider value={advanced(status)}>
+						<div className="flex h-screen overflow-hidden bg-canvas">
+							<Sidebar screen={tab} pages={pages} onGo={go} status={status} account={account} />
+							<Spotlight onGo={go} onAsk={(draft) => ask({ draft, proposalId: null })} />
+							<Quoting onQuote={(quote) => quoteToAgent(ask, quote)} />
+							<div className="flex min-w-0 flex-1 flex-col">
+								<div className="flex min-h-0 flex-1">
+									<Frame trail={trailOf(tab, pages, null)} screen={placeOf(tab, pages)}>
+										<UnshownContext.Provider value={unshownOn(tab)}>
+											<Screen
+												tab={tab}
+												pages={pages}
+												status={status}
+												account={account}
+												agent={agent}
+												onTab={go}
+												onChat={showChat}
+												onSettingsChanged={reloadStatus}
+												onAccountRetry={onAccountRetry}
+											/>
+										</UnshownContext.Provider>
+									</Frame>
+									<div ref={setSlot} className="flex shrink-0 empty:hidden" />
+								</div>
+								<footer className="flex h-9 shrink-0 items-center justify-end pe-2">
+									<AgentPanel
+										source={SOURCE}
+										state={agent}
+										onChange={setAgent}
+										placement={{ kind: "docked", slot, width, onResize: setDockWidth }}
+									/>
+								</footer>
 							</div>
-							<footer className="flex h-9 shrink-0 items-center justify-end pe-2">
-								<AgentPanel
-									source={SOURCE}
-									state={agent}
-									onChange={setAgent}
-									placement={{ kind: "docked", slot, width, onResize: setDockWidth }}
-								/>
-							</footer>
 						</div>
-					</div>
-				</AdvancedContext.Provider>
-			</ShowingContext.Provider>
-		</AgentContext.Provider>
+					</AdvancedContext.Provider>
+				</ShowingContext.Provider>
+			</AgentContext.Provider>
+		</DirectoryContext.Provider>
 	);
 }
 

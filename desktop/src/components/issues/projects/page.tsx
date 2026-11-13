@@ -455,16 +455,15 @@ function Progress({ done, total }: { done: number; total: number }) {
 	);
 }
 
-// Who made it and when, the only thing a project's activity keeps: "(j) jane created the project
-// · Oct 12"; "someone" for one who left the org.
+// Who made it and when, the only thing a project's activity keeps: "(JD) Jane Doe created the
+// project · Oct 12"; "someone" for one who left the org.
 function Made({ project, team, today }: { project: Project; team: Team; today: Date }) {
 	const maker = memberOf(team.members, project.createdBy);
-	const email = maker === null ? "someone" : maker.email;
 	return (
 		<p className="flex items-center gap-2 px-2 py-1 text-body-sm text-mute">
 			<MemberAvatar member={maker} size="xs" />
 			<span>
-				<span className="font-medium text-ink">{nameOf(email)}</span> created the project ·{" "}
+				<span className="font-medium text-ink">{nameOf(maker)}</span> created the project ·{" "}
 				{madeName(project.createdAt, today)}
 			</span>
 		</p>

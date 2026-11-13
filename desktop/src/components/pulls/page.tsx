@@ -543,11 +543,11 @@ function questionOf(diff: Diff | null, team: Team): string {
 	return stopQuestion(diff, team.me, (id) => nameFor(team, id));
 }
 
-// A member's name by their id, as issues name them: "jane"; "a former member" once they left.
+// A member's name by their id, as issues name them: "Jane Doe"; "a former member" once they left.
 function nameFor(team: Team, id: string): string {
 	const member = memberOf(team.members, id);
 	if (member === null) return "a former member";
-	return memberName(member.email);
+	return memberName(member);
 }
 
 // The changed files: cards in their shape while they load; nothing before a diff; then the

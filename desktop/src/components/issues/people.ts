@@ -4,14 +4,14 @@ import type { IssueLabel, Member } from "@/api";
 // member asking (null while unknown), loaded once by the screen (issues.tsx).
 export type Team = { members: Member[]; labels: IssueLabel[]; me: string | null };
 
-// The org's members as an issue names them. The app knows a member by their email alone, so
-// their name is its part before the @, as a mention would say it.
+// What a member is called wherever the window names them: the name they gave themselves in
+// Account ("Jane Doe"; their email's part before the @ until they do); "someone" for one who
+// left the org, so no longer among its members.
 //
-//   "jane@acme.com" → "jane"; "omar.ali@acme.com" → "omar.ali"; "nobody" → "nobody"
-export function nameOf(email: string): string {
-	const at = email.indexOf("@");
-	if (at <= 0) return email;
-	return email.slice(0, at);
+//   Jane Doe → "Jane Doe"; null → "someone"
+export function nameOf(member: Member | null): string {
+	if (member === null) return "someone";
+	return member.name;
 }
 
 // The member `id` is, among `members`; null for one not among them (they left the org).
@@ -22,9 +22,9 @@ export function memberOf(members: Member[], id: string | null): Member | null {
 
 // The members, the one asking first (Linear's "Assign to me" sits on top), the rest by name.
 //
-//   me omar, [jane, omar, lina] → [omar, jane, lina]
+//   me Omar, [Jane, Omar, Lina] → [Omar, Jane, Lina]
 export function ordered(members: Member[], me: string | null): Member[] {
-	const byName = [...members].sort((a, b) => nameOf(a.email).localeCompare(nameOf(b.email)));
+	const byName = [...members].sort((a, b) => a.name.localeCompare(b.name));
 	const mine = byName.filter((member) => member.userId === me);
 	const others = byName.filter((member) => member.userId !== me);
 	return [...mine, ...others];

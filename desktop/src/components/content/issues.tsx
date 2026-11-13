@@ -120,7 +120,7 @@ function IssueLine({ issue, idea }: { issue: LinkedIssue; idea: string }) {
 function Assignee({ member }: { member: Member | null }) {
 	if (member === null) return null;
 	return (
-		<span title={nameOf(member.email)} className="flex shrink-0">
+		<span title={nameOf(member)} className="flex shrink-0">
 			<MemberAvatar member={member} size="xs" />
 		</span>
 	);
