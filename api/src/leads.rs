@@ -502,8 +502,9 @@ fn details(seen: &[Seen], added: &[Lead]) -> Vec<Details> {
 
 /// The leads `leads` name, as ids and as canonical profiles: a profile in any form names its
 /// lead; anything else is taken as an id. `["linkedin.com/in/Jane", "a1b2"]` →
-/// `(["a1b2"], ["https://www.linkedin.com/in/jane"])`.
-fn named(leads: Vec<String>) -> (Vec<String>, Vec<String>) {
+/// `(["a1b2"], ["https://www.linkedin.com/in/jane"])`. A company's links name its leads alike
+/// (companies.rs).
+pub(crate) fn named(leads: Vec<String>) -> (Vec<String>, Vec<String>) {
     let (mut ids, mut urls) = (Vec::new(), Vec::new());
     for lead in leads {
         match canonical_url(&lead) {

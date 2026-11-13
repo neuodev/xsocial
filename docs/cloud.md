@@ -35,6 +35,8 @@ Every user belongs to at least one org and works in one at a time, the **active 
   LinkedIn account. The owner is whoever added it, or the member the org names for new leads
   (`defaultOwnerId`; one no longer in the org is passed over); an admin reassigns leads, many at
   once (`PUT …/leads/owner`), and their activities follow.
+- **Each company has an assignee**, any member or none (whoever added it at first); any member
+  follows, assigns or removes one, and links leads to it. The desktop fills it in from HarvestAPI.
 - **Each member owns** their engagements, schedules and responses, their profile views, their
   settings, which of the org's Publora connections is theirs, their knowledge and their chats.
 - **Each device keeps** what only means something on it: the knowledge folders' files (read in
@@ -50,6 +52,7 @@ their own, and change their own settings. An org's creator is its first admin; i
 | --- | --- | --- |
 | `leads` | org | `owner_id`; `linkedin_url` unique per org; `archived_at` keeps one out of runs and the review (0034) |
 | `blacklist` | org | the desktop's blocklist, unique per org |
+| `companies`, `employees` | org | `linkedin_url` unique per org, `assignee_id`; a lead works at many; HarvestAPI's item in R2 (0052) |
 | `runs`, `scrapes`, `usage`, `researches` | org | the Apify spend is the org's; a research names who asked |
 | `activities`, `activity_tags` | org | review state (`settled_at`, `snoozed_until`, `archived_at`, `importance`) is the owner's; `removed_at` deletes one, its row kept so no run adds it back (0034); raw items in R2 |
 | `proposals`, `choices`, `transcripts` | org | one per activity, for the lead's owner; transcript bodies in R2 |

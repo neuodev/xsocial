@@ -17,6 +17,8 @@ use crate::text_enum;
 pub enum Topic {
     /// The leads on the list, their notes and research.
     Leads,
+    /// The companies followed, who is assigned each, and the leads who work at each.
+    Companies,
     /// The leads' tags and how they rank.
     Tags,
     /// The leads' activity: the feed, the review, what was engaged with, who viewed a profile.
@@ -72,6 +74,7 @@ pub enum Topic {
 
 text_enum!(Topic {
     Leads => "leads",
+    Companies => "companies",
     Tags => "tags",
     Activities => "activities",
     Proposals => "proposals",
@@ -100,8 +103,9 @@ text_enum!(Topic {
 });
 
 /// Every topic, to read one back from its text.
-pub const TOPICS: [Topic; 26] = [
+pub const TOPICS: [Topic; 27] = [
     Topic::Leads,
+    Topic::Companies,
     Topic::Tags,
     Topic::Activities,
     Topic::Proposals,
@@ -141,12 +145,15 @@ impl Topic {
 /// What a write to an org's path changed, by the path's segments after `/v1/orgs/<org>/`: its
 /// first segment's topic, a member's own under `me/` by the second's. A path no screen shows
 /// apart (the import of a device's data) changes everything. Taking leads off the list, or
-/// putting them back, changes the review of their activities too.
+/// putting them back, changes the review of their activities and their companies' leads too;
+/// linking leads to a company changes both the company and the leads.
 ///
-/// | segments                        | topics                    |
-/// | ------------------------------- | ------------------------- |
-/// | `leads`, `notes/n1`             | leads                     |
-/// | `leads/archive`, `leads/remove` | leads, activities         |
+/// | segments                        | topics                       |
+/// | ------------------------------- | ---------------------------- |
+/// | `leads`, `notes/n1`             | leads                        |
+/// | `leads/archive`, `leads/remove` | leads, activities, companies |
+/// | `companies`, `companies/c1/assignee` | companies               |
+/// | `companies/c1/leads`, `companies/c1/leads/remove` | companies, leads |
 /// | `review/a1/settle`              | activities                |
 /// | `me/settings`, `secrets/apify`  | settings                  |
 /// | `repositories/r1`               | settings                  |
@@ -160,9 +167,15 @@ impl Topic {
 /// | `repositories/r1/pulls/118/annotations`, `annotations/a1`, `annotation-replies/p1` | annotations |
 /// | `imports/i1/rows`               | everything                |
 pub fn topics_of(segments: &[&str]) -> Vec<Topic> {
-    // A lead off the list (or back on it) takes its activities out of the review (or back).
+    // A lead off the list (or back on it) takes its activities out of the review (or back),
+    // and off its companies' leads (or back).
     if let ["leads", "archive" | "unarchive" | "remove"] = segments {
-        return vec![Topic::Leads, Topic::Activities];
+        return vec![Topic::Leads, Topic::Activities, Topic::Companies];
+    }
+    // A lead linked to a company (or unlinked) shows on both: the company's leads, the lead's
+    // companies.
+    if let ["companies", _, "leads", ..] = segments {
+        return vec![Topic::Companies, Topic::Leads];
     }
     // A diff started on a repository's pull request is the diffs', not the settings'; an
     // annotation made on one, the annotations'.
@@ -181,6 +194,7 @@ pub fn topics_of(segments: &[&str]) -> Vec<Topic> {
         ("me", "strategy") => Topic::Strategy,
         ("me", _) => Topic::Settings,
         ("leads" | "notes" | "researches", _) => Topic::Leads,
+        ("companies", _) => Topic::Companies,
         ("tags", _) => Topic::Tags,
         (
             "activities" | "feed" | "review" | "engaged" | "profile-views" | "blacklist"
@@ -261,11 +275,20 @@ mod tests {
         assert_eq!(topics_of(&["leads"]), [Topic::Leads]);
         assert_eq!(
             topics_of(&["leads", "archive"]),
-            [Topic::Leads, Topic::Activities]
+            [Topic::Leads, Topic::Activities, Topic::Companies]
         );
         assert_eq!(
             topics_of(&["leads", "remove"]),
-            [Topic::Leads, Topic::Activities]
+            [Topic::Leads, Topic::Activities, Topic::Companies]
+        );
+        assert_eq!(topics_of(&["companies"]), [Topic::Companies]);
+        assert_eq!(
+            topics_of(&["companies", "c1", "assignee"]),
+            [Topic::Companies]
+        );
+        assert_eq!(
+            topics_of(&["companies", "c1", "leads", "remove"]),
+            [Topic::Companies, Topic::Leads]
         );
         assert_eq!(topics_of(&["notes", "n1"]), [Topic::Leads]);
         assert_eq!(topics_of(&["review", "a1", "settle"]), [Topic::Activities]);

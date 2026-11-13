@@ -56,8 +56,8 @@ pub fn entries(text: &str) -> impl Iterator<Item = &str> {
 }
 
 // linkedin.com, www.linkedin.com, and the country subdomains it redirects from (eg., uk., …);
-// not a look-alike such as linkedin.com.evil.io.
-fn is_linkedin(host: &str) -> bool {
+// not a look-alike such as linkedin.com.evil.io. Companies' pages share it (companies.rs).
+pub(crate) fn is_linkedin(host: &str) -> bool {
     let Some(subdomain) = host.strip_suffix("linkedin.com") else {
         return false;
     };
@@ -72,8 +72,9 @@ fn is_linkedin(host: &str) -> bool {
 
 // Slugs are case-insensitive on LinkedIn, so they are lower-cased. One with non-Latin letters
 // arrives percent-encoded, so it is decoded, lower-cased and encoded again, which also makes
-// "%d8" and "%D8" one. `None` when the escapes do not decode to UTF-8 text.
-fn canonical_slug(slug: &str) -> Option<String> {
+// "%d8" and "%D8" one. `None` when the escapes do not decode to UTF-8 text. Companies' slugs
+// are read alike (companies.rs).
+pub(crate) fn canonical_slug(slug: &str) -> Option<String> {
     let decoded = percent_decode_str(slug).decode_utf8().ok()?;
     Some(utf8_percent_encode(&decoded.to_lowercase(), SLUG_KEEPS).to_string())
 }

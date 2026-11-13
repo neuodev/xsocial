@@ -22,6 +22,7 @@ mod channels;
 mod chats;
 mod cipher;
 mod collection;
+mod companies;
 mod content;
 mod diffs;
 mod email;
@@ -243,6 +244,24 @@ async fn answer(
         Route::AddNote { org, lead } => notes::add(org, lead, request, call).await,
         Route::UpdateNote { org, note } => notes::update(org, note, request, call).await,
         Route::RemoveNote { org, note } => notes::remove(org, note, request, call).await,
+        Route::LeadCompanies { org, lead } => companies::of_lead(org, lead, request, call).await,
+        Route::Companies(org) => companies::list(org, request, call).await,
+        Route::AddCompany(org) => companies::add(org, request, call).await,
+        Route::FindCompany(org) => companies::find(org, request, call).await,
+        Route::Company { org, company } => companies::show(org, company, request, call).await,
+        Route::RemoveCompany { org, company } => {
+            companies::remove(org, company, request, call).await
+        }
+        Route::LookUpCompany { org, company } => {
+            companies::look_up(org, company, request, call).await
+        }
+        Route::CompanyRaw { org, company } => companies::raw(org, company, request, call).await,
+        Route::AssignCompany { org, company } => {
+            companies::assign(org, company, request, call).await
+        }
+        Route::CompanyLeads { org, company } => companies::leads(org, company, request, call).await,
+        Route::LinkLeads { org, company } => companies::link(org, company, request, call).await,
+        Route::UnlinkLeads { org, company } => companies::unlink(org, company, request, call).await,
         Route::Blacklist(org) => leads::blacklist(org, request, call).await,
         Route::AddToBlacklist(org) => leads::add_to_blacklist(org, request, call).await,
         Route::RemoveFromBlacklist(org) => leads::remove_from_blacklist(org, request, call).await,

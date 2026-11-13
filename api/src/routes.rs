@@ -43,6 +43,18 @@
 //! POST   /v1/orgs/<org>/leads/<id>/notes      write a note on it
 //! PUT    /v1/orgs/<org>/notes/<id>            rewrite a note                     (its author)
 //! DELETE /v1/orgs/<org>/notes/<id>            remove a note                      (its author)
+//! GET    /v1/orgs/<org>/leads/<id>/companies  the companies a lead works at
+//! GET    /v1/orgs/<org>/companies             a page of its companies (?search=&assignee=&from=&limit=)
+//! POST   /v1/orgs/<org>/companies             follow a company, from its page
+//! GET    /v1/orgs/<org>/companies/find        the company of a page (?profile=)
+//! GET    /v1/orgs/<org>/companies/<id>        one company
+//! DELETE /v1/orgs/<org>/companies/<id>        stop following it
+//! PUT    /v1/orgs/<org>/companies/<id>/details   what HarvestAPI told of it  (the desktop)
+//! GET    /v1/orgs/<org>/companies/<id>/raw    the item HarvestAPI returned, as received
+//! PUT    /v1/orgs/<org>/companies/<id>/assignee  assign it, or to no one
+//! GET    /v1/orgs/<org>/companies/<id>/leads  a page of its leads (?from=&limit=)
+//! POST   /v1/orgs/<org>/companies/<id>/leads  link leads to it
+//! POST   /v1/orgs/<org>/companies/<id>/leads/remove  unlink leads from it
 //! GET    /v1/orgs/<org>/blacklist             its blacklisted profiles
 //! POST   /v1/orgs/<org>/blacklist             blacklist profiles
 //! DELETE /v1/orgs/<org>/blacklist             take one off it (?profile=)
@@ -397,6 +409,46 @@ pub enum Route<'a> {
     RemoveNote {
         org: &'a str,
         note: &'a str,
+    },
+
+    Companies(&'a str),
+    AddCompany(&'a str),
+    FindCompany(&'a str),
+    Company {
+        org: &'a str,
+        company: &'a str,
+    },
+    RemoveCompany {
+        org: &'a str,
+        company: &'a str,
+    },
+    LookUpCompany {
+        org: &'a str,
+        company: &'a str,
+    },
+    CompanyRaw {
+        org: &'a str,
+        company: &'a str,
+    },
+    AssignCompany {
+        org: &'a str,
+        company: &'a str,
+    },
+    CompanyLeads {
+        org: &'a str,
+        company: &'a str,
+    },
+    LinkLeads {
+        org: &'a str,
+        company: &'a str,
+    },
+    UnlinkLeads {
+        org: &'a str,
+        company: &'a str,
+    },
+    LeadCompanies {
+        org: &'a str,
+        lead: &'a str,
     },
     Blacklist(&'a str),
     AddToBlacklist(&'a str),
@@ -1127,6 +1179,35 @@ pub fn route<'a>(method: &Method, path: &'a str) -> Routed<'a> {
             (Method::Get, Route::Notes { org, lead }),
             (Method::Post, Route::AddNote { org, lead }),
         ]),
+        ["v1", "orgs", org, "leads", lead, "companies"] => {
+            to(&[(Method::Get, Route::LeadCompanies { org, lead })])
+        }
+        ["v1", "orgs", org, "companies"] => to(&[
+            (Method::Get, Route::Companies(org)),
+            (Method::Post, Route::AddCompany(org)),
+        ]),
+        // Before `companies/<id>`: no company's id is "find".
+        ["v1", "orgs", org, "companies", "find"] => to(&[(Method::Get, Route::FindCompany(org))]),
+        ["v1", "orgs", org, "companies", company] => to(&[
+            (Method::Get, Route::Company { org, company }),
+            (Method::Delete, Route::RemoveCompany { org, company }),
+        ]),
+        ["v1", "orgs", org, "companies", company, "details"] => {
+            to(&[(Method::Put, Route::LookUpCompany { org, company })])
+        }
+        ["v1", "orgs", org, "companies", company, "raw"] => {
+            to(&[(Method::Get, Route::CompanyRaw { org, company })])
+        }
+        ["v1", "orgs", org, "companies", company, "assignee"] => {
+            to(&[(Method::Put, Route::AssignCompany { org, company })])
+        }
+        ["v1", "orgs", org, "companies", company, "leads"] => to(&[
+            (Method::Get, Route::CompanyLeads { org, company }),
+            (Method::Post, Route::LinkLeads { org, company }),
+        ]),
+        ["v1", "orgs", org, "companies", company, "leads", "remove"] => {
+            to(&[(Method::Post, Route::UnlinkLeads { org, company })])
+        }
         ["v1", "orgs", org, "notes", note] => to(&[
             (Method::Put, Route::UpdateNote { org, note }),
             (Method::Delete, Route::RemoveNote { org, note }),
@@ -1935,6 +2016,85 @@ mod tests {
             (Method::Get, "/v1/orgs/o/leads", Route::Leads("o")),
             (Method::Get, "/v1/orgs/o/leads/all", Route::AllLeads("o")),
             (Method::Post, "/v1/orgs/o/leads", Route::AddLeads("o")),
+            (
+                Method::Get,
+                "/v1/orgs/o/leads/l/companies",
+                Route::LeadCompanies {
+                    org: "o",
+                    lead: "l",
+                },
+            ),
+            (Method::Get, "/v1/orgs/o/companies", Route::Companies("o")),
+            (Method::Post, "/v1/orgs/o/companies", Route::AddCompany("o")),
+            (
+                Method::Get,
+                "/v1/orgs/o/companies/find",
+                Route::FindCompany("o"),
+            ),
+            (
+                Method::Get,
+                "/v1/orgs/o/companies/c",
+                Route::Company {
+                    org: "o",
+                    company: "c",
+                },
+            ),
+            (
+                Method::Delete,
+                "/v1/orgs/o/companies/c",
+                Route::RemoveCompany {
+                    org: "o",
+                    company: "c",
+                },
+            ),
+            (
+                Method::Put,
+                "/v1/orgs/o/companies/c/details",
+                Route::LookUpCompany {
+                    org: "o",
+                    company: "c",
+                },
+            ),
+            (
+                Method::Get,
+                "/v1/orgs/o/companies/c/raw",
+                Route::CompanyRaw {
+                    org: "o",
+                    company: "c",
+                },
+            ),
+            (
+                Method::Put,
+                "/v1/orgs/o/companies/c/assignee",
+                Route::AssignCompany {
+                    org: "o",
+                    company: "c",
+                },
+            ),
+            (
+                Method::Get,
+                "/v1/orgs/o/companies/c/leads",
+                Route::CompanyLeads {
+                    org: "o",
+                    company: "c",
+                },
+            ),
+            (
+                Method::Post,
+                "/v1/orgs/o/companies/c/leads",
+                Route::LinkLeads {
+                    org: "o",
+                    company: "c",
+                },
+            ),
+            (
+                Method::Post,
+                "/v1/orgs/o/companies/c/leads/remove",
+                Route::UnlinkLeads {
+                    org: "o",
+                    company: "c",
+                },
+            ),
             (Method::Get, "/v1/orgs/o/leads/find", Route::FindLead("o")),
             (
                 Method::Post,

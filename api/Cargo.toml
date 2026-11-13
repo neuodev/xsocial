@@ -107,6 +107,10 @@ name = "leads"
 harness = false
 
 [[test]]
+name = "companies"
+harness = false
+
+[[test]]
 name = "chats"
 harness = false
 
