@@ -189,7 +189,7 @@ Other defined keyframes (reuse): `fadeIn`; drop-in `translateY(-10px)→0` (ease
 - **Text input** h32, raised bg, 0.5px input border, r8, pad 6/12, 13px; focus = focus-border + focus ring. **Inline edit error:** bg tinted, `0.5px solid lch(58% 73 29)`, r7.
 - **Sidebar search** h28, r8, bg `lch(99.997 0.5 282)` / `lch(7.32 0.85 272)`, 0.5px `lch(89.84 0 282)` / `lch(18.48 1.48 272)`, `--shadow-low`, pl 32; placeholder sidebar color.
 - **Select** h30, r8, select bg + ring, pad 1/28/1/10, 13/400, 9px chevron.
-- **Switch** 30×20 (22×14 in modal), r72; on accent, off switch-off, knob 14px on-accent.
+- **Switch** 30×20 everywhere, dialogs too, r72; on accent, off switch-off, knob 14px on-accent.
 - **Segmented control** (dates, chart tabs) h28 pills: active `lch(95.543 0 282)`, inactive white + ring, 12/500.
 - **Date picker** 304px popover (r8, popover bg/border, `--shadow-menu`): natural-language input ("Try: May 2027, Q4…", h32 r8) · Day/Month/Quarter/Half-year/Year segments · 7-col grid of 26px circles 13/400; weekend `lch(40 1 282)`, other month `lch(66 1 282)`, today bg `lch(90.55 0 282)` + 1px `lch(66 1 282)`, 500.
 - **Checkbox** 14px, r3, 1px `lch(66 1 282)` / `lch(39.452 1.425 272)`; row checkboxes appear on hover.
