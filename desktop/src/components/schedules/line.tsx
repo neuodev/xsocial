@@ -1,8 +1,10 @@
 import { Clamped, IconButton, REACTION_LOOKS } from "@xsocial/ui";
 import { MessageSquare, Repeat2, RotateCcw, X } from "lucide-react";
+import { startTransition, useOptimistic } from "react";
 
-import { api, attempt, type Schedule } from "@/api";
+import { api, type Schedule } from "@/api";
 import { ago, ahead, date } from "@/format";
+import { useItem } from "@/hooks/item";
 
 const ICON = "size-4";
 
@@ -13,16 +15,18 @@ const ICON = "size-4";
 //   ⟳ Reposts it                                 Published 3 hr. ago
 //   💬 "Well said, Jane!"                         Failed: Publora is down   [↻]
 //
-// Shown under an activity in To review, and on the Schedules screen.
+// Shown under an activity in To review, and on the Schedules screen. `shown` is the schedule as
+// its actions make it at once, until the list loads it again (Actions).
 export function ScheduleLine({ schedule }: { schedule: Schedule }) {
+	const [shown, show] = useOptimistic(schedule);
 	return (
 		<li className="flex items-start gap-3">
-			<PartIcon schedule={schedule} className={`mt-0.5 ${ICON}`} />
+			<PartIcon schedule={shown} className={`mt-0.5 ${ICON}`} />
 			<div className="flex min-w-0 flex-1 flex-col gap-1">
-				<What schedule={schedule} />
-				<Where schedule={schedule} />
+				<What schedule={shown} />
+				<Where schedule={shown} />
 			</div>
-			<Actions schedule={schedule} />
+			<Actions schedule={shown} onShow={show} />
 		</li>
 	);
 }
@@ -88,9 +92,27 @@ export function when(schedule: Schedule): number {
 }
 
 // Cancel while it waits; Retry once it failed. Nothing for the others. Each an icon, as a line's
-// actions are (only a page's primary action is labelled). A refusal (it started sending
-// meanwhile) shows as a toast.
-function Actions({ schedule }: { schedule: Schedule }) {
+// actions are (only a page's primary action is labelled).
+//
+// Each is optimistic (hooks/item.ts): the line shows where it then stands at once (Cancelled;
+// due now), and leaves the Schedules screen's list it no longer belongs to, held until the list
+// loads again; a refusal (it started sending meanwhile) toasts, and the reload puts it back.
+//
+// | did    | the line shows at once        | on the Schedules screen   |
+// | ------ | ----------------------------- | ------------------------- |
+// | Cancel | status cancelled: "Cancelled" | leaves the Queue          |
+// | Retry  | status scheduled, due now     | leaves Failed             |
+function Actions({ schedule, onShow }: { schedule: Schedule; onShow: (next: Schedule) => void }) {
+	const { leave } = useItem();
+
+	// Shows the line as `next` and leaves the list, while `act` asks the app for it.
+	function move(next: Schedule, act: () => Promise<unknown>) {
+		startTransition(async () => {
+			onShow(next);
+			await leave(act);
+		});
+	}
+
 	if (schedule.status === "scheduled") {
 		return (
 			<IconButton
@@ -98,7 +120,7 @@ function Actions({ schedule }: { schedule: Schedule }) {
 				hint="It will not go out. What else is scheduled for this activity still does."
 				icon={<X className={ICON} aria-hidden="true" />}
 				tone="outline"
-				onClick={() => attempt(() => api.cancelSchedule(schedule.id))}
+				onClick={() => move(cancelled(schedule), () => api.cancelSchedule(schedule.id))}
 			/>
 		);
 	}
@@ -109,9 +131,19 @@ function Actions({ schedule }: { schedule: Schedule }) {
 				hint="Schedules it again, due now: it goes out next, paced as everything is."
 				icon={<RotateCcw className={ICON} aria-hidden="true" />}
 				tone="outline"
-				onClick={() => attempt(() => api.retrySchedule(schedule.id))}
+				onClick={() => move(dueNow(schedule), () => api.retrySchedule(schedule.id))}
 			/>
 		);
 	}
 	return null;
+}
+
+// A failed schedule as retrying makes it: waiting again, due now, its failure cleared.
+function dueNow(schedule: Schedule): Schedule {
+	return { ...schedule, status: "scheduled", dueAt: Date.now(), error: null };
+}
+
+// A schedule cancelled: it will not go out.
+function cancelled(schedule: Schedule): Schedule {
+	return { ...schedule, status: "cancelled" };
 }

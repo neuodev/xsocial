@@ -1,17 +1,13 @@
 import { ChoiceList, IconButton, Skeleton } from "@xsocial/ui";
 import { RotateCcw } from "lucide-react";
+import { startTransition, useOptimistic } from "react";
 
-import {
-	type Activity,
-	api,
-	attempt,
-	type ProposalCard,
-	type Proposal as ProposalData,
-} from "@/api";
+import { type Activity, api, type ProposalCard, type Proposal as ProposalData } from "@/api";
 import { ActivityBody } from "@/components/feed/activity";
 import { Composer } from "@/components/feed/composer";
 import { Settle } from "@/components/feed/settle";
 import { Transcript } from "@/components/proposals/transcript";
+import { useItem } from "@/hooks/item";
 
 // One proposal: the lead's post or comment it answers, as the feed shows it, then where writing
 // it stands.
@@ -35,6 +31,9 @@ function Answered({ card }: { card: ProposalCard }) {
 // or what Xsocial wrote, to compose the engagement from (composer.tsx). A written proposal whose
 // activity is gone, which the app never deletes, only lists its choices. Shown on its own card
 // here, and folded under the activity's card in the feed (answer.tsx).
+//
+// Retry is optimistic (hooks/item.ts): the skeleton of what is on its way shows at once, held
+// until the list loads again; a refusal toasts, and the reload shows it failed still.
 export function Outcome({
 	proposal,
 	activity,
@@ -42,8 +41,20 @@ export function Outcome({
 	proposal: ProposalData;
 	activity: Activity | null;
 }) {
-	if (proposal.status === "writing") return <Writing />;
-	if (proposal.status === "failed") return <Failed proposal={proposal} activity={activity} />;
+	const { hold } = useItem();
+	const [status, showStatus] = useOptimistic(proposal.status);
+
+	function retry() {
+		startTransition(async () => {
+			showStatus("writing");
+			await hold(() => api.retryProposal(proposal.id));
+		});
+	}
+
+	if (status === "writing") return <Writing />;
+	if (status === "failed") {
+		return <Failed proposal={proposal} activity={activity} onRetry={retry} />;
+	}
 	if (activity === null) return <ChoiceList choices={proposal.choices} />;
 	return <Composer key={proposal.updatedAt} proposal={proposal} activity={activity} />;
 }
@@ -67,7 +78,15 @@ function Writing() {
 //
 //   The suggestions were refused: choice 1 breaks userInstructions: …
 //   (↻) (✓) {}
-function Failed({ proposal, activity }: { proposal: ProposalData; activity: Activity | null }) {
+function Failed({
+	proposal,
+	activity,
+	onRetry,
+}: {
+	proposal: ProposalData;
+	activity: Activity | null;
+	onRetry: () => void;
+}) {
 	return (
 		<div className="flex flex-col gap-3">
 			<p className="text-body-md text-error">{proposal.error}</p>
@@ -77,7 +96,7 @@ function Failed({ proposal, activity }: { proposal: ProposalData; activity: Acti
 					hint="Writes the suggestion again."
 					icon={<RotateCcw className="size-4" aria-hidden="true" />}
 					tone="outline"
-					onClick={() => attempt(() => api.retryProposal(proposal.id))}
+					onClick={onRetry}
 				/>
 				<GiveUp activity={activity} />
 				<Transcript proposalId={proposal.id} size="md" />

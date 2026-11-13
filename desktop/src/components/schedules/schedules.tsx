@@ -8,6 +8,7 @@ import { Inbox, InboxSkeleton, RowLead, wordsOf } from "@/components/feed/inbox"
 import type { ScheduleView } from "@/components/navigation";
 import { PartIcon, ScheduleLine, when } from "@/components/schedules/line";
 import { ago, ahead, date } from "@/format";
+import { type Item, ItemContext, useLeaving } from "@/hooks/item";
 import { usePages } from "@/hooks/pages";
 
 // The views of the screen, which schedules each lists, and what each says with none, under the
@@ -53,7 +54,7 @@ const VIEWS: Record<
 //
 // A page with none shows Linear's empty state, the clock on its tile, in the middle of the panel.
 export function Schedules({ view }: { view: ScheduleView }) {
-	const [cards, more] = usePages(
+	const [loaded, more, reload] = usePages(
 		async (from) => {
 			const page = await api.schedules(VIEWS[view].statuses, from);
 			return { items: page.schedules, next: page.next, total: null };
@@ -61,6 +62,8 @@ export function Schedules({ view }: { view: ScheduleView }) {
 		view,
 		idOf,
 	);
+	// What leaves the page (cancelled off the Queue, retried off Failed) leaves it at once.
+	const [cards, itemOf] = useLeaving(loaded, idOf, reload);
 	if (cards.state === "loading") return <InboxSkeleton label="Loading the schedules" />;
 	if (cards.state === "failed") return <Unavailable what="the schedules" />;
 	if (cards.data.items.length === 0) {
@@ -75,7 +78,7 @@ export function Schedules({ view }: { view: ScheduleView }) {
 				onMore={more}
 				idOf={idOf}
 				row={(card) => <Row card={card} />}
-				detail={(card) => <Detail card={card} />}
+				detail={(card) => <Detail card={card} item={itemOf(idOf(card))} />}
 			/>
 		</div>
 	);
@@ -155,8 +158,17 @@ function sent({ schedule }: ScheduleCard, activity: Activity): string {
 
 // The schedule open, read top to bottom as To review's: the activity it engages with, as To
 // review shows it, then below a hairline what is sent, where it stands and what can still be done
-// with it (line.tsx: Cancel while it waits, Retry once it failed).
-function Detail({ card }: { card: ScheduleCard }) {
+// with it (line.tsx: Cancel while it waits, Retry once it failed), each taking it off the page's
+// list at once (`item`, hooks/item.ts).
+function Detail({ card, item }: { card: ScheduleCard; item: Item }) {
+	return (
+		<ItemContext value={item}>
+			<Opened card={card} />
+		</ItemContext>
+	);
+}
+
+function Opened({ card }: { card: ScheduleCard }) {
 	return (
 		<article className="flex flex-col pb-6">
 			<Subject activity={card.activity} />
