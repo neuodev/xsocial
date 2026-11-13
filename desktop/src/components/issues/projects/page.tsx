@@ -163,16 +163,19 @@ function titleOf(project: Loaded<Project>): string | null {
 	return project.data.name;
 }
 
-// Deletes the project, its issues staying with none, and goes back to the list.
+// Deletes the project, its issues staying with none, optimistically: back to the list at once,
+// which loads again without it; a refusal toasts, and the list's reload shows it still there.
 function Remove({ id, onRemoved }: { id: string; onRemoved: () => void }) {
+	function remove() {
+		onRemoved();
+		attempt(() => api.removeProject(id));
+	}
 	return (
 		<IconButton
 			label="Delete this project"
 			hint="Its issues stay, belonging to no project. To give up on it, cancel it instead."
 			icon={<Trash2 aria-hidden="true" className="size-4" />}
-			onClick={async () => {
-				if (await attempt(() => api.removeProject(id))) onRemoved();
-			}}
+			onClick={remove}
 		/>
 	);
 }

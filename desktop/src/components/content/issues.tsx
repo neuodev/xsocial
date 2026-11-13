@@ -1,5 +1,6 @@
 import { type Choice, IconButton, Property } from "@xsocial/ui";
 import { Link2, Plus, X } from "lucide-react";
+import { startTransition, useOptimistic } from "react";
 
 import { api, attempt, type Idea, type IssueFilter, type LinkedIssue, type Member } from "@/api";
 import { summary } from "@/components/content/board";
@@ -56,37 +57,71 @@ function Who({ assigneeId }: { assigneeId: string | null }) {
 //   ┌ Issues ────────────────────────── (+) (🔗) ┐
 //   │ ◔ #42 Draft the hiring post        (j)  × │
 //   └────────────────────────────────────────────┘
-export function IdeaIssues({ idea }: { idea: Idea }) {
+//
+// Linking and unlinking are optimistic: the issue shows (or leaves) at once and holds until the
+// idea loads again (`reload`), which puts back what the server refused (a toast says why).
+export function IdeaIssues({ idea, reload }: { idea: Idea; reload: () => Promise<void> }) {
+	const [issues, change] = useOptimistic<LinkedIssue[], Linking>(idea.issues, linked);
+
+	// Shows `linking` at once, does `ask`, then holds it until the idea loads again.
+	function optimistic(linking: Linking, ask: () => Promise<void>) {
+		startTransition(async () => {
+			change(linking);
+			await attempt(ask);
+			await reload();
+		});
+	}
+
+	const onLink = (issue: LinkedIssue) =>
+		optimistic({ kind: "linked", issue }, () => link(issue.id, idea.id));
+	const onUnlink = (id: string) => optimistic({ kind: "unlinked", id }, () => unlink(id, idea.id));
 	return (
 		<Card
 			title="Issues"
 			actions={
 				<>
 					<CreateIssue idea={idea} />
-					<LinkIssue idea={idea} />
+					<LinkIssue linked={issues} onLink={onLink} />
 				</>
 			}
 		>
-			<IssueLines idea={idea} />
+			<IssueLines issues={issues} onUnlink={onUnlink} />
 		</Card>
 	);
 }
 
+// One change to an idea's issues as it shows at once: one linked, or one unlinked.
+type Linking = { kind: "linked"; issue: LinkedIssue } | { kind: "unlinked"; id: string };
+
+// `issues` with `linking` made: the one linked ending them, the one unlinked gone.
+//
+//   [#42] + linked #43 → [#42, #43]; [#42, #43] + unlinked #42 → [#43]
+function linked(issues: LinkedIssue[], linking: Linking): LinkedIssue[] {
+	if (linking.kind === "linked") return [...issues, linking.issue];
+	return issues.filter((issue) => issue.id !== linking.id);
+}
+
 // The issues' rows; a line saying so for none.
-function IssueLines({ idea }: { idea: Idea }) {
-	if (idea.issues.length === 0) {
+function IssueLines({
+	issues,
+	onUnlink,
+}: {
+	issues: LinkedIssue[];
+	onUnlink: (id: string) => void;
+}) {
+	if (issues.length === 0) {
 		return <p className="px-2 pb-1 text-body-sm text-mute">No issue carries it out yet.</p>;
 	}
 	return (
 		<ul className="flex flex-col">
-			{idea.issues.map((issue) => (
-				<IssueLine key={issue.id} issue={issue} idea={idea.id} />
+			{issues.map((issue) => (
+				<IssueLine key={issue.id} issue={issue} onUnlink={() => onUnlink(issue.id)} />
 			))}
 		</ul>
 	);
 }
 
-function IssueLine({ issue, idea }: { issue: LinkedIssue; idea: string }) {
+function IssueLine({ issue, onUnlink }: { issue: LinkedIssue; onUnlink: () => void }) {
 	const team = useTeamContext();
 	const member = team === null ? null : memberOf(team.members, issue.assigneeId);
 	return (
@@ -109,7 +144,7 @@ function IssueLine({ issue, idea }: { issue: LinkedIssue; idea: string }) {
 					label="Unlink this issue"
 					size="sm"
 					icon={<X aria-hidden="true" className="size-3.5" />}
-					onClick={() => attempt(() => unlink(issue.id, idea))}
+					onClick={onUnlink}
 				/>
 			</span>
 		</li>
@@ -169,18 +204,33 @@ const OPEN_ISSUES: IssueFilter = {
 	search: null,
 };
 
-// Links one of the org's open issues (the first page of them) not linked yet.
-function LinkIssue({ idea }: { idea: Idea }) {
+// Links one of the org's open issues (the first page of them) not linked yet, handing `onLink`
+// the issue as the idea's card shows it.
+function LinkIssue({
+	linked,
+	onLink,
+}: {
+	linked: LinkedIssue[];
+	onLink: (issue: LinkedIssue) => void;
+}) {
 	const [open] = useCommand(() => api.issues(OPEN_ISSUES, null), "open-issues");
 	const listed = open.state === "ready" ? open.data.items : [];
-	const linked = idea.issues.map((issue) => issue.id);
-	const choices: Choice[] = listed
-		.filter((issue) => !linked.includes(issue.id))
-		.map((issue) => ({
-			value: issue.id,
-			label: `#${issue.number} ${issue.title}`,
-			icon: <StatusIcon status={issue.status} />,
-		}));
+	const ids = linked.map((issue) => issue.id);
+	const unlinked = listed.filter((issue) => !ids.includes(issue.id));
+	const choices: Choice[] = unlinked.map((issue) => ({
+		value: issue.id,
+		label: `#${issue.number} ${issue.title}`,
+		icon: <StatusIcon status={issue.status} />,
+	}));
+
+	// The issue picked, as a linked one: its number, title, status and who has it.
+	function pick(id: string) {
+		const issue = unlinked.find((each) => each.id === id);
+		if (issue === undefined) return;
+		const { number, title, status, assigneeId } = issue;
+		onLink({ id, number, title, status, assigneeId });
+	}
+
 	return (
 		<Property
 			aria-label="Link an issue"
@@ -188,7 +238,7 @@ function LinkIssue({ idea }: { idea: Idea }) {
 			look="bare"
 			choices={choices}
 			value=""
-			onChange={(id) => attempt(() => link(id, idea.id))}
+			onChange={pick}
 			trigger={<Link2 aria-hidden="true" className="size-3.5" />}
 		/>
 	);

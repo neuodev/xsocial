@@ -68,7 +68,7 @@ export function Channels({ org }: { org: string | null }) {
 }
 
 // The org's members to pick a channel's owner from, and what is told once one is picked.
-type Owning = { members: Loaded<Member[]>; onChanged: () => void };
+type Owning = { members: Loaded<Member[]>; onChanged: () => Promise<void> };
 
 // The org's members; none while the org is unknown (the server out of reach).
 function membersOf(org: string | null): Promise<Member[]> {

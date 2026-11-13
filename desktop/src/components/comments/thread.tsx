@@ -11,13 +11,23 @@ import {
 	TextEditor,
 } from "@xsocial/ui";
 import { Pencil, Trash2 } from "lucide-react";
-import { type FormEvent, type MouseEvent, type ReactNode, useState } from "react";
+import {
+	type FormEvent,
+	type MouseEvent,
+	type ReactNode,
+	startTransition,
+	useOptimistic,
+	useState,
+} from "react";
 
 import { api, attempt, type Member } from "@/api";
 import {
 	type Entry,
 	type Opening,
+	pendingSaid,
 	type Said,
+	type Spoken,
+	spokenOver,
 	type ThingEvent,
 	timeline,
 } from "@/components/comments/timeline";
@@ -69,21 +79,79 @@ export function Thread({
 	talk: Talk;
 	team: Team;
 }) {
-	const [comments, more] = usePages(talk.comments, `comments:${talk.key}`, (comment) => comment.id);
+	const [comments, more, reload] = usePages(
+		talk.comments,
+		`comments:${talk.key}`,
+		(comment) => comment.id,
+	);
+	const [spoken, speak] = useOptimistic<Spoken[], Spoken>([], (was, one) => [...was, one]);
+	const saying = sayingOf({ talk, me: team.me, speak, reload });
 	return (
 		<section aria-label="Activity" className="flex flex-col gap-3 border-hairline border-t pt-4">
 			<h3 className="text-label-sm text-ink">Activity</h3>
 			<Entries
 				noun={noun}
 				events={events}
-				comments={comments}
-				talk={talk}
+				comments={withSpoken(comments, spoken)}
+				talk={saying}
 				team={team}
 				onMore={more}
 			/>
-			<Box talk={talk} />
+			<Box talk={saying} />
 		</section>
 	);
+}
+
+// The threads loaded, with what was just said or deleted over them (timeline.ts, `spokenOver`).
+function withSpoken(
+	comments: Loaded<Pages<Opening>>,
+	spoken: readonly Spoken[],
+): Loaded<Pages<Opening>> {
+	if (comments.state !== "ready") return comments;
+	return {
+		...comments,
+		data: { ...comments.data, items: spokenOver(comments.data.items, spoken) },
+	};
+}
+
+// `talk`, its comments written and deleted optimistically: each shows (or leaves) at once, the
+// server is asked, then the threads load again (`reload`), which shows the comment as kept, or
+// puts back what was refused (a toast says why). `comment` settles with whether it was kept, as
+// soon as the server answers, so a refused one's text goes back into its box.
+function sayingOf({
+	talk,
+	me,
+	speak,
+	reload,
+}: {
+	talk: Talk;
+	me: string | null;
+	speak: (spoken: Spoken) => void;
+	reload: () => Promise<void>;
+}): Talk {
+	// Shows `spoken` at once (when there is something to show), asks the server, then holds it
+	// until the threads load again; settles with whether the server did it.
+	const optimistic = (spoken: Spoken | null, ask: () => Promise<unknown>) =>
+		new Promise<boolean>((settled) => {
+			startTransition(async () => {
+				if (spoken !== null) speak(spoken);
+				const done = await attempt(ask);
+				settled(done);
+				await reload();
+			});
+		});
+	return {
+		...talk,
+		comment: (said) => optimistic(saidBy(said, me), () => talk.comment(said)),
+		remove: (id) => optimistic({ kind: "gone", id }, () => talk.remove(id)),
+	};
+}
+
+// A comment just written, as it shows at once: by the member asking; nothing to show while who
+// they are is still unknown (it shows with the reload).
+function saidBy(said: { body: string; replyTo: string | null }, me: string | null): Spoken | null {
+	if (me === null) return null;
+	return { kind: "said", said: pendingSaid({ ...said, by: me, at: Date.now() }) };
 }
 
 // How a thing's comments are read and written: an issue's, an idea's (`issueTalk`, `ideaTalk`).
@@ -375,7 +443,7 @@ function actionsOf({
 		label: "Delete",
 		icon: <Trash2 aria-hidden="true" />,
 		danger: true,
-		onClick: () => attempt(() => talk.remove(comment.id)),
+		onClick: () => talk.remove(comment.id),
 	};
 	if (mine) return [edit, remove];
 	if (admin) return [remove];
@@ -410,18 +478,18 @@ function Text({
 }
 
 // What is being written in a box, and sending it: opening a thread, or in reply in the thread
-// `replyTo` opens. Cleared once it is sent; ⌘↵ in the text sends it too.
+// `replyTo` opens; ⌘↵ in the text sends it too. Optimistic: the box clears and the comment shows
+// in its thread at once (`Thread`'s `sayingOf`); refused, its text comes back into the box.
 function useWriting(talk: Talk, replyTo: string | null) {
 	const [body, setBody] = useState("");
-	const [busy, setBusy] = useState(false);
 	const ready = body.trim() !== "";
 
 	async function send() {
-		if (!ready || busy) return;
-		setBusy(true);
-		const sent = await attempt(() => talk.comment({ body, replyTo }));
-		setBusy(false);
-		if (sent) setBody("");
+		if (!ready) return;
+		const text = body;
+		setBody("");
+		const kept = await talk.comment({ body: text, replyTo });
+		if (kept === false) setBody(text);
 	}
 
 	function submit(event: FormEvent<HTMLFormElement>) {
@@ -429,7 +497,7 @@ function useWriting(talk: Talk, replyTo: string | null) {
 		send();
 	}
 
-	return { body, setBody, busy, ready, send, submit };
+	return { body, setBody, ready, send, submit };
 }
 
 // The box to open a thread, as the agent's is: lifted barely a step off the page (the soft grey
@@ -452,12 +520,7 @@ function Box({ talk }: { talk: Talk }) {
 				onSubmit={writing.send}
 			/>
 			<div className="flex justify-end">
-				<SendButton
-					label="Comment"
-					hint="Comment (⌘↵)"
-					disabled={!writing.ready}
-					busy={writing.busy}
-				/>
+				<SendButton label="Comment" hint="Comment (⌘↵)" disabled={!writing.ready} busy={false} />
 			</div>
 		</form>
 	);
@@ -490,7 +553,7 @@ function ReplyBox({ replyTo, talk, team }: { replyTo: string; talk: Talk; team: 
 				/>
 			</div>
 			<span className="flex h-8 items-center">
-				<SendButton label="Reply" hint="Reply (⌘↵)" disabled={!writing.ready} busy={writing.busy} />
+				<SendButton label="Reply" hint="Reply (⌘↵)" disabled={!writing.ready} busy={false} />
 			</span>
 		</form>
 	);
