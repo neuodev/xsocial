@@ -1,23 +1,94 @@
+import type { Subject } from "@xsocial/common";
 import { Button, IconButton, Skeleton } from "@xsocial/ui";
 import { Pencil, Trash2 } from "lucide-react";
 import { type FormEvent, startTransition, useOptimistic, useState } from "react";
 
-import { api, type Tag, toastFailure } from "@/api";
+import { api, toastFailure } from "@/api";
 import { Unavailable } from "@/components/common/unavailable";
 import { Block, Group, Row } from "@/components/settings/card";
-import { type Change, changed, newTag, pending } from "@/components/settings/tagged";
+import { type Change, changed, type Named, newTag, pending } from "@/components/settings/tagged";
 import { type Loaded, useCommand } from "@/hooks/command";
 
-// The longest tag name the app takes (MAX_NAME_CHARS in src-tauri/src/models/tags.rs): it shows
-// as a small label on each activity, so a sentence belongs in its description.
+// The longest tag name the app takes (MAX_NAME_CHARS in packages/core/src/tags.rs): it shows as
+// a small label, so a sentence belongs in its description.
 const MAX_NAME = 40;
 
-// The user's tags, each a name and what it means, which Xsocial attaches to every new post and
-// comment its description fits, with its suggestion. Each is a row of the group, edited (a block
-// in its place) or removed (which takes it off every activity) from its buttons; a new one is
-// added in the last block. Every change is optimistic (AGENTS.md, React; tagged.ts): it shows at
-// once, and holds until the tags load again; a refusal (a name taken) toasts, and the reload puts
-// back what is true, a tag refused coming back into the form that added it.
+// A set of tags as Settings › AI lists it: the activities' (Xsocial tags every new post and
+// comment), the leads' and the companies' (each tagged by hand or by the agent), all the org's.
+// What it lists, how it changes them and what it says differ; the rest is one screen (`TagGroup`).
+type TagSet = {
+	// Its load's key, apart from the other sets'.
+	key: string;
+	title: string;
+	help: string;
+	// What it says with no tag, and an example.
+	empty: string;
+	// The fields' placeholders.
+	nameHint: string;
+	descriptionHint: string;
+	// What removing one also does.
+	removeHint: string;
+	load: () => Promise<Named[]>;
+	add: (typed: { name: string; description: string }) => Promise<unknown>;
+	update: (edit: { id: string; name: string; description: string }) => Promise<unknown>;
+	remove: (id: string) => Promise<unknown>;
+};
+
+const ACTIVITY_TAGS: TagSet = {
+	key: "activity",
+	title: "Tags",
+	help: "Xsocial tags every new post and comment with each tag whose description fits it. Describe a tag as a test: what is in, and what is not.",
+	empty: `No tags yet. Add one, e.g. "Job post": a lead's company hiring, or a job they share.`,
+	nameHint: "Name, e.g. Job post",
+	descriptionHint:
+		"What a post or comment must be about to get it, e.g. A lead's company hiring, or a job they share; not a post about hiring in general.",
+	removeHint: "Also takes it off every post and comment that has it.",
+	load: api.tags,
+	add: api.addTag,
+	update: api.updateTag,
+	remove: api.removeTag,
+};
+
+// The leads' or the companies' tags (api/src/tagging.rs), each changed through the same commands
+// with its subject.
+function subjectSet(subject: Subject): TagSet {
+	const words = SUBJECT_WORDS[subject];
+	return {
+		key: subject,
+		...words,
+		load: () => api.subjectTags(subject),
+		add: (typed) => api.addSubjectTag({ subject, ...typed }),
+		update: (edit) => api.updateSubjectTag({ subject, ...edit }),
+		remove: (id) => api.removeSubjectTag({ subject, id }),
+	};
+}
+
+// What each subject's set says.
+const SUBJECT_WORDS: Record<
+	Subject,
+	Pick<TagSet, "title" | "help" | "empty" | "nameHint" | "descriptionHint" | "removeHint">
+> = {
+	lead: {
+		title: "Lead tags",
+		help: "Tag your leads by who they are to you, on their profile or by asking the agent, which tags by each tag's description.",
+		empty: `No lead tags yet. Add one, e.g. "Decision maker": signs off on what their team buys.`,
+		nameHint: "Name, e.g. Decision maker",
+		descriptionHint:
+			"What a lead must be to get it, e.g. Signs off on what their team buys; not someone who only uses it.",
+		removeHint: "Also takes it off every lead that has it.",
+	},
+	company: {
+		title: "Company tags",
+		help: "Tag the companies you follow, on their page or by asking the agent, which tags by each tag's description.",
+		empty: `No company tags yet. Add one, e.g. "Hiring": has open roles in engineering or product.`,
+		nameHint: "Name, e.g. Hiring",
+		descriptionHint:
+			"What a company must be to get it, e.g. Has open roles in engineering or product; not a single internship.",
+		removeHint: "Also takes it off every company that has it.",
+	},
+};
+
+// The activities' tags: Settings › AI.
 //
 //   Tags
 //   Xsocial tags every new post and comment with each tag whose description fits it. …
@@ -31,8 +102,27 @@ const MAX_NAME = 40;
 //   │ (Add tag)                                                     │
 //   └──────────────────────────────────────────────────────────────┘
 export function Tags() {
-	const [tags, reload] = useCommand(api.tags);
-	const [shown, change] = useOptimistic(tags, changed);
+	return <TagGroup set={ACTIVITY_TAGS} />;
+}
+
+// The leads' tags, below the activities': "Decision maker", "Champion".
+export function LeadTags() {
+	return <TagGroup set={subjectSet("lead")} />;
+}
+
+// The companies' tags, below the leads': "Hiring", "Customer".
+export function CompanyTags() {
+	return <TagGroup set={subjectSet("company")} />;
+}
+
+// A set's tags, each a name and what it means. Each is a row of the group, edited (a block in its
+// place) or removed from its buttons; a new one is added in the last block. Every change is
+// optimistic (AGENTS.md, React; tagged.ts): it shows at once, and holds until the tags load
+// again; a refusal (a name taken) toasts, and the reload puts back what is true, a tag refused
+// coming back into the form that added it.
+function TagGroup({ set }: { set: TagSet }) {
+	const [tags, reload] = useCommand(set.load, set.key);
+	const [shown, change] = useOptimistic<Loaded<Named[]>, Change>(tags, changed);
 
 	// Shows `made` at once, runs `command` (a refusal a toast, then `onRefused`), then holds
 	// `made` until the tags have loaded again with what is true.
@@ -46,12 +136,9 @@ export function Tags() {
 	};
 
 	return (
-		<Group
-			title="Tags"
-			help="Xsocial tags every new post and comment with each tag whose description fits it. Describe a tag as a test: what is in, and what is not."
-		>
-			<TagList tags={shown} act={act} />
-			<AddTag act={act} />
+		<Group title={set.title} help={set.help}>
+			<TagList tags={shown} set={set} act={act} />
+			<AddTag set={set} act={act} />
 		</Group>
 	);
 }
@@ -60,7 +147,7 @@ export function Tags() {
 // refuses it.
 type Act = (made: Change, command: () => Promise<unknown>, onRefused?: () => void) => void;
 
-function TagList({ tags, act }: { tags: Loaded<Tag[]>; act: Act }) {
+function TagList({ tags, set, act }: { tags: Loaded<Named[]>; set: TagSet; act: Act }) {
 	if (tags.state === "loading") {
 		return (
 			<Block>
@@ -78,16 +165,14 @@ function TagList({ tags, act }: { tags: Loaded<Tag[]>; act: Act }) {
 	if (tags.data.length === 0) {
 		return (
 			<Block>
-				<p className="text-body-sm text-mute">
-					No tags yet. Add one, e.g. "Job post": a lead's company hiring, or a job they share.
-				</p>
+				<p className="text-body-sm text-mute">{set.empty}</p>
 			</Block>
 		);
 	}
 	return (
 		<>
 			{tags.data.map((tag) => (
-				<TagItem key={tag.id} tag={tag} act={act} />
+				<TagItem key={tag.id} tag={tag} set={set} act={act} />
 			))}
 		</>
 	);
@@ -96,9 +181,9 @@ function TagList({ tags, act }: { tags: Loaded<Tag[]>; act: Act }) {
 // A tag as a row, its name and description, with edit and delete buttons, held still while a
 // tag just added waits for the app's answer (its id); while editing, its form, as a block in its
 // place.
-function TagItem({ tag, act }: { tag: Tag; act: Act }) {
+function TagItem({ tag, set, act }: { tag: Named; set: TagSet; act: Act }) {
 	const [editing, setEditing] = useState(false);
-	if (editing) return <EditTag tag={tag} act={act} onDone={() => setEditing(false)} />;
+	if (editing) return <EditTag tag={tag} set={set} act={act} onDone={() => setEditing(false)} />;
 	return (
 		<Row label={tag.name} help={tag.description}>
 			<IconButton
@@ -109,24 +194,34 @@ function TagItem({ tag, act }: { tag: Tag; act: Act }) {
 			/>
 			<IconButton
 				label={`Remove ${tag.name}`}
-				hint="Also takes it off every post and comment that has it."
+				hint={set.removeHint}
 				icon={<Trash2 aria-hidden="true" className="size-4" />}
 				disabled={pending(tag)}
-				onClick={() => act({ kind: "remove", id: tag.id }, () => api.removeTag(tag.id))}
+				onClick={() => act({ kind: "remove", id: tag.id }, () => set.remove(tag.id))}
 			/>
 		</Row>
 	);
 }
 
 // The tag's form: saving closes it at once, the row showing the edit.
-function EditTag({ tag, act, onDone }: { tag: Tag; act: Act; onDone: () => void }) {
+function EditTag({
+	tag,
+	set,
+	act,
+	onDone,
+}: {
+	tag: Named;
+	set: TagSet;
+	act: Act;
+	onDone: () => void;
+}) {
 	const [name, setName] = useState(tag.name);
 	const [description, setDescription] = useState(tag.description);
 
 	function save(event: FormEvent) {
 		event.preventDefault();
 		const edit = { id: tag.id, name, description };
-		act({ kind: "update", ...edit }, () => api.updateTag(edit));
+		act({ kind: "update", ...edit }, () => set.update(edit));
 		onDone();
 	}
 
@@ -134,6 +229,7 @@ function EditTag({ tag, act, onDone }: { tag: Tag; act: Act; onDone: () => void 
 		<Block label={`Edit ${tag.name}`}>
 			<form onSubmit={save} className="flex flex-col gap-2">
 				<TagFields
+					set={set}
 					name={name}
 					description={description}
 					onName={setName}
@@ -154,17 +250,17 @@ function EditTag({ tag, act, onDone }: { tag: Tag; act: Act; onDone: () => void 
 
 // The form adding a tag: added, it shows last in the list at once and the form empties; refused,
 // what was typed comes back into it to fix.
-function AddTag({ act }: { act: Act }) {
+function AddTag({ set, act }: { set: TagSet; act: Act }) {
 	const [name, setName] = useState("");
 	const [description, setDescription] = useState("");
 
 	function add(event: FormEvent) {
 		event.preventDefault();
 		const typed = { name, description };
-		const tag = newTag({ ...typed, id: crypto.randomUUID(), now: Date.now() });
+		const tag = newTag({ ...typed, id: crypto.randomUUID() });
 		act(
 			{ kind: "add", tag },
-			() => api.addTag(typed),
+			() => set.add(typed),
 			() => typedBack(typed),
 		);
 		typedBack({ name: "", description: "" });
@@ -180,6 +276,7 @@ function AddTag({ act }: { act: Act }) {
 		<Block label="Add a tag">
 			<form onSubmit={add} className="flex flex-col gap-2">
 				<TagFields
+					set={set}
 					name={name}
 					description={description}
 					onName={setName}
@@ -201,11 +298,13 @@ function complete(name: string, description: string): boolean {
 }
 
 function TagFields({
+	set,
 	name,
 	description,
 	onName,
 	onDescription,
 }: {
+	set: TagSet;
 	name: string;
 	description: string;
 	onName: (name: string) => void;
@@ -219,7 +318,7 @@ function TagFields({
 				type="text"
 				maxLength={MAX_NAME}
 				value={name}
-				placeholder="Name, e.g. Job post"
+				placeholder={set.nameHint}
 				onChange={(event) => onName(event.currentTarget.value)}
 				className="h-8 rounded-sm border border-hairline bg-canvas-elevated px-3 text-body-md text-ink placeholder:text-faint"
 			/>
@@ -228,7 +327,7 @@ function TagFields({
 				dir="auto"
 				rows={2}
 				value={description}
-				placeholder="What a post or comment must be about to get it, e.g. A lead's company hiring, or a job they share; not a post about hiring in general."
+				placeholder={set.descriptionHint}
 				onChange={(event) => onDescription(event.currentTarget.value)}
 				className="rounded-sm border border-hairline bg-canvas-elevated p-3 text-body-md text-ink placeholder:text-faint"
 			/>

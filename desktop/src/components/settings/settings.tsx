@@ -30,7 +30,7 @@ import { Publishing } from "@/components/settings/publishing";
 import { Secret } from "@/components/settings/secret";
 import { Section } from "@/components/settings/sections";
 import { Skills } from "@/components/settings/skills/skills";
-import { Tags } from "@/components/settings/tags";
+import { CompanyTags, LeadTags, Tags } from "@/components/settings/tags";
 import { Updates } from "@/components/settings/updates";
 import { type Loaded, useCommand } from "@/hooks/command";
 import { useSaved } from "@/hooks/optimistic/saved";
@@ -96,6 +96,8 @@ export function Settings({
 				<Importance />
 				<Tags />
 				<Priority />
+				<LeadTags />
+				<CompanyTags />
 				<Knowledge knowledge={knowledge} reload={reloadKnowledge} />
 				<ClaudeCode status={status} onChanged={onChanged} />
 			</Section>

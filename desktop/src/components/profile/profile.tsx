@@ -15,6 +15,7 @@ import type { ReactNode } from "react";
 import { api, type Lead, type Profile, type Standing, toastFailure } from "@/api";
 import { Notes, Section } from "@/components/analytics/section";
 import { Unavailable } from "@/components/common/unavailable";
+import { Employers } from "@/components/companies/employers";
 import { LeadNotes } from "@/components/leads/notes";
 import { Weight, Year } from "@/components/profile/activity";
 import { flowOf } from "@/components/profile/paths";
@@ -30,6 +31,7 @@ import {
 	when,
 } from "@/components/profile/sentences";
 import { Timeline } from "@/components/profile/timeline";
+import { TagsPicker } from "@/components/tagging/picker";
 import { bareUrl, date, leadLabel } from "@/format";
 import { type Loaded, useCommand } from "@/hooks/command";
 import { useDetail } from "@/hooks/frame";
@@ -40,15 +42,17 @@ import { useSaved } from "@/hooks/optimistic/saved";
  * out an issue: the main column, who they are, then their year, how important their activities
  * are, how they went, and each activity, as open sections under hairlines; beside it, a panel of
  * their properties: where they stand in the order a run checks leads, when they were checked and
- * last active, added, their LinkedIn, and your notes on engaging with them. Read again whenever
- * the app says something changed.
+ * last active, their tags and companies, added, their LinkedIn, and your notes on engaging with
+ * them. Read again whenever the app says something changed.
  *
  *   (picture) Jane Doe                                   │ Where they stand (i)
  *   Senior Recruiter at Fawry · Cairo, Egypt             │ Active · high importance
  *   ──────────────────────────────────────────────────── │ Place      2nd of 1,332
  *   Their year (i)                                       │ Checked    Oct 20, 1:00 PM
  *   [calendar]                                           │ Active     Oct 19, 9:12 AM
- *   ──────────────────────────────────────────────────── │ Added      Oct 10, 2026
+ *   ──────────────────────────────────────────────────── │ Tags       🏷 Decision maker
+ *                                                        │ Companies  🏢 Neuodev
+ *                                                        │ Added      Oct 10, 2026
  *   How important their activities are · How their       │ LinkedIn   linkedin.com/in/jane
  *   activities went · Activities                         │ Notes …
  *
@@ -150,7 +154,8 @@ const FACTS = "grid grid-cols-[5rem_minmax(0,1fr)] gap-x-3 gap-y-2 text-body-sm"
 
 /**
  * The panel of their properties, Linear's issue sidebar: its hairline down the page's whole
- * height, its contents pinned at the top as the page scrolls.
+ * height, its contents pinned at the top as the page scrolls. Their tags and the companies they
+ * work at are picked in place (tagging/picker.tsx, companies/employers.tsx).
  */
 function Properties({
 	lead,
@@ -170,6 +175,12 @@ function Properties({
 				<WhereTheyStand standing={standing} lead={lead} />
 				<Shelve lead={lead} reload={reload} />
 				<dl className={FACTS}>
+					<Property label="Tags">
+						<TagsPicker subject="lead" id={lead.id} tagIds={lead.tagIds} reload={reload} />
+					</Property>
+					<Property label="Companies">
+						<Employers leadId={lead.id} />
+					</Property>
 					<Property label="Added">{date(lead.createdAt)}</Property>
 					<Property label="LinkedIn">
 						<button

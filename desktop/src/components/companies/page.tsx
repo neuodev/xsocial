@@ -12,6 +12,7 @@ import type { Team } from "@/components/issues/people";
 import { AssigneePicker } from "@/components/issues/pickers";
 import { Card, Field, Sidebar, SidebarSkeleton } from "@/components/issues/sidebar";
 import { LeadProfile } from "@/components/profile/profile";
+import { TagsPicker } from "@/components/tagging/picker";
 import { date } from "@/format";
 import { type Loaded, useCommand } from "@/hooks/command";
 import { useDetail } from "@/hooks/frame";
@@ -227,7 +228,8 @@ function About({
 	return <Clamped text={description} lines={6} className="text-body-md text-body" />;
 }
 
-// Its properties: who it is assigned to, picked in place, and when LinkedIn was last asked.
+// Its properties: who it is assigned to and its tags, each picked in place, and when LinkedIn
+// was last asked.
 function Properties({
 	company,
 	team,
@@ -241,6 +243,9 @@ function Properties({
 		<Card title="Properties">
 			<Field name="Assignee">
 				<Assignee company={company} team={team} reload={reload} />
+			</Field>
+			<Field name="Tags">
+				<TagsPicker subject="company" id={company.id} tagIds={company.tagIds} reload={reload} />
 			</Field>
 			<Field name="Looked up">
 				<LookedUp at={company.lookedUpAt} />
