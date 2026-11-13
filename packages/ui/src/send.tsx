@@ -35,7 +35,8 @@ export function SendButton({
 	);
 }
 
-// The arrow's look: ink when there is something to send, the hairline grey otherwise (visible on
+// The arrow's look: the accent (DESIGN.md §7, Send) when there is something to send, the hairline
+// grey otherwise (visible on
 // a box's own lifted grey, where the soft grey would vanish).
 const send = cva(
 	"flex size-6 shrink-0 items-center justify-center rounded-full transition-colors",
@@ -43,7 +44,7 @@ const send = cva(
 		variants: {
 			disabled: {
 				true: "bg-hairline text-faint",
-				false: "cursor-pointer bg-primary text-on-primary hover:bg-primary/85",
+				false: "cursor-pointer bg-accent text-on-accent hover:bg-accent/85",
 			},
 		},
 	},

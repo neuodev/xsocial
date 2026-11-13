@@ -67,14 +67,15 @@ export function postPageOf(status: PostStatus): Shown["page"] {
 	return "published";
 }
 
-// The screen a page shown on is in: Leads for `leads`, Work for `all`, Content for the others.
+// The module a page shown on is in: Leads for its own list (`leads`), Work for `all`, Content
+// for the others.
 //
-//   "leads" → { leads, no page }; "all" → { work, all }; "drafts" → { content, drafts }
+//   "leads" → { leads, leads }; "all" → { work, all }; "drafts" → { content, drafts }
 export function whereShown(page: Shown["page"]): {
 	screen: "leads" | "content" | "work";
-	page: string | null;
+	page: string;
 } {
-	if (page === "leads") return { screen: "leads", page: null };
+	if (page === "leads") return { screen: "leads", page };
 	if (page === "all") return { screen: "work", page };
 	return { screen: "content", page };
 }

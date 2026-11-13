@@ -15,16 +15,27 @@
 @theme {
 	--color-*: initial;
 	--color-white: #ffffff;
-	--color-primary: #171717;
-	--color-on-primary: #ffffff;
-	--color-ink: #171717;
-	--color-body: #4d4d4d;
-	--color-mute: #8f8f8f;
-	--color-faint: #a1a1a1;
-	--color-hairline: #ebebeb;
-	--color-hairline-soft: #f2f2f2;
-	--color-canvas: #fafafa;
-	--color-canvas-elevated: #ffffff;
+	/* The first tokens, named before DESIGN.md, carrying its Linear values (§2), so every screen
+	   built on them sits on Linear's surfaces: the strongest neutral and the text on it; text by
+	   rank, titles `ink` (primary), secondary text `body` (meta), `mute` (tertiary), `faint`
+	   (placeholder); `hairline`, the panel's and a card's edge and a selected row's fill (nav
+	   active), and `hairline-soft` a hovered one's (row hover); `canvas` the app and sidebar, and
+	   `canvas-elevated` the panel (bg-primary). */
+	--color-primary: lch(9.794 0 282);
+	--color-on-primary: lch(100 0 282);
+	--color-ink: lch(9.794 0 282);
+	--color-body: lch(40 1 282);
+	--color-mute: lch(64.64 1.25 282);
+	--color-faint: lch(66 1 282);
+	--color-hairline: lch(89.84 0 282);
+	--color-hairline-soft: lch(94.44 0.5 282);
+	--color-canvas: lch(94.44 0.5 282);
+	--color-canvas-elevated: lch(97.94 0.5 282);
+	/* A list's group header (§2 Surfaces, group header): its fill, lit a step brighter at its
+	   start (`group-glow`), as a gradient from the glow to the fill, so it never reads as a
+	   hovered row. */
+	--color-group: lch(94.44 0.5 282);
+	--color-group-glow: lch(94.557 0.489 281.999);
 	--color-link: #0070f3;
 	--color-link-deep: #0761d1;
 	--color-link-soft: #d3e5ff;
@@ -68,13 +79,17 @@
 	--color-accent: lch(53 52.26 286.91);
 	--color-on-accent: lch(100 5 286.91);
 	--color-check-edge: lch(66 1 282);
+	/* A switch's track while off (§2 Accent & semantic); on, it is the accent. */
+	--color-switch-off: lch(82.484 0.054 281.837);
 	/* A menu's surface, its edge and its highlighted option (§2 Surfaces, Borders). */
 	--color-popover: lch(100 0 282);
 	--color-popover-edge: lch(91.9 0 282);
 	--color-menu-highlight: lch(95 0 282);
-	/* What dims the window behind a dialog: dark in both themes, so the dialog stands out (an
-	   ink-based veil turns near-white in dark mode and washes the window out instead). */
-	--color-scrim: rgba(10, 10, 10, 0.35);
+	/* The rule between a menu's sections (§2 Borders: popover separator). */
+	--color-separator: lch(91.9 0 282);
+	/* What dims the window behind a dialog (§2 Surfaces, scrim): black in both themes, so the
+	   dialog stands out (an ink-based veil turns near-white in dark mode and washes it out). */
+	--color-scrim: lch(0 0 0 / 0.25);
 	/* The discs a person's initials sit on when they have no picture (avatar.tsx), one picked
 	   by who they are, the same in both themes: mid tones white letters read on, Linear's. */
 	--color-avatar-1: #5e6ad2;
@@ -102,6 +117,8 @@
 	--radius-card: 8px;
 	--radius-md: 12px;
 	--radius-lg: 16px;
+	/* A dialog's, Linear's modal (DESIGN.md §7). */
+	--radius-modal: 21px;
 	--radius-pill: 100px;
 	--radius-full: 9999px;
 
@@ -117,9 +134,10 @@
 	--text-heading-md--line-height: calc(28px * var(--text-scale));
 	--text-heading-md--letter-spacing: calc(-0.4px * var(--text-scale));
 	--text-heading-md--font-weight: 600;
-	--text-label-sm: calc(14px * var(--text-scale));
+	/* A label in the chrome, Linear's 13/500 (§3: UI 12–13px; §7: sidebar items, breadcrumb). */
+	--text-label-sm: calc(13px * var(--text-scale));
 	--text-label-sm--line-height: calc(20px * var(--text-scale));
-	--text-label-sm--letter-spacing: calc(-0.28px * var(--text-scale));
+	--text-label-sm--letter-spacing: calc(-0.13px * var(--text-scale));
 	--text-label-sm--font-weight: 500;
 	--text-eyebrow: calc(12px * var(--text-scale));
 	--text-eyebrow--line-height: calc(16px * var(--text-scale));
@@ -130,6 +148,10 @@
 	--text-body-md--line-height: calc(20px * var(--text-scale));
 	--text-body-sm: calc(12px * var(--text-scale));
 	--text-body-sm--line-height: calc(16px * var(--text-scale));
+	/* A button's label, DESIGN.md's (§7): 12/500 on its 28px button. */
+	--text-button-sm: calc(12px * var(--text-scale));
+	--text-button-sm--line-height: calc(16px * var(--text-scale));
+	--text-button-sm--font-weight: 500;
 	--text-button-md: calc(14px * var(--text-scale));
 	--text-button-md--line-height: calc(20px * var(--text-scale));
 	--text-button-md--font-weight: 500;
@@ -156,6 +178,9 @@
 	/* A menu's lift (DESIGN.md §4, `--shadow-menu`), for new UI. */
 	--shadow-menu:
 		lch(0 0 0 / 0.02) 0 6px 18px 0, lch(0 0 0 / 0.04) 0 3px 9px 0, lch(0 0 0 / 0.04) 0 1px 1px 0;
+	/* A dialog's lift, Linear's modal (DESIGN.md §4, `--shadow-modal`). */
+	--shadow-modal:
+		lch(0 0 0 / 0.08) 0 9px 48px 0, lch(0 0 0 / 0.1) 0 6px 24px 0, lch(0 0 0 / 0.04) 0 1px 1px 0;
 
 	/* The agent's panel coming and going (agent/panel.tsx): floating, it rises 8px into place from
 	   its corner as it fades in, and sinks back as it fades out; docked, its column widens from
@@ -196,16 +221,18 @@
    picked in Settings, or the system's. The light values above stay the default, so the window is
    light until the script runs. */
 :root[data-theme="dark"] {
-	--color-primary: #ededed;
-	--color-on-primary: #0a0a0a;
-	--color-ink: #ededed;
-	--color-body: #a1a1a1;
-	--color-mute: #8f8f8f;
-	--color-faint: #6e6e6e;
-	--color-hairline: #2e2e2e;
-	--color-hairline-soft: #1f1f1f;
-	--color-canvas: #0a0a0a;
-	--color-canvas-elevated: #111111;
+	--color-primary: lch(100 0 272);
+	--color-on-primary: lch(5.52 0.4 272);
+	--color-ink: lch(100 0 272);
+	--color-body: lch(64.714 1.425 272);
+	--color-mute: lch(61.803 1.2 272);
+	--color-faint: lch(39.452 1.425 272);
+	--color-hairline: lch(13.08 1.48 272);
+	--color-hairline-soft: lch(9.345 0.85 272);
+	--color-canvas: lch(2.595 0.4 272);
+	--color-canvas-elevated: lch(5.52 0.4 272);
+	--color-group: lch(9.232 0.85 272);
+	--color-group-glow: lch(10.756 0.757 271.994);
 	--color-link: #3291ff;
 	--color-link-deep: #52a8ff;
 	--color-link-soft: #10233d;
@@ -234,12 +261,17 @@
 	--color-accent: lch(47.918 59.303 288.421);
 	--color-on-accent: lch(100 5 288.421);
 	--color-check-edge: lch(39.452 1.425 272);
+	--color-switch-off: lch(47.551 0.913 271.998);
 	--color-popover: lch(12.72 0.85 272);
 	--color-popover-edge: lch(25.68 1.93 272);
 	--color-menu-highlight: lch(20.82 1.3 272);
+	--color-separator: lch(20.28 1.93 272);
 	--shadow-menu:
 		lch(0 0 0 / 0.125) 0 3px 8px 0, lch(0 0 0 / 0.125) 0 2px 5px 0, lch(0 0 0 / 0.125) 0 1px 1px 0;
-	--color-scrim: rgba(0, 0, 0, 0.6);
+	--shadow-modal:
+		lch(0 0 0 / 0.1) 0 4px 40px 0, lch(0 0 0 / 0.125) 0 3px 20px 0, lch(0 0 0 / 0.125) 0 3px 12px 0,
+		lch(0 0 0 / 0.125) 0 2px 8px 0, lch(0 0 0 / 0.125) 0 1px 1px 0;
+	--color-scrim: lch(0 0 0 / 0.4);
 	--shadow-whisper: 0px 1px 1px rgba(0, 0, 0, 0.4);
 	color-scheme: dark;
 }

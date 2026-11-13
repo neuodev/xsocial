@@ -178,7 +178,13 @@ export type Band = (typeof BANDS)[number];
 
 // Which leads the Leads screen lists: those holding every word of `search`, of a tier and a band
 // of it (null for every one).
-export type LeadsQuery = { search: string; tier: Tier | null; importance: Band | null };
+export type LeadsQuery = {
+	search: string;
+	tier: Tier | null;
+	importance: Band | null;
+	// The member whose leads alone are listed, by their user id; every member's when null.
+	owner: string | null;
+};
 
 // One tier's leads, all of them and by band.
 const BandCountsSchema = z.strictObject({
@@ -2028,8 +2034,10 @@ export const api = {
 	// activity `from` on: the previous page's `next`, or null for the first (hooks/pages.ts).
 	leadActivities: (id: string, from: string | null) =>
 		call(CardPageSchema, "lead_activities", { id, from }),
-	// How many leads match `search` in each tier and band: the Leads screen's tabs.
-	countLeads: (search: string) => call(LeadCountsSchema, "count_leads", { query: { search } }),
+	// How many leads match `search`, and are `owner`'s when given, in each tier and band: the
+	// Leads screen's status filter.
+	countLeads: (query: { search: string; owner: string | null }) =>
+		call(LeadCountsSchema, "count_leads", { query }),
 	addLeads: (text: string) => call(AddedSchema, "add_leads", { text }),
 	removeLead: (id: string) => call(z.boolean(), "remove_lead", { id }),
 	// How many of the leads were removed (deleted), on the list or archived.

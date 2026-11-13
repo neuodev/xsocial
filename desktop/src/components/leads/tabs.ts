@@ -3,13 +3,13 @@ import { z } from "zod";
 import { BANDS, type Band, type LeadCounts, TIERS, type Tier } from "@/api";
 import { TIER_LABELS } from "@/components/runs/tiers";
 
-// The rules behind the Leads screen's tabs, kept apart from React so they are tested on their
-// own (tabs.test.ts). The tabs follow the order a run checks the leads in (src-tauri/src/
-// priority.rs): a tier each, in that order, and within Active and Quiet, whose leads have posts
-// to judge, a band of importance each.
+// The rules behind the Leads screen's tabs and band filter, kept apart from React so they are
+// tested on their own (tabs.test.ts). They follow the order a run checks the leads in
+// (src-tauri/src/priority.rs): a tier tab each, in that order, and within Active and Quiet, whose
+// leads have posts to judge, a band of importance each, picked in the toolbar's filter menu.
 //
-//   (All 1,332) (Fresh 1,165) (Active 167) (Quiet 0) (Dormant 0)
-//   (All 167) (High 10) (Medium 49) (Other 108)        ← only under Active or Quiet
+//   (All 1,332) (Fresh 1,165) (Active 167) (Quiet 0) (Dormant 0)          ← the tabs
+//   Every band 167 · High 10 · Medium 49 · Other 108   ← the filter, only under Active or Quiet
 
 // The tab open: a tier and a band of it; null for all of them.
 export type Tab = { tier: Tier | null; importance: Band | null };

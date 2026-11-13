@@ -5,15 +5,15 @@ import { Unavailable } from "@/components/common/unavailable";
 import { ClockArt } from "@/components/content/art";
 import { ActivityBody, action } from "@/components/feed/activity";
 import { Inbox, InboxSkeleton, RowLead, wordsOf } from "@/components/feed/inbox";
-import type { SchedulePage } from "@/components/navigation";
+import type { ScheduleView } from "@/components/navigation";
 import { PartIcon, ScheduleLine, when } from "@/components/schedules/line";
 import { ago, ahead, date } from "@/format";
 import { usePages } from "@/hooks/pages";
 
-// The pages of the screen, which schedules each lists, and what each says with none, under the
+// The views of the screen, which schedules each lists, and what each says with none, under the
 // clock on its tile. A cancelled schedule is in none: it never went out, and never will.
 const VIEWS: Record<
-	SchedulePage,
+	ScheduleView,
 	{ statuses: ScheduleStatus[]; empty: { title: string; text: string } }
 > = {
 	queue: {
@@ -39,9 +39,9 @@ const VIEWS: Record<
 	},
 };
 
-// The Schedules screen: what Xsocial sends on LinkedIn through Publora for the user, one
-// reaction, repost or comment at a time, each with the activity it engages with. Its pages,
-// nested under it in the sidebar with their counts (navigation.ts): the Queue, soonest due first,
+// Leads › Schedules: what Xsocial sends on LinkedIn through Publora for the user, one reaction,
+// repost or comment at a time, each with the activity it engages with. Its views, tabs in the
+// panel's bar with their counts (navigation.ts, tabs.tsx): the Queue, soonest due first,
 // what was Published and what Failed, latest first. Laid out as To review is, Linear's Inbox
 // (feed/inbox.tsx): the schedules listed on the left, a page at a time as it scrolls
 // (hooks/pages.ts), the one open on the right, its activity read in full above what is sent.
@@ -52,7 +52,7 @@ const VIEWS: Record<
 //   ───────────────────────────│ 💬 ربنا يسهل له ويرزقه…   Published 11 days ago
 //
 // A page with none shows Linear's empty state, the clock on its tile, in the middle of the panel.
-export function Schedules({ page: view }: { page: SchedulePage }) {
+export function Schedules({ view }: { view: ScheduleView }) {
 	const [cards, more] = usePages(
 		async (from) => {
 			const page = await api.schedules(VIEWS[view].statuses, from);

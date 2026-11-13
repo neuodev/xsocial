@@ -31,13 +31,20 @@ import { Work } from "@/components/issues/issues";
 import { Leads } from "@/components/leads/leads";
 import {
 	FIRST_PAGES,
+	FIRST_VIEWS,
 	isPaged,
+	isViewed,
+	type LeadsPage,
 	opening,
 	type Pages,
 	PagesSchema,
 	ScreenSchema,
 	type Tab,
 	trailOf,
+	type Viewed,
+	type Views,
+	ViewsSchema,
+	viewing,
 } from "@/components/navigation";
 import { DirectoryContext, useLoadedDirectory } from "@/components/org/directory";
 import { current, orgOf } from "@/components/org/org";
@@ -46,6 +53,7 @@ import { Schedules } from "@/components/schedules/schedules";
 import { Settings } from "@/components/settings/settings";
 import { Sidebar } from "@/components/sidebar";
 import { Spotlight } from "@/components/spotlight/spotlight";
+import { Toolbar, ViewTabs } from "@/components/tabs";
 import { setDockWidth, useDockWidth } from "@/dock";
 import { AdvancedContext } from "@/hooks/advanced";
 import { useAgentState } from "@/hooks/agent";
@@ -136,8 +144,9 @@ function Workspace({
 	account: AccountStanding;
 	onAccountRetry: () => Promise<void>;
 }) {
-	const [tab, setTab] = useRemembered("screen", ScreenSchema, "activity");
+	const [tab, setTab] = useRemembered("screen", ScreenSchema, "leads");
 	const [pages, setPages] = useRemembered("pages", PagesSchema, FIRST_PAGES);
+	const [views, setViews] = useRemembered("views", ViewsSchema, FIRST_VIEWS);
 	const [status, reloadStatus] = useCommand(api.status, "", { unshown: NOT_IN_STATUS });
 	const directory = useLoadedDirectory(account);
 	const [agent, setAgent] = useAgentState();
@@ -162,11 +171,14 @@ function Workspace({
 	}
 
 	// Opens a screen on `page`, or, pressed in the sidebar itself (no page), on its first page:
-	// Activity on To review, Content on Ideas. Reopening the app still opens on the page last open.
-	function go(screen: Tab, page: string | null) {
+	// Leads on its list, Content on Ideas; and on that page, `view`'s tab when given (the
+	// spotlight's To review), else the one last open. Reopening the app opens on them all again.
+	function go(screen: Tab, page: string | null, view: string | null = null) {
 		setTab(screen);
 		if (!isPaged(screen)) return;
-		setPages(opening(pages, screen, page === null ? FIRST_PAGES[screen] : page));
+		const opened = page === null ? FIRST_PAGES[screen] : page;
+		setPages(opening(pages, screen, opened));
+		if (view !== null) setViews(viewing(views, opened, view));
 	}
 
 	return (
@@ -180,11 +192,13 @@ function Workspace({
 							<Quoting onQuote={(quote) => quoteToAgent(ask, quote)} />
 							<div className="flex min-w-0 flex-1 flex-col">
 								<div className="flex min-h-0 flex-1">
-									<Frame trail={trailOf(tab, pages, null)} screen={placeOf(tab, pages)}>
+									<Frame trail={trailOf(tab, pages, null)} screen={placeOf(tab, pages, views)}>
 										<UnshownContext.Provider value={unshownOn(tab)}>
 											<Screen
 												tab={tab}
 												pages={pages}
+												views={views}
+												onView={(page, view) => setViews(viewing(views, page, view))}
 												status={status}
 												account={account}
 												agent={agent}
@@ -251,12 +265,12 @@ const NOT_IN_STATUS: readonly Topic[] = [
 // screen but Agent reloads as a chat is written in. Settings shows the channels (Publishing) but
 // none of the rest of the content. The Agent screen shows proposals' cards, of any topic.
 //
-// | screen                                     | doesn't show                        |
-// | ------------------------------------------ | ----------------------------------- |
-// | Agent                                      | (shows any)                         |
-// | Content, Work                              | chats, the leads' side              |
-// | Settings                                   | chats, activities and what came of them, the content but channels |
-// | Activity, Schedules, Leads, Runs, Analytics | chats, the content and work        |
+// | screen        | doesn't show                                                      |
+// | ------------- | ----------------------------------------------------------------- |
+// | Agent         | (shows any)                                                       |
+// | Content, Work | chats, the leads' side                                            |
+// | Settings      | chats, activities and what came of them, the content but channels |
+// | Leads         | chats, the content and work                                       |
 function unshownOn(tab: Tab): readonly Topic[] {
 	if (tab === "agent") return [];
 	if (tab === "content" || tab === "work") return LEADS_SIDE;
@@ -275,15 +289,20 @@ const NOT_IN_SETTINGS: readonly Topic[] = [
 	...CONTENT_TOPICS.filter((topic) => topic !== "channels"),
 ];
 
-// Which screen and page show, as one key: "content:refs", "leads".
-function placeOf(tab: Tab, pages: Pages): string {
+// Which screen, page and view show, as one key: "content:refs", "leads:activities:feed",
+// "agent".
+function placeOf(tab: Tab, pages: Pages, views: Views): string {
 	if (!isPaged(tab)) return tab;
-	return `${tab}:${pages[tab]}`;
+	const page = pages[tab];
+	if (!isViewed(page)) return `${tab}:${page}`;
+	return `${tab}:${page}:${views[page]}`;
 }
 
 function Screen({
 	tab,
 	pages,
+	views,
+	onView,
 	status,
 	account,
 	agent,
@@ -294,6 +313,8 @@ function Screen({
 }: {
 	tab: Tab;
 	pages: Pages;
+	views: Views;
+	onView: (page: Viewed, view: string) => void;
 	status: Loaded<Status>;
 	account: AccountStanding;
 	agent: AgentView;
@@ -304,12 +325,8 @@ function Screen({
 	onAccountRetry: () => Promise<void>;
 }) {
 	if (tab === "agent") return <AgentScreen view={agent} onChange={onChat} />;
-	if (tab === "schedules") return <Schedules page={pages.schedules} />;
-	if (tab === "leads") return <Leads org={orgOf(account)} />;
 	if (tab === "content") return <Content page={pages.content} org={orgIdOf(account)} />;
 	if (tab === "work") return <Work page={pages.work} account={account} />;
-	if (tab === "runs") return <Runs status={status} />;
-	if (tab === "analytics") return <Analytics />;
 	if (tab === "settings") {
 		return (
 			<Settings
@@ -321,5 +338,74 @@ function Screen({
 			/>
 		);
 	}
-	return <Activity page={pages.activity} status={status} onTab={onTab} />;
+	return (
+		<LeadsModule
+			page={pages.leads}
+			views={views}
+			onView={onView}
+			status={status}
+			account={account}
+			onTab={onTab}
+		/>
+	);
+}
+
+// The Leads module's page open: its own, the leads' list; Runs and Analytics; and Activities and
+// Schedules, each under its views' tabs in the panel's bar (tabs.tsx).
+function LeadsModule({
+	page,
+	views,
+	onView,
+	status,
+	account,
+	onTab,
+}: {
+	page: LeadsPage;
+	views: Views;
+	onView: (page: Viewed, view: string) => void;
+	status: Loaded<Status>;
+	account: AccountStanding;
+	onTab: (tab: Tab, page: string | null) => void;
+}) {
+	if (page === "leads") return <Leads org={orgOf(account)} />;
+	if (page === "runs") return <Runs status={status} />;
+	if (page === "analytics") return <Analytics />;
+	if (page === "schedules") return <SchedulesPage views={views} onView={onView} status={status} />;
+	const tabs = (
+		<ViewTabs
+			page="activities"
+			open={views.activities}
+			status={status}
+			onView={(view) => onView("activities", view)}
+		/>
+	);
+	return <Activity view={views.activities} tabs={tabs} status={status} onTab={onTab} />;
+}
+
+// Leads › Schedules: its views' tabs on the toolbar, and the view open filling the rest.
+function SchedulesPage({
+	views,
+	onView,
+	status,
+}: {
+	views: Views;
+	onView: (page: Viewed, view: string) => void;
+	status: Loaded<Status>;
+}) {
+	const tabs = (
+		<ViewTabs
+			page="schedules"
+			open={views.schedules}
+			status={status}
+			onView={(view) => onView("schedules", view)}
+		/>
+	);
+	return (
+		<div className="flex h-full flex-col">
+			<Toolbar start={tabs} end={null} />
+			<div className="min-h-0 flex-1">
+				<Schedules view={views.schedules} />
+			</div>
+		</div>
+	);
 }

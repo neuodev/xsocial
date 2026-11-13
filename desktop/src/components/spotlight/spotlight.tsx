@@ -82,7 +82,8 @@ export function Spotlight({
 	onGo,
 	onAsk,
 }: {
-	onGo: (screen: Tab, page: string | null) => void;
+	// Opens a screen on `page` (its first for null), and that page on `view` (its last for null).
+	onGo: (screen: Tab, page: string | null, view: string | null) => void;
 	onAsk: (draft: string) => void;
 }) {
 	const [open, setOpen] = useState(false);
@@ -106,7 +107,7 @@ export function Spotlight({
 		if (target.kind === "tip") return setQuery(`${target.scope.prefix}: `);
 		if (target.kind === "place") {
 			setRecents(recentAfter(recents, recentOfPlace(target.place)));
-			onGo(target.place.tab, target.place.page);
+			onGo(target.place.tab, target.place.page, target.place.view);
 		} else {
 			setRecents(recentAfter(recents, target.thing));
 			openThing(target.thing, onGo);
@@ -298,7 +299,10 @@ const KIND_ICONS: Record<ThingKind, LucideIcon> = {
 // Opens a thing where it lives: an idea's page in Content, a lead's profile, a post's page
 // where it stands (read first, for its status; why it couldn't be, as a toast); anything else,
 // the page that holds it (things.ts, `pageOfThing`).
-function openThing(thing: Thing, onGo: (screen: Tab, page: string | null) => void) {
+function openThing(
+	thing: Thing,
+	onGo: (screen: Tab, page: string | null, view: string | null) => void,
+) {
 	if (thing.kind === "idea") return request({ kind: "idea", id: thing.id, page: "ideas" });
 	if (thing.kind === "lead") return request({ kind: "lead", id: thing.id, page: "leads" });
 	if (thing.kind === "publication") {
@@ -309,11 +313,12 @@ function openThing(thing: Thing, onGo: (screen: Tab, page: string | null) => voi
 		return;
 	}
 	const page = pageOfThing(thing);
-	onGo(page.tab, page.page);
+	onGo(page.tab, page.page, null);
 }
 
-// A page's icon, as the sidebar shows it: a page's, else its screen's.
+// A place's icon, as the sidebar shows it: a view's, else a page's, else its screen's.
 function PlaceIcon({ place }: { place: Place }) {
+	if (place.view !== null) return <PageIcon page={place.view} />;
 	if (place.page !== null) return <PageIcon page={place.page} />;
 	return <TabIcon tab={place.tab} />;
 }
