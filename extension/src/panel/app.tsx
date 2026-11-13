@@ -14,9 +14,10 @@ import { useState } from "react";
 
 import { personId } from "@/apollo";
 import { CHANNELS, channelFor } from "@/channel";
-import { isNotifications, isPeopleSearch, isProfileViews } from "@/linkedin";
+import { companyUrl, isNotifications, isPeopleSearch, isProfileViews } from "@/linkedin";
 import { SOURCE } from "@/panel/agent/source";
 import { Apollo } from "@/panel/apollo";
+import { CompanyView } from "@/panel/company";
 import { Notifications } from "@/panel/notifications";
 import { Profile } from "@/panel/profile";
 import { Review } from "@/panel/review/list";
@@ -116,11 +117,15 @@ function DevLabel() {
 // What the panel shows for the page beside it, once the tab has been read: the people of a
 // LinkedIn people search to add in bulk, the leads' activities LinkedIn's notifications answer
 // the user's comments on, the leads among the viewers of the user's profile, the person of an
-// Apollo page, else where the tab's LinkedIn profile stands.
+// Apollo page, the company of a LinkedIn company page (or any of its subpages), else where the
+// tab's LinkedIn profile stands.
 function Current() {
 	const tab = useActiveTab();
 	if (!tab) return null;
 	if (tab.id === undefined) return <Profile tab={tab} />;
+	// Keyed by company, so its subpages (People, Posts) keep what was read of it.
+	const company = companyUrl(tab.url);
+	if (company !== null) return <CompanyView key={company} page={company} />;
 	// Keyed by address, so a new search or the next page of results starts with nothing picked,
 	// and another Apollo person is read afresh.
 	if (isPeopleSearch(tab.url)) return <Search key={tab.url} tabId={tab.id} />;

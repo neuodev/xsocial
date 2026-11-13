@@ -1,6 +1,7 @@
 import { describe, expect, it } from "vitest";
 
 import {
+	companyUrl,
 	isLinkedIn,
 	isNotifications,
 	isPeopleSearch,
@@ -43,6 +44,23 @@ describe("profileUrl", () => {
 		[undefined, null],
 	])("%s → %s", (url, expected) => {
 		expect(profileUrl(url)).toBe(expected);
+	});
+});
+
+describe("companyUrl", () => {
+	it.each([
+		["https://www.linkedin.com/company/neuodev/", "https://www.linkedin.com/company/neuodev"],
+		[
+			"https://www.linkedin.com/company/neuodev/people/?facetGeoRegion=x",
+			"https://www.linkedin.com/company/neuodev",
+		],
+		["https://eg.linkedin.com/company/1035/posts/", "https://eg.linkedin.com/company/1035"],
+		["https://www.linkedin.com/company/", null],
+		["https://www.linkedin.com/in/jane-doe/", null],
+		["https://example.com/company/neuodev", null],
+		[undefined, null],
+	])("%s → %s", (url, expected) => {
+		expect(companyUrl(url)).toBe(expected);
 	});
 });
 

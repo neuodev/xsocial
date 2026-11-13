@@ -33,6 +33,24 @@ export function profileUrl(url: string | undefined): string | null {
 	return `${origin}/in/${slug}`;
 }
 
+// The address of the company page the tab is on, including its subpages (its people, its posts,
+// its jobs), with anything after the slug dropped; null on any other page. The app matches it to
+// a company followed whatever its form (packages/core, companies::canonical_url).
+//
+//   companyUrl("https://www.linkedin.com/company/neuodev/")         → "https://www.linkedin.com/company/neuodev"
+//   companyUrl("https://eg.linkedin.com/company/neuodev/people/")   → "https://eg.linkedin.com/company/neuodev"
+//   companyUrl("https://www.linkedin.com/company/")                 → null (no slug)
+//   companyUrl("https://www.linkedin.com/in/jane-doe/")             → null (a person)
+//   companyUrl(undefined)                                           → null (not LinkedIn)
+export function companyUrl(url: string | undefined): string | null {
+	if (url === undefined || !isLinkedIn(url)) return null;
+	const { origin, pathname } = new URL(url);
+	const parts = pathname.split("/").filter((part) => part !== "");
+	const slug = parts.at(1);
+	if (parts.at(0) !== "company" || slug === undefined) return null;
+	return `${origin}/company/${slug}`;
+}
+
 // Whether the tab is on LinkedIn's people search, whose results the panel adds in bulk.
 //
 //   isPeopleSearch("https://www.linkedin.com/search/results/people/?keywords=recruiter") → true

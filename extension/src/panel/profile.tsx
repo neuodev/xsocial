@@ -1,9 +1,10 @@
 import { Avatar, Button, IconButton, Notice, Skeleton } from "@xsocial/ui";
-import { Archive, ArchiveRestore } from "lucide-react";
+import { Archive, ArchiveRestore, Trash2 } from "lucide-react";
 
 import type { Lead, Seen, Versions } from "@/desktop";
 import { seenOn } from "@/header";
 import { nameFromTitle, profileUrl } from "@/linkedin";
+import { Employers } from "@/panel/employers";
 import { type Lookup, useLookup } from "@/panel/lookup";
 import type { Tab } from "@/panel/tab";
 import { updateAdvice } from "@/versions";
@@ -30,9 +31,10 @@ export function Profile({ tab }: { tab: Tab }) {
 /** The hint in place of the card, when the tab is on no profile. */
 function NotAProfile() {
 	return (
-		<Notice tone="info" title="Open a LinkedIn profile or an Apollo person">
-			Xsocial shows here whether the person is one of your leads, and adds them in a click. On a
-			LinkedIn people search, it lists everyone on the page to add at once.
+		<Notice tone="info" title="Open a LinkedIn profile, a company or an Apollo person">
+			Xsocial shows here whether the person is one of your leads, and adds them in a click; on a
+			company's page, whether you follow it, and its leads. On a LinkedIn people search, it lists
+			everyone on the page to add at once.
 		</Notice>
 	);
 }
@@ -60,6 +62,7 @@ export function Standing({ profile, name, see }: StandingProps) {
 			name={name}
 			add={looked.add}
 			shelve={looked.shelve}
+			remove={looked.remove}
 			retry={looked.retry}
 		/>
 	);
@@ -73,17 +76,32 @@ type CardProps = Omit<StandingProps, "see"> & {
 	add: () => void;
 	/** Archives the lead (unarchives it, once archived), the card turning at once. */
 	shelve: (lead: Lead) => void;
+	/** Takes the lead off the list, "Add to leads" showing at once. */
+	remove: (lead: Lead) => void;
 	/** Asks the app again, after it could not be reached or the extension was updated. */
 	retry: () => void;
 };
 
-/** The card for where the profile stands (lookup.ts, `Lookup`). */
-function Card({ lookup, profile, name, add, shelve, retry }: CardProps) {
+/**
+ * The card for where the profile stands (lookup.ts, `Lookup`); for a lead, the companies they
+ * work at under it (employers.tsx).
+ */
+function Card({ lookup, profile, name, add, shelve, remove, retry }: CardProps) {
 	if (lookup.state === "loading") return <Loading />;
 	if (lookup.state === "failed") return <Unreachable error={lookup.error} retry={retry} />;
 	if (lookup.state === "outdated") return <Outdated versions={lookup.versions} retry={retry} />;
 	if (lookup.state === "found") {
-		return <LeadCard lead={lookup.lead} name={name} shelve={() => shelve(lookup.lead)} />;
+		return (
+			<div className="flex flex-col gap-4">
+				<LeadCard
+					lead={lookup.lead}
+					name={name}
+					shelve={() => shelve(lookup.lead)}
+					remove={() => remove(lookup.lead)}
+				/>
+				<Employers key={lookup.lead.id} lead={lookup.lead} />
+			</div>
+		);
 	}
 	if (lookup.state === "adding") return <Adding seen={lookup.seen} name={name} />;
 	return <Prospect profile={profile} name={name} add={add} />;
@@ -184,32 +202,39 @@ type LeadCardProps = {
 	name: string | null;
 	/** Archives the lead, or unarchives it once archived. */
 	shelve: () => void;
+	/** Takes the lead off the list. */
+	remove: () => void;
 };
 
 /**
- * A lead, as the panel shows it beside their profile: on the list, with an Archive icon at the
- * card's corner; or archived, saying so, with Unarchive as the card's one labelled button. Either
- * turns the card into the other at once (lookup.ts, `shelve`).
+ * A lead, as the panel shows it beside their profile: on the list, with Archive and Remove icons
+ * at the card's corner; or archived, saying so, with Unarchive as the card's one labelled button
+ * and Remove at its corner. Each turns the card at once (lookup.ts, `shelve`, `remove`).
  *
- *   (JD) Jane Doe                                    [🗄]
+ *   (JD) Jane Doe                                 [🗄][🗑]
  *        CTO at Acme
  *        One of your leads since Oct 11, 2026
  *
- *   (JD) Jane Doe
+ *   (JD) Jane Doe                                       [🗑]
  *        Archived Oct 20, 2026: left out of runs and your review
  *   [⟲ Unarchive]
  */
-function LeadCard({ lead, name, shelve }: LeadCardProps) {
+function LeadCard({ lead, name, shelve, remove }: LeadCardProps) {
 	const label = lead.name ?? name ?? lead.linkedinUrl;
 	if (lead.archivedAt !== null) {
 		return (
 			<div className="flex flex-col gap-4 rounded-md border border-hairline bg-canvas-elevated p-4">
-				<Person
-					label={label}
-					picture={lead.pictureUrl}
-					headline={lead.headline}
-					caption={`Archived ${dayFormat.format(lead.archivedAt)}: left out of runs and your review`}
-				/>
+				<div className="flex items-start gap-2">
+					<div className="min-w-0 flex-1">
+						<Person
+							label={label}
+							picture={lead.pictureUrl}
+							headline={lead.headline}
+							caption={`Archived ${dayFormat.format(lead.archivedAt)}: left out of runs and your review`}
+						/>
+					</div>
+					<Remove remove={remove} />
+				</div>
 				<Button
 					variant="primary"
 					onClick={shelve}
@@ -238,7 +263,21 @@ function LeadCard({ lead, name, shelve }: LeadCardProps) {
 				tone="outline"
 				onClick={shelve}
 			/>
+			<Remove remove={remove} />
 		</div>
+	);
+}
+
+/** The card's Remove: stops monitoring the lead, their history kept for when they come back. */
+function Remove({ remove }: { remove: () => void }) {
+	return (
+		<IconButton
+			label="Remove this lead"
+			hint="Stops monitoring them; their history is kept for when you add them again."
+			icon={<Trash2 aria-hidden="true" className="size-4" />}
+			tone="outline"
+			onClick={remove}
+		/>
 	);
 }
 
