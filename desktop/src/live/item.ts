@@ -70,13 +70,12 @@ export function isOutside(room: Room, part: string, latest: string, now: string)
 	return !room.doc.getArray<string>(`${SAVES}:${part}`).toArray().includes(latest);
 }
 
-// Who writes here, for the others' carets: the member signed in, named by their email's name
-// ("jane" of jane@acme.dev), in their avatar's colour; null until the team is known.
+// Who writes here, for the others' carets: the member signed in, by the name they gave ("Jane
+// Doe"), in their avatar's colour; null until the team is known.
 function writerOf(team: Team | null): Writer | null {
 	if (team === null || team.me === null) return null;
 	const me = team.me;
 	const member = team.members.find((each) => each.userId === me);
 	if (member === undefined) return null;
-	const name = member.email.split("@").at(0) ?? member.email;
-	return { member: me, name, color: tintColorOf(me) };
+	return { member: me, name: member.name, color: tintColorOf(me) };
 }

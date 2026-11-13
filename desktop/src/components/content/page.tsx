@@ -269,8 +269,7 @@ function Activity({ idea }: { idea: Idea }) {
 
 // Who wrote it, by name; "someone" while the members load or for one who left the org.
 function writerName(writer: ReturnType<typeof memberOf>): string {
-	if (writer === null) return "someone";
-	return nameOf(writer.email);
+	return nameOf(writer);
 }
 
 // Its properties: the group it is in, picked as a status, each group marked by how far along the

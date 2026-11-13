@@ -210,7 +210,7 @@ function Lead({ team, leadId }: { team: Team; leadId: string | null }) {
 	return (
 		<span className="flex min-w-0 items-center gap-1.5">
 			<MemberAvatar member={lead} size="xs" />
-			<span className="truncate">{nameOf(lead.email)}</span>
+			<span className="truncate">{nameOf(lead)}</span>
 		</span>
 	);
 }

@@ -284,7 +284,7 @@ function Slot({ children }: { children: ReactNode }) {
 
 // A member's name, set off from the line around it.
 function Name({ member }: { member: Member | null }) {
-	return <span className="font-medium text-ink">{nameOf(emailOf(member))}</span>;
+	return <span className="font-medium text-ink">{nameOf(member)}</span>;
 }
 
 // One comment of a thread, Linear's: its writer's initial and name, how long ago, its "…" at the
@@ -318,7 +318,7 @@ function Comment({
 				<Slot>
 					<MemberAvatar member={writer} size="xs" />
 				</Slot>
-				<span className="text-label-sm text-ink">{nameOf(emailOf(writer))}</span>
+				<span className="text-label-sm text-ink">{nameOf(writer)}</span>
 				<span>{ago(comment.createdAt, now)}</span>
 				<Edited comment={comment} />
 				<span className="-me-1 ms-auto opacity-0 transition-opacity group-focus-within/comment:opacity-100 group-hover/comment:opacity-100 has-data-popup-open:opacity-100">
@@ -336,12 +336,6 @@ function Comment({
 function indentOf(indented: boolean): string {
 	if (indented) return "ps-6";
 	return "";
-}
-
-// The writer's email, as their name is made from it; "someone" for one who left the org.
-function emailOf(writer: Member | null): string {
-	if (writer === null) return "someone";
-	return writer.email;
 }
 
 // Whether the member `id` is one of the org's admins.

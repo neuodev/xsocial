@@ -1,6 +1,5 @@
 import type { Version } from "@xsocial/common";
 import {
-	Avatar,
 	ago,
 	type CursorPage,
 	EmptyState,
@@ -15,6 +14,9 @@ import { useState } from "react";
 import { attempt } from "@/api";
 import { Unavailable } from "@/components/common/unavailable";
 import { SnapshotsArt } from "@/components/content/strategy/art";
+import { memberOf } from "@/components/issues/people";
+import { MemberAvatar } from "@/components/org/avatar";
+import { useDirectory } from "@/components/org/directory";
 import { useFrame } from "@/hooks/frame";
 import { type Pages, usePages } from "@/hooks/pages";
 
@@ -200,8 +202,9 @@ function VersionList<T>({
 	);
 }
 
-// One version: who published it, its number, their email and when, and at its end "Current" for
-// the latest, or an older one's actions, showing on hover or focus.
+// One version: who published it (their disc, from the org's members: org/directory.ts), its
+// number, their name and when, and at its end "Current" for the latest, or an older one's
+// actions, showing on hover or focus.
 function VersionRow<T>({
 	versioned,
 	current,
@@ -213,12 +216,13 @@ function VersionRow<T>({
 	nameOf: (userId: string) => string;
 	actions: Actions<T>;
 }) {
+	const members = useDirectory();
 	const { version } = versioned;
 	if (version === null) return null;
 	const by = nameOf(version.savedBy);
 	return (
 		<li className="group flex h-10 items-center gap-3 px-6 transition-colors focus-within:bg-hairline-soft hover:bg-hairline-soft">
-			<Avatar label={by} url={null} size="sm" tint={version.savedBy} />
+			<MemberAvatar member={memberOf(members, version.savedBy)} size="sm" />
 			<span className="shrink-0 text-label-sm text-ink tabular-nums">Version {version.number}</span>
 			<span className="min-w-0 flex-1 truncate text-body-sm text-mute">
 				{by} · {ago(version.savedAt, Date.now())}

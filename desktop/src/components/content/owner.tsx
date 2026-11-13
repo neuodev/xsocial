@@ -39,14 +39,14 @@ export function ChannelOwner({
 	);
 }
 
-// The menu's options: nobody yet, the org, then each member by email, in the order they joined.
+// The menu's options: nobody yet, the org, then each member by name, in the order they joined.
 //
-//   jane@acme.com, omar@acme.com → Nobody yet, The org, jane@acme.com, omar@acme.com
+//   Jane Doe, Omar Ali → Nobody yet, The org, Jane Doe, Omar Ali
 export function ownerOptions(members: Member[]): { value: string; label: string }[] {
 	return [
 		{ value: NOBODY, label: "Nobody yet" },
 		{ value: ORG, label: "The org" },
-		...members.map((member) => ({ value: `${MEMBER}${member.userId}`, label: member.email })),
+		...members.map((member) => ({ value: `${MEMBER}${member.userId}`, label: member.name })),
 	];
 }
 

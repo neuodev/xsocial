@@ -56,16 +56,23 @@ function MemberList({
 	);
 }
 
+// One member: their disc and name, their email and when they joined under it, their role, and
+// leaving or removing them.
+//
+//   (JD) Jane Doe  You                                   (Admin ▾)  (Leave)
+//        jane@acme.com · Joined 3 Oct 2026
 function MemberItem({ member, org, you }: { member: Member; org: Org; you: boolean }) {
 	return (
 		<li className="flex items-center gap-3">
 			<MemberAvatar member={member} size="sm" />
 			<div className="min-w-0 flex-1">
 				<p className="flex items-center gap-2 text-body-md text-ink">
-					<span className="truncate">{member.email}</span>
+					<span className="truncate">{member.name}</span>
 					<You you={you} />
 				</p>
-				<p className="text-body-sm text-mute">Joined {date(member.createdAt)}</p>
+				<p className="truncate text-body-sm text-mute">
+					{member.email} · Joined {date(member.createdAt)}
+				</p>
 			</div>
 			<RoleOf member={member} org={org} />
 			<Remove member={member} org={org} you={you} />
@@ -92,7 +99,7 @@ function RoleOf({ member, org }: { member: Member; org: Org }) {
 	}
 	return (
 		<Menu
-			aria-label={`Role of ${member.email}`}
+			aria-label={`Role of ${member.name}`}
 			value={member.role}
 			options={ROLE_OPTIONS}
 			onChange={change}
@@ -113,7 +120,7 @@ function Remove({ member, org, you }: { member: Member; org: Org; you: boolean }
 	if (org.role !== "admin") return null;
 	return (
 		<IconButton
-			label={`Remove ${member.email}`}
+			label={`Remove ${member.name}`}
 			hint="They lose access to the org until invited again."
 			icon={<UserMinus aria-hidden="true" />}
 			onClick={remove}
