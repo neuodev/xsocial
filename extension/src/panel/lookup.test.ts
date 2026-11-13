@@ -2,7 +2,7 @@ import { safe } from "@xsocial/common";
 import { describe, expect, it } from "vitest";
 
 import type { Lead } from "@/desktop";
-import { settled } from "@/panel/lookup";
+import { settled, shelved } from "@/panel/lookup";
 
 const lead: Lead = {
 	id: "1",
@@ -34,5 +34,15 @@ describe("settled", () => {
 			state: "failed",
 			error: "The Xsocial app closed the connection.",
 		});
+	});
+});
+
+describe("shelved", () => {
+	it("archives a lead on the list, at the moment given", () => {
+		expect(shelved(lead, 1792000000000)).toEqual({ ...lead, archivedAt: 1792000000000 });
+	});
+
+	it("puts an archived lead back on the list", () => {
+		expect(shelved({ ...lead, archivedAt: 1791500000000 }, 1792000000000)).toEqual(lead);
 	});
 });

@@ -1,7 +1,14 @@
 import { safe, safeAsync } from "@xsocial/common";
-import { Button, IconButton, Skeleton } from "@xsocial/ui";
+import { Button, IconButton, Skeleton, toast } from "@xsocial/ui";
 import { X } from "lucide-react";
-import { type FormEvent, useCallback, useEffect, useState } from "react";
+import {
+	type FormEvent,
+	startTransition,
+	useCallback,
+	useEffect,
+	useOptimistic,
+	useState,
+} from "react";
 
 import type { Blocked, BlockedAdded } from "@/desktop";
 import { desktop } from "@/panel/connection";
@@ -32,8 +39,24 @@ function useBlocklist() {
 // The profiles never to be added as leads: kept by the desktop app, so adding one is refused
 // wherever it comes from (this panel, adding as you visit, Claude, the app's window). Profiles go
 // in as links, several at once if pasted; each listed one can be taken off again.
+//
+// Blocking waits on the app, as its line says what the app made of each profile. Unblocking is
+// optimistic: the profile leaves the list at once, held until the list is read again, which
+// lists it again if the app refused (a toast says why).
 export function Blocklist() {
-	const { loaded, reload } = useBlocklist();
+	const { loaded: read, reload } = useBlocklist();
+	const [loaded, hide] = useOptimistic(read, withoutBlocked);
+
+	// Takes `url` off the list at once, unblocks it, then holds that until the list is read again.
+	function unblock(url: string) {
+		startTransition(async () => {
+			hide(url);
+			const result = await safeAsync(() => desktop().unblock(url));
+			if (result.errored()) toast(result.error().message);
+			await reload();
+		});
+	}
+
 	return (
 		<div className="flex flex-col gap-3">
 			<div>
@@ -44,7 +67,7 @@ export function Blocklist() {
 				</p>
 			</div>
 			<BlockForm onBlocked={reload} />
-			<BlockedList loaded={loaded} onChanged={reload} />
+			<BlockedList loaded={loaded} onUnblock={unblock} />
 		</div>
 	);
 }
@@ -114,8 +137,17 @@ function Said({ said }: { said: string | null }) {
 	return <p className="text-body-sm text-body">{said}</p>;
 }
 
+// The blocklist but the profile `unblocked`; still loading or failed, as it is.
+//
+//   [jane-doe, omar] without jane-doe → [omar]
+function withoutBlocked(loaded: Loaded, unblocked: string): Loaded {
+	if (loaded.state !== "ready") return loaded;
+	const blocked = loaded.blocked.filter((each) => each.linkedinUrl !== unblocked);
+	return { state: "ready", blocked };
+}
+
 // The blocked profiles, the latest first, each with its × to unblock it.
-function BlockedList({ loaded, onChanged }: { loaded: Loaded; onChanged: () => void }) {
+function BlockedList({ loaded, onUnblock }: { loaded: Loaded; onUnblock: (url: string) => void }) {
 	if (loaded.state === "loading") {
 		return <Skeleton className="h-16 w-full" label="Reading your blocklist" />;
 	}
@@ -128,23 +160,20 @@ function BlockedList({ loaded, onChanged }: { loaded: Loaded; onChanged: () => v
 	return (
 		<ul className="divide-y divide-hairline-soft rounded-sm border border-hairline">
 			{loaded.blocked.map((blocked) => (
-				<BlockedRow key={blocked.id} blocked={blocked} onChanged={onChanged} />
+				<BlockedRow key={blocked.id} blocked={blocked} onUnblock={onUnblock} />
 			))}
 		</ul>
 	);
 }
 
-// "jane-doe   [×]": the profile by its handle, its full link on hover. A failure to unblock
-// shows under it.
-function BlockedRow({ blocked, onChanged }: { blocked: Blocked; onChanged: () => void }) {
-	const [error, setError] = useState<string | null>(null);
-
-	async function unblock() {
-		const result = await safeAsync(() => desktop().unblock(blocked.linkedinUrl));
-		if (result.errored()) return setError(result.error().message);
-		onChanged();
-	}
-
+// "jane-doe   [×]": the profile by its handle, its full link on hover.
+function BlockedRow({
+	blocked,
+	onUnblock,
+}: {
+	blocked: Blocked;
+	onUnblock: (url: string) => void;
+}) {
 	return (
 		<li className="px-3 py-2">
 			<div className="flex items-center gap-2">
@@ -155,10 +184,9 @@ function BlockedRow({ blocked, onChanged }: { blocked: Blocked; onChanged: () =>
 					label="Unblock"
 					hint="They can be added as a lead again"
 					icon={<X aria-hidden="true" />}
-					onClick={unblock}
+					onClick={() => onUnblock(blocked.linkedinUrl)}
 				/>
 			</div>
-			<Said said={error} />
 		</li>
 	);
 }
