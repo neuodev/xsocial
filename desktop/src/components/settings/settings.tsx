@@ -63,7 +63,8 @@ export function Settings({
 	status: Loaded<Status>;
 	onChanged: () => Promise<void>;
 	account: AccountStanding;
-	onAccountRetry: () => void;
+	// Loads the account again, settling once it has, for the Account page's changes to await.
+	onAccountRetry: () => Promise<void>;
 }) {
 	const [knowledge, reloadKnowledge] = useCommand(api.knowledge);
 	return (

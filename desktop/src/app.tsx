@@ -75,7 +75,13 @@ export function App() {
 // | signed in, in no org                  | join or create an org          |
 // | signed in, in an org                  | the backup until done, the app |
 // | unreachable (offline, with a session) | the backup until done, the app |
-function Door({ account, onRetry }: { account: Loaded<AccountStanding>; onRetry: () => void }) {
+function Door({
+	account,
+	onRetry,
+}: {
+	account: Loaded<AccountStanding>;
+	onRetry: () => Promise<void>;
+}) {
 	if (account.state === "loading") return <Opening />;
 	if (account.state === "failed") return <CouldNotOpen error={account.error} onRetry={onRetry} />;
 	const standing = account.data;
@@ -94,7 +100,7 @@ function BackedUp({
 	onAccountRetry,
 }: {
 	account: AccountStanding;
-	onAccountRetry: () => void;
+	onAccountRetry: () => Promise<void>;
 }) {
 	// Whether the backup is needed changes only with who is signed in, which says "everything".
 	const [backup, reloadBackup] = useCommand(api.backup, "", { unshown: ALL_BUT_EVERYTHING });
@@ -127,7 +133,7 @@ function Workspace({
 	onAccountRetry,
 }: {
 	account: AccountStanding;
-	onAccountRetry: () => void;
+	onAccountRetry: () => Promise<void>;
 }) {
 	const [tab, setTab] = useRemembered("screen", ScreenSchema, "activity");
 	const [pages, setPages] = useRemembered("pages", PagesSchema, FIRST_PAGES);
@@ -291,7 +297,7 @@ function Screen({
 	onChat: (view: AgentView) => void;
 	// Reloads the status, settling once it has, for Settings' optimistic actions to await.
 	onSettingsChanged: () => Promise<void>;
-	onAccountRetry: () => void;
+	onAccountRetry: () => Promise<void>;
 }) {
 	if (tab === "agent") return <AgentScreen view={agent} onChange={onChat} />;
 	if (tab === "schedules") return <Schedules page={pages.schedules} />;
