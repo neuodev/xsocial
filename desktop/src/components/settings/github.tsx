@@ -1,12 +1,19 @@
 import { Button, IconButton, Menu, Patch, Skeleton } from "@xsocial/ui";
 import { Pencil, Trash2 } from "lucide-react";
-import { type FormEvent, useState } from "react";
+import { type FormEvent, startTransition, useOptimistic, useState } from "react";
 
 import { api, attempt, type Repository, type Status } from "@/api";
 import { SIZES, setCodeSize, useCodeSize } from "@/code";
 import { Unavailable } from "@/components/common/unavailable";
 import { Block, Group, Row } from "@/components/settings/card";
 import { RepositoryLayers } from "@/components/settings/layers";
+import {
+	changedRepositories,
+	fullName,
+	isPending,
+	pendingRepository,
+	type RepositoryChange,
+} from "@/components/settings/repositories";
 import { Secret } from "@/components/settings/secret";
 import { type Loaded, useCommand } from "@/hooks/command";
 
@@ -54,8 +61,23 @@ const MAX_CONTEXT = 4000;
 //   └──────────────────────────────────────────────────────────────┘
 //
 // The code font size is this window's alone (code.ts), like its theme.
+//
+// A repository added, edited or removed shows so at once (repositories.ts), held until the
+// repositories load again, which undoes what the app refused.
 export function Github({ status, onChanged }: { status: Status; onChanged: () => void }) {
-	const [repositories] = useCommand(api.repositories);
+	const [loaded, reload] = useCommand(api.repositories);
+	const [repositories, change] = useOptimistic(loaded, changed);
+
+	// Shows `made` at once, runs `command` (a refusal a toast, then `onRefused`), then holds
+	// `made` until the repositories have loaded again with what is true.
+	const act: Act = (made, command, onRefused) => {
+		startTransition(async () => {
+			change(made);
+			const done = await attempt(command);
+			if (!done) onRefused?.();
+			await reload();
+		});
+	};
 	return (
 		<>
 			<Group title="Token">
@@ -76,8 +98,8 @@ export function Github({ status, onChanged }: { status: Status; onChanged: () =>
 				title="Repositories"
 				help="The agent reads these when you ask about the product: what shipped last week, how a feature works, what to post about. It only reads; it never changes anything on GitHub."
 			>
-				<RepositoryList repositories={repositories} />
-				<AddRepository />
+				<RepositoryList repositories={repositories} act={act} />
+				<AddRepository act={act} />
 			</Group>
 			<Group title="Pull requests">
 				<Row label="Code font size" help="How big a pull request's code is, in pixels.">
@@ -111,6 +133,23 @@ const SAMPLE = [
 	"+  return res.ok ? res.json() : null;",
 ].join("\n");
 
+// Shows a change to the repositories at once and runs its command, `onRefused` called if the app
+// refuses it.
+type Act = (
+	made: RepositoryChange,
+	command: () => Promise<unknown>,
+	onRefused?: () => void,
+) => void;
+
+// The repositories loaded with `change` shown on them; still loading or failed, as they are.
+function changed(
+	repositories: Loaded<Repository[]>,
+	change: RepositoryChange,
+): Loaded<Repository[]> {
+	if (repositories.state !== "ready") return repositories;
+	return { state: "ready", data: changedRepositories(repositories.data, change) };
+}
+
 // Each code font size offered, Linear's: "10px" to "24px".
 const SIZE_OPTIONS = SIZES.map((size) => ({ value: String(size), label: `${size}px` }));
 
@@ -128,7 +167,7 @@ function CodeSize() {
 	);
 }
 
-function RepositoryList({ repositories }: { repositories: Loaded<Repository[]> }) {
+function RepositoryList({ repositories, act }: { repositories: Loaded<Repository[]>; act: Act }) {
 	if (repositories.state === "loading") {
 		return (
 			<Block>
@@ -156,23 +195,22 @@ function RepositoryList({ repositories }: { repositories: Loaded<Repository[]> }
 	return (
 		<>
 			{repositories.data.map((repository) => (
-				<RepositoryItem key={repository.id} repository={repository} />
+				<RepositoryItem key={repository.id} repository={repository} act={act} />
 			))}
 		</>
 	);
 }
 
-// A repository's name as GitHub writes it, and as the commands take it: "acme/app".
-function fullName(repository: Repository): string {
-	return `${repository.owner}/${repository.name}`;
-}
-
 // A repository as a row, its name and what it is, with edit and remove buttons, its layers in a
-// block under it (layers.tsx); while editing, its form, as a block in its place.
-function RepositoryItem({ repository }: { repository: Repository }) {
+// block under it (layers.tsx); while editing, its form, as a block in its place. One just added,
+// not saved yet, is its row alone: its layers and buttons need it saved.
+function RepositoryItem({ repository, act }: { repository: Repository; act: Act }) {
 	const [editing, setEditing] = useState(false);
 	const name = fullName(repository);
-	if (editing) return <EditRepository repository={repository} onDone={() => setEditing(false)} />;
+	if (isPending(repository)) return <Row label={name} help={repository.description} />;
+	if (editing) {
+		return <EditRepository repository={repository} act={act} onDone={() => setEditing(false)} />;
+	}
 	return (
 		<>
 			<Row label={name} help={repository.description}>
@@ -185,7 +223,7 @@ function RepositoryItem({ repository }: { repository: Repository }) {
 					label={`Remove ${name}`}
 					hint="The agent no longer reads it. Nothing changes on GitHub."
 					icon={<Trash2 aria-hidden="true" className="size-4" />}
-					onClick={() => attempt(() => api.removeRepository(name))}
+					onClick={() => act({ kind: "removed", name }, () => api.removeRepository(name))}
 				/>
 			</Row>
 			<RepositoryLayers repository={name} />
@@ -193,18 +231,27 @@ function RepositoryItem({ repository }: { repository: Repository }) {
 	);
 }
 
-// What is said of a repository, its context blank when there is none.
-function EditRepository({ repository, onDone }: { repository: Repository; onDone: () => void }) {
+// What is said of a repository, its context blank when there is none. Saved, the row shows it at
+// once, in the form's place; refused, a toast says why and the row shows what is saved.
+function EditRepository({
+	repository,
+	act,
+	onDone,
+}: {
+	repository: Repository;
+	act: Act;
+	onDone: () => void;
+}) {
 	const name = fullName(repository);
 	const [description, setDescription] = useState(repository.description);
 	const [context, setContext] = useState(() => contextField(repository));
 
-	async function save(event: FormEvent) {
+	function save(event: FormEvent) {
 		event.preventDefault();
-		const saved = await attempt(() =>
+		onDone();
+		act({ kind: "edited", name, description, context: contextOf(context) }, () =>
 			api.updateRepository({ repository: name, description, context }),
 		);
-		if (saved) onDone();
 	}
 
 	return (
@@ -236,17 +283,41 @@ function contextField(repository: Repository): string {
 	return repository.context;
 }
 
-function AddRepository() {
+// What the context field holds once saved: none while blank.
+function contextOf(field: string): string | null {
+	if (field.trim() === "") return null;
+	return field;
+}
+
+// The last block: a repository's name or address, what it is and what to know reading it. Added,
+// it is listed at once and the fields clear; refused, they fill again with what was written.
+function AddRepository({ act }: { act: Act }) {
 	const [repository, setRepository] = useState("");
 	const [description, setDescription] = useState("");
 	const [context, setContext] = useState("");
 
-	async function add(event: FormEvent) {
+	// Fills the fields with `typed`, emptied with ""s.
+	function fill(typed: { repository: string; description: string; context: string }) {
+		setRepository(typed.repository);
+		setDescription(typed.description);
+		setContext(typed.context);
+	}
+
+	function add(event: FormEvent) {
 		event.preventDefault();
-		if (!(await attempt(() => api.addRepository({ repository, description, context })))) return;
-		setRepository("");
-		setDescription("");
-		setContext("");
+		const typed = { repository, description, context };
+		const pending = pendingRepository({
+			typed: repository,
+			description,
+			context: contextOf(context),
+			at: Date.now(),
+		});
+		fill({ repository: "", description: "", context: "" });
+		act(
+			{ kind: "added", repository: pending },
+			() => api.addRepository(typed),
+			() => fill(typed),
+		);
 	}
 
 	const complete = repository.trim() !== "" && description.trim() !== "";

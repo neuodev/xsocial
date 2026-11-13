@@ -49,7 +49,8 @@ export function Group({
 	);
 }
 
-// One setting: its name and a line of help on the left, its control on the right.
+// One setting: its name and a line of help on the left, its control on the right; none for one
+// that can't be changed yet (a repository being added).
 //
 //   Start at login                                         [ ●]
 //   Runs in the menu bar so the 8am and 1pm runs happen.
@@ -60,7 +61,7 @@ export function Row({
 }: {
 	label: string;
 	help?: string;
-	children: ReactNode;
+	children?: ReactNode;
 }) {
 	return (
 		<div className="flex items-center justify-between gap-6 px-4 py-3">

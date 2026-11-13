@@ -12,6 +12,7 @@ import { clock, date, lasted, plural, upcoming } from "@/format";
 import { type Loaded, useCommand } from "@/hooks/command";
 import { useNow } from "@/hooks/now";
 import { useOpenItem } from "@/hooks/open";
+import { useHeld } from "@/hooks/optimistic/held";
 import { type Pages, usePages } from "@/hooks/pages";
 
 const STATUS_STYLES: Record<Run["status"], string> = {
@@ -94,9 +95,20 @@ function openRun(runs: Loaded<Pages<Run>>, open: string | null): Run | null {
 // leads). During a run, in its place, what is happening (`Running`); "Run now" back once it ends.
 //
 //   (▶ Run now)        ( ● Running since 13:02 ) (■)
+//
+// Ending a run is optimistic (hooks/optimistic/held.ts): Run now is back at once, until the
+// status says the run ended; a refusal toasts and shows the run again.
 function RunNow({ status }: { status: Loaded<Status> }) {
-	const running = runningOf(status);
-	if (running !== null) return <Running run={running} />;
+	const [running, hold, drop] = useHeld(runningOf(status));
+
+	// Shows no run at once, then ends `run`.
+	async function end(run: Run) {
+		hold(null);
+		const ended = await attempt(() => api.endRun(run.id));
+		if (!ended) drop();
+	}
+
+	if (running !== null) return <Running run={running} onEnd={() => end(running)} />;
 	return <StartRun status={status} />;
 }
 
@@ -111,7 +123,7 @@ const QUIET_AFTER = 2 * 60 * 1000;
 // or one started by mistake.
 //
 //   ( ● Running since 22:26 ) (■)        ( ● Not heard from since 22:41 ) (■)
-function Running({ run }: { run: Run }) {
+function Running({ run, onEnd }: { run: Run; onEnd: () => void }) {
 	const quiet = quietSince(run, useNow(30 * 1000));
 	return (
 		<>
@@ -126,7 +138,7 @@ function Running({ run }: { run: Run }) {
 				label="End run"
 				hint="Ends it now; what it checked so far stays. For a run stuck on a computer that slept or quit: its member or an admin can."
 				icon={<Square aria-hidden="true" className="size-4" />}
-				onClick={() => attempt(() => api.endRun(run.id))}
+				onClick={onEnd}
 			/>
 		</>
 	);

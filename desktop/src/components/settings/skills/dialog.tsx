@@ -27,7 +27,8 @@ description: What it does, and when to use it.
 
 // A skill in a dialog over the page: its SKILL.md, whole, to read and edit (saving it is a new
 // version; a new name in it renames the skill), its other files, and removing it. A new skill
-// opens on the template, and saving adds it. Closed (`onClose`) once saved or removed.
+// opens on the template, and saving adds it. Closed (`onClose`) once saved; removed (`onRemove`),
+// it closes at once, the skill leaving the list (skills.tsx).
 //
 //   brand-carousel                                                 [×]
 //   From GitHub · github.com/anthropics/skills/tree/main/…
@@ -42,9 +43,12 @@ description: What it does, and when to use it.
 export function SkillDialog({
 	opening,
 	onClose,
+	onRemove,
 }: {
 	opening: Opening | null;
 	onClose: () => void;
+	// Removes the skill named, closing the dialog.
+	onRemove: (name: string) => void;
 }) {
 	return (
 		<Dialog
@@ -54,10 +58,13 @@ export function SkillDialog({
 			}}
 			title={titleOf(opening)}
 		>
-			<Opened opening={opening} onClose={onClose} />
+			<Opened opening={opening} onClose={onClose} onRemove={onRemove} />
 		</Dialog>
 	);
 }
+
+// What the dialog does once done: closes, or removes the skill named.
+type Closing = { onClose: () => void; onRemove: (name: string) => void };
 
 // The dialog's title: the skill's name, or "New skill".
 function titleOf(opening: Opening | null): string {
@@ -65,38 +72,36 @@ function titleOf(opening: Opening | null): string {
 	return "New skill";
 }
 
-function Opened({ opening, onClose }: { opening: Opening | null; onClose: () => void }) {
+function Opened({ opening, onClose, onRemove }: { opening: Opening | null } & Closing) {
 	if (opening === null) return null;
 	if (opening.kind === "new") {
 		return <Editor initial={TEMPLATE} onSave={api.writeSkill} onSaved={onClose} />;
 	}
-	return <Existing name={opening.name} onClose={onClose} />;
+	return <Existing name={opening.name} onClose={onClose} onRemove={onRemove} />;
 }
 
 // One of the org's skills, loaded at its latest version: its skeleton meanwhile, a note when it
 // could not be loaded (its toast says why).
-function Existing({ name, onClose }: { name: string; onClose: () => void }) {
+function Existing({ name, onClose, onRemove }: { name: string } & Closing) {
 	const [opened] = useCommand(() => api.skill(name), name);
 	if (opened.state === "loading") {
 		return <Skeleton className="h-96 w-full rounded-sm" label={`Loading ${name}`} />;
 	}
 	if (opened.state === "failed") return <Unavailable what={name} />;
-	return <Shown opened={opened.data} onClose={onClose} />;
+	return <Shown opened={opened.data} onClose={onClose} onRemove={onRemove} />;
 }
 
 // A skill loaded: where it came from, then its SKILL.md to edit, its files and its remove button.
 // Its SKILL.md is written live by everyone with it open (live/plain.ts); saved by whoever
 // presses Save, as everyone then sees it. Claude's edit, read again, comes into it.
-function Shown({ opened, onClose }: { opened: OpenedSkill; onClose: () => void }) {
+function Shown({ opened, onClose, onRemove }: { opened: OpenedSkill } & Closing) {
 	const name = opened.skill.name;
 	const live = useLive({ kind: "skill", id: opened.skill.id }, (doc) =>
 		fillPlain(doc, opened.text),
 	);
 	const plain = useLivePlain(live);
 	useOutside(plain, opened.text);
-	async function remove() {
-		if (await attempt(() => api.removeSkill(name))) onClose();
-	}
+	const remove = () => onRemove(name);
 	return (
 		<div className="flex flex-col gap-4">
 			<Origin skill={opened.skill} />
