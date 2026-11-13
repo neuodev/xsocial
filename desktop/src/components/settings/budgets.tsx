@@ -3,9 +3,9 @@ import { type FormEvent, useState } from "react";
 
 import { api } from "@/api";
 import { Row } from "@/components/settings/card";
-import { useSaved } from "@/components/settings/saved";
 import { monthlyCeiling, quietChecks } from "@/cost";
 import { count, dollars } from "@/format";
+import { useSaved } from "@/hooks/optimistic/saved";
 
 // What runs may spend on Apify, and what they collect: one budget per run, in US dollars, which
 // every run, scheduled or started by hand, gets in full; and whether comments are collected at

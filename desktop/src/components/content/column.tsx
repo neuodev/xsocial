@@ -13,7 +13,7 @@ import type { Kept } from "@/components/content/ideas";
 import { Ring } from "@/components/content/ring";
 import { useTeamContext } from "@/components/issues/team";
 import type { Loaded } from "@/hooks/command";
-import { type Item, ItemContext, useLeaving } from "@/hooks/item";
+import { type Item, ItemContext, useLeaving } from "@/hooks/optimistic/item";
 import { type Pages, usePages } from "@/hooks/pages";
 
 // One group of the Ideas board, as a lane of Linear's board view: a soft grey ground, a step
@@ -67,7 +67,7 @@ export function Column({
 		`${group.id}:${filter.tag}:${filter.search}`,
 		idOf,
 	);
-	// An idea removed leaves the lane at once (hooks/item.ts, the card's Remove).
+	// An idea removed leaves the lane at once (hooks/optimistic/item.ts, the card's Remove).
 	const [ideas, itemOf] = useLeaving(loaded, idOf, reload);
 	// The ideas just added, on top of the lane until it loads again with them.
 	const [added, show] = useOptimistic<Idea[], Idea>([], (now, idea) => [idea, ...now]);
@@ -325,7 +325,7 @@ function Cards({
 	);
 }
 
-// One card, its actions acting on it in the lane (`item`, hooks/item.ts).
+// One card, its actions acting on it in the lane (`item`, hooks/optimistic/item.ts).
 function Card({
 	idea,
 	index,

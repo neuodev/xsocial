@@ -20,7 +20,7 @@ import { ActivityRow, Inbox, InboxSkeleton } from "@/components/feed/inbox";
 import { Settle } from "@/components/feed/settle";
 import { Snooze, Wake } from "@/components/feed/snooze";
 import { ScheduleLine } from "@/components/schedules/line";
-import { type Item, ItemContext, partOf, useItem, useLeaving } from "@/hooks/item";
+import { type Item, ItemContext, partOf, useItem, useLeaving } from "@/hooks/optimistic/item";
 import { usePages } from "@/hooks/pages";
 
 // To review, as Linear's Inbox (inbox.tsx): the leads' activities Xsocial has written its
@@ -39,7 +39,7 @@ export function Review({ importance }: { importance: Importance | null }) {
 		`review:${importance}`,
 		idOf,
 	);
-	// What leaves To review (settled, snoozed, archived) leaves it at once (hooks/item.ts).
+	// What leaves To review (settled, snoozed, archived) leaves it at once (hooks/optimistic/item.ts).
 	const [cards, itemOf] = useLeaving(loaded, idOf, reload);
 	if (cards.state === "loading") return <InboxSkeleton label="Loading what is to review" />;
 	if (cards.state === "failed") return <Unavailable what="what is to review" />;
@@ -111,7 +111,7 @@ function Shelved({
 		shelf,
 		idOf,
 	);
-	// What leaves the shelf (woken, unarchived, deleted) leaves it at once (hooks/item.ts).
+	// What leaves the shelf (woken, unarchived, deleted) leaves it at once (hooks/optimistic/item.ts).
 	const [cards, itemOf] = useLeaving(loaded, idOf, reload);
 	if (cards.state === "loading") return <InboxSkeleton label={`Loading ${what}`} />;
 	if (cards.state === "failed") return <Unavailable what={what} />;
@@ -163,7 +163,7 @@ function Quiet({ title, text }: { title: string; text: string }) {
 //     review now; under Archived, [🗄↑] [🗑] alone, which unarchive and delete it
 //
 // `shelf` is the one it is listed on: null for To review itself. `item` is what its actions do to
-// it in the list (hooks/item.ts): leave it at once, or hold their change until the list reloads.
+// it in the list (hooks/optimistic/item.ts): leave it at once, or hold their change until the list reloads.
 function ReviewDetail({
 	card,
 	shelf,

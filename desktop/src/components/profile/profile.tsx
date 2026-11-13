@@ -29,10 +29,10 @@ import {
 	when,
 } from "@/components/profile/sentences";
 import { Timeline } from "@/components/profile/timeline";
-import { useSaved } from "@/components/settings/saved";
 import { bareUrl, date, leadLabel } from "@/format";
 import { type Loaded, useCommand } from "@/hooks/command";
 import { useDetail } from "@/hooks/frame";
+import { useSaved } from "@/hooks/optimistic/saved";
 
 // A lead's profile page, opened from the Leads screen (src-tauri/src/profile.rs), as Linear lays
 // out an issue: the main column, who they are, then their year, how important their activities
@@ -191,7 +191,7 @@ function WhereTheyStand({ standing, lead }: { standing: Standing | null; lead: L
 // quiet ghost button under where they stand, as it is no page's main action. Nothing for a lead
 // removed from the list, which only adding again brings back.
 //
-// Optimistic (settings/saved.ts): the button turns into the other at once, held until the page
+// Optimistic (hooks/optimistic/saved.ts): the button turns into the other at once, held until the page
 // reads itself again (`reload`); a refusal toasts, and the reload turns it back.
 //
 //   (🗄 Archive)          (🗄↑ Unarchive)

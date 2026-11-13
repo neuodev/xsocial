@@ -4,7 +4,7 @@ import { useState } from "react";
 
 import { api, attempt, type ContentTag } from "@/api";
 import { creatable, matching, toggled } from "@/components/content/board";
-import { useHeld } from "@/hooks/held";
+import { useHeld } from "@/hooks/optimistic/held";
 
 // The org's content tags, shared by its ideas and refs (and in time its assets and posts), apart
 // from the activity tags of Settings: shown on a card (`TagLabel`), and picked, created, renamed
@@ -68,7 +68,7 @@ function TagSearch({
 	onTag: (tagIds: string[]) => Promise<unknown>;
 }) {
 	const [query, setQuery] = useState("");
-	// Optimistic (hooks/held.ts): the tags checked, and those removed or created, show so at once,
+	// Optimistic (hooks/optimistic/held.ts): the tags checked, and those removed or created, show so at once,
 	// until the screen loads them again; a refusal toasts and puts them back.
 	const [chosen, holdChosen, dropChosen] = useHeld(has.map((tag) => tag.id));
 	const [shown, holdTags, dropTags] = useHeld(tags);
@@ -146,7 +146,7 @@ function TagSearch({
 }
 
 // One tag: a row to click, with a check while the idea has it; rename and remove show on hover,
-// renaming in place. A new name shows at once (hooks/held.ts), until the tags load again; a
+// renaming in place. A new name shows at once (hooks/optimistic/held.ts), until the tags load again; a
 // refusal toasts and puts back the old one.
 function TagRow({
 	tag,

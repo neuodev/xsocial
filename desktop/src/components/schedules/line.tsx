@@ -4,7 +4,7 @@ import { startTransition, useOptimistic } from "react";
 
 import { api, type Schedule } from "@/api";
 import { ago, ahead, date } from "@/format";
-import { useItem } from "@/hooks/item";
+import { useItem } from "@/hooks/optimistic/item";
 
 const ICON = "size-4";
 
@@ -94,7 +94,7 @@ export function when(schedule: Schedule): number {
 // Cancel while it waits; Retry once it failed. Nothing for the others. Each an icon, as a line's
 // actions are (only a page's primary action is labelled).
 //
-// Each is optimistic (hooks/item.ts): the line shows where it then stands at once (Cancelled;
+// Each is optimistic (hooks/optimistic/item.ts): the line shows where it then stands at once (Cancelled;
 // due now), and leaves the Schedules screen's list it no longer belongs to, held until the list
 // loads again; a refusal (it started sending meanwhile) toasts, and the reload puts it back.
 //

@@ -7,7 +7,7 @@ import { download } from "@/components/content/refs/preview";
 import { FileKindIcon } from "@/components/content/refs/row";
 import { TagLabel, TagMenu } from "@/components/content/tags";
 import { shortDate } from "@/format";
-import { useItem } from "@/hooks/item";
+import { useItem } from "@/hooks/optimistic/item";
 
 // One file of the library, Linear-style: one dense line across the panel, a click on it looking
 // at it whole (`onPreview`). Its picture (an image's own, small) or its kind's icon, its name and
@@ -18,7 +18,7 @@ import { useItem } from "@/hooks/item";
 //   📄  brand-guide.pdf                                       Design system  2.4 MB  Oct 20
 //
 // Delete is greyed, saying why, for a file something holds (`inUse`): one that went out in a
-// published post, is in a post on Publora, or is a ref's file. Optimistic (hooks/item.ts): the
+// published post, is in a post on Publora, or is a ref's file. Optimistic (hooks/optimistic/item.ts): the
 // row leaves the list at once, held out until it loads again, which lists it again if refused.
 export function AssetRow({
 	asset,

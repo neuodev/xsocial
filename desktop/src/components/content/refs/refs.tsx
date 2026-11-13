@@ -24,7 +24,7 @@ import { RefPeek } from "@/components/content/refs/peek";
 import { FileKindIcon, RefRow } from "@/components/content/refs/row";
 import { count } from "@/format";
 import { type Loaded, useCommand } from "@/hooks/command";
-import { type Item, ItemContext, useLeaving } from "@/hooks/item";
+import { type Item, ItemContext, useLeaving } from "@/hooks/optimistic/item";
 import { type Pages, usePages } from "@/hooks/pages";
 import { useRemembered } from "@/hooks/remembered";
 import { useSettled } from "@/hooks/settled";
@@ -83,7 +83,7 @@ export function Refs() {
 		`${kind}:${tag}:${search}`,
 		idOf,
 	);
-	// A ref removed leaves the list at once (hooks/item.ts, the peek's Remove).
+	// A ref removed leaves the list at once (hooks/optimistic/item.ts, the peek's Remove).
 	const [refs, itemOf] = useLeaving(loaded, idOf, reload);
 	const known = loadedTags(tags);
 
@@ -376,7 +376,7 @@ function DayGroup({ group, onOpen }: { group: Group<Ref>; onOpen: (id: string) =
 }
 
 // The ref open in its side peek, as the list last loaded it; nothing once it is gone (removed,
-// or filtered out). `itemOf` is what its actions do to it in the list (hooks/item.ts).
+// or filtered out). `itemOf` is what its actions do to it in the list (hooks/optimistic/item.ts).
 function Opened({
 	refs,
 	opened,

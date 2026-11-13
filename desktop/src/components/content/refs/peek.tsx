@@ -19,7 +19,7 @@ import { fromOf, hostOf, titleOf } from "@/components/content/refs/row";
 import { TagLabel, TagMenu } from "@/components/content/tags";
 import { useAutosave } from "@/hooks/autosave";
 import { useFrame } from "@/hooks/frame";
-import { useItem } from "@/hooks/item";
+import { useItem } from "@/hooks/optimistic/item";
 import { useFresh } from "@/live/fresh";
 import { useLive } from "@/live/item";
 import { fillText, type LiveText, PAGE, useLiveText } from "@/live/text";
@@ -153,7 +153,7 @@ function Bar({
 }) {
 	const { leave } = useItem();
 
-	// Removes the ref, optimistically (hooks/item.ts): the peek closes and the ref leaves the list
+	// Removes the ref, optimistically (hooks/optimistic/item.ts): the peek closes and the ref leaves the list
 	// at once, held out until it loads again; a refusal toasts, and the reload lists it again.
 	function remove(id: string) {
 		startTransition(async () => {

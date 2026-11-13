@@ -2,8 +2,8 @@ import { Switch } from "@xsocial/ui";
 
 import { api, type Status } from "@/api";
 import { Block, Row } from "@/components/settings/card";
-import { useSaved } from "@/components/settings/saved";
 import type { Loaded } from "@/hooks/command";
+import { useSaved } from "@/hooks/optimistic/saved";
 
 // What the advanced switch shows, each in a line under it. Add one here when a new advanced
 // feature checks `useAdvanced()` (hooks/advanced.ts), so the user knows what turning it on does.

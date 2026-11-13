@@ -8,7 +8,7 @@ import { Inbox, InboxSkeleton, RowLead, wordsOf } from "@/components/feed/inbox"
 import type { ScheduleView } from "@/components/navigation";
 import { PartIcon, ScheduleLine, when } from "@/components/schedules/line";
 import { ago, ahead, date } from "@/format";
-import { type Item, ItemContext, useLeaving } from "@/hooks/item";
+import { type Item, ItemContext, useLeaving } from "@/hooks/optimistic/item";
 import { usePages } from "@/hooks/pages";
 
 // The views of the screen, which schedules each lists, and what each says with none, under the
@@ -159,7 +159,7 @@ function sent({ schedule }: ScheduleCard, activity: Activity): string {
 // The schedule open, read top to bottom as To review's: the activity it engages with, as To
 // review shows it, then below a hairline what is sent, where it stands and what can still be done
 // with it (line.tsx: Cancel while it waits, Retry once it failed), each taking it off the page's
-// list at once (`item`, hooks/item.ts).
+// list at once (`item`, hooks/optimistic/item.ts).
 function Detail({ card, item }: { card: ScheduleCard; item: Item }) {
 	return (
 		<ItemContext value={item}>

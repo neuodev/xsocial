@@ -12,7 +12,7 @@ export type { Pages };
 // native side says something changed, unless only about topics its screen doesn't show
 // (`UnshownContext`, changes.ts), its failures raised as toasts. `key` names the list's inputs: a
 // new key loads afresh from its first page. `reload` loads it again and settles once it has, for
-// an optimistic change to a row to hold until then (settings/saved.ts, `useSaved`).
+// an optimistic change to a row to hold until then (hooks/optimistic/).
 //
 //   const [writing, more, reload] = usePages((from) => loadWriting(from), "writing", byId);
 export function usePages<T>(

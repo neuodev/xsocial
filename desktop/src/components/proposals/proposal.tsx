@@ -7,7 +7,7 @@ import { ActivityBody } from "@/components/feed/activity";
 import { Composer } from "@/components/feed/composer";
 import { Settle } from "@/components/feed/settle";
 import { Transcript } from "@/components/proposals/transcript";
-import { useItem } from "@/hooks/item";
+import { useItem } from "@/hooks/optimistic/item";
 
 // One proposal: the lead's post or comment it answers, as the feed shows it, then where writing
 // it stands.
@@ -32,7 +32,7 @@ function Answered({ card }: { card: ProposalCard }) {
 // activity is gone, which the app never deletes, only lists its choices. Shown on its own card
 // here, and folded under the activity's card in the feed (answer.tsx).
 //
-// Retry is optimistic (hooks/item.ts): the skeleton of what is on its way shows at once, held
+// Retry is optimistic (hooks/optimistic/item.ts): the skeleton of what is on its way shows at once, held
 // until the list loads again; a refusal toasts, and the reload shows it failed still.
 export function Outcome({
 	proposal,
