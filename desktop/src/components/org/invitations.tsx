@@ -1,7 +1,7 @@
 import { safeAsync } from "@xsocial/common";
 import { Button, IconButton, Menu, Skeleton } from "@xsocial/ui";
 import { X } from "lucide-react";
-import { type FormEvent, useState } from "react";
+import { type FormEvent, startTransition, useOptimistic, useState } from "react";
 
 import { api, attempt, type Invitation, type Made, ORG_ROLES, type Org, type OrgRole } from "@/api";
 import { Field } from "@/components/account/field";
@@ -26,15 +26,31 @@ import { toast } from "@/toasts";
 //   │ Open                                                                 │
 //   │ omar@acme.com · Member · by jane@acme.com · expires in 7 days      × │
 //   └──────────────────────────────────────────────────────────────────────┘
+//
+// Making one waits on the app, as what it shows is the code the app makes. Taking one back is
+// optimistic: it leaves the list at once, held until the invitations load again, which lists it
+// again if the app refused.
 export function Invitations({ org }: { org: Org }) {
-	const [invitations] = useCommand(() => api.orgInvitations(org.id), org.id);
+	const [loaded, reload] = useCommand(() => api.orgInvitations(org.id), org.id);
+	const [invitations, hide] = useOptimistic(loaded, withoutInvitation);
+
+	// Takes the invitation `id` off the list at once, takes it back, then holds that until the
+	// invitations have loaded again.
+	function revoke(id: string) {
+		startTransition(async () => {
+			hide(id);
+			await attempt(() => api.revokeInvitation({ org: org.id, id }));
+			await reload();
+		});
+	}
+
 	return (
 		<Group title="Invitations" help="A code works once, for a week, for the email it was made for.">
 			<Block label="Invite">
 				<Invite org={org} />
 			</Block>
 			<Block label="Open">
-				<OpenList invitations={invitations} org={org} />
+				<OpenList invitations={invitations} onRevoke={revoke} />
 			</Block>
 		</Group>
 	);
@@ -104,7 +120,24 @@ function Code({ made, onDone }: { made: Made; onDone: () => void }) {
 	);
 }
 
-function OpenList({ invitations, org }: { invitations: Loaded<Invitation[]>; org: Org }) {
+// The invitations but the one `revoked`; still loading or failed, as they are.
+//
+//   [omar, sara] without omar's → [sara]
+function withoutInvitation(
+	invitations: Loaded<Invitation[]>,
+	revoked: string,
+): Loaded<Invitation[]> {
+	if (invitations.state !== "ready") return invitations;
+	return { state: "ready", data: invitations.data.filter((each) => each.id !== revoked) };
+}
+
+function OpenList({
+	invitations,
+	onRevoke,
+}: {
+	invitations: Loaded<Invitation[]>;
+	onRevoke: (id: string) => void;
+}) {
 	if (invitations.state === "loading") {
 		return <Skeleton className="h-8 w-full" label="Loading the invitations" />;
 	}
@@ -115,13 +148,19 @@ function OpenList({ invitations, org }: { invitations: Loaded<Invitation[]>; org
 	return (
 		<ul className="flex flex-col gap-2">
 			{invitations.data.map((invitation) => (
-				<InvitationItem key={invitation.id} invitation={invitation} org={org} />
+				<InvitationItem key={invitation.id} invitation={invitation} onRevoke={onRevoke} />
 			))}
 		</ul>
 	);
 }
 
-function InvitationItem({ invitation, org }: { invitation: Invitation; org: Org }) {
+function InvitationItem({
+	invitation,
+	onRevoke,
+}: {
+	invitation: Invitation;
+	onRevoke: (id: string) => void;
+}) {
 	return (
 		<li className="flex items-center gap-3">
 			<p className="min-w-0 flex-1 truncate text-body-sm text-body">
@@ -132,7 +171,7 @@ function InvitationItem({ invitation, org }: { invitation: Invitation; org: Org 
 				label="Take back this invitation"
 				hint="Its code stops working."
 				icon={<X aria-hidden="true" />}
-				onClick={() => attempt(() => api.revokeInvitation({ org: org.id, id: invitation.id }))}
+				onClick={() => onRevoke(invitation.id)}
 			/>
 		</li>
 	);

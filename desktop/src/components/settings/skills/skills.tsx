@@ -31,12 +31,14 @@ import { type Loaded, useCommand } from "@/hooks/command";
 //   │    Lays out a carousel in the org's brand. · GitHub · 48 KB   │
 //   └──────────────────────────────────────────────────────────────┘
 //
-// Turning a skill on or off is optimistic (AGENTS.md, React): its switch turns at once, and
-// holds until the skills load again; a refusal toasts, and the reload puts back what is true.
+// Turning a skill on or off, and removing it, are optimistic (AGENTS.md, React): its switch
+// turns, or it leaves the list, at once, held until the skills load again; a refusal toasts, and
+// the reload puts back what is true.
 // Adding one shows once the app answers: the skill's name and description are inside the file.
 export function Skills() {
 	const [skills, reload] = useCommand(api.skills);
-	const [shown, show] = useOptimistic(skills, enabledAs);
+	const [switchedOn, show] = useOptimistic(skills, enabledAs);
+	const [shown, hide] = useOptimistic(switchedOn, withoutSkill);
 	const [opening, setOpening] = useState<Opening | null>(null);
 
 	// Shows the skill turned on or off at once, asks the app, then holds it until the skills have
@@ -45,6 +47,17 @@ export function Skills() {
 		startTransition(async () => {
 			show(change);
 			await attempt(() => api.enableSkill(change));
+			await reload();
+		});
+	}
+
+	// Closes the skill's dialog and takes it off the list at once, removes it, then holds that
+	// until the skills have loaded again; refused, a toast says why and the reload lists it again.
+	function remove(name: string) {
+		startTransition(async () => {
+			hide(name);
+			setOpening(null);
+			await attempt(() => api.removeSkill(name));
 			await reload();
 		});
 	}
@@ -63,7 +76,7 @@ export function Skills() {
 					onEnable={enable}
 				/>
 			</div>
-			<SkillDialog opening={opening} onClose={() => setOpening(null)} />
+			<SkillDialog opening={opening} onClose={() => setOpening(null)} onRemove={remove} />
 		</FileDrop>
 	);
 }
@@ -79,6 +92,14 @@ export function Skills() {
 function enabledAs(skills: Loaded<Skill[]>, change: Enabling): Loaded<Skill[]> {
 	if (skills.state !== "ready") return skills;
 	return { state: "ready", data: skills.data.map((skill) => switched(skill, change)) };
+}
+
+// The skills but the one named `removed`; nothing while they load.
+//
+//   [brand, recap] without recap → [brand]
+function withoutSkill(skills: Loaded<Skill[]>, removed: string): Loaded<Skill[]> {
+	if (skills.state !== "ready") return skills;
+	return { state: "ready", data: skills.data.filter((skill) => skill.name !== removed) };
 }
 
 // One skill after the change: turned on or off if it is the one named, else as it was.

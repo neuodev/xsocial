@@ -1,4 +1,5 @@
 import { Button, Skeleton } from "@xsocial/ui";
+import { startTransition, useOptimistic } from "react";
 
 import { api, attempt, type Session } from "@/api";
 import { Unavailable } from "@/components/common/unavailable";
@@ -17,18 +18,47 @@ import { type Loaded, useCommand } from "@/hooks/command";
 //   │ Xsocial on Office-iMac                       (Sign out)  │
 //   │ Signed in Oct 2, 2026, 9:14 AM · used 3 days ago         │
 //   └──────────────────────────────────────────────────────────┘
+//
+// Signing a device out is optimistic: it leaves the list at once, held until the devices load
+// again, which lists it again if the app refused.
 export function Sessions() {
-	const [sessions] = useCommand(api.sessions);
+	const [loaded, reload] = useCommand(api.sessions);
+	const [sessions, hide] = useOptimistic(loaded, withoutSession);
+
+	// Takes the session `id` off the list at once, ends it, then holds that until the devices have
+	// loaded again.
+	function end(id: string) {
+		startTransition(async () => {
+			hide(id);
+			await attempt(() => api.endSession(id));
+			await reload();
+		});
+	}
+
 	return (
 		<Group title="Signed in on" help="Every computer signed in to your account.">
 			<Block>
-				<SessionList sessions={sessions} />
+				<SessionList sessions={sessions} onEnd={end} />
 			</Block>
 		</Group>
 	);
 }
 
-function SessionList({ sessions }: { sessions: Loaded<Session[]> }) {
+// The sessions but the one `ended`; still loading or failed, as they are.
+//
+//   [this Mac, the iMac] without the iMac's → [this Mac]
+function withoutSession(sessions: Loaded<Session[]>, ended: string): Loaded<Session[]> {
+	if (sessions.state !== "ready") return sessions;
+	return { state: "ready", data: sessions.data.filter((session) => session.id !== ended) };
+}
+
+function SessionList({
+	sessions,
+	onEnd,
+}: {
+	sessions: Loaded<Session[]>;
+	onEnd: (id: string) => void;
+}) {
 	if (sessions.state === "loading") {
 		return <Skeleton className="h-12 w-full" label="Loading your devices" />;
 	}
@@ -36,7 +66,7 @@ function SessionList({ sessions }: { sessions: Loaded<Session[]> }) {
 	return (
 		<ul className="flex flex-col gap-3">
 			{thisFirst(sessions.data).map((session) => (
-				<SessionItem key={session.id} session={session} />
+				<SessionItem key={session.id} session={session} onEnd={onEnd} />
 			))}
 		</ul>
 	);
@@ -50,7 +80,7 @@ function thisFirst(sessions: Session[]): Session[] {
 	];
 }
 
-function SessionItem({ session }: { session: Session }) {
+function SessionItem({ session, onEnd }: { session: Session; onEnd: (id: string) => void }) {
 	return (
 		<li className="flex items-center gap-3">
 			<div className="min-w-0 flex-1">
@@ -62,7 +92,7 @@ function SessionItem({ session }: { session: Session }) {
 					Signed in {date(session.createdAt)} · used {ago(session.usedAt, Date.now())}
 				</p>
 			</div>
-			<End session={session} />
+			<End session={session} onEnd={onEnd} />
 		</li>
 	);
 }
@@ -77,10 +107,10 @@ function ThisDevice({ current }: { current: boolean }) {
 }
 
 // Signs another device out; none for this one.
-function End({ session }: { session: Session }) {
+function End({ session, onEnd }: { session: Session; onEnd: (id: string) => void }) {
 	if (session.current) return null;
 	return (
-		<Button variant="ghost" onClick={() => attempt(() => api.endSession(session.id))}>
+		<Button variant="ghost" onClick={() => onEnd(session.id)}>
 			Sign out
 		</Button>
 	);
