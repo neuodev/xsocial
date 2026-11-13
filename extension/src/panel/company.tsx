@@ -1,37 +1,46 @@
-import { type Company, companyName, safeAsync } from "@xsocial/common";
+import { type Company, companyName, type LeadId, safe } from "@xsocial/common";
 import { Avatar, Button, IconButton, Skeleton, toast } from "@xsocial/ui";
 import { Plus, Unlink } from "lucide-react";
 import { startTransition, useCallback, useEffect, useOptimistic, useState } from "react";
 
 import type { CompanyLeads, Lead } from "@/desktop";
-import type { Blocked } from "@/panel/connection";
-import { blocked, desktop } from "@/panel/connection";
+import { type Blocked, blocked, desktop } from "@/panel/connection";
 import { Outdated, Unreachable } from "@/panel/profile";
 
-// How long the panel waits between asking again about a company still being looked up on
-// LinkedIn, and how many times: every 5 seconds for 2 minutes, a look-up taking under one.
+/**
+ * How long the panel waits between asking again about a company still being looked up on
+ * LinkedIn, in milliseconds, and how many times it asks: every 5 seconds for 2 minutes, a
+ * look-up taking under one.
+ */
 const RECHECK_MS = 5_000;
 const RECHECKS = 24;
 
-// Where the company of the tab's page stands with the app, on its page or any of its subpages
-// (its people, its posts): followed, its logo, name, tagline and size, and the leads who work
-// there, each opening their profile in the tab; or not yet, with Follow company.
-//
-//   (N) Neuodev                                     ╭ (N) acme ─────────────────╮
-//       Hiring, done well                           │ Not followed yet          │
-//       Software · 11-50 · 3 leads                  │ (+ Follow company)        │
-//   Leads                                           ╰───────────────────────────╯
-//   (JD) Jane Doe   CTO                     ⊘
-//
-// A company just followed is looked up on LinkedIn behind it: "Looking it up on LinkedIn…"
-// shows, and the panel asks again every few seconds until its details are in.
+/**
+ * Where the company of the tab's page stands with the app, on its page or any of its subpages
+ * (its people, its posts): followed, its logo, name, tagline and size, and the leads who work
+ * there, each opening their profile in the tab; or not yet, with Follow company.
+ *
+ *   (N) Neuodev                                     ╭ (N) acme ─────────────────╮
+ *       Hiring, done well                           │ Not followed yet          │
+ *       Software · 11-50 · 3 leads                  │ (+ Follow company)        │
+ *   Leads                                           ╰───────────────────────────╯
+ *   (JD) Jane Doe   CTO                     ⊘
+ *
+ * A company just followed is looked up on LinkedIn behind it: "Looking it up on LinkedIn…"
+ * shows, and the panel asks again every few seconds until its details are in.
+ */
 export function CompanyView({ page }: { page: string }) {
-	const { found, follow, retry } = useCompany(page);
+	const company = useCompany(page);
+	const found = company.found;
 	if (found.state === "loading") return <Loading />;
-	if (found.state === "failed") return <Unreachable error={found.error} retry={retry} />;
-	if (found.state === "outdated") return <Outdated versions={found.versions} retry={retry} />;
+	if (found.state === "failed") return <Unreachable error={found.error} retry={company.retry} />;
+	if (found.state === "outdated") {
+		return <Outdated versions={found.versions} retry={company.retry} />;
+	}
 	if (found.state === "missing" || found.state === "following") {
-		return <NotFollowed page={page} following={found.state === "following"} follow={follow} />;
+		return (
+			<NotFollowed page={page} following={found.state === "following"} follow={company.follow} />
+		);
 	}
 	return (
 		<div className="flex flex-col gap-4">
@@ -41,47 +50,67 @@ export function CompanyView({ page }: { page: string }) {
 	);
 }
 
-// Where the company stands:
-//
-// | state       | meaning                                       | panel shows             |
-// | ----------- | --------------------------------------------- | ----------------------- |
-// | `loading`   | asking the app                                | a skeleton of the card  |
-// | `found`     | followed                                      | it, and its leads       |
-// | `missing`   | not followed                                  | Follow company          |
-// | `following` | being followed                                | the same, button busy   |
-// | `failed`    | the app could not be reached, or it refused   | the reason, "Try again" |
-// | `outdated`  | this extension is not the app's version       | how to update it        |
+/**
+ * Where the company stands:
+ *
+ * | state       | meaning                                       | panel shows             |
+ * | ----------- | --------------------------------------------- | ----------------------- |
+ * | `loading`   | asking the app                                | a skeleton of the card  |
+ * | `found`     | followed                                      | it, and its leads       |
+ * | `missing`   | not followed                                  | Follow company          |
+ * | `following` | being followed                                | the same, button busy   |
+ * | `failed`    | the app could not be reached, or it refused   | the reason, "Try again" |
+ * | `outdated`  | this extension is not the app's version       | how to update it        |
+ */
 type Found =
 	| { state: "loading" }
-	| { state: "found"; company: Company }
+	| {
+			state: "found";
+			/** The company, as the app has it. */
+			company: Company;
+	  }
 	| { state: "missing" }
 	| { state: "following" }
 	| Blocked;
 
-// The company at `page`, once the app has confirmed it works with this extension's version.
+/** The company at `page`, once the app has confirmed it works with this extension's version. */
 async function findAt(page: string): Promise<Found> {
 	const stop = await blocked();
 	if (stop) return stop;
-	const answer = await safeAsync(() => desktop().findCompany(page));
+	const answer = await safe(desktop().findCompany(page));
 	if (answer.errored()) return { state: "failed", error: answer.error().message };
 	const company = answer.unwrap();
 	if (company === null) return { state: "missing" };
 	return { state: "found", company };
 }
 
-// Finds the company on mount and on `retry`; `follow` follows it; while it is still being
-// looked up on LinkedIn, asks again every few seconds (`RECHECK_MS`), at most `RECHECKS` times.
-function useCompany(page: string) {
+/** The company found at a page, and what the panel can do with it (`useCompany`). */
+type Followed = {
+	/** Where the company stands with the app. */
+	found: Found;
+	/** Follows it, the button busy meanwhile. */
+	follow: () => Promise<void>;
+	/** Asks the app again, from the skeleton. */
+	retry: () => Promise<void>;
+};
+
+/**
+ * Finds the company on mount and on `retry`; `follow` follows it; while it is still being
+ * looked up on LinkedIn, asks again every `RECHECK_MS`, at most `RECHECKS` times.
+ */
+function useCompany(page: string): Followed {
 	const [found, setFound] = useState<Found>({ state: "loading" });
 
+	/** Shows the skeleton, then where the company stands. */
 	const find = useCallback(async () => {
 		setFound({ state: "loading" });
 		setFound(await findAt(page));
 	}, [page]);
 
+	/** Follows the company; refused, the card says why, with "Try again". */
 	const follow = useCallback(async () => {
 		setFound({ state: "following" });
-		const answer = await safeAsync(() => desktop().followCompany(page));
+		const answer = await safe(desktop().followCompany(page));
 		if (answer.errored()) return setFound({ state: "failed", error: answer.error().message });
 		setFound({ state: "found", company: answer.unwrap().company });
 	}, [page]);
@@ -90,7 +119,7 @@ function useCompany(page: string) {
 		void find();
 	}, [find]);
 
-	// While the company shown is still being looked up, ask again until its details are in.
+	/** While the company shown is still being looked up, ask again until its details are in. */
 	const waiting = found.state === "found" && found.company.lookedUpAt === null;
 	useEffect(() => {
 		if (!waiting) return;
@@ -106,8 +135,10 @@ function useCompany(page: string) {
 	return { found, follow, retry: find };
 }
 
-// The company: its logo and name, its tagline, and its industry, size and how many leads work
-// there, those known; while LinkedIn is still being asked, that it is.
+/**
+ * The company: its logo and name, its tagline, and its industry, size and how many leads work
+ * there, those known; while LinkedIn is still being asked, that it is.
+ */
 function CompanyCard({ company }: { company: Company }) {
 	const name = companyName(company);
 	return (
@@ -124,6 +155,7 @@ function CompanyCard({ company }: { company: Company }) {
 	);
 }
 
+/** Its tagline; while LinkedIn is still being asked, that it is; nothing without one. */
 function Tagline({ company }: { company: Company }) {
 	if (company.lookedUpAt === null) {
 		return <p className="text-body-sm text-faint">Looking it up on LinkedIn…</p>;
@@ -136,36 +168,37 @@ function Tagline({ company }: { company: Company }) {
 	);
 }
 
-// Its first industry, its declared size and its leads, those known, as one line.
-//
-//   Software, "11-50", 3 → "Software · 11-50 · 3 leads"; nothing known, 0 → "No leads yet"
+/**
+ * Its first industry, its declared size and its leads, those known, as one line.
+ *
+ *   Software, "11-50", 3 → "Software · 11-50 · 3 leads"; nothing known, 0 → "No leads yet"
+ */
 export function factsLine(company: Company): string {
-	const parts: string[] = [];
 	const industry = company.industries.at(0);
-	if (industry !== undefined) parts.push(industry);
-	if (company.employeeRange !== null) parts.push(company.employeeRange);
-	parts.push(leadsText(company.leadCount));
-	return parts.join(" · ");
+	const parts = [industry, company.employeeRange, leadsText(company.leadCount)];
+	return parts.filter((part) => part !== undefined && part !== null).join(" · ");
 }
 
-// "No leads yet", "1 lead", "3 leads".
+/** "No leads yet", "1 lead", "3 leads". */
 function leadsText(count: number): string {
 	if (count === 0) return "No leads yet";
 	if (count === 1) return "1 lead";
 	return `${count} leads`;
 }
 
-// The company's leads, a page at a time ("More" for the next), each opening their profile in
-// the tab; on hover, unlinking them, optimistically: gone at once, read again once done; a
-// refusal toasts, and the reload shows them back.
+/**
+ * The company's leads, a page at a time ("More" for the next), each opening their profile in the
+ * tab; on hover, unlinking them, optimistically: gone at once, read again once done; a refusal
+ * toasts, and the reload shows them back.
+ */
 function Leads({ company }: { company: Company }) {
 	const [pages, setPages] = useState<CompanyLeads | null>(null);
-	const [unlinked, hide] = useOptimistic<string[], string>([], (now, id) => [...now, id]);
+	const [unlinked, hide] = useOptimistic<LeadId[], LeadId>([], (now, id) => [...now, id]);
 
-	// The first page; `from` the next page after it, appended.
+	/** The first page; with `from`, the page after it, appended. */
 	const load = useCallback(
-		async (from: string | null) => {
-			const answer = await safeAsync(() => desktop().companyLeads(company.id, from));
+		async (from: LeadId | null) => {
+			const answer = await safe(desktop().companyLeads(company.id, from));
 			if (answer.errored()) return toast(answer.error().message);
 			const page = answer.unwrap();
 			setPages((before) => appended(before, page, from));
@@ -177,10 +210,11 @@ function Leads({ company }: { company: Company }) {
 		void load(null);
 	}, [load]);
 
+	/** Hides the lead at once, unlinks them, then reads the first page again. */
 	function unlink(lead: Lead) {
 		startTransition(async () => {
 			hide(lead.id);
-			const answer = await safeAsync(() => desktop().unlinkLeads(company.id, [lead.id]));
+			const answer = await safe(desktop().unlinkLeads(company.id, [lead.id]));
 			if (answer.errored()) toast(answer.error().message);
 			await load(null);
 		});
@@ -197,16 +231,21 @@ function Leads({ company }: { company: Company }) {
 	);
 }
 
-// A page added to those read: the first page in their place, a later one after them.
+/**
+ * A page added to those read: the first page in their place, a later one after them.
+ *
+ *   before [a, b], page [c], from b's next → [a, b, c]; from null → [c]
+ */
 function appended(
 	before: CompanyLeads | null,
 	page: CompanyLeads,
-	from: string | null,
+	from: LeadId | null,
 ): CompanyLeads {
 	if (from === null || before === null) return page;
 	return { ...page, leads: [...before.leads, ...page.leads] };
 }
 
+/** The leads shown, or what a company with none says. */
 function LeadRows({ shown, onUnlink }: { shown: Lead[]; onUnlink: (lead: Lead) => void }) {
 	if (shown.length === 0) {
 		return (
@@ -224,8 +263,10 @@ function LeadRows({ shown, onUnlink }: { shown: Lead[]; onUnlink: (lead: Lead) =
 	);
 }
 
-// One lead: their picture, name and headline, opening their profile in the tab; unlinking them
-// on hover.
+/**
+ * One lead: their picture, name and headline, opening their profile in the tab; unlinking them
+ * on hover.
+ */
 function LeadRow({ lead, onUnlink }: { lead: Lead; onUnlink: (lead: Lead) => void }) {
 	const name = lead.name ?? lead.linkedinUrl;
 	return (
@@ -253,6 +294,7 @@ function LeadRow({ lead, onUnlink }: { lead: Lead; onUnlink: (lead: Lead) => voi
 	);
 }
 
+/** What they do, in grey after their name; nothing without it. */
 function Headline({ headline }: { headline: string | null }) {
 	if (headline === null) return null;
 	return (
@@ -262,8 +304,8 @@ function Headline({ headline }: { headline: string | null }) {
 	);
 }
 
-// "More", reading the next page; nothing after the last.
-function MoreLeads({ next, onMore }: { next: string | null; onMore: (from: string) => void }) {
+/** "More", reading the next page; nothing after the last. */
+function MoreLeads({ next, onMore }: { next: LeadId | null; onMore: (from: LeadId) => void }) {
 	if (next === null) return null;
 	return (
 		<Button variant="ghost" onClick={() => onMore(next)} className="self-start">
@@ -272,17 +314,30 @@ function MoreLeads({ next, onMore }: { next: string | null; onMore: (from: strin
 	);
 }
 
-// The company not followed: its page's address, and Follow company, busy while following.
+/**
+ * The page's company slug, as the card names it until it is followed:
+ * "https://www.linkedin.com/company/neuodev" → "neuodev"; the page itself without one.
+ */
+function slugOf(page: string): string {
+	const slug = page.split("/").at(-1);
+	if (slug === undefined || slug === "") return page;
+	return slug;
+}
+
+/** The company not followed: its page's slug, and Follow company, busy while following. */
 function NotFollowed({
 	page,
 	following,
 	follow,
 }: {
+	/** The company's page: "https://www.linkedin.com/company/neuodev". */
 	page: string;
+	/** Whether it is being followed now. */
 	following: boolean;
+	/** Follows it. */
 	follow: () => void;
 }) {
-	const slug = page.split("/").at(-1) ?? page;
+	const slug = slugOf(page);
 	return (
 		<div className="flex flex-col gap-4 rounded-md border border-hairline bg-canvas-elevated p-4">
 			<div className="flex items-center gap-3">
@@ -305,7 +360,7 @@ function NotFollowed({
 	);
 }
 
-// The card's shape while the app answers.
+/** The card's shape while the app answers. */
 function Loading() {
 	return (
 		<div className="rounded-md border border-hairline bg-canvas-elevated p-4">

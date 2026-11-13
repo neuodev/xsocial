@@ -176,7 +176,11 @@ function Properties({
 				<Shelve lead={lead} reload={reload} />
 				<dl className={FACTS}>
 					<Property label="Tags">
-						<TagsPicker subject="lead" id={lead.id} tagIds={lead.tagIds} reload={reload} />
+						<TagsPicker
+							tagged={{ subject: "lead", id: lead.id }}
+							tagIds={lead.tagIds}
+							reload={reload}
+						/>
 					</Property>
 					<Property label="Companies">
 						<Employers leadId={lead.id} />

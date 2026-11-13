@@ -1,48 +1,67 @@
-import { type Company, companiesOffered, companyName, safeAsync } from "@xsocial/common";
+import {
+	type Company,
+	type CompanyId,
+	CompanyIdSchema,
+	companiesOffered,
+	companyName,
+	type LeadId,
+	safe,
+} from "@xsocial/common";
 import { Avatar, type Choice, PropertySet, toast } from "@xsocial/ui";
 import { Building } from "lucide-react";
 import { startTransition, useCallback, useEffect, useOptimistic, useState } from "react";
+import { difference } from "remeda";
 
 import type { Lead } from "@/desktop";
 import { desktop } from "@/panel/connection";
 
-// The companies a lead works at, under their card beside their profile (profile.tsx), picked
-// from Linear's menu (@xsocial/ui's `PropertySet`), as the window's lead profile does
-// (desktop/src/components/companies/employers.tsx): the companies followed latest, a page of
-// them, and the lead's own beside them.
-//
-//   Companies
-//   (🏢 Neuodev, Acme)   ← opens the menu: ✓ Neuodev, ✓ Acme, Globex …
-//
-// Every pick is optimistic: it shows at once, each link or unlink is sent, and it holds until
-// the lead's companies are read again; a refusal toasts, and the read puts back what is true.
+/**
+ * The companies a lead works at, under their card beside their profile (profile.tsx), picked
+ * from Linear's menu (@xsocial/ui's `PropertySet`), as the window's lead profile does
+ * (desktop/src/components/companies/employers.tsx): the companies followed latest, a page of
+ * them, and the lead's own beside them.
+ *
+ *   Companies
+ *   (🏢 Neuodev, Acme)   ← opens the menu: ✓ Neuodev, ✓ Acme, Globex …
+ *
+ * Every pick is optimistic: it shows at once, each link or unlink is sent, and it holds until
+ * the lead's companies are read again; a refusal toasts, and the read puts back what is true.
+ */
 export function Employers({ lead }: { lead: Lead }) {
 	const [own, setOwn] = useState<Company[]>([]);
 	const [latest, setLatest] = useState<Company[]>([]);
-	const [shown, setShown] = useOptimistic(own.map((company) => company.id));
+	const [shown, setShown] = useOptimistic<CompanyId[]>(own.map((company) => company.id));
 
-	// The lead's companies, read again after each pick; the companies followed, once.
+	/** The lead's companies, read again after each pick. */
 	const read = useCallback(async () => {
-		const answer = await safeAsync(() => desktop().leadCompanies(lead.id));
+		const answer = await safe(desktop().leadCompanies(lead.id));
 		if (answer.errored()) return toast(answer.error().message);
 		setOwn(answer.unwrap());
 	}, [lead.id]);
+
+	/** The companies followed, read once, beside the lead's own. */
+	const readFollowed = useCallback(async () => {
+		const answer = await safe(desktop().companies());
+		if (answer.errored()) return toast(answer.error().message);
+		setLatest(answer.unwrap());
+	}, []);
+
 	useEffect(() => {
 		void read();
-		void safeAsync(() => desktop().companies()).then((answer) => {
-			if (answer.errored()) return toast(answer.error().message);
-			setLatest(answer.unwrap());
-		});
-	}, [read]);
+		void readFollowed();
+	}, [read, readFollowed]);
 
-	// Links the lead to each company newly picked and unlinks them from each left, then reads.
-	//
-	//   linked [a, b], picked [b, c] → link to c, unlink from a
-	function pick(next: string[]) {
+	/**
+	 * Links the lead to each company newly picked and unlinks them from each left, then reads.
+	 *
+	 *   linked [a, b], picked [b, c] → link to c, unlink from a
+	 */
+	function pick(picked: string[]) {
+		const next = picked.map((id) => CompanyIdSchema.parse(id));
 		const before = own.map((company) => company.id);
 		startTransition(async () => {
 			setShown(next);
-			const answer = await safeAsync(() => relinked({ leadId: lead.id, before, next }));
+			const answer = await safe(relinked({ leadId: lead.id, before, next }));
 			if (answer.errored()) toast(answer.error().message);
 			await read();
 		});
@@ -70,25 +89,27 @@ export function Employers({ lead }: { lead: Lead }) {
 	);
 }
 
-// The links and unlinks that take the lead from `before` to `next`, one after the other.
+/**
+ * The links and unlinks that take the lead from the companies `before` to those `next`, sent
+ * together.
+ *
+ *   before [a, b], next [b, c] → link to c, unlink from a
+ */
 async function relinked({
 	leadId,
 	before,
 	next,
 }: {
-	leadId: string;
-	before: string[];
-	next: string[];
+	leadId: LeadId;
+	before: CompanyId[];
+	next: CompanyId[];
 }): Promise<void> {
-	for (const id of next.filter((each) => !before.includes(each))) {
-		await desktop().linkLeads(id, [leadId]);
-	}
-	for (const id of before.filter((each) => !next.includes(each))) {
-		await desktop().unlinkLeads(id, [leadId]);
-	}
+	const links = difference(next, before).map((id) => desktop().linkLeads(id, [leadId]));
+	const unlinks = difference(before, next).map((id) => desktop().unlinkLeads(id, [leadId]));
+	await Promise.all([...links, ...unlinks]);
 }
 
-// The chip: the companies' names, or "Link to a company" in grey while there is none.
+/** The chip: the companies' names, or "Link to a company" in grey while there is none. */
 function Named({ has }: { has: Company[] }) {
 	const icon = <Building className="size-3.5 shrink-0 text-body" aria-hidden="true" />;
 	if (has.length === 0) {
