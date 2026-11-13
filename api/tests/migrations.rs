@@ -174,6 +174,8 @@ fn applies_every_migration_to_an_empty_database() {
         "pull_views",
         "annotations",
         "annotation_replies",
+        "companies",
+        "employees",
     ] {
         assert_eq!(count(&db, table), 0, "{table}");
     }
@@ -3497,4 +3499,107 @@ fn removes_an_orgs_issues_labels_and_numbering_with_it() {
     assert_eq!(count(&db, "issue_label_links"), 0);
     assert_eq!(count(&db, "issue_labels"), 1, "Globex's stays");
     assert_eq!(count(&db, "issue_numbers"), 1);
+}
+
+// --- Companies (0052_companies.sql) ---------------------------------------------------------
+
+const NEUODEV: &str = "https://www.linkedin.com/company/neuodev";
+
+/// Adds `org`'s company `id` at the page `url`, added and assigned by jane.
+fn add_company(db: &Connection, id: &str, org: &str, url: &str) -> rusqlite::Result<usize> {
+    db.execute(
+        "INSERT INTO companies (id, org_id, linkedin_url, assignee_id, created_by, created_at,
+                                updated_at)
+         VALUES (?1, ?2, ?3, 'jane', 'jane', 1, 1)",
+        params![id, org, url],
+    )
+}
+
+/// Whether company "c" takes the assignments `set`, together: "name = 'Neuodev'".
+fn company_takes(db: &Connection, set: &str) -> bool {
+    db.execute(&format!("UPDATE companies SET {set} WHERE id = 'c'"), [])
+        .is_ok()
+}
+
+/// Links `org`'s lead `lead` to its company `company`, as jane.
+fn add_employee(db: &Connection, org: &str, company: &str, lead: &str) -> rusqlite::Result<usize> {
+    db.execute(
+        "INSERT INTO employees (org_id, company_id, lead_id, created_by, created_at)
+         VALUES (?1, ?2, ?3, 'jane', 1)",
+        params![org, company, lead],
+    )
+}
+
+#[test]
+fn keeps_a_company_page_once_per_org_and_only_canonical() {
+    let db = with_jane_at_acme();
+    add_org(&db, "globex", "Globex").unwrap();
+
+    assert!(add_company(&db, "c", "acme", NEUODEV).is_ok());
+    assert!(add_company(&db, "d", "acme", NEUODEV).is_err());
+    assert!(
+        add_company(&db, "e", "globex", NEUODEV).is_ok(),
+        "another org's"
+    );
+    for url in [
+        "https://www.linkedin.com/company/",
+        "linkedin.com/company/neuodev",
+        JANE_DOE,
+    ] {
+        assert!(add_company(&db, url, "acme", url).is_err(), "{url}");
+    }
+}
+
+#[test]
+fn stores_what_harvestapi_told_never_blank() {
+    let db = with_jane_at_acme();
+    add_company(&db, "c", "acme", NEUODEV).unwrap();
+
+    assert!(company_takes(
+        &db,
+        "linkedin_id = '76543210', name = 'Neuodev', industries = '[\"Software\"]',
+         employee_count = 12, employee_range = '11-50', founded_year = 2019"
+    ));
+    assert!(
+        !company_takes(&db, "linkedin_id = 'neuodev'"),
+        "digits only"
+    );
+    assert!(!company_takes(&db, "linkedin_id = ''"));
+    assert!(!company_takes(&db, "name = ' Neuodev'"), "untrimmed");
+    for column in ["tagline", "website", "logo_url", "headquarters", "phone"] {
+        assert!(!company_takes(&db, &format!("{column} = ''")), "{column}");
+    }
+    assert!(!company_takes(&db, "industries = 'Software'"), "not JSON");
+    assert!(!company_takes(&db, "specialities = '{}'"), "not a list");
+    assert!(!company_takes(&db, "employee_count = -1"));
+    assert!(!company_takes(&db, "assignee_id = 'nobody'"));
+    assert!(company_takes(&db, "assignee_id = NULL"));
+}
+
+#[test]
+fn links_a_lead_to_its_own_orgs_company_once_until_either_goes() {
+    let db = with_jane_at_acme();
+    add_org(&db, "globex", "Globex").unwrap();
+    add_company(&db, "c", "acme", NEUODEV).unwrap();
+    add_company(&db, "g", "globex", NEUODEV).unwrap();
+    add_lead(&db, "a", "acme", JANE_DOE).unwrap();
+    add_lead(&db, "b", "acme", "https://www.linkedin.com/in/omar-k").unwrap();
+
+    assert!(add_employee(&db, "acme", "c", "a").is_ok());
+    assert!(add_employee(&db, "acme", "c", "a").is_err(), "once");
+    assert!(
+        add_employee(&db, "acme", "g", "a").is_err(),
+        "another org's company"
+    );
+    assert!(
+        add_employee(&db, "globex", "g", "a").is_err(),
+        "another org's lead"
+    );
+    add_employee(&db, "acme", "c", "b").unwrap();
+
+    db.execute("DELETE FROM leads WHERE id = 'a'", []).unwrap();
+    assert_eq!(count(&db, "employees"), 1, "the lead's link goes with it");
+    db.execute("DELETE FROM companies WHERE id = 'c'", [])
+        .unwrap();
+    assert_eq!(count(&db, "employees"), 0, "the company's links go with it");
 }

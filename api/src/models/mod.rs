@@ -13,9 +13,11 @@ pub mod annotations;
 pub mod assets;
 pub mod blacklist;
 pub mod chats;
+pub mod companies;
 pub mod content;
 pub mod diffs;
 pub mod drafts;
+pub mod employees;
 pub mod engagements;
 pub mod imports;
 pub mod invitations;
@@ -71,6 +73,14 @@ impl Db {
 
     pub fn chats(&self) -> chats::Chats<'_> {
         chats::Chats { db: self }
+    }
+
+    pub fn companies(&self) -> companies::Companies<'_> {
+        companies::Companies { db: self }
+    }
+
+    pub fn employees(&self) -> employees::Employees<'_> {
+        employees::Employees { db: self }
     }
 
     pub fn content_tags(&self) -> content::tags::ContentTags<'_> {

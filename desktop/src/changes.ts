@@ -6,6 +6,7 @@ import { z } from "zod";
 // "everything" says anything may have changed: a sign-in, the org switched, the API reconnected.
 export const TOPICS = [
 	"leads",
+	"companies",
 	"tags",
 	"activities",
 	"proposals",
@@ -35,10 +36,11 @@ export const TOPICS = [
 
 export type Topic = (typeof TOPICS)[number];
 
-// The leads' side: the leads and their tags, their activity, the proposals for it, what is
-// scheduled and done on LinkedIn, and the runs collecting it.
+// The leads' side: the leads, their companies and their tags, their activity, the proposals for
+// it, what is scheduled and done on LinkedIn, and the runs collecting it.
 export const LEAD_TOPICS: readonly Topic[] = [
 	"leads",
+	"companies",
 	"tags",
 	"activities",
 	"proposals",
