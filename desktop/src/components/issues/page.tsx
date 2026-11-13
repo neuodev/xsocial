@@ -136,9 +136,12 @@ function nameOf(issue: Loaded<Issue>): string | null {
 	return `#${issue.data.number} ${issue.data.title}`;
 }
 
-// Deletes the issue, its sub-issues staying as top-level ones, optimistically: back to the list
-// at once, which loads again without it; a refusal toasts, and the list shows it still there.
+/**
+ * Deletes the issue, its sub-issues staying as top-level ones, optimistically: back to the list
+ * at once, which loads again without it; a refusal toasts, and the list shows it still there.
+ */
 function Remove({ id, onRemoved }: { id: string; onRemoved: () => void }) {
+	/** Goes back to the list at once, then deletes the issue. */
 	function remove() {
 		onRemoved();
 		toastFailure(api.removeIssue(id));
@@ -182,10 +185,12 @@ function Body({
 	);
 }
 
-// The page's two columns: the issue, in a reading column, and its sidebar beside it, each
-// scrolling on its own. Written live by everyone with it open (live/): its title and its
-// description shared as they are typed, and each save's answer shared, so a property set in one
-// window shows in all as it is saved (live/fresh.ts).
+/**
+ * The page's two columns: the issue, in a reading column, and its sidebar beside it, each
+ * scrolling on its own. Written live by everyone with it open (live/): its title and its
+ * description shared as they are typed, and each save's answer shared, so a property set in one
+ * window shows in all as it is saved (live/fresh.ts).
+ */
 function Sheet({
 	issue: loaded,
 	team,
@@ -194,24 +199,35 @@ function Sheet({
 	onNewStep,
 	onOpenPull,
 }: { issue: Issue; team: Team; today: Date } & Opening) {
+	/** The issue's room, its title and description filled from `loaded` when it opens empty. */
 	const live = useLive({ kind: "issue", id: loaded.id }, (doc) => {
 		fillText(doc, TITLE, "line", loaded.title);
 		fillText(doc, PAGE, "page", shownOf(loaded.description));
 	});
+
+	/** The freshest issue, `loaded` or a save's answer shared in the room, and how to share one. */
 	const [fresh, answered] = useFresh(live, loaded, IssueSchema);
-	// What is changed shows at once (changed.ts), held until the app's answer, shared, replaces it;
-	// a refusal toasts and shows the issue as it was.
+
+	/**
+	 * What is changed shows at once (changed.ts), held until the app's answer, shared, replaces it;
+	 * a refusal toasts and shows the issue as it was.
+	 */
 	const [issue, show] = useOptimistic(fresh, (now: Issue, change: IssueChange) =>
 		changedIssue(now, change, team.labels),
 	);
+
 	const title = useLiveText(live, { part: TITLE, format: "line", saved: issue.title });
 	const description = useLiveText(live, {
 		part: PAGE,
 		format: "page",
 		saved: shownOf(issue.description),
 	});
+
+	/** Saves `change`, sharing the app's answer in the room; a refusal throws, as the route does. */
 	const send = async (change: IssueChange) =>
 		answered(await api.updateIssue({ key: issue.id, change }));
+
+	/** Shows `change` at once, then saves it, held until the answer; a refusal a toast. */
 	const save = (change: IssueChange) =>
 		startTransition(async () => {
 			show(change);

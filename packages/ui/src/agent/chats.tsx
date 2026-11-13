@@ -9,14 +9,18 @@ import { IconButton } from "@/button";
 import { Skeleton } from "@/skeleton";
 import { Unavailable } from "@/unavailable";
 
-// The chats with the agent in a column (the agent's floating panel, the extension's side panel),
-// in place of the open one: the same list the page's chat picker drops down (picker.tsx), filling
-// the column and scrolling in it.
+/**
+ * The chats with the agent in a column (the agent's floating panel, the extension's side panel),
+ * in place of the open one: the same list the page's chat picker drops down (picker.tsx), filling
+ * the column and scrolling in it.
+ */
 export function Chats({
 	current,
 	onOpen,
 }: {
+	/** The chat open, if one is. */
 	current: string | null;
+	/** Opens a chat; null opens a new one. */
 	onOpen: (chatId: string | null) => void;
 }) {
 	return (
@@ -26,31 +30,36 @@ export function Chats({
 	);
 }
 
-// The earlier chats by day, Linear-style: each day's name small and grey over its chats, each a
-// compact row with its time at the end and its bin on hover; their shape while they load, and
-// "No history" before the first.
-//
-//   Today
-//   What did my leads post today?        6:02 PM
-//   Which proposals are waiting…    🗑   9:14 AM   ← hovered
-//   Yesterday
-//   Help me write notes about…           1:00 PM
-//
-// Deleting a chat is optimistic: it leaves the list at once (a new chat opening in its place if
-// it was open); refused, a toast says why and it is listed again.
+/**
+ * The earlier chats by day, Linear-style: each day's name small and grey over its chats, each a
+ * compact row with its time at the end and its bin on hover; their shape while they load, and
+ * "No history" before the first.
+ *
+ *   Today
+ *   What did my leads post today?        6:02 PM
+ *   Which proposals are waiting…    🗑   9:14 AM   ← hovered
+ *   Yesterday
+ *   Help me write notes about…           1:00 PM
+ *
+ * Deleting a chat is optimistic: it leaves the list at once (a new chat opening in its place if
+ * it was open); refused, a toast says why and it is listed again.
+ */
 export function History({
 	current,
 	onOpen,
 }: {
+	/** The chat open, if one is. */
 	current: string | null;
+	/** Opens a chat; null opens a new one. */
 	onOpen: (chatId: string | null) => void;
 }) {
 	const source = useSource();
 	const chats = useLoad(() => source.chats());
-	// The chats deleted, hidden from then on; one refused is taken out again.
+
+	/** The chats deleted, hidden from then on; one refused is taken out again. */
 	const [gone, setGone] = useState<ReadonlySet<string>>(new Set());
 
-	// Hides `chat` at once, opening a new chat if it was open, then deletes it.
+	/** Hides `chat` at once, opening a new chat if it was open, then deletes it. */
 	async function remove(chat: Chat) {
 		setGone((ids) => new Set(ids).add(chat.id));
 		if (chat.id === current) onOpen(null);
@@ -71,31 +80,41 @@ export function History({
 	);
 }
 
-// `ids` but `id`.
+/**
+ * `ids` but `id`.
+ *
+ *   {a, b, c} without b → {a, c}
+ */
 function without(ids: ReadonlySet<string>, id: string): ReadonlySet<string> {
 	const left = new Set(ids);
 	left.delete(id);
 	return left;
 }
 
-// A line in grey in place of the chats: none yet.
+/** A line in grey in place of the chats: none yet. */
 function Quiet({ text }: { text: string }) {
 	return <p className="px-2.5 py-2 text-body-md text-mute">{text}</p>;
 }
 
-// One day's chats under its name, small and grey.
-//
-//   Today
-//   What did my leads post today?        6:02 PM
+/**
+ * One day's chats under its name, small and grey.
+ *
+ *   Today
+ *   What did my leads post today?        6:02 PM
+ */
 function DayGroup({
 	day,
 	current,
 	onOpen,
 	onRemove,
 }: {
+	/** The day's name and its chats. */
 	day: ChatDay;
+	/** The chat open, if one is. */
 	current: string | null;
+	/** Opens a chat; null opens a new one. */
 	onOpen: (chatId: string | null) => void;
+	/** Deletes a chat. */
 	onRemove: (chat: Chat) => void;
 }) {
 	return (
@@ -116,8 +135,10 @@ function DayGroup({
 	);
 }
 
-// A chat's row: the open one on the soft grey, the others washed with it on hover or while
-// focused from the keyboard.
+/**
+ * A chat's row: the open one on the soft grey, the others washed with it on hover or while
+ * focused from the keyboard.
+ */
 const row = cva("group flex items-center gap-1 rounded-sm pe-1 transition-colors", {
 	variants: {
 		current: {
@@ -127,8 +148,10 @@ const row = cva("group flex items-center gap-1 rounded-sm pe-1 transition-colors
 	},
 });
 
-// "What did my leads post today?  6:02 PM", the row opening the chat, its bin beside it on hover
-// or focus. Deleting the chat open opens a new chat in its place.
+/**
+ * "What did my leads post today?  6:02 PM", the row opening the chat, its bin beside it on hover
+ * or focus. Deleting the chat open opens a new chat in its place.
+ */
 function ChatRow({
 	chat,
 	current,
@@ -136,8 +159,11 @@ function ChatRow({
 	onRemove,
 }: {
 	chat: Chat;
+	/** Whether it is the chat open. */
 	current: boolean;
+	/** Opens a chat; null opens a new one. */
 	onOpen: (chatId: string | null) => void;
+	/** Deletes a chat. */
 	onRemove: (chat: Chat) => void;
 }) {
 	return (
@@ -168,12 +194,14 @@ function ChatRow({
 	);
 }
 
-// The chat's title, read in its own direction (an Arabic one right to left) but lined up on the
-// row's left edge like every other title (`text-left`, not `text-start`, which in an Arabic one
-// is its right, against the time), cut short with "…" past the row's width.
-//
-//   I want you to work with me on the…   21:14
-//   عايز تعليق ساخر: طب عرفوا ولا لسه    14:47
+/**
+ * The chat's title, read in its own direction (an Arabic one right to left) but lined up on the
+ * row's left edge like every other title (`text-left`, not `text-start`, which in an Arabic one
+ * is its right, against the time), cut short with "…" past the row's width.
+ *
+ *   I want you to work with me on the…   21:14
+ *   عايز تعليق ساخر: طب عرفوا ولا لسه    14:47
+ */
 function ChatTitle({ chat }: { chat: Chat }) {
 	if (chat.title === null) {
 		return <span className="min-w-0 flex-1 truncate text-mute">New chat</span>;
@@ -185,7 +213,7 @@ function ChatTitle({ chat }: { chat: Chat }) {
 	);
 }
 
-// The list's shape while it loads: a day's name, then a few rows.
+/** The list's shape while it loads: a day's name, then a few rows. */
 function HistorySkeleton() {
 	return (
 		<div className="flex flex-col gap-2 px-2.5 py-2">

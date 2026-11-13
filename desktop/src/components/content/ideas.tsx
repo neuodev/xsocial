@@ -45,71 +45,82 @@ import { type Loaded, useCommand } from "@/hooks/command";
 import { useSettled } from "@/hooks/settled";
 import { useShowing } from "@/showing";
 
-// How long a move shows its new place after the app saved it, covering the refresh it triggers:
-// the board shows the same with or without it (board.ts, `arranged`, `ordered`), so it only
-// spares a flicker back to the old place while the new order loads.
+/**
+ * How long a move shows its new place after the app saved it, in milliseconds, covering the
+ * refresh it triggers: the board shows the same with or without it (board.ts, `arranged`,
+ * `ordered`), so it only spares a flicker back to the old place while the new order loads.
+ */
 const SETTLE_MS = 1500;
 
-// How far the pointer moves before a press becomes a drag: less is a click, which opens the
-// card. Enough that a click that slips a little on a trackpad still opens it.
+/**
+ * How far the pointer moves before a press becomes a drag, in pixels: less is a click, which opens
+ * the card. Enough that a click that slips a little on a trackpad still opens it.
+ */
 const DRAG_DISTANCE = 8;
 
-// Content's Ideas section (docs/content.md, §4.1): the org's Ideas board, Buffer-style, as
-// Linear's board view: filling the panel from its left edge, its groups as soft grey lanes,
-// left to right, scrolling sideways past the panel's width, and a last, quiet lane to add a
-// group. Cards are dragged anywhere, lanes by their headers; a card's tags are picked, created,
-// renamed and removed from its tag button. At the bar's right: a search, a tag to keep to, and
-// "+ New idea", the screen's one primary action, which opens the first lane's field. Claude
-// works the same board (list_ideas, add_idea, move_idea…), and it reloads as anyone changes it.
-// A card pressed opens the idea on its own page in the board's place (page.tsx), as an issue
-// opens in Work; "Draft a post" on it opens the draft on a page of its own (composer.tsx), going
-// back to the idea; "Ideas" in the bar goes back to the board.
-//
-//   Content › Ideas                                  [🔍 Search] (Any tag ▾) (+ New idea)
-//   ◌ New  1        + │ ◔ Drafting  1     + │ ● Published  0  + │  + New group…
-//   ┌ card ┐          │ ┌ card ┐           │                   │
-//
-// A group added or removed shows so at once, held until the groups load again, which undoes what
-// the app refused (board.ts, `regrouped`).
+/**
+ * Content's Ideas section (docs/content.md, §4.1): the org's Ideas board, Buffer-style, as
+ * Linear's board view: filling the panel from its left edge, its groups as soft grey lanes,
+ * left to right, scrolling sideways past the panel's width, and a last, quiet lane to add a
+ * group. Cards are dragged anywhere, lanes by their headers; a card's tags are picked, created,
+ * renamed and removed from its tag button. At the bar's right: a search, a tag to keep to, and
+ * "+ New idea", the screen's one primary action, which opens the first lane's field. Claude
+ * works the same board (list_ideas, add_idea, move_idea…), and it reloads as anyone changes it.
+ * A card pressed opens the idea on its own page in the board's place (page.tsx), as an issue
+ * opens in Work; "Draft a post" on it opens the draft on a page of its own (composer.tsx), going
+ * back to the idea; "Ideas" in the bar goes back to the board.
+ *
+ *   Content › Ideas                                  [🔍 Search] (Any tag ▾) (+ New idea)
+ *   ◌ New  1        + │ ◔ Drafting  1     + │ ● Published  0  + │  + New group…
+ *   ┌ card ┐          │ ┌ card ┐           │                   │
+ *
+ * A group added or removed shows so at once, held until the groups load again, which undoes what
+ * the app refused (board.ts, `regrouped`).
+ */
 export function Ideas() {
 	const [loaded, reloadGroups] = useCommand(api.ideaGroups);
-	const [groups, change] = useOptimistic<Loaded<IdeaGroup[]>, GroupChange>(loaded, regroup);
+	const [groups, showChange] = useOptimistic<Loaded<IdeaGroup[]>, GroupChange>(loaded, regroup);
 
-	// Each change to the groups: shown at once, asked of the app, held until they load again.
-	function regrouping(next: GroupChange, act: () => Promise<unknown>) {
+	/** Each change to the groups: shown at once, asked of the app, held until they load again. */
+	function changeGroups(change: GroupChange, act: () => Promise<unknown>) {
 		startTransition(async () => {
-			change(next);
+			showChange(change);
 			await toastFailure(act());
 			await reloadGroups();
 		});
 	}
 	const acts: GroupActs = {
 		add: (name) =>
-			regrouping({ kind: "added", group: pendingGroup({ name, at: Date.now() }) }, () =>
+			changeGroups({ kind: "added", group: pendingGroup({ name, at: Date.now() }) }, () =>
 				api.addIdeaGroup(name),
 			),
-		remove: (id) => regrouping({ kind: "removed", id }, () => api.removeIdeaGroup(id)),
+		remove: (id) => changeGroups({ kind: "removed", id }, () => api.removeIdeaGroup(id)),
 	};
 	const [tags] = useCommand(api.contentTags);
+
+	/** The search as typed, and the words asked for once typing pauses. */
 	const [typed, setTyped] = useState("");
 	const search = useSettled(typed.trim(), SEARCH_MS);
 	const [tag, setTag] = useState<string | null>(null);
-	// The lane whose field is open for a new idea, if any.
+	/** The lane whose field is open for a new idea, if any. */
 	const [adding, setAdding] = useState<string | null>(null);
-	// The idea open on its page, if any.
+	/** The idea open on its page, if any. */
 	const [opened, setOpened] = useState<string | null>(null);
-	// An idea shown from elsewhere (its card in the agent's chat, an issue's ideas) opens on its
-	// page.
+	/**
+	 * An idea shown from elsewhere (its card in the agent's chat, an issue's ideas) opens on its
+	 * page.
+	 */
 	useShowing("ideas", setOpened);
-	// A post being drafted from an idea, on its page in the board's place.
+	/** A post being drafted from an idea, on its page in the board's place. */
 	const [drafting, setDrafting] = useState<Opening | null>(null);
-	// The org's members, for who is on each idea's issues (components/content/issues.tsx).
+	/** The org's members, for who is on each idea's issues (components/content/issues.tsx). */
 	const team = loadedTeam(useOwnTeam());
 	const known = loadedTags(tags);
 	const filter: Kept = { tag, search: wordsOf(search) };
-	if (drafting !== null) {
+
+	/** A draft open takes the board's place, then an idea open; else the board. */
+	if (drafting !== null)
 		return <Composer key={drafting.key} opening={drafting} onBack={() => setDrafting(null)} />;
-	}
 	if (opened !== null) {
 		return (
 			<TeamContext.Provider value={team}>
@@ -151,35 +162,44 @@ export function Ideas() {
 	);
 }
 
-// What the board does to its groups, each shown at once: add one named `name` on the right,
-// remove one by id.
-type GroupActs = { add: (name: string) => void; remove: (id: string) => void };
+/** What the board does to its groups, each shown at once. */
+type GroupActs = {
+	/** Adds a group named `name` on the right. */
+	add: (name: string) => void;
+	/** Removes a group, by id. */
+	remove: (id: string) => void;
+};
 
-// The groups loaded with `change` shown on them; still loading or failed, as they are.
+/** The groups loaded with `change` shown on them; still loading or failed, as they are. */
 function regroup(groups: Loaded<IdeaGroup[]>, change: GroupChange): Loaded<IdeaGroup[]> {
 	if (groups.state !== "ready") return groups;
 	return { state: "ready", data: regrouped(groups.data, change) };
 }
 
-// The board's groups, for an idea's page to move it between; none until they load.
+/** The board's groups, for an idea's page to move it between; none until they load. */
 function loadedGroups(groups: Loaded<IdeaGroup[]>): IdeaGroup[] {
 	if (groups.state !== "ready") return [];
 	return groups.data;
 }
 
-// How long typing must pause before the search is asked of the native side.
+/** How long typing must pause before the search is asked of the native side, in milliseconds. */
 const SEARCH_MS = 300;
 
-// What the board's lanes keep to: a tag, words; null for any.
-export type Kept = { tag: string | null; search: string | null };
+/** What the board's lanes keep to; null for any. */
+export type Kept = {
+	/** The id of the tag every idea shown has. */
+	tag: string | null;
+	/** The words every idea shown holds. */
+	search: string | null;
+};
 
-// The words to search for; null for none.
+/** The words to search for; null for none. */
 function wordsOf(search: string): string | null {
 	if (search === "") return null;
 	return search;
 }
 
-// The first lane, for "+ New idea"; none while the groups load.
+/** The first lane, for "+ New idea"; none while the groups load. */
 function firstOf(groups: Loaded<IdeaGroup[]>): string | null {
 	if (groups.state !== "ready") return null;
 	const first = groups.data.at(0);
@@ -187,7 +207,7 @@ function firstOf(groups: Loaded<IdeaGroup[]>): string | null {
 	return first.id;
 }
 
-// Finds ideas as you type, by every word, in every lane.
+/** Finds ideas as you type, by every word, in every lane. */
 function SearchBox({ text, onChange }: { text: string; onChange: (text: string) => void }) {
 	return (
 		<div className="relative w-52">
@@ -208,14 +228,17 @@ function SearchBox({ text, onChange }: { text: string; onChange: (text: string) 
 	);
 }
 
-// The tag every lane keeps to: any, or one; nothing while the org has no tags.
+/** The tag every lane keeps to: any, or one; nothing while the org has no tags. */
 function TagFilter({
 	tags,
 	tag,
 	onTag,
 }: {
+	/** The org's content tags, to pick from. */
 	tags: ContentTag[];
+	/** The id of the tag kept to; null for any. */
 	tag: string | null;
+	/** Keeps to another tag, or to any (null). */
 	onTag: (tag: string | null) => void;
 }) {
 	if (tags.length === 0) return null;
@@ -228,22 +251,31 @@ function TagFilter({
 			aria-label="Tag"
 			value={chosenTag(tag)}
 			options={options}
-			onChange={(value) => onTag(value === "" ? null : value)}
+			onChange={(value) => onTag(tagChosen(value))}
 		/>
 	);
 }
 
-// The menu's value for the tag kept to: its id, or "" for Any tag.
+/** The menu's value for the tag kept to: its id, or "" for Any tag. */
 function chosenTag(tag: string | null): string {
 	if (tag === null) return "";
 	return tag;
 }
 
-// The board's last column, quiet: "+ New group…", where Enter adds the group on the right, at
-// once, clearing the field (`onAdd`), and Escape clears what was typed.
+/** The tag kept to, from the menu's value: its id, or null for Any tag (""). */
+function tagChosen(value: string): string | null {
+	if (value === "") return null;
+	return value;
+}
+
+/**
+ * The board's last column, quiet: "+ New group…", where Enter adds the group on the right, at
+ * once, clearing the field (`onAdd`), and Escape clears what was typed.
+ */
 function AddGroup({ onAdd }: { onAdd: (name: string) => void }) {
 	const [name, setName] = useState("");
 
+	/** Adds the group named, unless only spaces were typed, and clears the field. */
 	function add() {
 		if (name.trim() === "") return;
 		onAdd(name);
@@ -267,38 +299,49 @@ function AddGroup({ onAdd }: { onAdd: (name: string) => void }) {
 	);
 }
 
+/** What every lane of the board is given alike. */
 type Lanes = {
+	/** What the board does to its groups. */
 	acts: GroupActs;
+	/** The org's content tags. */
 	tags: ContentTag[];
+	/** The tag and words the lanes keep to. */
 	filter: Kept;
+	/** The lane whose field is open for a new idea, if any. */
 	adding: string | null;
+	/** Opens a lane's field for a new idea, or closes it (null). */
 	onAdding: (group: string | null) => void;
-	// Opens an idea on its page.
+	/** Opens an idea on its page. */
 	onOpen: (id: string) => void;
 };
 
+/** The board: its lanes once the groups load, their shape while they do. */
 function Board({ groups, ...lanes }: Lanes & { groups: Loaded<IdeaGroup[]> }) {
 	if (groups.state === "loading") return <Loading />;
 	if (groups.state === "failed") return <Unavailable what="the ideas" />;
 	return <Columns groups={groups.data} {...lanes} />;
 }
 
-// The tags to pick from on a card: none until they load, or if they failed (their toast says
-// why).
+/**
+ * The tags to pick from on a card: none until they load, or if they failed (their toast says
+ * why).
+ */
 function loadedTags(tags: Loaded<ContentTag[]>): ContentTag[] {
 	if (tags.state !== "ready") return [];
 	return tags.data;
 }
 
-// The board's columns, with their cards, dragged and dropped:
-//
-// - a card dropped on another takes its place (it and those below move down one), dropped on a
-//   column's empty space goes to its bottom; saved with `move_idea`;
-// - a column dropped on another takes its place along the board; saved with
-//   `order_idea_groups`.
-//
-// Each shows in its new place at once (`moving`, `order`), and stays so while the app saves it
-// and refreshes; a save that fails puts it back, its toast saying why.
+/**
+ * The board's columns, with their cards, dragged and dropped:
+ *
+ * - a card dropped on another takes its place (it and those below move down one), dropped on a
+ *   column's empty space goes to its bottom; saved with `move_idea`;
+ * - a column dropped on another takes its place along the board; saved with
+ *   `order_idea_groups`.
+ *
+ * Each shows in its new place at once (`moving`, `order`), and stays so while the app saves it
+ * and refreshes; a save that fails puts it back, its toast saying why.
+ */
 function Columns({
 	groups,
 	acts,
@@ -310,11 +353,12 @@ function Columns({
 }: Lanes & { groups: IdeaGroup[] }) {
 	const [moving, setMoving] = useState<Moving | null>(null);
 	const [order, setOrder] = useState<string[] | null>(null);
+	/** What is being dragged, if anything, and the lane it is over. */
 	const [active, setActive] = useState<Dragged | null>(null);
 	const [overGroup, setOverGroup] = useState<string | null>(null);
 	const sensors = useSensors(
 		useSensor(BoardPointer, { activationConstraint: { distance: DRAG_DISTANCE } }),
-		// Space picks a card up and drops it; Enter is left to the card, which opens it.
+		/** Space picks a card up and drops it; Enter is left to the card, which opens it. */
 		useSensor(KeyboardSensor, {
 			coordinateGetter: sortableKeyboardCoordinates,
 			keyboardCodes: { start: ["Space"], cancel: ["Escape"], end: ["Space"] },
@@ -322,17 +366,25 @@ function Columns({
 	);
 	const shown = ordered(groups, order);
 
-	function start(event: DragStartEvent) {
+	/** Holds what was picked up, for the lanes and the ghost to show. */
+	function pickUp(event: DragStartEvent) {
 		setActive(dragged(event.active.data.current));
 	}
 
-	function over(event: DragOverEvent) {
+	/** Marks the lane the drag is over. */
+	function hover(event: DragOverEvent) {
 		setOverGroup(groupUnder(event.over));
 	}
 
-	function end(event: DragEndEvent) {
+	/** Lets go of what was dragged, the drag ending or cancelled. */
+	function release() {
 		setActive(null);
 		setOverGroup(null);
+	}
+
+	/** Lets go, then moves the lane or the card dropped where it was dropped. */
+	function drop(event: DragEndEvent) {
+		release();
 		const from = dragged(event.active.data.current);
 		const to = dragged(event.over?.data.current);
 		if (from === null || to === null) return;
@@ -343,15 +395,24 @@ function Columns({
 		move(from, to);
 	}
 
+	/**
+	 * Shows the card `from` where it landed on `to` at once, and saves it there; unmoved, nothing.
+	 */
 	async function move(from: Extract<Dragged, { type: "idea" }>, to: Dragged) {
-		const { groupId, index } = landing(to);
-		if (groupId === from.groupId && index === from.index) return;
-		const next: Moving = { idea: from.idea, groupId, index };
+		const lands = landing(to);
+		if (lands.groupId === from.groupId && lands.index === from.index) return;
+		const next: Moving = { idea: from.idea, groupId: lands.groupId, index: lands.index };
 		setMoving(next);
-		const saved = await toastFailure(api.moveIdea({ id: from.idea.id, groupId, index }));
-		settle(saved, () => setMoving((current) => keepOther(current, next)));
+		const saved = await toastFailure(
+			api.moveIdea({ id: from.idea.id, groupId: lands.groupId, index: lands.index }),
+		);
+		endShowing(saved, () => setMoving((current) => newerThan(current, next)));
 	}
 
+	/**
+	 * Shows the lane `from` in the place of the lane `to` at once, and saves the new order: lanes
+	 * a b c, b dropped on a → b a c. Unmoved, or either lane gone, nothing.
+	 */
 	async function reorder(from: string, to: string) {
 		const ids = shown.map((group) => group.id);
 		const fromIndex = ids.indexOf(from);
@@ -360,7 +421,12 @@ function Columns({
 		const next = arrayMove(ids, fromIndex, toIndex);
 		setOrder(next);
 		const saved = await toastFailure(api.orderIdeaGroups(next));
-		settle(saved, () => setOrder((current) => keepOther(current, next)));
+		endShowing(saved, () => setOrder((current) => newerThan(current, next)));
+	}
+
+	/** Whether a card, not a lane, is being dragged over the lane `groupId`, to drop there. */
+	function cardOver(groupId: string): boolean {
+		return overGroup === groupId && active?.type === "idea";
 	}
 
 	return (
@@ -368,13 +434,10 @@ function Columns({
 			sensors={sensors}
 			collisionDetection={collide}
 			accessibility={{ announcements }}
-			onDragStart={start}
-			onDragOver={over}
-			onDragEnd={end}
-			onDragCancel={() => {
-				setActive(null);
-				setOverGroup(null);
-			}}
+			onDragStart={pickUp}
+			onDragOver={hover}
+			onDragEnd={drop}
+			onDragCancel={release}
 		>
 			<SortableContext
 				items={shown.map((group) => group.id)}
@@ -389,9 +452,9 @@ function Columns({
 							tags={tags}
 							filter={filter}
 							adding={adding === group.id}
-							onAdding={(open) => onAdding(open ? group.id : null)}
+							onAdding={(open) => onAdding(addingOf(group.id, open))}
 							moving={moving}
-							over={overGroup === group.id && active?.type === "idea"}
+							over={cardOver(group.id)}
 							onOpen={onOpen}
 							onRemove={() => acts.remove(group.id)}
 						/>
@@ -406,13 +469,21 @@ function Columns({
 	);
 }
 
-// The lanes' row, filling the panel from its left edge to its foot, scrolling sideways past its
-// right edge; each lane as tall as the panel at most, its cards scrolling within it.
+/** The lane whose field is open once `groupId`'s is opened or closed: it, or none. */
+function addingOf(groupId: string, open: boolean): string | null {
+	if (!open) return null;
+	return groupId;
+}
+
+/**
+ * The lanes' row, filling the panel from its left edge to its foot, scrolling sideways past its
+ * right edge; each lane as tall as the panel at most, its cards scrolling within it.
+ */
 function Row({ children }: { children: ReactNode }) {
 	return <div className="flex h-full items-start gap-3 overflow-x-auto px-6 py-4">{children}</div>;
 }
 
-// The group a drag is over: the column's, or the card's column; none outside the board.
+/** The group a drag is over: the column's, or the card's column; none outside the board. */
 function groupUnder(over: DragOverEvent["over"]): string | null {
 	if (over === null) return null;
 	const data = dragged(over.data.current);
@@ -420,16 +491,20 @@ function groupUnder(over: DragOverEvent["over"]): string | null {
 	return data.groupId;
 }
 
-// What a move shows after its save: nothing more of `mine` (the app's own order now shows), but
-// a newer move, if one was made meanwhile.
-function keepOther<T>(current: T | null, mine: T): T | null {
+/**
+ * What a move shows after its save: nothing more of `mine` (the app's own order now shows), but
+ * a newer move, if one was made meanwhile.
+ */
+function newerThan<T>(current: T | null, mine: T): T | null {
 	if (current === mine) return null;
 	return current;
 }
 
-// Ends a move's showing: at once when its save failed, so it goes back; a moment after one that
-// worked (`SETTLE_MS`), once the app's refresh has its new place.
-function settle(saved: boolean, end: () => void) {
+/**
+ * Ends a move's showing: at once when its save failed, so it goes back; a moment after one that
+ * worked (`SETTLE_MS`), once the app's refresh has its new place.
+ */
+function endShowing(saved: boolean, end: () => void) {
 	if (!saved) {
 		end();
 		return;
@@ -437,7 +512,7 @@ function settle(saved: boolean, end: () => void) {
 	setTimeout(end, SETTLE_MS);
 }
 
-// What follows the pointer while dragging: the card's text, or the column's name.
+/** What follows the pointer while dragging: the card's text, or the column's name. */
 function Ghost({ active }: { active: Dragged | null }) {
 	if (active === null) return null;
 	if (active.type === "idea") return <IdeaGhost idea={active.idea} />;
@@ -450,7 +525,7 @@ function Ghost({ active }: { active: Dragged | null }) {
 	);
 }
 
-// Three columns' shape while the board loads.
+/** Three columns' shape while the board loads. */
 function Loading() {
 	return (
 		<div className="flex gap-3 px-6 py-4">
@@ -462,6 +537,7 @@ function Loading() {
 	);
 }
 
+/** A lane's shape while the board loads: its name and two cards of different heights. */
 function ColumnSkeleton() {
 	return (
 		<div className="flex w-75 shrink-0 flex-col gap-2 rounded-md bg-hairline-soft p-2">

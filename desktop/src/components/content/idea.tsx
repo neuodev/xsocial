@@ -1,6 +1,7 @@
 import { useSortable } from "@dnd-kit/sortable";
 import { CSS } from "@dnd-kit/utilities";
 import { IconButton } from "@xsocial/ui";
+import { cva } from "class-variance-authority";
 import { Trash2 } from "lucide-react";
 import { startTransition } from "react";
 
@@ -13,38 +14,44 @@ import { TagLabel, TagMenu } from "@/components/content/tags";
 import { date, shortDate } from "@/format";
 import { useItem } from "@/hooks/optimistic/item";
 
-// An idea on the board, as a card, Notion- and Linear-style:
-//
-// - it shows a preview of the idea: its first line as its title, a few lines after it, as plain
-//   text; a click anywhere on it (or Enter) opens the idea on its page to write it
-//   (ideas.tsx): its open button's click area (`after:`) stretches over the whole card, under
-//   its tag and remove buttons, which keep their own;
-// - the card is dragged anywhere: up or down its column, or into another (ideas.tsx), by the
-//   pointer from anywhere on it, or by the keyboard (Space on it, the arrows, Space to drop);
-// - under its text, one footer row, Linear's: the issues carrying it out (status, number, who
-//   has it) and its tags, as pills of one shape, wrapping, and when it was last edited at the
-//   row's end; the row shows only the date while it has neither;
-// - its tag button (a popover to pick, create, rename and remove tags: tags.tsx) and remove float
-//   over its top-right corner while the pointer is over it, or the keyboard is in it, so the card
-//   is only as tall as what it shows.
-//
-//   ┌──────────────────────(🏷 🗑)┐   ← on hover, over the corner
-//   │ Why we hire slowly           │   ← its title
-//   │ one bad hire costs a year    │   ← two lines after it, in grey
-//   │ (◔ #42) j (Hiring) (O) Oct 20 │   ← its issues and tags; who else has it open (O);
-//   └──────────────────────────────┘       when it was last edited
+/**
+ * An idea on the board, as a card, Notion- and Linear-style:
+ *
+ * - it shows a preview of the idea: its first line as its title, a few lines after it, as plain
+ *   text; a click anywhere on it (or Enter) opens the idea on its page to write it
+ *   (ideas.tsx): its open button's click area (`after:`) stretches over the whole card, under
+ *   its tag and remove buttons, which keep their own;
+ * - the card is dragged anywhere: up or down its column, or into another (ideas.tsx), by the
+ *   pointer from anywhere on it, or by the keyboard (Space on it, the arrows, Space to drop);
+ * - under its text, one footer row, Linear's: the issues carrying it out (status, number, who
+ *   has it) and its tags, as pills of one shape, wrapping, and when it was last edited at the
+ *   row's end; the row shows only the date while it has neither;
+ * - its tag button (a popover to pick, create, rename and remove tags: tags.tsx) and remove float
+ *   over its top-right corner while the pointer is over it, or the keyboard is in it, so the card
+ *   is only as tall as what it shows.
+ *
+ *   ┌──────────────────────(🏷 🗑)┐   ← on hover, over the corner
+ *   │ Why we hire slowly           │   ← its title
+ *   │ one bad hire costs a year    │   ← two lines after it, in grey
+ *   │ (◔ #42) j (Hiring) (O) Oct 20 │   ← its issues and tags; who else has it open (O);
+ *   └──────────────────────────────┘       when it was last edited
+ */
 export function IdeaCard({
 	idea,
 	index,
 	tags,
 	onOpen,
 }: {
+	/** The idea it shows. */
 	idea: Idea;
-	// Its place in its column, as shown.
+	/** Its place in its column, as shown, from 0. */
 	index: number;
+	/** The org's content tags, to pick from. */
 	tags: ContentTag[];
+	/** Opens an idea on its page. */
 	onOpen: (id: string) => void;
 }) {
+	/** What dragging the card carries, for the board to move it (ideas.tsx). */
 	const carried: Dragged = { type: "idea", groupId: idea.groupId, index, idea };
 	const sortable = useSortable({ id: idea.id, data: carried });
 	const shown = preview(idea.body);
@@ -56,7 +63,7 @@ export function IdeaCard({
 				transition: sortable.transition,
 			}}
 			{...sortable.listeners}
-			className={`group relative flex cursor-grab flex-col gap-2.5 rounded-md border border-hairline bg-canvas-elevated p-3 shadow-whisper transition-colors hover:border-mute ${lifted(sortable.isDragging)}`}
+			className={card({ dragging: sortable.isDragging })}
 		>
 			<button
 				type="button"
@@ -91,7 +98,7 @@ export function IdeaCard({
 	);
 }
 
-// The lines after the title, in grey, clamped to two; nothing for an idea of one line.
+/** The lines after the title, in grey, clamped to two; nothing for an idea of one line. */
 function Rest({ rest }: { rest: string }) {
 	if (rest === "") return null;
 	return (
@@ -101,23 +108,29 @@ function Rest({ rest }: { rest: string }) {
 	);
 }
 
-// The card left in its place while it is dragged: faint, as its copy follows the pointer.
-function lifted(dragging: boolean): string {
-	if (dragging) return "opacity-40";
-	return "";
-}
+/**
+ * The card, and as it is left in its place while it is dragged: faint, as its copy follows the
+ * pointer.
+ */
+const card = cva(
+	"group relative flex cursor-grab flex-col gap-2.5 rounded-md border border-hairline bg-canvas-elevated p-3 shadow-whisper transition-colors hover:border-mute",
+	{ variants: { dragging: { true: "opacity-40", false: "" } } },
+);
 
-// Its tags, each a pill, laid out by the footer's row.
+/** Its tags, each a pill, laid out by the footer's row. */
 function Tags({ tags }: { tags: ContentTag[] }) {
 	return tags.map((tag) => <TagLabel key={tag.id} tag={tag} />);
 }
 
-// The card's buttons, floating over its top-right corner, so they take no room of their own:
-// shown while the pointer is over the card or the keyboard is in it, and while its tags'
-// popover is open (it holds the focus); hidden, they can't be pressed. Removing it is optimistic
-// (hooks/optimistic/item.ts): the card leaves its lane at once, held out until the lane loads again.
+/**
+ * The card's buttons, floating over its top-right corner, so they take no room of their own:
+ * shown while the pointer is over the card or the keyboard is in it, and while its tags'
+ * popover is open (it holds the focus); hidden, they can't be pressed. Removing it is optimistic
+ * (hooks/optimistic/item.ts): the card leaves its lane at once, held out until the lane loads
+ * again.
+ */
 function Actions({ idea, tags }: { idea: Idea; tags: ContentTag[] }) {
-	const { leave } = useItem();
+	const item = useItem();
 	return (
 		<div className="pointer-events-none absolute end-1.5 top-1.5 z-10 flex items-center rounded-full border border-hairline bg-canvas-elevated p-px opacity-0 shadow-whisper transition-opacity group-focus-within:pointer-events-auto group-focus-within:opacity-100 group-hover:pointer-events-auto group-hover:opacity-100 has-data-popup-open:pointer-events-auto has-data-popup-open:opacity-100">
 			<TagMenu
@@ -130,13 +143,13 @@ function Actions({ idea, tags }: { idea: Idea; tags: ContentTag[] }) {
 				label="Remove this idea"
 				size="sm"
 				icon={<Trash2 aria-hidden="true" className="size-4" />}
-				onClick={() => startTransition(() => leave(() => api.removeIdea(idea.id)))}
+				onClick={() => startTransition(() => item.leave(api.removeIdea(idea.id)))}
 			/>
 		</div>
 	);
 }
 
-// What follows the pointer while a card is dragged: the card's text, on a card of its own.
+/** What follows the pointer while a card is dragged: the card's text, on a card of its own. */
 export function IdeaGhost({ idea }: { idea: Idea }) {
 	const shown = preview(idea.body);
 	return (

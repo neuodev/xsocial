@@ -8,11 +8,15 @@ import {
 	pendingRepository,
 } from "@/components/settings/repositories";
 
+/** A saved repository, its id its name, without context: acme/app "API". */
 function repository(owner: string, name: string, description = "It"): Repository {
 	return { id: name, owner, name, description, context: null, createdAt: 0, updatedAt: 0 };
 }
 
+/** acme/app, "API". */
 const app = repository("acme", "app", "API");
+
+/** acme/www, "It". */
 const www = repository("acme", "www");
 
 describe("changedRepositories", () => {

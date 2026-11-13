@@ -164,9 +164,12 @@ function titleOf(project: Loaded<Project>): string | null {
 	return project.data.name;
 }
 
-// Deletes the project, its issues staying with none, optimistically: back to the list at once,
-// which loads again without it; a refusal toasts, and the list's reload shows it still there.
+/**
+ * Deletes the project, its issues staying with none, optimistically: back to the list at once,
+ * which loads again without it; a refusal toasts, and the list's reload shows it still there.
+ */
 function Remove({ id, onRemoved }: { id: string; onRemoved: () => void }) {
+	/** Goes back to the list at once, then deletes the project. */
 	function remove() {
 		onRemoved();
 		toastFailure(api.removeProject(id));
@@ -234,7 +237,7 @@ function Opened({
 	);
 }
 
-// The open tab: the overview, or the project's issues.
+/** The open tab: the overview, or the project's issues. */
 function Shown({
 	written,
 	tab,
@@ -250,12 +253,11 @@ function Shown({
 	onOpenIssue: (id: string) => void;
 	onNewIssue: (status: IssueStatus | null) => void;
 }) {
-	const { project } = written;
 	if (tab === "overview") return <Overview written={written} />;
 	return (
 		<IssueList
-			filter={projectOf(project.id)}
-			listKey={`project:${project.id}`}
+			filter={projectOf(written.project.id)}
+			listKey={`project:${written.project.id}`}
 			empty={EMPTY}
 			team={team}
 			today={today}
@@ -278,17 +280,24 @@ type LiveProject = {
 	description: LiveText;
 };
 
-// The project `loaded` written live: one room for all of it, which its page's parts share.
+/** The project `loaded` written live: one room for all of it, which its page's parts share. */
 function useLiveProject(loaded: Project): LiveProject {
+	/** The project's room, its name, summary and description filled from `loaded` when empty. */
 	const live = useLive({ kind: "project", id: loaded.id }, (doc) => {
 		fillText(doc, TITLE, "line", loaded.name);
 		fillText(doc, SUMMARY, "line", summaryOf(loaded.summary));
 		fillText(doc, PAGE, "page", descriptionOf(loaded.description));
 	});
+
+	/** The freshest project, `loaded` or a save's answer shared in the room, and how to share one. */
 	const [fresh, answered] = useFresh(live, loaded, ProjectSchema);
-	// What is changed shows at once, held until the app's answer, shared, replaces it; a refusal
-	// toasts and shows the project as it was.
+
+	/**
+	 * What is changed shows at once, held until the app's answer, shared, replaces it; a refusal
+	 * toasts and shows the project as it was.
+	 */
 	const [project, show] = useOptimistic(fresh, changedProject);
+
 	const name = useLiveText(live, { part: TITLE, format: "line", saved: project.name });
 	const summary = useLiveText(live, {
 		part: SUMMARY,
@@ -300,8 +309,12 @@ function useLiveProject(loaded: Project): LiveProject {
 		format: "page",
 		saved: descriptionOf(project.description),
 	});
+
+	/** Saves `change`, sharing the app's answer in the room; a refusal throws, as the route does. */
 	const send = async (change: ProjectChange) =>
 		answered(await api.updateProject({ id: project.id, change }));
+
+	/** Shows `change` at once, then saves it, held until the answer; a refusal a toast. */
 	const save = (change: ProjectChange) => {
 		startTransition(async () => {
 			show(change);
@@ -311,10 +324,12 @@ function useLiveProject(loaded: Project): LiveProject {
 	return { project, send, save, name, summary, description };
 }
 
-// A project as `change` leaves it: each part given replaces what it had, every part being the
-// project's own.
-//
-//   status planned, lead none + { status: "started" } → status started, lead none
+/**
+ * A project as `change` leaves it: each part given replaces what it had, every part being the
+ * project's own.
+ *
+ *   status planned, lead none + { status: "started" } → status started, lead none
+ */
 function changedProject(project: Project, change: ProjectChange): Project {
 	return { ...project, ...change };
 }

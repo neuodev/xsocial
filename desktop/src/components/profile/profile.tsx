@@ -34,37 +34,47 @@ import { type Loaded, useCommand } from "@/hooks/command";
 import { useDetail } from "@/hooks/frame";
 import { useSaved } from "@/hooks/optimistic/saved";
 
-// A lead's profile page, opened from the Leads screen (src-tauri/src/profile.rs), as Linear lays
-// out an issue: the main column, who they are, then their year, how important their activities
-// are, how they went, and each activity, as open sections under hairlines; beside it, a panel of
-// their properties: where they stand in the order a run checks leads, when they were checked and
-// last active, added, their LinkedIn, and your notes on engaging with them. Read again whenever
-// the app says something changed.
-//
-//   (picture) Jane Doe                                   │ Where they stand (i)
-//   Senior Recruiter at Fawry · Cairo, Egypt             │ Active · high importance
-//   ──────────────────────────────────────────────────── │ Place      2nd of 1,332
-//   Their year (i)                                       │ Checked    Oct 20, 1:00 PM
-//   [calendar]                                           │ Active     Oct 19, 9:12 AM
-//   ──────────────────────────────────────────────────── │ Added      Oct 10, 2026
-//   How important their activities are · How their       │ LinkedIn   linkedin.com/in/jane
-//   activities went · Activities                         │ Notes …
-//
-// The panel's bar names the lead after the screen: "Leads › Jane Doe", "Leads" going back.
+/**
+ * A lead's profile page, opened from the Leads screen (src-tauri/src/profile.rs), as Linear lays
+ * out an issue: the main column, who they are, then their year, how important their activities
+ * are, how they went, and each activity, as open sections under hairlines; beside it, a panel of
+ * their properties: where they stand in the order a run checks leads, when they were checked and
+ * last active, added, their LinkedIn, and your notes on engaging with them. Read again whenever
+ * the app says something changed.
+ *
+ *   (picture) Jane Doe                                   │ Where they stand (i)
+ *   Senior Recruiter at Fawry · Cairo, Egypt             │ Active · high importance
+ *   ──────────────────────────────────────────────────── │ Place      2nd of 1,332
+ *   Their year (i)                                       │ Checked    Oct 20, 1:00 PM
+ *   [calendar]                                           │ Active     Oct 19, 9:12 AM
+ *   ──────────────────────────────────────────────────── │ Added      Oct 10, 2026
+ *   How important their activities are · How their       │ LinkedIn   linkedin.com/in/jane
+ *   activities went · Activities                         │ Notes …
+ *
+ * The panel's bar names the lead after the screen: "Leads › Jane Doe", "Leads" going back.
+ */
 export function LeadProfile({ leadId, onBack }: { leadId: string; onBack: () => void }) {
 	const [profile, reload] = useCommand(() => api.leadProfile(leadId), leadId);
 	useDetail(titleOf(profile), onBack);
 	return <Body profile={profile} reload={reload} />;
 }
 
-// The page's title: the lead's name once loaded; "Lead" meanwhile, and when it failed.
+/** The page's title: the lead's name once loaded; "Lead" meanwhile, and when it failed. */
 function titleOf(profile: Loaded<Profile>): string {
 	if (profile.state !== "ready") return "Lead";
 	return leadLabel(profile.data.lead);
 }
 
-// `reload` reads the profile again, settling once it has: what a change on it holds out for.
-function Body({ profile, reload }: { profile: Loaded<Profile>; reload: () => Promise<void> }) {
+/** The page: its skeleton while the profile loads, why not when it failed, else the profile. */
+function Body({
+	profile,
+	reload,
+}: {
+	/** The lead's profile, as loaded. */
+	profile: Loaded<Profile>;
+	/** Reads the profile again, settling once it has: what a change on it holds out for. */
+	reload: () => Promise<void>;
+}) {
 	if (profile.state === "loading") return <ProfileSkeleton />;
 	if (profile.state === "failed") {
 		return (
@@ -73,30 +83,35 @@ function Body({ profile, reload }: { profile: Loaded<Profile>; reload: () => Pro
 			</div>
 		);
 	}
-	const { lead, standing, calendar, importance } = profile.data;
 	return (
 		<div
 			className="flex min-h-full"
-			{...quoteSource({ title: leadLabel(lead), kind: "lead", id: lead.id })}
+			{...quoteSource({
+				title: leadLabel(profile.data.lead),
+				kind: "lead",
+				id: profile.data.lead.id,
+			})}
 		>
 			<div className="min-w-0 flex-1">
 				<div className="mx-auto max-w-3xl px-8 pt-8">
-					<Who lead={lead} />
-					<Year calendar={calendar} />
-					<Weight importance={importance} />
+					<Who lead={profile.data.lead} />
+					<Year calendar={profile.data.calendar} />
+					<Weight importance={profile.data.importance} />
 					<Together profile={profile.data} />
-					<Timeline leadId={lead.id} />
+					<Timeline leadId={profile.data.lead.id} />
 				</div>
 			</div>
-			<Properties lead={lead} standing={standing} reload={reload} />
+			<Properties lead={profile.data.lead} standing={profile.data.standing} reload={reload} />
 		</div>
 	);
 }
 
-// Their picture and name, as the page's title, then what they do and where.
-//
-//   (picture) Jane Doe
-//             Senior Recruiter at Fawry · Cairo, Egypt
+/**
+ * Their picture and name, as the page's title, then what they do and where.
+ *
+ *   (picture) Jane Doe
+ *             Senior Recruiter at Fawry · Cairo, Egypt
+ */
 function Who({ lead }: { lead: Lead }) {
 	const name = leadLabel(lead);
 	return (
@@ -112,8 +127,10 @@ function Who({ lead }: { lead: Lead }) {
 	);
 }
 
-// "Senior Recruiter at Fawry · Cairo, Egypt", as the page they were added from showed it;
-// nothing without either, their LinkedIn being in the properties.
+/**
+ * "Senior Recruiter at Fawry · Cairo, Egypt", as the page they were added from showed it;
+ * nothing without either, their LinkedIn being in the properties.
+ */
 function About({ lead }: { lead: Lead }) {
 	const known = [lead.headline, lead.location].filter((part) => part !== null);
 	if (known.length === 0) return null;
@@ -124,19 +141,26 @@ function About({ lead }: { lead: Lead }) {
 	);
 }
 
-// The properties' rows: a name in a column of its own, the value in the rest, which a long one
-// (an address) truncates in rather than spilling past the panel.
+/**
+ * The properties' rows: a name in a column of its own (5rem), the value in the rest, which a long
+ * one (an address) truncates in rather than spilling past the panel.
+ */
 const FACTS = "grid grid-cols-[5rem_minmax(0,1fr)] gap-x-3 gap-y-2 text-body-sm";
 
-// The panel of their properties, Linear's issue sidebar: its hairline down the page's whole
-// height, its contents pinned at the top as the page scrolls.
+/**
+ * The panel of their properties, Linear's issue sidebar: its hairline down the page's whole
+ * height, its contents pinned at the top as the page scrolls.
+ */
 function Properties({
 	lead,
 	standing,
 	reload,
 }: {
+	/** The lead the page is about. */
 	lead: Lead;
+	/** Where they stand in the order a run checks leads; null for a lead not in it. */
 	standing: Standing | null;
+	/** Reads the profile again, settling once it has. */
 	reload: () => Promise<void>;
 }) {
 	return (
@@ -165,16 +189,18 @@ function Properties({
 	);
 }
 
-// Where they stand in the order a run checks leads: their tier and importance, their place in
-// the next run, what that means, and when their posts were last checked and they were last
-// active; for a lead off the list (removed or archived), that no run checks them.
-//
-//   Where they stand (i)
-//   Active · high importance
-//   Posted in the last 14 days, with a post of high importance in the last 60 days.
-//   Place     2nd of 1,332 leads in the next run
-//   Checked   Oct 20, 2026, 1:00 PM
-//   Active    Oct 19, 2026, 9:12 AM
+/**
+ * Where they stand in the order a run checks leads: their tier and importance, their place in
+ * the next run, what that means, and when their posts were last checked and they were last
+ * active; for a lead off the list (removed or archived), that no run checks them.
+ *
+ *   Where they stand (i)
+ *   Active · high importance
+ *   Posted in the last 14 days, with a post of high importance in the last 60 days.
+ *   Place     2nd of 1,332 leads in the next run
+ *   Checked   Oct 20, 2026, 1:00 PM
+ *   Active    Oct 19, 2026, 9:12 AM
+ */
 function WhereTheyStand({ standing, lead }: { standing: Standing | null; lead: Lead }) {
 	return (
 		<section className="flex flex-col gap-3">
@@ -187,18 +213,20 @@ function WhereTheyStand({ standing, lead }: { standing: Standing | null; lead: L
 	);
 }
 
-// Archives the lead, out of runs and the review (Unarchive, once archived, puts them back); a
-// quiet ghost button under where they stand, as it is no page's main action. Nothing for a lead
-// removed from the list, which only adding again brings back.
-//
-// Optimistic (hooks/optimistic/saved.ts): the button turns into the other at once, held until the page
-// reads itself again (`reload`); a refusal toasts, and the reload turns it back.
-//
-//   (🗄 Archive)          (🗄↑ Unarchive)
+/**
+ * Archives the lead, out of runs and the review (Unarchive, once archived, puts them back); a
+ * quiet ghost button under where they stand, as it is no page's main action. Nothing for a lead
+ * removed from the list, which only adding again brings back.
+ *
+ * Optimistic (hooks/optimistic/saved.ts): the button turns into the other at once, held until the
+ * page reads itself again (`reload`); a refusal toasts, and the reload turns it back.
+ *
+ *   (🗄 Archive)          (🗄↑ Unarchive)
+ */
 function Shelve({ lead, reload }: { lead: Lead; reload: () => Promise<void> }) {
 	const [archived, shelve] = useSaved({
 		saved: lead.archivedAt !== null,
-		save: (archive) => shelving(archive)([lead.id]),
+		save: (archive) => shelveCommand(archive)([lead.id]),
 		reload,
 	});
 	if (lead.removedAt !== null) return null;
@@ -214,30 +242,35 @@ function Shelve({ lead, reload }: { lead: Lead; reload: () => Promise<void> }) {
 	);
 }
 
-// What archiving (`archive`) or unarchiving a lead asks the app.
-function shelving(archive: boolean): (ids: string[]) => Promise<number> {
+/** What archiving (`archive`) or unarchiving a lead asks the app. */
+function shelveCommand(archive: boolean): (ids: string[]) => Promise<number> {
 	if (archive) return api.archiveLeads;
 	return api.unarchiveLeads;
 }
 
+/** Shelve's label: "Unarchive" for an archived lead, "Archive" for one on the list. */
 function shelveLabel(archived: boolean): string {
 	if (archived) return "Unarchive";
 	return "Archive";
 }
 
+/** Shelve's icon: the box with its arrow up for an archived lead, the box for one on the list. */
 function ShelveIcon({ archived }: { archived: boolean }) {
 	if (archived) return <ArchiveRestore aria-hidden="true" />;
 	return <Archive aria-hidden="true" />;
 }
 
+/** What Where they stand's (i) says: the order runs check leads in, and what the place means. */
 const STANDING_NOTES = [
 	"Runs check your leads in this order: fresh ones first, then active, quiet and dormant ones. Within a tier, the leads checked longest ago go first, then those with more activities of high and medium importance, then those with your priority tags.",
 	"The place is where they would be if a run started now. A run stops once its budget per run is spent, so a lead far down the list may wait for a later run.",
 ];
 
-// What Where they stand says: that a removed or archived lead is out of runs, in that order (a
-// removed lead may have been archived first); that one not yet in the order will be; else their
-// tier, band, place and times.
+/**
+ * What Where they stand says: that a removed or archived lead is out of runs, in that order (a
+ * removed lead may have been archived first); that one not yet in the order will be; else their
+ * tier, band, place and times.
+ */
 function StandingFacts({ standing, lead }: { standing: Standing | null; lead: Lead }) {
 	if (standing === null && lead.removedAt !== null) {
 		return <p className="text-body-sm text-mute">{removedText(lead.removedAt)}</p>;
@@ -265,7 +298,7 @@ function StandingFacts({ standing, lead }: { standing: Standing | null; lead: Le
 	);
 }
 
-// One property: its name in grey, its value beside it.
+/** One property: its name in grey, its value beside it. */
 function Property({ label, children }: { label: string; children: ReactNode }) {
 	return (
 		<>
@@ -275,11 +308,13 @@ function Property({ label, children }: { label: string; children: ReactNode }) {
 	);
 }
 
-// How their activities went, as a flow from how important each was, to your engagement with it,
-// to their response to it (paths.ts), with how they responded and what checking them cost in a
-// sentence over it. Pointing at a block or a band says how many went that way.
+/**
+ * How their activities went, as a flow from how important each was, to your engagement with it,
+ * to their response to it (paths.ts), with how they responded and what checking them cost in a
+ * sentence over it. Pointing at a block or a band says how many went that way.
+ */
 function Together({ profile }: { profile: Profile }) {
-	const { stages, nodes, links } = flowOf(profile.paths);
+	const flow = flowOf(profile.paths);
 	return (
 		<Section
 			title="How their activities went"
@@ -292,19 +327,22 @@ function Together({ profile }: { profile: Profile }) {
 				"The cost is what Apify charged for every check of theirs. For the runs that checked every lead at once, each lead's share is the run's cost split evenly.",
 			]}
 		>
-			<Flows stages={stages} nodes={nodes} links={links} />
+			<Flows stages={flow.stages} nodes={flow.nodes} links={flow.links} />
 		</Section>
 	);
 }
 
-// The flow chart; a line saying so before anything of theirs is collected.
+/** The flow chart; a line saying so before anything of theirs is collected. */
 function Flows({
 	stages,
 	nodes,
 	links,
 }: {
+	/** The chart's columns' names: Importance, Your engagement, Their response. */
 	stages: string[];
+	/** Its blocks, each column's: High, Low | Comment, No engagement | … */
 	nodes: FlowNode[];
+	/** Its bands between blocks, each with how many went that way: High → Comment 3. */
 	links: FlowLink[];
 }) {
 	if (links.length === 0) {
@@ -321,7 +359,7 @@ function Flows({
 	);
 }
 
-// In the shape of what comes: the title, the sections, and the properties beside them.
+/** In the shape of what comes: the title, the sections, and the properties beside them. */
 function ProfileSkeleton() {
 	return (
 		<div className="flex min-h-full">

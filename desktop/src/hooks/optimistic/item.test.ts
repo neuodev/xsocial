@@ -4,11 +4,12 @@ import type { Loaded } from "@/hooks/command";
 import { without } from "@/hooks/optimistic/item";
 import type { Pages } from "@/hooks/pages";
 
-// A ready list of the items `ids`, more to load from "d".
+/** A ready list of the items `ids`, more to load from "d". */
 function ready(ids: string[]): Loaded<Pages<string>> {
 	return { state: "ready", data: { items: ids, next: "d", total: null } };
 }
 
+/** Each item is its own id: "a" → "a". */
 const self = (id: string) => id;
 
 describe("without", () => {

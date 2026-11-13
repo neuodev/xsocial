@@ -1,5 +1,6 @@
 import { Button, Skeleton } from "@xsocial/ui";
 import { startTransition, useOptimistic } from "react";
+import { partition } from "remeda";
 
 import { api, type Session, toastFailure } from "@/api";
 import { Unavailable } from "@/components/common/unavailable";
@@ -7,26 +8,30 @@ import { Block, Group } from "@/components/settings/card";
 import { ago, date } from "@/format";
 import { type Loaded, useCommand } from "@/hooks/command";
 
-// The devices the user is signed in on, a group of its own, this one first, each with when it
-// signed in and was last used, and a button to sign the others out (this one signs out with
-// Sign out, above).
-//
-//   Signed in on
-//   ┌──────────────────────────────────────────────────────────┐
-//   │ Xsocial on Janes-MacBook-Pro   This device               │
-//   │ Signed in Oct 10, 2026, 8:00 AM · used now               │
-//   │ Xsocial on Office-iMac                       (Sign out)  │
-//   │ Signed in Oct 2, 2026, 9:14 AM · used 3 days ago         │
-//   └──────────────────────────────────────────────────────────┘
-//
-// Signing a device out is optimistic: it leaves the list at once, held until the devices load
-// again, which lists it again if the app refused.
+/**
+ * The devices the user is signed in on, a group of its own, this one first, each with when it
+ * signed in and was last used, and a button to sign the others out (this one signs out with
+ * Sign out, above).
+ *
+ *   Signed in on
+ *   ┌──────────────────────────────────────────────────────────┐
+ *   │ Xsocial on Janes-MacBook-Pro   This device               │
+ *   │ Signed in Oct 10, 2026, 8:00 AM · used now               │
+ *   │ Xsocial on Office-iMac                       (Sign out)  │
+ *   │ Signed in Oct 2, 2026, 9:14 AM · used 3 days ago         │
+ *   └──────────────────────────────────────────────────────────┘
+ *
+ * Signing a device out is optimistic: it leaves the list at once, held until the devices load
+ * again, which lists it again if the app refused.
+ */
 export function Sessions() {
 	const [loaded, reload] = useCommand(api.sessions);
 	const [sessions, hide] = useOptimistic(loaded, withoutSession);
 
-	// Takes the session `id` off the list at once, ends it, then holds that until the devices have
-	// loaded again.
+	/**
+	 * Takes the session `id` off the list at once, ends it, then holds that until the devices have
+	 * loaded again.
+	 */
 	function end(id: string) {
 		startTransition(async () => {
 			hide(id);
@@ -44,24 +49,28 @@ export function Sessions() {
 	);
 }
 
-// The sessions but the one `ended`; still loading or failed, as they are.
-//
-//   [this Mac, the iMac] without the iMac's → [this Mac]
+/**
+ * The sessions but the one `ended`; still loading or failed, as they are.
+ *
+ *   [this Mac, the iMac] without the iMac's → [this Mac]
+ */
 function withoutSession(sessions: Loaded<Session[]>, ended: string): Loaded<Session[]> {
 	if (sessions.state !== "ready") return sessions;
 	return { state: "ready", data: sessions.data.filter((session) => session.id !== ended) };
 }
 
+/** The devices once they load, this one first; their shape while they do. */
 function SessionList({
 	sessions,
 	onEnd,
 }: {
+	/** The user's sessions, as shown. */
 	sessions: Loaded<Session[]>;
+	/** Signs out the session of this id. */
 	onEnd: (id: string) => void;
 }) {
-	if (sessions.state === "loading") {
+	if (sessions.state === "loading")
 		return <Skeleton className="h-12 w-full" label="Loading your devices" />;
-	}
 	if (sessions.state === "failed") return <Unavailable what="your devices" />;
 	return (
 		<ul className="flex flex-col gap-3">
@@ -72,14 +81,22 @@ function SessionList({
 	);
 }
 
-// This device's session first, then the others as the server ordered them.
+/**
+ * This device's session first, then the others as the server ordered them.
+ *
+ *   [iMac, this Mac, laptop] → [this Mac, iMac, laptop]
+ */
 function thisFirst(sessions: Session[]): Session[] {
-	return [
-		...sessions.filter((session) => session.current),
-		...sessions.filter((session) => !session.current),
-	];
+	const [current, others] = partition(sessions, (session) => session.current);
+	return [...current, ...others];
 }
 
+/**
+ * One device: its name, when it signed in and was last used, and signing it out.
+ *
+ *   Xsocial on Office-iMac                       (Sign out)
+ *   Signed in Oct 2, 2026, 9:14 AM · used 3 days ago
+ */
 function SessionItem({ session, onEnd }: { session: Session; onEnd: (id: string) => void }) {
 	return (
 		<li className="flex items-center gap-3">
@@ -97,6 +114,7 @@ function SessionItem({ session, onEnd }: { session: Session; onEnd: (id: string)
 	);
 }
 
+/** "This device", beside this device's name; nothing beside the others'. */
 function ThisDevice({ current }: { current: boolean }) {
 	if (!current) return null;
 	return (
@@ -106,7 +124,7 @@ function ThisDevice({ current }: { current: boolean }) {
 	);
 }
 
-// Signs another device out; none for this one.
+/** Signs another device out; none for this one. */
 function End({ session, onEnd }: { session: Session; onEnd: (id: string) => void }) {
 	if (session.current) return null;
 	return (

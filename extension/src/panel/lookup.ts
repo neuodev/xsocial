@@ -6,29 +6,41 @@ import type { Lead, Seen } from "@/desktop";
 import { onLeadAdded } from "@/messages";
 import { type Blocked, blocked, desktop } from "@/panel/connection";
 
-// Where the profile stands with the app:
-//
-// | state      | meaning                                      | panel shows             |
-// | ---------- | -------------------------------------------- | ----------------------- |
-// | `loading`  | asking the app                               | a skeleton of the card  |
-// | `found`    | a lead, on the list or archived              | the lead, and Archive   |
-// |            |                                              | (Unarchive when it is)  |
-// | `missing`  | not on the list (never added, or removed)    | the profile and "Add"   |
-// | `adding`   | being added, as the page showed them         | the lead, at once       |
-// | `failed`   | the app could not be reached, or it refused  | the reason, "Try again" |
-// | `outdated` | this extension is not the app's version      | how to update it        |
+/**
+ * Where the profile stands with the app:
+ *
+ * | state      | meaning                                      | panel shows             |
+ * | ---------- | -------------------------------------------- | ----------------------- |
+ * | `loading`  | asking the app                               | a skeleton of the card  |
+ * | `found`    | a lead, on the list or archived              | the lead, and Archive   |
+ * |            |                                              | (Unarchive when it is)  |
+ * | `missing`  | not on the list (never added, or removed)    | the profile and "Add"   |
+ * | `adding`   | being added, as the page showed them         | the lead, at once       |
+ * | `failed`   | the app could not be reached, or it refused  | the reason, "Try again" |
+ * | `outdated` | this extension is not the app's version      | how to update it        |
+ */
 export type Lookup =
 	| { state: "loading" }
-	| { state: "found"; lead: Lead }
+	| {
+			state: "found";
+			/** The lead, as the app has it. */
+			lead: Lead;
+	  }
 	| { state: "missing" }
-	| { state: "adding"; seen: Seen }
+	| {
+			state: "adding";
+			/** The person as their page showed them, sent to the app to add. */
+			seen: Seen;
+	  }
 	| Blocked;
 
-// The state an answer from the app leads to:
-//
-//   failed with "App closed"   → { state: "failed", error: "App closed" }
-//   succeeded with a lead      → { state: "found", lead }
-//   succeeded with null        → { state: "missing" }
+/**
+ * The state an answer from the app leads to:
+ *
+ *   failed with "App closed"   → { state: "failed", error: "App closed" }
+ *   succeeded with a lead      → { state: "found", lead }
+ *   succeeded with null        → { state: "missing" }
+ */
 export function settled(answer: Result<Lead | null>): Lookup {
 	if (answer.errored()) return { state: "failed", error: answer.error().message };
 	const lead = answer.unwrap();
@@ -36,28 +48,47 @@ export function settled(answer: Result<Lead | null>): Lookup {
 	return { state: "found", lead };
 }
 
-// Where the profile stands, once the app has confirmed it works with this extension's version:
-// an extension the app was not built with may misread its answers, so it asks nothing more.
+/**
+ * Where the profile stands, once the app has confirmed it works with this extension's version:
+ * an extension the app was not built with may misread its answers, so it asks nothing more.
+ */
 async function lookUp(profile: string): Promise<Lookup> {
 	const stop = await blocked();
 	if (stop) return stop;
 	return settled(await safe(() => desktop().findLead(profile)));
 }
 
-// Looks the profile up on mount, again on `retry`, and again when the service worker adds it on
-// its own (auto-add, visit.ts); `add` puts it on the list with what `see` reads from the page
-// then. The caller keys its component by profile, so another profile gets a fresh hook rather
-// than a stale answer arriving late.
-export function useLookup(profile: string, see: () => Promise<Seen>) {
+/** The profile looked up: where it stands, and what the panel can do with it (`useLookup`). */
+export type LookedUp = {
+	/** Where the profile stands with the app. */
+	lookup: Lookup;
+	/** Adds the profile as a lead, with what its page shows then. */
+	add: () => Promise<void>;
+	/** Archives the lead (unarchives it, once archived), the card turning at once. */
+	shelve: (lead: Lead) => Promise<void>;
+	/** Looks the profile up again, from the skeleton. */
+	retry: () => Promise<void>;
+};
+
+/**
+ * Looks the profile up on mount, again on `retry`, and again when the service worker adds it on
+ * its own (auto-add, visit.ts); `add` puts it on the list with what `see` reads from the page
+ * then. The caller keys its component by profile, so another profile gets a fresh hook rather
+ * than a stale answer arriving late.
+ */
+export function useLookup(profile: string, see: () => Promise<Seen>): LookedUp {
 	const [lookup, setLookup] = useState<Lookup>({ state: "loading" });
 
+	/** Shows the skeleton, then where the profile stands. */
 	const find = useCallback(async () => {
 		setLookup({ state: "loading" });
 		setLookup(await lookUp(profile));
 	}, [profile]);
 
-	// Optimistic: the profile shows as a lead at once, as the page shows them, while the app adds
-	// it; refused, the card says why, with "Try again".
+	/**
+	 * Optimistic: the profile shows as a lead at once, as the page shows them, while the app adds
+	 * it; refused, the card says why, with "Try again".
+	 */
 	const add = useCallback(async () => {
 		const read = await safe(see);
 		if (read.errored()) return setLookup({ state: "failed", error: read.error().message });
@@ -66,9 +97,11 @@ export function useLookup(profile: string, see: () => Promise<Seen>) {
 		setLookup(settled(await safe(() => desktop().addLead(seen))));
 	}, [see]);
 
-	// Archives the lead found (unarchives it, if it is archived), optimistically: the card turns
-	// at once, then the lead is read again, without the skeleton in between; refused, a toast says
-	// why and the card turns back.
+	/**
+	 * Archives the lead found (unarchives it, if it is archived), optimistically: the card turns
+	 * at once, then the lead is read again, without the skeleton in between; refused, a toast says
+	 * why and the card turns back.
+	 */
 	const shelve = useCallback(
 		async (lead: Lead) => {
 			setLookup({ state: "found", lead: shelved(lead, Date.now()) });
@@ -86,7 +119,7 @@ export function useLookup(profile: string, see: () => Promise<Seen>) {
 		void find();
 	}, [find]);
 
-	// Without the skeleton in between: the card goes straight from "not a lead" to the lead.
+	/** Without the skeleton in between: the card goes straight from "not a lead" to the lead. */
 	useEffect(
 		() =>
 			onLeadAdded((added) => {
@@ -98,16 +131,18 @@ export function useLookup(profile: string, see: () => Promise<Seen>) {
 	return { lookup, add, shelve, retry: find };
 }
 
-// `lead` as putting it aside at `now` leaves it: archived then if on the list, else back on it.
-//
-//   archivedAt null, now 10:00  → archivedAt 10:00
-//   archivedAt 09:00            → archivedAt null
+/**
+ * `lead` as putting it aside at `now` leaves it: archived then if on the list, else back on it.
+ *
+ *   archivedAt null, now 10:00  → archivedAt 10:00
+ *   archivedAt 09:00            → archivedAt null
+ */
 export function shelved(lead: Lead, now: number): Lead {
 	if (lead.archivedAt === null) return { ...lead, archivedAt: now };
 	return { ...lead, archivedAt: null };
 }
 
-// What putting `lead` aside does: archive it from the list, or unarchive it once archived.
+/** What putting `lead` aside does: archive it from the list, or unarchive it once archived. */
 function shelving(lead: Lead): (leadId: string) => Promise<boolean> {
 	if (lead.archivedAt === null) return desktop().archiveLead;
 	return desktop().unarchiveLead;

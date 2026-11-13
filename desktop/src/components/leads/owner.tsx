@@ -6,12 +6,14 @@ import { MemberAvatar } from "@/components/org/avatar";
 import type { Loaded } from "@/hooks/command";
 import { useSaved } from "@/hooks/optimistic/saved";
 
-// Who owns a lead: whose review its activities go to and whose desktop writes its proposals.
-// Their disc, their name on hover and for screen readers; nothing until the members load. For an
-// admin, the disc opens a menu of the org's members to give the lead to (`Reassign`); for anyone
-// else it only shows who.
-//
-//   (OA)   title "Owned by Omar Ali"
+/**
+ * Who owns a lead: whose review its activities go to and whose desktop writes its proposals.
+ * Their disc, their name on hover and for screen readers; nothing until the members load. For an
+ * admin, the disc opens a menu of the org's members to give the lead to (`Reassign`); for anyone
+ * else it only shows who.
+ *
+ *   (OA)   title "Owned by Omar Ali"
+ */
 export function Owner({
 	leadId,
 	ownerId,
@@ -19,18 +21,22 @@ export function Owner({
 	admin,
 	reload,
 }: {
+	/** The lead it shows the owner of. */
 	leadId: string;
+	/** The id of the member who owns it. */
 	ownerId: string;
+	/** The org's members, as loaded. */
 	members: Loaded<Member[]>;
-	// Whether the user is one of the org's admins, who alone may give a lead to another member.
+	/** Whether the user is one of the org's admins, who alone may give a lead to another member. */
 	admin: boolean;
-	// Loads the leads again, settling once it has: what a new owner's disc holds out for.
+	/** Loads the leads again, settling once it has: what a new owner's disc holds out for. */
 	reload: () => Promise<void>;
 }) {
 	if (members.state !== "ready") return null;
-	if (admin) {
+	if (admin)
 		return <Reassign leadId={leadId} ownerId={ownerId} members={members.data} reload={reload} />;
-	}
+
+	/** The owner's disc, for anyone else; nothing for an owner no longer in the org. */
 	const owner = members.data.find((member) => member.userId === ownerId);
 	if (owner === undefined) return null;
 	const owned = `Owned by ${owner.name}`;
@@ -42,25 +48,31 @@ export function Owner({
 	);
 }
 
-// The owner's disc as a menu of the org's members by name, the owner checked: picking another
-// gives them the lead. Optimistic (hooks/optimistic/saved.ts, `useSaved`): their disc shows at once and
-// holds until the leads load again; a refusal toasts, and the reload puts the owner back.
-//
-//   (OA) ← click
-//   ┌──────────────────────┐
-//   │ Give to…             │
-//   │ (JD) Jane Doe        │
-//   │ (OA) Omar Ali     ✓  │
-//   └──────────────────────┘
+/**
+ * The owner's disc as a menu of the org's members by name, the owner checked: picking another
+ * gives them the lead. Optimistic (hooks/optimistic/saved.ts, `useSaved`): their disc shows at
+ * once and holds until the leads load again; a refusal toasts, and the reload puts the owner back.
+ *
+ *   (OA) ← click
+ *   ┌──────────────────────┐
+ *   │ Give to…             │
+ *   │ (JD) Jane Doe        │
+ *   │ (OA) Omar Ali     ✓  │
+ *   └──────────────────────┘
+ */
 function Reassign({
 	leadId,
 	ownerId,
 	members,
 	reload,
 }: {
+	/** The lead it gives. */
 	leadId: string;
+	/** The id of the member who owns it, as loaded. */
 	ownerId: string;
+	/** The org's members, to give it to. */
 	members: Member[];
+	/** Loads the leads again, settling once it has. */
 	reload: () => Promise<void>;
 }) {
 	const [shown, give] = useSaved({
@@ -70,6 +82,7 @@ function Reassign({
 	});
 	const owner = memberOf(members, shown);
 
+	/** Each member by name, with their disc. */
 	const choices = ordered(members, null).map((member) => ({
 		value: member.userId,
 		label: member.name,
@@ -90,22 +103,28 @@ function Reassign({
 	);
 }
 
-// For an admin, once leads are picked: a menu of the org's members to give them all to.
-//
-//   (Assign to… ▾)
-//   ┌──────────────────┐
-//   │ Jane Doe         │
-//   │ Omar Ali         │
-//   └──────────────────┘
+/**
+ * For an admin, once leads are picked: a menu of the org's members to give them all to.
+ *
+ *   (Assign to… ▾)
+ *   ┌──────────────────┐
+ *   │ Jane Doe         │
+ *   │ Omar Ali         │
+ *   └──────────────────┘
+ */
 export function AssignTo({
 	org,
 	members,
 	picked,
 	onAssign,
 }: {
+	/** The org the user is in, whose role says whether they are an admin; null for none. */
 	org: Org | null;
+	/** The org's members, as loaded. */
 	members: Loaded<Member[]>;
+	/** How many leads are picked. */
 	picked: number;
+	/** Gives the picked leads to the member of this id. */
 	onAssign: (owner: string) => void;
 }) {
 	if (org === null || org.role !== "admin") return null;

@@ -3,10 +3,16 @@ import { describe, expect, it } from "vitest";
 import type { Issue, IssueLabel } from "@/api";
 import { changedIssue } from "@/components/issues/changed";
 
+/** The org's "Writing" label, the one `ISSUE` has. */
 const writing: IssueLabel = { id: "writing", name: "Writing", createdAt: 0 };
+
+/** The org's "Hiring" label, put on in place of Writing. */
 const hiring: IssueLabel = { id: "hiring", name: "Hiring", createdAt: 0 };
+
+/** The org's labels, which a change's label ids are read by. */
 const LABELS = [writing, hiring];
 
+/** An issue labelled Writing, carrying out ideas a and b, in no project. */
 const ISSUE: Issue = {
 	id: "i",
 	number: 42,
