@@ -241,7 +241,7 @@ async fn answer(
         Route::RemoveLeads(org) => leads::remove(org, request, call).await,
         Route::ArchiveLeads(org) => leads::archive(org, request, call).await,
         Route::UnarchiveLeads(org) => leads::unarchive(org, request, call).await,
-        Route::AssignLeads(org) => leads::assign(org, request, call).await,
+        Route::AssignLeads(org) => leads::assign_leads(org, request, call).await,
         Route::Lead { org, lead } => leads::show(org, lead, request, call).await,
         Route::Notes { org, lead } => notes::list(org, lead, request, call).await,
         Route::AddNote { org, lead } => notes::add(org, lead, request, call).await,

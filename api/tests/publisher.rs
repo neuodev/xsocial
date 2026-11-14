@@ -267,6 +267,45 @@ fn sends_a_retried_part_as_it_falls_due(test: &Test) {
     assert_eq!(sent[0].body["reactionType"], "PRAISE");
 }
 
+/// A part that failed on a lead given to another member since is cancelled with the lead's
+/// change of hands, and retrying it is refused: it never goes out as the previous owner.
+fn cancels_a_failed_part_of_a_lead_given_to_another(test: &Test) {
+    let (jane, org, post, _) = set_up(test, "refuse-500");
+    let refused_like = test.by(&jane).schedule(
+        &org,
+        &post,
+        "?now=true",
+        json!({ "reaction": "like", "repost": false, "comment": null }),
+    );
+    assert_eq!(
+        refused_like.status,
+        StatusCode::BAD_GATEWAY,
+        "{refused_like:?}"
+    );
+    let jane_schedules = test
+        .by(&jane)
+        .get(&format!("/v1/orgs/{org}/activities/{post}/schedules"));
+    let failed_id = text(&jane_schedules.body["schedules"][0]["id"]);
+    let omar = test.person("omar");
+    let code = test.by(&jane).invite(&org, &test.email("omar"), "member");
+    assert_eq!(test.by(&omar).join(&code).status, StatusCode::OK);
+
+    let reassigned = test.by(&jane).put(
+        &format!("/v1/orgs/{org}/leads/owner"),
+        json!({ "leads": ["https://www.linkedin.com/in/jane-doe"], "owner": omar.id }),
+    );
+    assert_eq!(reassigned.body["assigned"], 1, "{reassigned:?}");
+    assert_eq!(
+        test.by(&jane).parts(&org, &post),
+        parts(&[("reaction", "cancelled")])
+    );
+    let retried = test.by(&jane).post(
+        &format!("/v1/orgs/{org}/schedules/{failed_id}/retry"),
+        json!({}),
+    );
+    assert_eq!(retried.status, StatusCode::CONFLICT, "{retried:?}");
+}
+
 /// When LinkedIn limits the account (429, asking to wait two hours), nothing fails: the part
 /// goes back in the queue, and the member's whole queue, a reply scheduled before it too, is
 /// re-timed from the end of the pause, in order, its gaps doubled (20 minutes at least). While
@@ -575,6 +614,7 @@ fn main() {
         &tests![
             posts_now_as_the_members_connection,
             posts_through_the_next_key_when_publora_refuses_one,
+            cancels_a_failed_part_of_a_lead_given_to_another,
             sends_a_retried_part_as_it_falls_due,
             queues_what_linkedin_limits_after_the_pause,
             rearms_waiting_orgs_on_the_cron_without_sending_early,

@@ -338,9 +338,11 @@ impl Chosen {
 
 /// `PUT /v1/orgs/<org>/leads/owner`: gives leads, each named by its id or its profile, to the
 /// member `owner`, for the org's admins; their activities, the review of them and the writing of
-/// their proposals go with them. How many changed hands: a lead off the list, or the member's
-/// already, does not. A 400 for an owner who is no member of the org, or more than 500 leads.
-pub async fn assign(
+/// their proposals go with them, and the previous owner's waiting engagements on them are
+/// cancelled (models/leads.rs, `assign_leads_to_member`). How many changed hands: a lead off the
+/// list, or the member's already, does not. A 400 for an owner who is no member of the org, or
+/// more than 500 leads.
+pub async fn assign_leads(
     org: &str,
     request: &mut Request,
     call: &Call<'_>,
@@ -349,22 +351,28 @@ pub async fn assign(
     if entered.role != Role::Admin {
         return Err(Refusal::new(403, "Only an org's admins can do this."));
     }
-    let body: ToAssign = http::body(request).await?;
-    if body.leads.len() > MAX_ENTRIES {
+    let leads_to_assign: ToAssign = http::body(request).await?;
+    if leads_to_assign.leads.len() > MAX_ENTRIES {
         return Err(too_many());
     }
-    if call.db.members().role(org, &body.owner).await?.is_none() {
+    let new_owner = leads_to_assign.owner.as_str();
+    if call.db.members().role(org, new_owner).await?.is_none() {
         return Err(Refusal::bad_request(
             "Leads can only go to a member of this org.",
         ));
     }
-    let (ids, urls) = named(body.leads);
-    let assigned = call
+    let (lead_ids, lead_urls) = named(leads_to_assign.leads);
+    let assigned_count = call
         .db
         .leads()
-        .assign(org, &ids, &urls, &body.owner, call.now)
+        .assign_leads_to_member(org, &lead_ids, &lead_urls, new_owner, call.now)
         .await?;
-    Ok(http::json(200, &Assigned { assigned })?)
+    Ok(http::json(
+        200,
+        &Assigned {
+            assigned: assigned_count,
+        },
+    )?)
 }
 
 /// `GET /v1/orgs/<org>/blacklist`: the blacklisted profiles, the latest first.

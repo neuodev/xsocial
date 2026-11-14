@@ -290,8 +290,9 @@ pub async fn count(org: &str, request: &mut Request, call: &Call<'_>) -> Result<
 
 /// `POST /v1/orgs/<org>/schedules/<id>/retry`: sends a failed schedule of the user's again: what
 /// it held is scheduled anew, due now, so it goes out next (paced as everything is). Answers
-/// the user's schedules of its proposal. A 404 for no such schedule of the user's, a 409 for one
-/// that did not fail, whose part is waiting again already, or that they made since.
+/// the user's schedules of its proposal. A 404 for no such schedule of the user's, a 403 for one
+/// on a lead given to another member since, a 409 for one that did not fail, whose part is
+/// waiting again already, or that they made since.
 pub async fn retry(
     org: &str,
     id: &str,
@@ -304,6 +305,19 @@ pub async fn retry(
         return Err(Refusal::new(
             409,
             "Only a schedule that failed can be retried.",
+        ));
+    }
+    // A lead given to another member since is theirs to engage on, as themselves.
+    let proposal = call
+        .db
+        .proposals()
+        .get(org, &schedule.proposal_id)
+        .await?
+        .ok_or_else(Refusal::not_found)?;
+    if proposal.owner_id != entered.user {
+        return Err(Refusal::new(
+            403,
+            "This lead is another member's now: they engage on it as themselves.",
         ));
     }
     let again = random::id()?;
