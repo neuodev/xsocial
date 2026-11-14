@@ -65,20 +65,14 @@ fn lists_the_channels_publora_has(test: &Test) {
 
     // Once as the key was saved, its accounts read (src/socials.rs), then once each listing.
     assert_eq!(test.by(&jane).get(&channels_path).status, StatusCode::OK);
-    let requests_sent: Vec<String> = test
-        .api
-        .publora
-        .sent_with(channels_key)
-        .iter()
-        .map(|sent| format!("{} {}", sent.method, sent.path))
-        .collect();
     assert_eq!(
-        requests_sent,
-        [
-            "GET platform-connections",
-            "GET platform-connections",
-            "GET platform-connections"
-        ]
+        test.api.publora.connections_read_with(channels_key),
+        3,
+        "as saved, then each listing"
+    );
+    assert!(
+        test.api.publora.sent_with(channels_key).is_empty(),
+        "nothing else"
     );
 
     assert_eq!(

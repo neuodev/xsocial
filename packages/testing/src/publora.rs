@@ -111,18 +111,34 @@ impl Publora {
     }
 
     /// What was sent with `key`, in the order it came: the posts, media and engagements, without
-    /// the webhook the API registers (or deletes) whenever a key is saved (src/events.rs), which
-    /// no test of what was posted asked for, and [`Publora::webhooks_with`] shows instead. Saving
-    /// a key, then reacting: `["POST linkedin-reactions"]`, not `["POST webhooks", …]`.
+    /// what the API asks whenever a key is saved, which no test of what was posted asked for: the
+    /// webhook it registers (or deletes; src/events.rs), which [`Publora::webhooks_with`] shows,
+    /// and the accounts it reads (src/socials.rs), which [`Publora::connections_read_with`]
+    /// counts. Saving a key, then reacting: `["POST linkedin-reactions"]`, not `["POST webhooks",
+    /// "GET platform-connections", …]`.
     pub fn sent_with(&self, key: &str) -> Vec<Sent> {
         self.state
             .sent
             .lock()
             .expect("the requests are readable")
             .iter()
-            .filter(|(with, sent)| with == key && !sent.path.starts_with("webhooks"))
+            .filter(|(with, sent)| {
+                with == key && !sent.path.starts_with("webhooks") && !is_connections_read(sent)
+            })
             .map(|(_, sent)| sent.clone())
             .collect()
+    }
+
+    /// How many times `key`'s accounts were read (`GET platform-connections`): as the key was
+    /// saved, and as the API read them again (the channels, a sync).
+    pub fn connections_read_with(&self, key: &str) -> usize {
+        self.state
+            .sent
+            .lock()
+            .expect("the requests are readable")
+            .iter()
+            .filter(|(with, sent)| with == key && is_connections_read(sent))
+            .count()
     }
 
     /// The webhooks registered with `key` and not deleted, in the order they came.
@@ -218,6 +234,11 @@ fn answer(stream: TcpStream, state: &State) {
         answer.len()
     );
     let _ = (&stream).write_all(response.as_bytes());
+}
+
+/// Whether `sent` reads its key's accounts: `GET platform-connections`.
+fn is_connections_read(sent: &Sent) -> bool {
+    sent.method == "GET" && sent.path == "platform-connections"
 }
 
 /// The key that reaches Tom as well as Jane holds this: "sk_pub_agency_1".
