@@ -71,6 +71,7 @@ use crate::remote::analytics::LeadDay;
 use crate::uploads::{self, FileToSend, Filed, SentFile, Text};
 // The entries of a pasted list of profiles, split as the API splits them (packages/core).
 use crate::models::images::Attached;
+use crate::models::keys::{AddedKey, KeyChange, PubloraKey};
 use crate::models::links::Link;
 use crate::models::messages::{Attachment, AttachmentRef, Message, PageRef, Role};
 use crate::models::notes::Note;
@@ -83,6 +84,7 @@ use crate::models::scrapes::Scrape;
 use crate::models::settings::{
     Effort, ImportanceLevels, Model, check_apify_token, check_daily_limit, check_run_budget,
 };
+use crate::models::socials::{AccountFilter, PubloraAccount};
 use crate::models::tags::{self, Tag};
 use crate::models::viewings::ProfileView;
 use crate::monitor::{Monitor, NotStarted};
@@ -1752,13 +1754,96 @@ impl AppState {
     /// Either way the LinkedIn connection to comment as is cleared too, for the user to choose
     /// it among the new key's connections.
     pub async fn set_publora_key(&self, key: &str) -> Result<(), Error> {
-        let key = key.trim();
-        if key.contains("://") || key.chars().any(char::is_whitespace) {
-            return Err(Error(
-                "that does not look like a Publora API key: copy it from app.publora.com, under Settings, then API".to_string(),
-            ));
+        let trimmed_key = key.trim();
+        if let Some(problem) = publora_key_problem(trimmed_key) {
+            return Err(Error(problem.to_string()));
         }
-        self.set_secret("publora-key", key).await
+        self.set_secret("publora-key", trimmed_key).await
+    }
+
+    /// The org's Publora keys (docs/publora.md, §2), in the order they were brought, each only
+    /// as its hint: whether it publishes the org's posts, how it stood at its last sync.
+    pub async fn publora_keys(&self) -> Result<Vec<PubloraKey>, Error> {
+        self.account.remote()?.publora_keys().await
+    }
+
+    /// Brings the Publora key `value` into the org as `name` (admins only): the org's first one
+    /// publishes, and its accounts are read at once. It, and the org's keys of the same value;
+    /// the window is told.
+    pub async fn add_publora_key(&self, name: &str, value: &str) -> Result<AddedKey, Error> {
+        let trimmed_value = value.trim();
+        if let Some(problem) = publora_key_problem(trimmed_value) {
+            return Err(Error(problem.to_string()));
+        }
+        let added_key = self
+            .account
+            .remote()?
+            .add_publora_key(name, trimmed_value)
+            .await?;
+        (self.notify)(&[Topic::Settings]);
+        Ok(added_key)
+    }
+
+    /// Renames the org's key `id`, replaces its value, or makes it the one the org's posts go out
+    /// through, as `change` says (admins only); the key as it is then. The window is told.
+    pub async fn update_publora_key(
+        &self,
+        id: &str,
+        change: &KeyChange,
+    ) -> Result<PubloraKey, Error> {
+        if let Some(problem) = change.key.as_deref().and_then(publora_key_problem) {
+            return Err(Error(problem.to_string()));
+        }
+        let updated_key = self
+            .account
+            .remote()?
+            .update_publora_key(id, change)
+            .await?;
+        (self.notify)(&[Topic::Settings, Topic::Channels]);
+        Ok(updated_key)
+    }
+
+    /// Removes the org's key `id` (admins only); false when it had none such. Its accounts stay,
+    /// reached by the org's other keys or by none. The window is told.
+    pub async fn delete_publora_key(&self, id: &str) -> Result<bool, Error> {
+        let deleted = self.account.remote()?.delete_publora_key(id).await?;
+        (self.notify)(&[Topic::Settings, Topic::Channels]);
+        Ok(deleted)
+    }
+
+    /// Reads the org's key `id`'s accounts from its Publora now; the key as its sync left it
+    /// (`refused` when Publora refused it). The window is told.
+    pub async fn sync_publora_key(&self, id: &str) -> Result<PubloraKey, Error> {
+        let synced_key = self.account.remote()?.sync_publora_key(id).await?;
+        (self.notify)(&[Topic::Settings]);
+        Ok(synced_key)
+    }
+
+    /// The org's social accounts (docs/publora.md, §3): every one its keys reach, once however
+    /// many keys reach it, by name, as `filter` narrows them, each with whose it is.
+    pub async fn publora_accounts(
+        &self,
+        filter: &AccountFilter,
+    ) -> Result<Vec<PubloraAccount>, Error> {
+        self.account.remote()?.publora_accounts(filter).await
+    }
+
+    /// Makes `owner` whose the org's account `id` is: the org (its pages) or a member (their own
+    /// profile), or nobody's for `None`. An admin sets any; a member only takes an account
+    /// nobody has as their own, or lets theirs go. The account, with its owner; the window is
+    /// told, its channels too (an account's owner is its channel's).
+    pub async fn set_publora_account_owner(
+        &self,
+        id: &str,
+        owner: Option<&Owner>,
+    ) -> Result<PubloraAccount, Error> {
+        let owned_account = self
+            .account
+            .remote()?
+            .set_publora_account_owner(id, owner)
+            .await?;
+        (self.notify)(&[Topic::Settings, Topic::Channels]);
+        Ok(owned_account)
     }
 
     /// The LinkedIn accounts connected to the user's Publora account, to choose which one
@@ -2914,6 +2999,21 @@ fn by_hand_refusal(made: &ByHand) -> &'static str {
     }
 }
 
+/// Why `key` (trimmed) is plainly no Publora API key, or `None` when it may be one: a link, or
+/// words with spaces between, were pasted in its place.
+///
+/// | key                                  | problem                    |
+/// | ------------------------------------ | -------------------------- |
+/// | `sk_pub_4bWn…5m`                     | none                       |
+/// | `https://app.publora.com/settings`   | "that does not look like…" |
+/// | `my publora key`                     | "that does not look like…" |
+fn publora_key_problem(key: &str) -> Option<&'static str> {
+    let pasted_otherwise = key.contains("://") || key.chars().any(char::is_whitespace);
+    pasted_otherwise.then_some(
+        "that does not look like a Publora API key: copy it from app.publora.com, under Settings, then API",
+    )
+}
+
 // The local date of a moment in milliseconds, for grouping usage by day. A moment out of
 // chrono's range (none the database holds) reads as 1970-01-01.
 fn local_date(ms: i64) -> NaiveDate {
@@ -3047,6 +3147,14 @@ pub mod tests {
     use crate::models::proposals::Reaction;
     use crate::models::scrapes::Source;
     use crate::vault::Saved;
+
+    // `publora_key_problem`'s table, row by row.
+    #[test]
+    fn refuses_a_link_or_words_in_place_of_a_publora_key() {
+        assert_eq!(publora_key_problem("sk_pub_4bWnbAWu5m"), None);
+        assert!(publora_key_problem("https://app.publora.com/settings").is_some());
+        assert!(publora_key_problem("my publora key").is_some());
+    }
 
     /// An app over a fresh in-memory database, counting how often the window was told to
     /// refresh, with a login item that only records what it was set to; someone is signed in.

@@ -19,6 +19,7 @@ mod github;
 mod issues;
 mod projects;
 mod publications;
+mod publora;
 mod pulls;
 mod refs;
 mod skills;
@@ -202,6 +203,7 @@ const BACK_UP_FIRST: &str = "Xsocial is moving this computer's data to the cloud
 /// | `annotations_router()` | the highlights and comments on PRs' lines (mcp/annotations.rs) |
 /// | `companies_router()` | the companies followed and their leads (mcp/companies.rs)  |
 /// | `tagging_router()` | the lead tags and company tags, and tagging (mcp/tagging.rs) |
+/// | `publora_router()` | the org's Publora keys and the accounts they reach (mcp/publora.rs) |
 /// | `page_router()`   | reading the page the user shared from Chrome (src/page.rs)  |
 /// | `chat_router()`    | chatting with the Xsocial agent (src/assistant.rs)          |
 ///
@@ -1136,6 +1138,7 @@ impl Server {
                 + Self::annotations_router()
                 + Self::companies_router()
                 + Self::tagging_router()
+                + Self::publora_router()
                 + Self::page_router(),
             extension_router: Self::tool_router()
                 + Self::content_router()
@@ -1151,6 +1154,7 @@ impl Server {
                 + Self::annotations_router()
                 + Self::companies_router()
                 + Self::tagging_router()
+                + Self::publora_router()
                 + Self::page_router()
                 + Self::chat_router(),
         }
@@ -3323,7 +3327,8 @@ mod tests {
             + Server::pulls_router()
             + Server::annotations_router()
             + Server::companies_router()
-            + Server::tagging_router())
+            + Server::tagging_router()
+            + Server::publora_router())
         .list_all()
         .into_iter()
         .map(|tool| tool.name.to_string())
@@ -3422,6 +3427,13 @@ mod tests {
             "remove_subject_tag",
             "set_lead_tags",
             "set_company_tags",
+            "list_publora_keys",
+            "add_publora_key",
+            "update_publora_key",
+            "remove_publora_key",
+            "sync_publora_key",
+            "list_publora_accounts",
+            "set_publora_account_owner",
             "list_issue_labels",
             "add_issue_label",
             "rename_issue_label",
@@ -3589,6 +3601,7 @@ mod tests {
             + Server::annotations_router()
             + Server::companies_router()
             + Server::tagging_router()
+            + Server::publora_router()
             + Server::page_router()
             + Server::chat_router();
 
