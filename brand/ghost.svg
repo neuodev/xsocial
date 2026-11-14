@@ -1,22 +1,14 @@
-<svg xmlns="http://www.w3.org/2000/svg" width="348" height="300" viewBox="86 30 348 300" role="img" aria-label="Xsocial mark, outlined">
+<svg xmlns="http://www.w3.org/2000/svg" width="306" height="316" viewBox="-2 -2 76.858 79.284" role="img" aria-label="Xsocial mark, outlined">
+  <!-- The mark's own edge as a hairline (0.35 units, about 1.4px at this size), fading out from
+       45% of its height to nothing at its foot; `GhostMark` in packages/ui/src/logo.tsx. -->
   <defs>
     <linearGradient id="xs-fade" x1="0" y1="0" x2="0" y2="1">
       <stop offset="0.45" stop-color="#fff"/>
       <stop offset="1" stop-color="#fff" stop-opacity="0"/>
     </linearGradient>
-    <mask id="xs-fade-mask" maskUnits="userSpaceOnUse" x="86" y="30" width="348" height="300">
-      <rect x="86" y="30" width="348" height="300" fill="url(#xs-fade)"/>
-    </mask>
-    <mask id="xs-outline" maskUnits="userSpaceOnUse" x="86" y="30" width="348" height="300">
-      <g fill="none" stroke-linecap="round" stroke-linejoin="round">
-        <path d="M122,66 L226,180 L122,294" stroke="#fff" stroke-width="56"/>
-        <path d="M122,66 L226,180 L122,294" stroke="#000" stroke-width="53"/>
-        <path d="M398,66 Q322,156 294,180 Q322,204 398,294" stroke="#fff" stroke-width="56"/>
-        <path d="M398,66 Q322,156 294,180 Q322,204 398,294" stroke="#000" stroke-width="53"/>
-      </g>
+    <mask id="xs-fade-mask" maskUnits="userSpaceOnUse" x="-2" y="-2" width="76.858" height="79.284">
+      <rect x="-2" y="-2" width="76.858" height="79.284" fill="url(#xs-fade)"/>
     </mask>
   </defs>
-  <g mask="url(#xs-fade-mask)">
-    <rect x="86" y="30" width="348" height="300" fill="#2c2c2c" mask="url(#xs-outline)"/>
-  </g>
+  <path d="M1.715 3.583A3.9 3.9 0 0 0 0.67 8.999L17.089 33.272A7.8 7.8 0 0 1 17.089 42.012L0.67 66.285A3.9 3.9 0 0 0 1.715 71.701L6.022 74.614A3.9 3.9 0 0 0 11.437 73.569L27.857 49.296A20.8 20.8 0 0 0 27.857 25.988L11.437 1.715A3.9 3.9 0 0 0 6.022 0.67ZM66.836 0.67A3.9 3.9 0 0 0 61.421 1.715L45.001 25.988A20.8 20.8 0 0 0 45.001 49.296L61.421 73.569A3.9 3.9 0 0 0 66.836 74.614L71.143 71.701A3.9 3.9 0 0 0 72.188 66.285L55.769 42.012A7.8 7.8 0 0 1 55.769 33.272L72.188 8.999A3.9 3.9 0 0 0 71.143 3.583Z" fill="none" stroke="#2c2c2c" stroke-width="0.35" mask="url(#xs-fade-mask)"/>
 </svg>

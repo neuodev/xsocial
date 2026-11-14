@@ -4,7 +4,7 @@
 	     on a blue tile ruled with a fine grid (in the manner of Zed's). The geometry is the
 	     installed app's (../icon.svg), on
 	     Apple's grid: an 824px rounded tile, centred on a transparent 1024px canvas, holding the
-	     mark at 62.5% of the tile's width (x 254.5, y 276.9, scale 6.245; the sums are there).
+	     mark at 62.5% of the tile's height (x 262.8, y 254.5, scale 6.841; the sums are there).
 
 	     The tile: royal blue (#2F6BFF at the top to #1A47D9 at the bottom), ruled every 51.5px
 	     (16 squares across the 824px tile) with 2px lines of white at 12%, and a faint grain so
@@ -40,7 +40,7 @@
 		<rect x="100" y="100" width="824" height="824" fill="url(#grid)"/>
 		<rect x="100" y="100" width="824" height="824" filter="url(#grain)"/>
 	</g>
-	<g transform="translate(254.5 276.9) scale(6.245)" filter="url(#lift)">
-		<path fill="url(#glass)" stroke="#ffffff" stroke-opacity="0.95" stroke-width="0.4" stroke-linejoin="round" d="M10.768 0L36.231 37.642L10.768 75.284L0 68L20.536 37.642L0 7.284ZM71.695 0L46.232 37.642L71.695 75.284L82.463 68L61.927 37.642L82.463 7.284Z"/>
+	<g transform="translate(262.8 254.5) scale(6.841)" filter="url(#lift)">
+		<path fill="url(#glass)" stroke="#ffffff" stroke-opacity="0.95" stroke-width="0.37" stroke-linejoin="round" d="M1.715 3.583A3.9 3.9 0 0 0 0.67 8.999L17.089 33.272A7.8 7.8 0 0 1 17.089 42.012L0.67 66.285A3.9 3.9 0 0 0 1.715 71.701L6.022 74.614A3.9 3.9 0 0 0 11.437 73.569L27.857 49.296A20.8 20.8 0 0 0 27.857 25.988L11.437 1.715A3.9 3.9 0 0 0 6.022 0.67ZM66.836 0.67A3.9 3.9 0 0 0 61.421 1.715L45.001 25.988A20.8 20.8 0 0 0 45.001 49.296L61.421 73.569A3.9 3.9 0 0 0 66.836 74.614L71.143 71.701A3.9 3.9 0 0 0 72.188 66.285L55.769 42.012A7.8 7.8 0 0 1 55.769 33.272L72.188 8.999A3.9 3.9 0 0 0 71.143 3.583Z"/>
 	</g>
 </svg>

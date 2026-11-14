@@ -311,7 +311,7 @@ function PageStart({
 function Over({ subject, pending }: { subject: Subject; pending: Outgoing | null }) {
 	if (pending !== null) return <Pending pending={pending} count={0} />;
 	if (subject.proposalId !== null) return <SubjectCard subject={subject} />;
-	return <GhostMark className="mx-auto -mb-26 h-auto w-80 max-w-full" />;
+	return <GhostMark className="mx-auto -mb-26 h-auto w-66 max-w-full" />;
 }
 
 // The examples under the box, as cards; none on a chat about something, which has its own
