@@ -65,7 +65,7 @@ export function Employers({ leadId }: { leadId: LeadId }) {
 	const choices: Choice[] = companies.map((company) => ({
 		value: company.id,
 		label: companyName(company),
-		icon: <Avatar label={companyName(company)} url={company.logoUrl} size="xs" />,
+		icon: <Avatar label={companyName(company)} url={company.logoUrl} size="xs" shape="square" />,
 	}));
 	return (
 		<PropertySet

@@ -203,7 +203,7 @@ function Overview({ company }: { company: Company }) {
 	const name = companyName(company);
 	return (
 		<section aria-label="About the company" className="flex flex-col gap-3">
-			<Avatar label={name} url={company.logoUrl} size="lg" />
+			<Avatar label={name} url={company.logoUrl} size="lg" shape="square" />
 			<h1 dir="auto" className="text-heading-lg text-ink">
 				{name}
 			</h1>
