@@ -39,10 +39,8 @@ use crate::collection::{bundle_key, item_key};
 use crate::models::Db;
 use crate::models::engagements::Made;
 use crate::models::schedules::Schedule;
-use crate::models::settings::Secret;
 use crate::publora::Publora;
 use crate::random;
-use crate::settings::place;
 
 /// How long a part may be `sending` before it is taken to be cut short: Publora takes at most a
 /// minute a request, and a reaction takes three at most.
@@ -284,17 +282,18 @@ impl Publisher<'_> {
         Ok(key?.map(|key| Publora::new(self.publora_url, key)))
     }
 
-    /// The org's Publora key, unsealed; `None` until an admin sets it.
+    /// The org's publishing Publora key (docs/publora.md, §2), unsealed under its own place;
+    /// `None` until the org has one.
     pub async fn key(&self, org: &str) -> worker::Result<Option<String>> {
-        let Some(sealed) = self.db.settings().secret(org, Secret::PubloraKey).await? else {
+        let Some(publishing_key) = self.db.keys().find_publishing(org).await? else {
             return Ok(None);
         };
         let cipher = Cipher::new(self.secrets_key)
             .map_err(|error| worker::Error::RustError(error.to_string()))?;
-        let key = cipher
-            .open(&sealed.sealed, &place(org, Secret::PubloraKey))
+        let publishing_value = cipher
+            .open(&publishing_key.sealed, &publishing_key.place)
             .map_err(|error| worker::Error::RustError(error.to_string()))?;
-        Ok(Some(key))
+        Ok(Some(publishing_value))
     }
 
     /// When `member` of `org` may next send, from `now` on, as [`allowed_from`] reads their pace,

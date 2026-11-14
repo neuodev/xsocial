@@ -131,6 +131,10 @@
 //! POST   /v1/orgs/<org>/schedules/<id>/cancel cancel one still waiting          (its member)
 //! POST   /v1/orgs/<org>/schedules/cancel      cancel one's waiting ones at once (all, or by id)
 //! GET    /v1/orgs/<org>/publora/connections   the LinkedIn accounts to send as
+//! GET    /v1/orgs/<org>/publora/keys          its Publora keys
+//! POST   /v1/orgs/<org>/publora/keys          bring one                         (admins)
+//! PUT    /v1/orgs/<org>/publora/keys/<id>     rename, replace or publish through one (admins)
+//! DELETE /v1/orgs/<org>/publora/keys/<id>     remove one                        (admins)
 //!
 //! GET    /v1/orgs/<org>/channels              its channels, read from Publora
 //! GET    /v1/orgs/<org>/channels/<id>/stats   one's followers and totals, read from Publora
@@ -667,6 +671,16 @@ pub enum Route<'a> {
     },
     CancelSchedules(&'a str),
     PubloraConnections(&'a str),
+    PubloraKeys(&'a str),
+    AddPubloraKey(&'a str),
+    UpdatePubloraKey {
+        org: &'a str,
+        key: &'a str,
+    },
+    DeletePubloraKey {
+        org: &'a str,
+        key: &'a str,
+    },
 
     Channels(&'a str),
     ChannelStats {
@@ -1436,6 +1450,14 @@ pub fn route<'a>(method: &Method, path: &'a str) -> Routed<'a> {
         ["v1", "orgs", org, "publora", "connections"] => {
             to(&[(Method::Get, Route::PubloraConnections(org))])
         }
+        ["v1", "orgs", org, "publora", "keys"] => to(&[
+            (Method::Get, Route::PubloraKeys(org)),
+            (Method::Post, Route::AddPubloraKey(org)),
+        ]),
+        ["v1", "orgs", org, "publora", "keys", key] => to(&[
+            (Method::Put, Route::UpdatePubloraKey { org, key }),
+            (Method::Delete, Route::DeletePubloraKey { org, key }),
+        ]),
 
         ["v1", "orgs", org, "channels"] => to(&[(Method::Get, Route::Channels(org))]),
         ["v1", "orgs", org, "channels", channel, "stats"] => {
@@ -3137,6 +3159,26 @@ mod tests {
                 Method::Get,
                 "/v1/orgs/o/publora/connections",
                 Route::PubloraConnections("o"),
+            ),
+            (
+                Method::Get,
+                "/v1/orgs/o/publora/keys",
+                Route::PubloraKeys("o"),
+            ),
+            (
+                Method::Post,
+                "/v1/orgs/o/publora/keys",
+                Route::AddPubloraKey("o"),
+            ),
+            (
+                Method::Put,
+                "/v1/orgs/o/publora/keys/k",
+                Route::UpdatePubloraKey { org: "o", key: "k" },
+            ),
+            (
+                Method::Delete,
+                "/v1/orgs/o/publora/keys/k",
+                Route::DeletePubloraKey { org: "o", key: "k" },
             ),
             (Method::Get, "/v1/orgs/o/channels", Route::Channels("o")),
             (

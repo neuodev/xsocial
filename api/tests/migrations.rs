@@ -181,6 +181,7 @@ fn applies_every_migration_to_an_empty_database() {
         "lead_tag_links",
         "company_tag_links",
         "company_lookups",
+        "publora_keys",
     ] {
         assert_eq!(count(&db, table), 0, "{table}");
     }
@@ -1326,14 +1327,12 @@ fn set_secret(db: &Connection, name: &str) -> rusqlite::Result<usize> {
 }
 
 #[test]
-fn keeps_only_the_three_secrets_of_an_org() {
+fn keeps_one_of_each_secret_an_org() {
     let db = with_jane_at_acme();
 
     assert!(set_secret(&db, "apify-token").is_ok());
-    assert!(set_secret(&db, "publora-key").is_ok());
     assert!(set_secret(&db, "github-token").is_ok());
     assert!(set_secret(&db, "apify-token").is_err(), "one of each");
-    assert!(set_secret(&db, "stripe-key").is_err());
 }
 
 #[test]
@@ -1347,10 +1346,12 @@ fn keeps_the_secrets_through_0035_and_gone_with_their_org() {
 
     migrate(&db, |name| name >= "0035");
 
-    assert_eq!(count(&db, "org_secrets"), 2);
+    assert_eq!(count(&db, "org_secrets"), 1, "the Apify token");
+    assert_eq!(count(&db, "publora_keys"), 1, "the Publora key, moved");
     db.execute("DELETE FROM orgs WHERE id = 'acme'", [])
         .unwrap();
     assert_eq!(count(&db, "org_secrets"), 0);
+    assert_eq!(count(&db, "publora_keys"), 0);
 }
 
 #[test]
@@ -3718,4 +3719,84 @@ fn tags_a_lead_and_a_company_with_their_own_orgs_tags_until_either_goes() {
         0,
         "the company's links go with it"
     );
+}
+
+// --- publora_keys ----------------------------------------------------------------------------
+
+/// Keeps a Publora key of Acme's named `name`, brought by Jane, publishing or not.
+fn add_key(db: &Connection, id: &str, name: &str, publishes: bool) -> rusqlite::Result<usize> {
+    db.execute(
+        "INSERT INTO publora_keys (id, org_id, name, sealed, hint, place, publishes, created_by,
+                                   created_at, updated_at)
+         VALUES (?1, 'acme', ?2, 'c2VhbGVk', '…1234', 'acme:publora-key:' || ?1, ?3, 'jane', 1, 1)",
+        params![id, name, publishes],
+    )
+}
+
+#[test]
+fn moves_the_orgs_one_key_in_as_its_publishing_key_sealed_as_it_was() {
+    let db = empty();
+    migrate(&db, |name| name < "0055");
+    add_user(&db, "jane", "jane@example.com").unwrap();
+    add_org(&db, "acme", "Acme").unwrap();
+    add_member(&db, "acme", "jane", "admin").unwrap();
+    set_secret(&db, "publora-key").unwrap();
+    set_secret(&db, "github-token").unwrap();
+
+    migrate(&db, |name| name >= "0055");
+
+    let moved_key: (String, String, String, String, i64, String) = db
+        .query_row(
+            "SELECT id, name, sealed, place, publishes, created_by FROM publora_keys",
+            [],
+            |row| {
+                Ok((
+                    row.get(0)?,
+                    row.get(1)?,
+                    row.get(2)?,
+                    row.get(3)?,
+                    row.get(4)?,
+                    row.get(5)?,
+                ))
+            },
+        )
+        .unwrap();
+    let (id, name, sealed, place, publishes, by) = moved_key;
+    // A version 4 UUID: "0d6b0e8e-6b5a-4f6e-9a54-3c1f2d7e8b90".
+    assert_eq!(id.len(), 36);
+    assert_eq!(id.chars().nth(14), Some('4'));
+    assert_eq!(name, "Publora");
+    assert_eq!(sealed, "c2VhbGVk", "sealed as it was");
+    assert_eq!(place, "acme:publora-key", "bound where it was");
+    assert_eq!(publishes, 1);
+    assert_eq!(by, "jane");
+    assert_eq!(count(&db, "org_secrets"), 1, "the GitHub token stays");
+}
+
+#[test]
+fn keeps_one_publishing_key_an_org() {
+    let db = with_jane_at_acme();
+
+    assert!(add_key(&db, "k1", "Acme", true).is_ok());
+    assert!(
+        add_key(&db, "k2", "Agency", true).is_err(),
+        "one publishing key"
+    );
+    assert!(add_key(&db, "k2", "Agency", false).is_ok());
+}
+
+#[test]
+fn names_a_key_once_per_org_whatever_its_case_and_goes_with_it() {
+    let db = with_jane_at_acme();
+
+    assert!(add_key(&db, "k1", "Agency", false).is_ok());
+    assert!(add_key(&db, "k2", "AGENCY", false).is_err(), "once");
+    assert!(
+        add_key(&db, "k2", "Agency 2", false).is_ok(),
+        "the same key, under another name"
+    );
+
+    db.execute("DELETE FROM orgs WHERE id = 'acme'", [])
+        .unwrap();
+    assert_eq!(count(&db, "publora_keys"), 0);
 }

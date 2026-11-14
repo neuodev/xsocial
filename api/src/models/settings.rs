@@ -101,12 +101,13 @@ impl Default for MemberSettings {
 /// The time zone a member is in until their desktop says: UTC.
 const UTC: &str = "UTC";
 
-/// One of the org's secrets, by its name in the table.
+/// One of the org's secrets, by its name in the table: the only names `org_secrets` holds, as
+/// the API writes them (its CHECK gone since 0055). Publora keys are their own table's
+/// (models/keys.rs).
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Deserialize)]
 #[serde(rename_all = "kebab-case")]
 pub enum Secret {
     ApifyToken,
-    PubloraKey,
     /// The token the API reads the org's GitHub repositories with (src/github.rs).
     GithubToken,
 }
@@ -115,7 +116,6 @@ impl Secret {
     pub fn as_str(self) -> &'static str {
         match self {
             Secret::ApifyToken => "apify-token",
-            Secret::PubloraKey => "publora-key",
             Secret::GithubToken => "github-token",
         }
     }

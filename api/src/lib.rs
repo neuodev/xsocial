@@ -35,6 +35,7 @@ mod http;
 mod imports;
 mod insights;
 mod issues;
+mod keys;
 mod knowledge;
 mod leads;
 mod metrics;
@@ -385,6 +386,10 @@ async fn answer(
         }
         Route::CancelSchedules(org) => schedules::cancel_many(org, request, call).await,
         Route::PubloraConnections(org) => schedules::connections(org, request, call).await,
+        Route::PubloraKeys(org) => keys::list_keys(org, request, call).await,
+        Route::AddPubloraKey(org) => keys::add_key(org, request, call).await,
+        Route::UpdatePubloraKey { org, key } => keys::update_key(org, key, request, call).await,
+        Route::DeletePubloraKey { org, key } => keys::delete_key(org, key, request, call).await,
 
         Route::Channels(org) => channels::list(org, request, call).await,
         Route::ChannelStats { org, channel } => metrics::channel(org, channel, request, call).await,

@@ -147,6 +147,10 @@ name = "settings"
 harness = false
 
 [[test]]
+name = "keys"
+harness = false
+
+[[test]]
 name = "analytics"
 harness = false
 
