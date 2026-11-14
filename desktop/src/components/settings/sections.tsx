@@ -7,6 +7,7 @@ export const SECTIONS = [
 	"org",
 	"collection",
 	"publishing",
+	"publora",
 	"ai",
 	"skills",
 	"github",

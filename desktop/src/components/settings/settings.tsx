@@ -27,6 +27,7 @@ import { Knowledge } from "@/components/settings/knowledge";
 import { Logs } from "@/components/settings/logs";
 import { Priority } from "@/components/settings/priority";
 import { Publishing } from "@/components/settings/publishing";
+import { Publora } from "@/components/settings/publora";
 import { Secret } from "@/components/settings/secret";
 import { Section } from "@/components/settings/sections";
 import { Skills } from "@/components/settings/skills/skills";
@@ -43,6 +44,7 @@ import { useSaved } from "@/hooks/optimistic/saved";
  *   Org         the org: its members, who its new leads go to, its invitations
  *   Collection  the Apify token, whether runs happen at the scheduled times, what they may spend
  *   Publishing  publishing through Publora, reacting and reposting on their own
+ *   Publora     the org's Publora keys and the social accounts they reach, whose each is
  *   AI          what the AI engine knows about the user (their instructions, what makes an
  *               activity important, their tags, their material) and the engine itself
  *   Skills      the org's skills, which the agent and the writer follow for one kind of task
@@ -90,6 +92,9 @@ export function Settings({
 				<WithStatus status={status}>
 					{(loaded) => <Publishing status={loaded} onChanged={onChanged} />}
 				</WithStatus>
+			</Section>
+			<Section section="publora" open={open}>
+				<Publora account={account} />
 			</Section>
 			<Section section="ai" open={open}>
 				<Instructions />

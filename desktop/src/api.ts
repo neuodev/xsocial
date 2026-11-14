@@ -47,6 +47,7 @@ import {
 	type OrgId,
 	OrgIdSchema,
 	PLATFORMS,
+	type Platform,
 	PresenceSchema,
 	type ProjectId,
 	ProjectIdSchema,
@@ -55,6 +56,10 @@ import {
 	ProposalPageSchema,
 	ProposalSchema,
 	type ProposalStatus,
+	type PubloraAccountId,
+	PubloraAccountIdSchema,
+	type PubloraKeyId,
+	PubloraKeyIdSchema,
 	type ReferableKind,
 	ReferencePageSchema,
 	type RefId,
@@ -645,6 +650,65 @@ const ChannelSchema = z.strictObject({
 });
 
 export type Channel = z.infer<typeof ChannelSchema>;
+
+/**
+ * One of the org's Publora keys (`PubloraKey` in src-tauri/src/models/keys.rs): never its value,
+ * only its hint; whether the org's posts go out through it, how it stood at its last sync.
+ */
+const PubloraKeySchema = z.strictObject({
+	id: PubloraKeyIdSchema,
+	/** What the org calls it: "Agency". */
+	name: z.string(),
+	/** Its first 12 and last 4 characters, the middle hidden: "sk_pub_4bWn…P6". */
+	hint: z.string(),
+	/** Whether the org's posts live in its Publora: one key at most. */
+	publishes: z.boolean(),
+	/** `refused` when Publora refused it at its last sync: its value to be saved again. */
+	status: z.enum(["working", "refused"]),
+	/** When its accounts were last read from Publora; null before its first sync. */
+	syncedAt: z.number().nullable(),
+	createdBy: UserIdSchema,
+	createdAt: z.number(),
+	updatedAt: z.number(),
+});
+
+export type PubloraKey = z.infer<typeof PubloraKeySchema>;
+
+/** What bringing a key answers: it, and the org's keys of the same value. */
+const AddedKeySchema = z.strictObject({
+	key: PubloraKeySchema,
+	sameAs: z.array(PubloraKeySchema),
+});
+
+export type AddedKey = z.infer<typeof AddedKeySchema>;
+
+/** A change to a key (`KeyChange` in src-tauri/src/models/keys.rs), each part left out kept. */
+export type KeyChange = { name?: string; key?: string; publishes?: true };
+
+/**
+ * One of the org's social accounts (`PubloraAccount` in src-tauri/src/models/socials.rs): once
+ * per org however many keys reach it, Publora's fields, whose it is, and the keys reaching it.
+ */
+const PubloraAccountSchema = z.strictObject({
+	id: PubloraAccountIdSchema,
+	/** Publora's id: "linkedin-Tz9W5i6ZYG". */
+	platformId: z.string(),
+	platform: z.enum(PLATFORMS),
+	name: z.string().nullable(),
+	username: z.string().nullable(),
+	pictureUrl: z.string().nullable(),
+	profileUrl: z.string().nullable(),
+	/** Publora's word, as it gives it: "active", "reconnect_required". */
+	connectionStatus: z.string().nullable(),
+	owner: OwnerSchema.nullable(),
+	/** The keys reaching it, oldest first; none once no key does. */
+	keyIds: z.array(PubloraKeyIdSchema),
+	seenAt: z.number(),
+	createdAt: z.number(),
+	updatedAt: z.number(),
+});
+
+export type PubloraAccount = z.infer<typeof PubloraAccountSchema>;
 
 const RefPageSchema = z.strictObject({
 	refs: z.array(RefSchema),
@@ -2167,6 +2231,24 @@ export const api = {
 	// theirs go.
 	setChannelOwner: (owning: { channel: string; owner: Owner | null }) =>
 		call(ChannelSchema, "set_channel_owner", owning),
+	/** The org's Publora keys, in the order they were brought, each only as its hint. */
+	publoraKeys: () => call(z.array(PubloraKeySchema), "publora_keys"),
+	/** Brings a key into the org (admins only); it, and the org's keys of the same value. */
+	addPubloraKey: (brought: { name: string; key: string }) =>
+		call(AddedKeySchema, "add_publora_key", brought),
+	/** Renames a key, replaces its value, or publishes through it (admins only). */
+	updatePubloraKey: (update: { id: PubloraKeyId; change: KeyChange }) =>
+		call(PubloraKeySchema, "update_publora_key", update),
+	/** Removes a key (admins only); false when the org had none such. */
+	deletePubloraKey: (id: PubloraKeyId) => call(z.boolean(), "delete_publora_key", { id }),
+	/** Reads a key's accounts from its Publora now; the key as its sync left it. */
+	syncPubloraKey: (id: PubloraKeyId) => call(PubloraKeySchema, "sync_publora_key", { id }),
+	/** The org's social accounts, once each, by name; on one platform, or one key's, when given. */
+	publoraAccounts: (filter: { platform?: Platform; key?: PubloraKeyId }) =>
+		call(z.array(PubloraAccountSchema), "publora_accounts", { filter }),
+	/** Makes `owner` whose the account is, or nobody's for null; the account. */
+	setPubloraAccountOwner: (owning: { id: PubloraAccountId; owner: Owner | null }) =>
+		call(PubloraAccountSchema, "set_publora_account_owner", owning),
 	// A page of ideas in a board's order, for `usePages`.
 	ideas: async (filter: IdeaFilter, from: string | null) => {
 		const page = await call(IdeaPageSchema, "ideas", { filter, from });
