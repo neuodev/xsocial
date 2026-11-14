@@ -90,7 +90,7 @@ export function Employers({ lead }: { lead: Lead }) {
 	const choices: Choice[] = companies.map((company) => ({
 		value: company.id,
 		label: companyName(company),
-		icon: <Avatar label={companyName(company)} url={company.logoUrl} size="xs" />,
+		icon: <Avatar label={companyName(company)} url={company.logoUrl} size="xs" shape="square" />,
 	}));
 	return (
 		<section aria-label="Their companies" className="flex flex-col gap-1">

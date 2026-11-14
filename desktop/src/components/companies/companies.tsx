@@ -1,4 +1,11 @@
-import { type Company, type CompanyId, companyName, type UserId } from "@xsocial/common";
+import {
+	type Company,
+	type CompanyId,
+	companyName,
+	type SubjectTag,
+	type SubjectTagId,
+	type UserId,
+} from "@xsocial/common";
 import {
 	Avatar,
 	Button,
@@ -10,21 +17,24 @@ import {
 	More,
 	Skeleton,
 } from "@xsocial/ui";
-import { CircleUserRound, Plus } from "lucide-react";
+import { CircleUserRound, Plus, UserRound, UsersRound } from "lucide-react";
 import { useState } from "react";
+import { isDefined } from "remeda";
 import { z } from "zod";
 
-import { type AccountStanding, api } from "@/api";
+import { type AccountStanding, api, toastFailure } from "@/api";
 import { Unavailable } from "@/components/common/unavailable";
 import { BuildingArt } from "@/components/companies/art";
 import { ANYONE, aboutOf, filterOf, MINE, NO_ONE, noneText } from "@/components/companies/facts";
 import { FollowCompany } from "@/components/companies/follow";
 import { CompanyPage } from "@/components/companies/page";
 import { BarActions } from "@/components/frame";
-import { memberOf, nameOf, ordered, type Team } from "@/components/issues/people";
+import { nameOf, ordered, type Team } from "@/components/issues/people";
+import { AssigneePicker } from "@/components/issues/pickers";
 import { loadedTeam, useTeam } from "@/components/issues/team";
-import { MemberAvatar } from "@/components/org/avatar";
-import { date, shortDate } from "@/format";
+import { date, plural, shortDate } from "@/format";
+import { useCommand } from "@/hooks/command";
+import { useHeld } from "@/hooks/optimistic/held";
 import { usePages } from "@/hooks/pages";
 import { useRemembered } from "@/hooks/remembered";
 import { useSettled } from "@/hooks/settled";
@@ -33,16 +43,15 @@ import { useSettled } from "@/hooks/settled";
 const SETTLE_MS = 300;
 
 /**
- * Leads › Companies, Linear's table: the companies the org follows, the latest followed first, a
+ * Leads › Companies, Linear's list: the companies the org follows, the latest followed first, a
  * page at a time as it scrolls (hooks/pages.ts), each row opening the company's page in the
- * table's place (page.tsx), "Companies" in the path going back. In the bar, the find (⌘F), the
+ * list's place (page.tsx), "Companies" in the path going back. In the bar, the find (⌘F), the
  * filter button (F) holding the assignee, and "+ Follow company", the page's one primary action,
  * opening its dialog (follow.tsx).
  *
  *   Leads › Companies                  ╭ 🔍 Find in view… ╮  (≡)  (+ Follow company)
- *   Name                                         Industry       Size      Leads  Assignee  Added
- *   (N) Neuodev  Hiring, done well               Software       11-50         3  (j) jane  Nov 12
- *   (A) acme     Looking up on LinkedIn…                                     0  (o) omar  Nov 14
+ *   [N] Neuodev  Hiring, done well          (• Customer)  👥 11-50  👤 3  (j)  Nov 12
+ *   [A] acme     Looking up…                                               (o)  Nov 14
  *
  * The assignee picked is remembered, so the screen reopens on it (hooks/remembered.ts); a
  * company's page is not.
@@ -73,7 +82,7 @@ export function Companies({ account }: { account: AccountStanding }) {
 				</Button>
 			</BarActions>
 			<FilterBar groups={filters} />
-			<CompanyTable
+			<CompanyList
 				search={search}
 				assignee={assignee}
 				team={team}
@@ -132,15 +141,14 @@ function companyFilters({
 	];
 }
 
-/**
- * The table's columns, the same for its names and every row, so they line up: the name taking
- * what is left, then industry, size, leads, assignee and the day it was followed.
- */
-const COLUMNS =
-	"grid grid-cols-[minmax(0,1fr)_10rem_6rem_3.5rem_9rem_4rem] items-center gap-3 px-3";
+/** The most tags a row shows before "+2". */
+const SHOWN_TAGS = 2;
 
-/** The companies matching the search and filter, a page at a time; why none, when none do. */
-function CompanyTable({
+/**
+ * The companies matching the search and filter, a page at a time, as Linear lists issues; why
+ * none, when none do. The company tags are read once, to name each row's.
+ */
+function CompanyList({
 	search,
 	assignee,
 	team,
@@ -164,17 +172,26 @@ function CompanyTable({
 		JSON.stringify(filter),
 		(company) => company.id,
 	);
-	if (companies.state === "loading") return <TableSkeleton />;
+	const [tags] = useCommand(() => api.subjectTags("company"), "company-tags");
+	const tagById = new Map(
+		tags.state === "ready" ? tags.data.map((tag) => [tag.id, tag] as const) : [],
+	);
+	if (companies.state === "loading") return <ListSkeleton />;
 	if (companies.state === "failed") return <Unavailable what="the companies" />;
 	if (companies.data.items.length === 0) {
 		return <NoCompanies none={noneText(search, assignee)} onFollow={onFollow} />;
 	}
 	return (
 		<div className="flex flex-col px-2 pb-6">
-			<Names />
 			<ul className="flex flex-col gap-px">
 				{companies.data.items.map((company) => (
-					<CompanyRow key={company.id} company={company} team={team} onOpen={onOpen} />
+					<CompanyRow
+						key={company.id}
+						company={company}
+						team={team}
+						tagById={tagById}
+						onOpen={onOpen}
+					/>
 				))}
 			</ul>
 			<More next={companies.data.next} onMore={more}>
@@ -184,98 +201,176 @@ function CompanyTable({
 	);
 }
 
-/** The columns' names, in grey, staying at the top as the rows scroll under them. */
-function Names() {
-	return (
-		<div
-			aria-hidden="true"
-			className={`sticky top-0 z-20 h-9 bg-canvas-elevated text-body-sm text-mute ${COLUMNS}`}
-		>
-			<span>Name</span>
-			<span>Industry</span>
-			<span>Size</span>
-			<span className="text-end">Leads</span>
-			<span>Assignee</span>
-			<span className="text-end">Added</span>
-		</div>
-	);
-}
-
 /**
- * One company's row: its logo and name, its tagline in grey (or, while HarvestAPI is still being
- * asked, that it is), then its first industry, the size it declares, how many leads work there,
- * who it is assigned to and the day it was followed. The whole row opens it.
+ * One company, Linear's row (as issues/row.tsx): its logo and name, what it is about in grey (or,
+ * while HarvestAPI is still being asked, that it is), then at the end its tags, its size, how
+ * many leads work there, who has it, and the day it was followed. The assignee changes from its
+ * own menu where it is; anywhere else on the row opens the company.
+ *
+ *   [N] Neuodev  Hiring, done well            (• Customer)  👥 11-50  👤 3  (j)  Nov 12
+ *
+ * The name is the row's button, stretched over the whole row (`after:inset-0`), so the row opens
+ * it from the keyboard too; the menu sits above it (`z-10`) to take its own clicks. A new
+ * assignee shows at once (hooks/optimistic/held.ts), until the list loads it; a refusal toasts
+ * and shows the one before.
  */
 function CompanyRow({
 	company,
 	team,
+	tagById,
 	onOpen,
 }: {
 	/** The company. */
 	company: Company;
-	/** The org's members, to name its assignee; null until loaded. */
+	/** The org's members, to pick its assignee; null until loaded. */
 	team: Team | null;
+	/** The org's company tags, by id, to name its own. */
+	tagById: Map<SubjectTagId, SubjectTag>;
 	/** Opens its page. */
 	onOpen: (id: CompanyId) => void;
 }) {
+	const [assigneeId, hold, drop] = useHeld(company.assigneeId);
 	const name = companyName(company);
+
+	/** Shows the new assignee at once, then saves it; a refusal shows the one before. */
+	async function assign(next: UserId | null) {
+		hold(next);
+		const saved = await toastFailure(api.assignCompany({ id: company.id, assigneeId: next }));
+		if (!saved) drop();
+	}
+
 	return (
-		<li>
+		<li className="relative flex h-9 items-center gap-2 rounded-sm px-3 hover:bg-hairline-soft">
+			<Avatar label={name} url={company.logoUrl} size="xs" shape="square" />
 			<button
 				type="button"
 				onClick={() => onOpen(company.id)}
-				className={`h-10 w-full cursor-pointer rounded-sm text-start text-body-sm text-body hover:bg-hairline-soft focus-visible:outline-2 focus-visible:outline-link ${COLUMNS}`}
+				dir="auto"
+				className="shrink-0 truncate text-start text-body-md text-ink outline-none after:absolute after:inset-0 focus-visible:after:outline-2 focus-visible:after:outline-link"
 			>
-				<span className="flex min-w-0 items-center gap-2.5">
-					<Avatar label={name} url={company.logoUrl} size="sm" />
-					<span dir="auto" className="shrink-0 truncate text-label-sm text-ink">
-						{name}
-					</span>
-					<About company={company} />
-				</span>
-				<span dir="auto" className="truncate">
-					{company.industries.at(0)}
-				</span>
-				<span className="truncate tabular-nums">{company.employeeRange}</span>
-				<span className="text-end tabular-nums">{company.leadCount}</span>
-				<Assignee team={team} assigneeId={company.assigneeId} />
-				<time
-					dateTime={new Date(company.createdAt).toISOString()}
-					title={`Followed ${date(company.createdAt)}`}
-					className="text-end text-mute tabular-nums"
-				>
-					{shortDate(company.createdAt)}
-				</time>
+				{name}
 			</button>
+			<About company={company} />
+			<Tags ids={company.tagIds} tagById={tagById} />
+			<Size range={company.employeeRange} />
+			<LeadCount count={company.leadCount} />
+			<Assignee team={team} assigneeId={assigneeId} onChange={assign} />
+			<time
+				dateTime={new Date(company.createdAt).toISOString()}
+				title={`Followed ${date(company.createdAt)}`}
+				className="w-14 shrink-0 text-end text-body-sm text-mute tabular-nums"
+			>
+				{shortDate(company.createdAt)}
+			</time>
 		</li>
 	);
 }
 
 /**
- * What it is about, in grey after its name: its tagline or industries; while HarvestAPI is still
- * being asked, that it is, fainter.
+ * What it is about, in grey after its name, taking the row's room: its tagline or industries;
+ * while HarvestAPI is still being asked, that it is, fainter.
  */
 function About({ company }: { company: Company }) {
 	if (company.lookedUpAt === null) {
-		return <span className="min-w-0 truncate text-faint">Looking up on LinkedIn…</span>;
+		return <span className="min-w-0 flex-1 truncate text-body-sm text-faint">Looking up…</span>;
 	}
 	const about = aboutOf(company);
-	if (about === null) return null;
+	if (about === null) return <span className="flex-1" />;
 	return (
-		<span dir="auto" className="min-w-0 truncate text-mute">
+		<span dir="auto" className="min-w-0 flex-1 truncate text-body-sm text-mute">
 			{about}
 		</span>
 	);
 }
 
-/** Its assignee's disc and name; an empty cell for no one, or while the team loads. */
-function Assignee({ team, assigneeId }: { team: Team | null; assigneeId: UserId | null }) {
-	const member = team === null ? null : memberOf(team.members, assigneeId);
-	if (member === null) return <span />;
+/**
+ * Its tags, as Linear's hairline pills with their dot, the first two and how many more; a tag
+ * removed meanwhile is left out.
+ *
+ *   4 tags → 4 − 2 = 2 more: (• Customer) (• Hiring) +2
+ */
+function Tags({ ids, tagById }: { ids: SubjectTagId[]; tagById: Map<SubjectTagId, SubjectTag> }) {
+	const tags = ids.map((id) => tagById.get(id)).filter(isDefined);
+	if (tags.length === 0) return null;
 	return (
-		<span className="flex min-w-0 items-center gap-1.5">
-			<MemberAvatar member={member} size="xs" />
-			<span className="truncate">{nameOf(member)}</span>
+		<span className="flex shrink-0 items-center gap-1">
+			{tags.slice(0, SHOWN_TAGS).map((tag) => (
+				<TagPill key={tag.id} name={tag.name} />
+			))}
+			<MoreTags count={tags.length - SHOWN_TAGS} />
+		</span>
+	);
+}
+
+/** One tag, a hairline pill with its dot: "(• Customer)", a long name cut short with "…". */
+function TagPill({ name }: { name: string }) {
+	return (
+		<span className="flex h-6 max-w-32 items-center gap-1.5 rounded-full border border-hairline px-2 text-body-sm text-body">
+			<span aria-hidden="true" className="size-2 shrink-0 rounded-full bg-mute" />
+			<span dir="auto" className="truncate">
+				{name}
+			</span>
+		</span>
+	);
+}
+
+/** How many tags the row leaves out, "+2"; nothing when it shows them all. */
+function MoreTags({ count }: { count: number }) {
+	if (count <= 0) return null;
+	return <span className="text-body-sm text-mute">+{count}</span>;
+}
+
+/** The size it declares, in grey with its icon: "👥 11-50"; nothing before it is known. */
+function Size({ range }: { range: string | null }) {
+	if (range === null) return null;
+	return (
+		<span
+			title={`${range} employees`}
+			className="flex shrink-0 items-center gap-1 text-body-sm text-mute tabular-nums"
+		>
+			<UsersRound className="size-3.5" aria-hidden="true" />
+			{range}
+		</span>
+	);
+}
+
+/** How many of its people are leads, in grey with its icon: "👤 3"; nothing for none. */
+function LeadCount({ count }: { count: number }) {
+	if (count === 0) return null;
+	return (
+		<span
+			title={plural(count, "lead", "leads")}
+			className="flex shrink-0 items-center gap-1 text-body-sm text-mute tabular-nums"
+		>
+			<UserRound className="size-3.5" aria-hidden="true" />
+			{count}
+		</span>
+	);
+}
+
+/**
+ * Who has it, Linear's bare assignee menu: their disc, or the empty one for no one; the menu's
+ * room kept while the team loads, so the row doesn't shift.
+ */
+function Assignee({
+	team,
+	assigneeId,
+	onChange,
+}: {
+	team: Team | null;
+	assigneeId: UserId | null;
+	onChange: (assigneeId: UserId | null) => void;
+}) {
+	if (team === null) return <span className="size-7 shrink-0" />;
+	return (
+		<span className="relative z-10 flex">
+			<AssigneePicker
+				look="bare"
+				assigneeId={assigneeId}
+				members={team.members}
+				me={team.me}
+				onChange={onChange}
+			/>
 		</span>
 	);
 }
@@ -300,14 +395,11 @@ function NoCompanies({ none, onFollow }: { none: string | null; onFollow: () => 
 	);
 }
 
-/** The table's shape while it loads: its columns' names and a few rows. */
-function TableSkeleton() {
+/** The list's shape while it loads: a few rows. */
+function ListSkeleton() {
 	return (
 		<div className="flex flex-col px-2">
 			<span className="sr-only">Loading the companies</span>
-			<div className="flex h-9 items-center px-3">
-				<Skeleton className="h-3 w-12" />
-			</div>
 			<RowSkeleton />
 			<RowSkeleton />
 			<RowSkeleton />
@@ -318,8 +410,8 @@ function TableSkeleton() {
 /** One row's shape while it loads. */
 function RowSkeleton() {
 	return (
-		<div className="flex h-10 items-center gap-3 px-3">
-			<Skeleton className="size-6 rounded-full" />
+		<div className="flex h-9 items-center gap-2 px-3">
+			<Skeleton className="size-4 rounded-sm" />
 			<Skeleton className="h-3.5 w-40" />
 			<Skeleton className="ms-auto h-3.5 w-24" />
 		</div>

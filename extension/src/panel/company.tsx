@@ -143,7 +143,7 @@ function CompanyCard({ company }: { company: Company }) {
 	const name = companyName(company);
 	return (
 		<div className="flex items-center gap-3 rounded-md border border-hairline bg-canvas-elevated p-4">
-			<Avatar label={name} url={company.logoUrl} size="lg" />
+			<Avatar label={name} url={company.logoUrl} size="lg" shape="square" />
 			<div className="min-w-0">
 				<p dir="auto" className="truncate text-label-sm text-ink">
 					{name}
