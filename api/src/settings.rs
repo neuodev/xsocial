@@ -39,8 +39,8 @@ use xsocial_core::strategy::member::MemberStrategy;
 
 use crate::Call;
 use crate::cipher::Cipher;
-use crate::events;
 use crate::http::{self, Change, Refusal, change, sentence};
+use crate::keys;
 use crate::models::members::Role;
 use crate::models::settings::{MemberSettings, OrgSettings, Secret};
 use crate::models::strategies::Whose;
@@ -251,12 +251,11 @@ fn mock_problem(on: bool, allowed: bool) -> Option<&'static str> {
     )
 }
 
-/// `PUT /v1/orgs/<org>/secrets/<name>`: sets one of the org's secrets, `apify-token`,
-/// `publora-key` or `github-token`, for its admins, sealed; answers its hint. Trimmed; a 400 for
-/// an empty one (it is cleared with DELETE), one over 500 characters, or an Apify or GitHub
-/// token that is plainly something else (a link). A new Publora key forgets each member's
-/// Publora connection, which may be another account's, and registers the org's webhook with it
-/// (events.rs), best effort, once the key is kept.
+/// `PUT /v1/orgs/<org>/secrets/<name>`: sets one of the org's secrets, `apify-token` or
+/// `github-token`, for its admins, sealed; answers its hint. Trimmed; a 400 for an empty one (it
+/// is cleared with DELETE), one over 500 characters, or a token that is plainly something else
+/// (a link). `publora-key`, as desktops from before keys still send it, is the org's publishing
+/// key (keys.rs, `save_publishing_key`): its value replaced, or the org's first key brought.
 pub async fn set_secret(
     org: &str,
     name: &str,
@@ -265,57 +264,60 @@ pub async fn set_secret(
 ) -> Result<Response, Refusal> {
     let entered = orgs::enter(request, call, org).await?;
     admin(&entered)?;
-    let secret = secret(name)?;
-    let body: SecretValue = http::body(request).await?;
-    let value = body.value.trim();
-    if value.is_empty() {
+    // `None` for the Publora key, which is no secret of these any more; a 404 for no secret.
+    let named_secret = match name {
+        PUBLORA_KEY => None,
+        name => Some(secret(name)?),
+    };
+    let secret_value: SecretValue = http::body(request).await?;
+    let trimmed_value = secret_value.value.trim();
+    if trimmed_value.is_empty() {
         return Err(Refusal::bad_request(
             "Give the secret, or clear it with DELETE.",
         ));
     }
-    if value.chars().count() > MAX_SECRET {
+    if trimmed_value.chars().count() > MAX_SECRET {
         return Err(Refusal::bad_request(format!(
             "A secret is at most {MAX_SECRET} characters."
         )));
     }
+    let Some(secret) = named_secret else {
+        let origin = request.url()?.origin().ascii_serialization();
+        let shown_hint =
+            keys::save_publishing_key(call, org, trimmed_value, &entered.user, &origin).await?;
+        return Ok(http::json(200, &Hint { hint: shown_hint })?);
+    };
     // A token plainly something else (a link, words) is refused for what it is; GitHub's own
     // shape check is lax, as its tokens changed shape over the years (core's `github`).
-    let problem = match secret {
-        Secret::ApifyToken => check_apify_token(value),
-        Secret::GithubToken => check_github_token(value),
-        Secret::PubloraKey => None,
+    let token_problem = match secret {
+        Secret::ApifyToken => check_apify_token(trimmed_value),
+        Secret::GithubToken => check_github_token(trimmed_value),
     };
-    if let Some(problem) = problem {
-        return Err(Refusal::bad_request(sentence(problem)));
+    if let Some(token_problem) = token_problem {
+        return Err(Refusal::bad_request(sentence(token_problem)));
     }
-    let sealed = cipher(call)?
-        .seal(value, &place(org, secret))
+    let sealed_value = cipher(call)?
+        .seal(trimmed_value, &place(org, secret))
         .map_err(Refusal::internal)?;
-    let shown = hint(value);
-    // The key it replaces, which the org's webhook was registered with, to delete it under.
-    let old = match secret {
-        Secret::PubloraKey => call.publisher().key(org).await?,
-        Secret::ApifyToken | Secret::GithubToken => None,
-    };
-    let settings = call.db.settings();
-    let mut statements =
-        vec![settings.set_secret(org, secret, &sealed, &shown, &entered.user, call.now)?];
-    if secret == Secret::PubloraKey {
-        statements.push(settings.forget_platforms(org)?);
-    }
-    call.db.batch(statements).await?;
-
-    // The key kept, Publora is asked to send its news to where the API was reached.
-    if secret == Secret::PubloraKey {
-        let origin = request.url()?.origin().ascii_serialization();
-        events::register(call, org, old, value, &origin).await;
-    }
-    Ok(http::json(200, &Hint { hint: shown })?)
+    let shown_hint = hint(trimmed_value);
+    call.db
+        .settings()
+        .set_secret(
+            org,
+            secret,
+            &sealed_value,
+            &shown_hint,
+            &entered.user,
+            call.now,
+        )?
+        .run()
+        .await?;
+    Ok(http::json(200, &Hint { hint: shown_hint })?)
 }
 
 /// `DELETE /v1/orgs/<org>/secrets/<name>`: clears one of the org's secrets, for its admins.
-/// Clearing the Publora key forgets each member's Publora connection too, and the org's webhook,
-/// deleted in Publora under the key it was registered with.
+/// `publora-key`, as desktops from before keys still send it, removes the org's publishing key
+/// (keys.rs, `delete_publishing_key`), its webhook and the members' Publora connections with it.
 pub async fn clear_secret(
     org: &str,
     name: &str,
@@ -324,17 +326,12 @@ pub async fn clear_secret(
 ) -> Result<Response, Refusal> {
     let entered = orgs::enter(request, call, org).await?;
     admin(&entered)?;
+    if name == PUBLORA_KEY {
+        keys::delete_publishing_key(call, org).await?;
+        return Ok(http::done()?);
+    }
     let secret = secret(name)?;
-    if secret == Secret::PubloraKey {
-        let key = call.publisher().key(org).await?;
-        events::unregister(call, org, key).await;
-    }
-    let settings = call.db.settings();
-    let mut statements = vec![settings.clear_secret(org, secret)?];
-    if secret == Secret::PubloraKey {
-        statements.push(settings.forget_platforms(org)?);
-    }
-    call.db.batch(statements).await?;
+    call.db.settings().clear_secret(org, secret)?.run().await?;
     Ok(http::done()?)
 }
 
@@ -349,24 +346,24 @@ pub async fn reveal(
     call: &Call<'_>,
 ) -> Result<Response, Refusal> {
     orgs::enter(request, call, org).await?;
+    if name == PUBLORA_KEY {
+        return Err(Refusal::new(403, "The Publora key never leaves the API."));
+    }
     let secret = secret(name)?;
     match secret {
         Secret::ApifyToken => {}
-        Secret::PubloraKey => {
-            return Err(Refusal::new(403, "The Publora key never leaves the API."));
-        }
         Secret::GithubToken => {
             return Err(Refusal::new(403, "The GitHub token never leaves the API."));
         }
     }
-    let sealed = call
+    let sealed_secret = call
         .db
         .settings()
         .secret(org, secret)
         .await?
         .ok_or_else(Refusal::not_found)?;
     let token = cipher(call)?
-        .open(&sealed.sealed, &place(org, secret))
+        .open(&sealed_secret.sealed, &place(org, secret))
         .map_err(Refusal::internal)?;
     Ok(http::json(200, &Token { token })?)
 }
@@ -490,24 +487,27 @@ pub async fn set_member(
 /// The org's settings with its secrets' hints, as a route answers them: `"secrets": {
 /// "apifyToken": "apify_api_4b…NoP6", "publoraKey": null, "githubToken": "github_pat_1…x9Zq" }`.
 async fn org_view(call: &Call<'_>, org: &str) -> Result<Response, Refusal> {
-    let settings = call.db.settings();
-    // The settings and each secret's hint, read at once: one round trip's wait, not four.
-    let (settings, apify_token, publora_key, github_token) = try_join4(
-        settings.org(org),
+    // The settings and each secret's hint, read at once: one round trip's wait, not four. The
+    // Publora key's is the publishing key's (keys.rs), as desktops from before keys read it.
+    let (org_settings, apify_token, publora_key, github_token) = try_join4(
+        call.db.settings().org(org),
         secret_hint(call, org, Secret::ApifyToken),
-        secret_hint(call, org, Secret::PubloraKey),
+        async {
+            let publishing_key = call.db.keys().find_publishing(org).await?;
+            Ok::<_, worker::Error>(publishing_key.map(|publishing_key| publishing_key.key.hint))
+        },
         secret_hint(call, org, Secret::GithubToken),
     )
     .await?;
-    let view = OrgView {
-        settings,
+    let org_view = OrgView {
+        settings: org_settings,
         secrets: Hints {
             apify_token,
             publora_key,
             github_token,
         },
     };
-    Ok(http::json(200, &view)?)
+    Ok(http::json(200, &org_view)?)
 }
 
 /// The hint of `org`'s secret `secret`, "apify_api_4b…NoP6"; `None` while it isn't set.
@@ -523,6 +523,10 @@ pub fn admin(entered: &Entered) -> Result<(), Refusal> {
     }
     Ok(())
 }
+
+/// The name the org's Publora key had among its secrets (`/secrets/publora-key`), which desktops
+/// from before keys still use: the publishing key's now (keys.rs).
+pub const PUBLORA_KEY: &str = "publora-key";
 
 /// The secret a path names, or a 404: `apify-token` → `Secret::ApifyToken`.
 fn secret(name: &str) -> Result<Secret, Refusal> {
@@ -574,9 +578,13 @@ mod tests {
     }
 
     #[test]
-    fn names_only_the_three_secrets() {
+    fn names_only_the_two_secrets() {
         assert_eq!(secret("apify-token").unwrap(), Secret::ApifyToken);
-        assert_eq!(secret("publora-key").unwrap(), Secret::PubloraKey);
+        assert_eq!(
+            secret(PUBLORA_KEY).unwrap_err().status,
+            404,
+            "the publishing key's"
+        );
         assert_eq!(secret("github-token").unwrap(), Secret::GithubToken);
         assert_eq!(secret("apify_token").unwrap_err().status, 404);
     }

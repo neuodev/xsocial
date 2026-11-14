@@ -52,9 +52,9 @@ turbo, which rebuilds its dependencies first: each is a `turbo.json` task and a 
     them "changed" after each write that changed something, runs the publisher, whose alarm
     (`src/publisher.rs`) sends members' scheduled engagements via Publora, paced in their zone,
     and relays live editing on the same sockets (`src/object/live.rs`, docs/live.md).
-  - Tests are Rust, never TypeScript: `tests/migrations.rs` checks what each table refuses on an
-    in-memory SQLite; the rest call the routes on the real build in `wrangler dev`, started by
-    `packages/testing` (crate `xsocial-testing`, a dev-dependency the desktop's tests use too).
+  - Tests are Rust, never TypeScript: `tests/migrations.rs` checks what each table's keys refuse
+    on an in-memory SQLite; the rest call the routes on the real build in `wrangler dev`, started
+    by `packages/testing` (crate `xsocial-testing`, a dev-dependency the desktop's tests use too).
   - Its tools (worker-build), pinned in Cargo.toml's `[package.metadata.tools]`, go into
     `api/.tools` with `pnpm install` (`api/tools.sh`), never globally; `pnpm api tools` again
     after a change or a clean. `pnpm api migrate:local` / `dev` run it locally, `migrate:remote` /
@@ -78,26 +78,27 @@ turbo, which rebuilds its dependencies first: each is a `turbo.json` task and a 
   shown on hover (`//` only for a one-line aside), in Rust `///` (`//` in bodies, where `///`
   can't sit). Every edge case and calculation gets an example in real values (`4 steps → (1200 −
   2 × 80 − 3 × 60) / 4 = 215 px`); a body too long to document so is split into named functions.
-- Names: a function's says the one thing it does (`askClaude`, `toastFailure`; never `attempt`,
-  `keep`, or two things, `runOrToast`); a field, parameter or tool input is one word when one
-  says it, nesting what shares a word (`{ instructions: { md, html } }`, not `instructionsMd`); a
-  map (`Record`, `Map`) is `<value>By<key>`, the value singular (`capByStage`; never `caps`).
+- Names say exactly what they are, in every language, never vague (`attempt`, `found`, `data`,
+  `each`) or two things (`runOrToast`): a function's the one thing it does (`toastFailure`), a
+  variable's or constant's what it holds (`publishingKey`); a field, parameter or tool input is one
+  word when one says it, nesting what shares a word (`{ instructions: { md, html } }`); a map
+  (`Record`, `Map`) is `<value>By<key>`, the value singular (`capByStage`; never `caps`).
 - No magic numbers: one that means something (a threshold, a limit) is a named constant giving
   its unit (`if (gap > MAX_GAP_MONTHS)`); plain arithmetic needs none (`i + 1`).
 - Migrate as you go: much of the code predates these rules (and the TypeScript and React ones).
   A change brings each file it touches up to them in the same change, ahead of the change itself
-  (in a file over 500 lines, only the functions it changes).
+  (in a file over 500 lines, only the functions it changes): every name renamed to say what it
+  is, a table touched rebuilt without its `CHECK`s (SQLite drops none), their rules in code first.
 - Enum values are lower kebab-case everywhere (TypeScript unions, Rust's `#[serde(rename_all =
-  "kebab-case")]`, SQL `CHECK`s, JSON, API parameters): `in-progress`, never `in_progress`.
+  "kebab-case")]`, SQL rows, JSON, API parameters): `in-progress`, never `in_progress`.
 - File names are one lower-case word, the folder carrying the context (`auth/session.ts`, not
   `auth-session.ts`), but for names a tool fixes (`vite.config.ts`, `Cargo.toml`, `main.rs`).
 
 ## Rust: one edit at a time, explained
 
-Rust lives in `desktop/src-tauri` (the app), `api` (the backend) and `packages/core` (what they
-share): one Cargo workspace (the root `Cargo.toml`, with one `Cargo.lock`, one `target/` and the
-release profiles), built with the toolchain pinned in the root `rust-toolchain.toml`. The people
-on this project are not experienced Rust programmers. When writing or changing Rust:
+Rust lives in `desktop/src-tauri` (the app), `api` (the backend) and `packages/core` (shared): one
+Cargo workspace (the root `Cargo.toml`: one `Cargo.lock`, `target/` and the release profiles), its
+toolchain pinned in `rust-toolchain.toml`. Its people are new to Rust. When writing or changing it:
 
 - Make one focused edit at a time, never batching unrelated ones, and explain each in the
   conversation: its **syntax** a TypeScript developer would not recognise (ownership, `&`/`&mut`,
@@ -171,9 +172,9 @@ on this project are not experienced Rust programmers. When writing or changing R
   API's "changed" (a WebSocket, `changes.rs`) is re-emitted as `monitor-changed`.
 - The local database keeps only what the device's one import to the cloud reads (backup.rs) and
   launch at login; knowledge folders are member settings on the API, read from disk. Its model
-  style: `migrations/` the only schema (STRICT tables, millisecond timestamps, UUIDs, kebab-case
-  enums with `CHECK`s, `text_enum!`), `db.rs` opening and migrating it, `models/` one module per
-  table with every query (`db.settings().launch_at_login()`); a view's name ends in `_view`.
+  style, the API's too: `migrations/` the only schema (STRICT tables, millisecond timestamps,
+  UUIDs, `text_enum!` enums; no `CHECK`: the code enforces what a value may be, in core, serde and
+  zod), `db.rs` migrating it, `models/` a module per table with every query; `_view` ends a view.
 - Keep pure rules apart from effects so they are tested without a clock, a network or a
   window: `schedule.rs` (when to run), `sources.rs` (reading Apify items), `monitor::store`.
 - Every action lives once, on `AppState` (`state.rs`). The window's commands (`commands.rs`) and
@@ -225,9 +226,8 @@ on this project are not experienced Rust programmers. When writing or changing R
   `Select`, `Page`, `Clamped`) live in `@xsocial/ui` for the window and the panel; a new
   primitive goes there, not in one app. Components that know an app (its API, toasts) stay in it.
 - The X mark lives in [brand/](brand/README.md): use `Logo` and `Mark`, never a hand-drawn copy.
-- Charts are Recharts' own, configured and styled, drawn by hand only where it can't. Anything
-  narrowing step by step (a funnel, leads moving between stages) is `Flow` (its Sankey), never
-  stacked bars, a list of bars or a row of tiles.
+- Charts are Recharts' own, configured and styled, drawn by hand only where it can't. What
+  narrows step by step (a funnel, leads moving between stages) is `Flow` (its Sankey), never bars.
 - An overlay taking focus (a dialog, a picker) dims what is behind it with the full `scrim`.
 - A page's one primary action is the labelled primary `Button`, its `icon` before its label
   (`⇪ Publish`), shown disabled rather than hidden; every other action is an `IconButton`.

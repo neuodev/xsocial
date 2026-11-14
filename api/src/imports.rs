@@ -60,6 +60,7 @@ use crate::Call;
 use crate::chats::image_key;
 use crate::collection::{bundle_key, item_key};
 use crate::http::{self, Refusal};
+use crate::keys;
 use crate::knowledge::{file_key, link_key};
 use crate::models::imports::{Import, Landed, api_table};
 use crate::models::settings::{MemberSettings, OrgSettings, Secret};
@@ -67,7 +68,7 @@ use crate::models::strategies::Whose;
 use crate::orgs::{self, Entered};
 use crate::proposals::transcript_key;
 use crate::random;
-use crate::settings::{cipher, place};
+use crate::settings::{PUBLORA_KEY, cipher, place};
 use crate::strategy;
 
 /// The most rows a chunk holds; fewer for activities, transcripts, images, links and files,
@@ -312,8 +313,9 @@ pub async fn check(
 
 /// `PUT /v1/orgs/<org>/imports/<id>/settings`: fills from the importer's local settings what the
 /// org and they have not set yet: the org's settings while none was ever changed, theirs while
-/// none was, and each of the org's secrets while it has none. Their LinkedIn connection comes
-/// only with the Publora key it belongs to. Settings out of bounds fall back to the defaults.
+/// none was, and each of the org's secrets while it has none: the Publora key becomes the org's
+/// first key while it publishes through none (keys.rs). Their LinkedIn connection comes only
+/// with the Publora key it belongs to. Settings out of bounds fall back to the defaults.
 /// Answers what was filled.
 pub async fn settings(
     org: &str,
@@ -328,16 +330,13 @@ pub async fn settings(
     let settings = db.settings();
     let mut filled_secrets = Vec::new();
     let mut statements = Vec::new();
-    let secrets = [
-        (
-            Secret::ApifyToken,
-            local
-                .apify_token
-                .clone()
-                .filter(|token| check_apify_token(token).is_none()),
-        ),
-        (Secret::PubloraKey, filled(local.publora_key.clone())),
-    ];
+    let secrets = [(
+        Secret::ApifyToken,
+        local
+            .apify_token
+            .clone()
+            .filter(|token| check_apify_token(token).is_none()),
+    )];
     for (secret, value) in secrets {
         let Some(value) = value else {
             continue;
@@ -361,6 +360,16 @@ pub async fn settings(
     if !statements.is_empty() {
         db.batch(statements).await?;
     }
+    // The local Publora key, the org's first key while it publishes through none.
+    let local_key_brought = match filled(local.publora_key.clone()) {
+        Some(local_key) if db.keys().find_publishing(org).await?.is_none() => {
+            let origin = request.url()?.origin().ascii_serialization();
+            keys::save_publishing_key(call, org, &local_key, &entered.user, &origin).await?;
+            filled_secrets.push(PUBLORA_KEY);
+            true
+        }
+        _ => false,
+    };
 
     let fill_org = !settings.org_changed(org).await?;
     if fill_org {
@@ -378,7 +387,6 @@ pub async fn settings(
     }
     let fill_member = !settings.member_changed(org, &entered.user).await?;
     if fill_member {
-        let own_key = filled_secrets.contains(&Secret::PubloraKey.as_str());
         let member_settings = MemberSettings {
             model: local.model,
             effort: local.effort,
@@ -389,7 +397,7 @@ pub async fn settings(
             auto_repost: local.auto_repost,
             scheduling: local.scheduling,
             advanced: local.advanced,
-            publora_platform: filled(local.publora_platform).filter(|_| own_key),
+            publora_platform: filled(local.publora_platform).filter(|_| local_key_brought),
             ..MemberSettings::default()
         };
         settings

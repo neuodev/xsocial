@@ -3,27 +3,27 @@
 Everything the app makes on social networks goes through Publora: the org's posts, each
 member's engagements on their leads' activities, and the advocates' engagements on the org's
 posts (docs/advocacy.md). Today an org has one Publora key, and each member picks their LinkedIn
-connection in it. This plan lets the org hold many keys, its own and its members', and reads
-them as **one list of accounts**: each social account once, however many keys reach it.
+connection in it. This plan lets the org hold many keys, and reads them as **one list of
+accounts**: each social account once, however many keys reach it. A member picks one of them as
+their **identity**, the account they engage as.
 
 ## 1. Terms
 
 | Term | What it is |
 | --- | --- |
-| **key** | A Publora API key brought into the org: the **org's** (an admin's to manage) or a **member's** (theirs). The same key may be brought twice. |
+| **key** | A Publora API key of the org's, brought by an admin. Every key is the org's; the same key may be brought twice. |
 | **account** | One social account connected in Publora (a LinkedIn profile or page, an X account…), by Publora's id, `linkedin-Tz9W5i6ZYG`: **once per org**, reached through one key or several. |
 | **owner** | Whose an account is: the **org's** (its page), a **member's** (their own profile), or nobody's yet. It decides whose voice is written in on it (docs/strategy.md, §6). |
-| **engaging account** | The LinkedIn account a member's engagements on their leads' activities go out as: one that **their own key** reaches, sent through it. |
+| **identity** | The LinkedIn account a member's engagements on their leads' activities go out as: any of the org's LinkedIn profiles, through any key, at most one member's. |
 
 ```
 org Acme
-├─ key "Acme" (org's, publishes) ─┬─ Acme (page)   owner: org
-│                                 └─ Sara Ali      (the same account, reached three times)
-├─ key "Agency" (org's) ──────────┬─ Sara Ali
-│                                 └─ Tom Reed      owner: nobody (an advocate, not a member)
-├─ key "Sara" (Sara's) ───────────── Sara Ali      owner: Sara ← her engaging account, sent
-│                                                  through this key only
-└─ key "Mo" (Mo's) ───────────────── Mo Kamal      owner: Mo   ← Mo's engaging account
+├─ key "Acme" (publishes) ──┬─ Acme (page)   owner: org
+│                           └─ Sara Ali      owner: Sara ← Sara's identity
+├─ key "Agency" ────────────┬─ Sara Ali      (the same account, reached twice)
+│                           ├─ Mo Kamal      owner: Mo   ← Mo's identity
+│                           └─ Tom Reed      owner: nobody (an advocate, not a member)
+└─ key "Agency" (again) ───── (the same key brought twice: its accounts are still one each)
 ```
 
 Accounts are unique by Publora's id, which carries the network's own id for the profile, so the
@@ -32,20 +32,19 @@ same person connected through two keys is one account. (Checked against Publora'
 
 ## 2. Keys
 
-- **`publora_keys`**: `id`, `org_id`, `member_id` (null for the org's), `name` ("Agency",
-  unique per owner), `sealed` and `hint` as every secret (src/cipher.rs, bound to
-  `<org>:publora-key:<id>`), `fingerprint` (an HMAC of the key under the API's secret, never
-  the key), `publishes`, `status` (`working`, `refused`), `synced_at`, `created_by`, times.
-- **Not unique:** a key brought twice is two rows; its accounts are still one each. The second
-  is told "the same key as Mo's *Agency*" by the fingerprint, and may go on.
-- **Who manages them:** admins add, rename and remove the org's, and remove a member's (someone
-  leaving). A member adds, renames and removes their own. Every member sees each key's name,
-  owner, hint, status and accounts; no one ever sees a key again once saved.
-- **Publishing:** exactly one of the org's keys `publishes` (a partial unique index): the
-  publications live in its Publora (docs/content.md), its webhook registered as today. Admins
-  move it; a member's key never publishes.
+- **`publora_keys`**: `id`, `org_id`, `name` ("Agency", unique per org whatever its case),
+  `sealed`, `hint` and `place` as every secret (src/cipher.rs, bound to
+  `<org>:publora-key:<id>`), `publishes`, `created_by`, times; `status` (`working`, `refused`)
+  and `synced_at` come with accounts. No `CHECK` (AGENTS.md): the API enforces every value.
+- **The org's, all of them:** admins bring, rename, replace and remove them; every member sees
+  each one's name, hint, status and accounts; no one ever sees a key again once saved.
+- **Not unique:** a key brought twice is two rows; its accounts are still one each. Bringing it
+  answers which of the org's keys it is the same as (each opened to compare), and keeps it.
+- **Publishing:** one key `publishes` (a partial unique index): the publications live in its
+  Publora (docs/content.md), its webhook registered as today. The org's first key publishes;
+  admins move it to another.
 - **Refused:** a 401 from Publora marks the key `refused`, shown in red; its accounts stay
-  reached through any other key. Saving it again (a new key value) sets it `working`.
+  reached through any other key. Saving it again (a new value) sets it `working`.
 - **Removed:** its rows in `key_accounts` go; an account no key reaches anymore stays, `unreached`.
 
 ## 3. Accounts
@@ -62,48 +61,43 @@ same person connected through two keys is one account. (Checked against Publora'
   their names and pictures, and replaces the key's `key_accounts`. A key that fails to sync
   keeps its last list. An account seen by no key is shown `unreached`, never deleted: its owner,
   its advocate and its pace stay for when a key reaches it again.
-- **Owners:** an account is at most one member's. A member's are the ones they choose among
-  what their own keys reach; admins set the org's (its pages, the profiles on the org's keys)
-  and clear a member's (someone leaving). No one makes another key's account theirs.
+- **Owners:** an account is at most one member's. A member takes a free one as theirs (picking
+  it as their identity takes it) or lets theirs go; admins set any account's owner, the org's
+  pages included, and clear a member's (someone leaving).
 
 ## 4. The regular workflow
 
 Leads → activities → proposals → schedules, as today, with the sender read from accounts:
 
-- **`member_settings.account_id`** (the engaging account) replaces `publora_platform`. A
-  member, an admin acting as a member too, chooses it **only among the LinkedIn profiles their
-  own keys reach**: never through the org's keys or another member's. Choosing it makes the
-  account theirs; one another member owns is not offered.
-- **A lead's engagements go out as its owner's engaging account**, through **the owner's own
-  key** that reaches it (the oldest `working` one, when two do). Until they have one, their
-  schedules wait, as today without a connection.
-- **Keys never stand in for each other.** When Publora refuses the member's key, it is marked
-  `refused` and their parts wait for them to save it again, or move to another key of theirs
-  reaching the account; they never go out through the org's or anyone else's. When Publora
-  refuses the account (to reconnect), the part fails, saying so.
-- **Removing their key** (or it no longer reaching the account) leaves them without an engaging
-  account: chosen again once a key of theirs reaches one.
+- **`member_settings.identity`** (an account's id) replaces `publora_platform`. A member, an
+  admin acting as a member too, picks it among **every LinkedIn profile of the org's accounts,
+  through any key**, that is free or theirs; picking it makes the account theirs. One another
+  member owns is not offered ("This account is Mo's").
+- **A lead's engagements go out as its owner's identity.** Until they have one that a working
+  key reaches, their schedules wait, as today without a connection.
+- **Which key sends:** any `working` key reaching the account, the publishing key first, then
+  the oldest. When Publora refuses the key, it is marked `refused` and the part is tried at once
+  on the next key reaching the account; when it refuses the account (to reconnect), the part
+  fails, saying so. No key reaching it: the part waits.
 - **Paced by account,** not member (`paces` re-keyed to `account_id`): one LinkedIn account,
-  one pace, however many keys or roles reach it.
+  one pace, however many keys reach it.
 
 ## 5. Advocates
 
 docs/advocacy.md, §3: the candidates are **every LinkedIn profile among the org's accounts**,
-across every key, the org's and the members'; an advocate is one account (`advocates.account_id`,
-unique). One owned by a member is that member, in their voice; one owned by nobody is written
-for by its `about`. Pages are never advocates.
+across every key; an advocate is one account (`advocates.account_id`, unique). One owned by a
+member is that member, in their voice; one owned by nobody is written for by its `about`. Pages
+are never advocates.
 
 ## 6. Moving across
 
-One migration, then a first sync:
+One migration a stage, then a first sync:
 
-1. The org's `publora-key` secret becomes its first key, "Publora", the org's, `publishes`; its
-   sealed value moves as it is, its binding kept in a `place` column (`<org>:publora-key`).
+1. The org's `publora-key` secret becomes its first key, "Publora", `publishes`; its sealed
+   value moves as it is, its binding kept in its `place` (`<org>:publora-key`). (Stage 2a.)
 2. Each member's `publora_platform` becomes an account they own, reached by that key, and their
-   engaging account, **kept from before**: the one exception to §4, it goes on sending through
-   the org's key (`member_settings.inherited`) until they choose an account through a key of
-   their own, which ends it for good. Each `channel_owners` row becomes its account's owner.
-3. `paces` move from each member to their engaging account; `publora_webhooks` to the key.
+   identity; each `channel_owners` row becomes its account's owner. (Stage 2b.)
+3. `paces` move from each member to their identity. (Stage 4.)
 4. The first listing syncs: names and pictures fill in, other accounts appear, nobody's.
 
 Nothing a member set is lost, and nothing goes out differently until a second key is added.
@@ -111,61 +105,64 @@ Nothing a member set is lost, and nothing goes out differently until a second ke
 ## 7. Routes and tools
 
 ```
-GET    /v1/orgs/<org>/publora/keys                 every key: name, owner, hint, status, accounts
-POST   /v1/orgs/<org>/publora/keys                 { name, key, owner: "org" | "me" }
-PATCH  /v1/orgs/<org>/publora/keys/<id>            { name?, key?, publishes? }
-DELETE /v1/orgs/<org>/publora/keys/<id>
+GET    /v1/orgs/<org>/publora/keys                 every key: name, hint, status, accounts
+POST   /v1/orgs/<org>/publora/keys                 { name, key }                       (admins)
+PUT    /v1/orgs/<org>/publora/keys/<id>            { name?, key?, publishes? }         (admins)
+DELETE /v1/orgs/<org>/publora/keys/<id>                                                (admins)
 POST   /v1/orgs/<org>/publora/keys/<id>/sync       read its accounts now
 GET    /v1/orgs/<org>/publora/accounts             the accounts, synced as §3; ?platform=&owner=&key=
 PUT    /v1/orgs/<org>/publora/accounts/<id>/owner  { owner: { kind: "org" } | { kind: "member", memberId } | null }
-PUT    /v1/orgs/<org>/settings/engaging-account    { accountId }
+PUT    /v1/orgs/<org>/me/identity                  { accountId }, or null to let it go
 ```
 
-`/channels` stays for the composer: the accounts the publishing key reaches. MCP:
-`list_publora_keys`, `add_publora_key`, `remove_publora_key`, `sync_publora_key`,
-`list_publora_accounts`, `set_account_owner`, `set_engaging_account` (replacing
-`set_publora_key`, `list_publora_connections`, `set_publora_platform`, `set_channel_owner`).
-A key's value goes in, never out: tools answer hints.
+`/channels` stays for the composer: the accounts the publishing key reaches. `PUT` and `DELETE
+/secrets/publora-key` stay for desktops from before keys: the publishing key's value, replaced
+or brought as the first, and removed. MCP: `list_publora_keys`, `add_publora_key`,
+`remove_publora_key`, `sync_publora_key`, `list_publora_accounts`, `set_account_owner`,
+`set_identity` (replacing `set_publora_key`, `list_publora_connections`,
+`set_publora_platform`, `set_channel_owner`). A key's value goes in, never out: tools answer
+hints.
 
 ## 8. Screens (DESIGN.md)
 
 **Settings → Publora**, two lists, every change in place and optimistic:
 
 ```
-Keys                                                                    (+)
-(◆) Acme          Org       sk_pub_4b…5m   3 accounts   ● Working   [Publishes]
-(◆) Agency        Org       sk_pub_9q…2c   2 accounts   ● Working
-(MK) Mo           Mo Kamal  sk_pub_7t…8a   1 account    ● Refused  ↻
+Keys                                                         (+)
+(◆) Acme       sk_pub_4b…5m   3 accounts   ● Working   [Publishes]
+(◆) Agency     sk_pub_9q…2c   3 accounts   ● Working
+(◆) Agency 2   sk_pub_9q…2c   3 accounts   ● Refused  ↻
 
-Accounts                                 [Platform ▾] [Owner ▾] [Key ▾]
+Accounts                          [Platform ▾] [Owner ▾] [Key ▾]
 (AC) Acme          LinkedIn page   Org            Acme
 (SA) Sara Ali      LinkedIn        Sara Ali  ✓    Acme, Agency
+(MK) Mo Kamal      LinkedIn        Mo Kamal  ✓    Agency        ⚠ Reconnect on Publora
 (TR) Tom Reed      LinkedIn        —              Agency
-(MK) Mo Kamal      LinkedIn        Mo Kamal  ✓    Mo            ⚠ Reconnect on Publora
 ```
 
-- `+` opens a popover: name, key, and for an admin, whose (Org or Me). A row's menu: Rename,
-  Replace key, Refresh, Publishes (org's), Remove; `⌘↵` saves, `Esc` closes.
+- `+` (admins) opens a popover: name and key, saying which key it is the same as. A row's menu:
+  Rename, Replace key, Refresh, Publishes, Remove; `⌘↵` saves, `Esc` closes.
 - An account's owner is a picker in its row (admins: anyone; a member: Me or nobody); ✓ marks
-  an engaging account; its keys show on hover. `unreached` rows sit greyed at the end.
-- **Settings → Publishing → Engaging account** is a picker over the LinkedIn profiles your own
-  keys reach, and only those; with no key of yours, it says "Add your Publora key" and the `+`.
+  an identity; its keys show on hover. `unreached` rows sit greyed at the end.
+- **Settings → Publishing → Identity** is a picker over the org's LinkedIn profiles, free or
+  yours, each saying through which keys it is reached.
 
 ## 9. Stages
 
 1. **This plan**, with docs/advocacy.md.
-2. **Keys and accounts on the API:** the tables, the migration, sync, the routes, the mock with
-   two keys reaching one account; the publisher reading the publishing key from them.
-3. **The desktop:** `remote/`, `AppState`, commands and tools, Settings → Publora, the
-   engaging-account picker.
-4. **Sending by account:** `member_settings.account_id`, paces by account, each member's parts
-   sent through their own key only (§4).
+2. **Keys and accounts on the API:** 2a, the keys (table, migration, routes, the old secret
+   routes on the publishing key, the publisher reading it); 2b, the accounts (tables, sync, the
+   mock with two keys reaching one account, owners, identities).
+3. **The desktop:** `remote/`, `AppState`, commands and tools, Settings → Publora, the identity
+   picker.
+4. **Sending by account:** paces by account, the key chosen as §4, a refused key falling
+   through to the next.
 5. docs/advocacy.md's stages, on top.
 
 ## 10. Open questions
 
 1. **Publications on more than one key:** one publishing key keeps a post group in one Publora;
-   publishing on a member's key's accounts would need a key per publication. Later.
+   publishing on another key's accounts would need a key per publication. Later.
 2. **A key reaching accounts no one in the org should send as** (an agency's other clients):
    they show as nobody's and are never used unless someone owns them or makes them advocates.
    Should a key instead list only accounts chosen at adding it?

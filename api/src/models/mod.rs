@@ -22,6 +22,7 @@ pub mod engagements;
 pub mod imports;
 pub mod invitations;
 pub mod issues;
+pub mod keys;
 pub mod knowledge;
 pub mod layers;
 pub mod leads;
@@ -212,6 +213,11 @@ impl Db {
 
     pub fn issue_comments(&self) -> issues::comments::IssueComments<'_> {
         issues::comments::IssueComments { db: self }
+    }
+
+    /// The org's Publora keys, the org's own and its members'.
+    pub fn keys(&self) -> keys::Keys<'_> {
+        keys::Keys { db: self }
     }
 
     pub fn issue_pulls(&self) -> issues::pulls::IssuePulls<'_> {

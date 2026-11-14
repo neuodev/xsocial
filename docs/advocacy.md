@@ -23,19 +23,19 @@ for an activity; a boost's comments are the boost's own.
 
 ## 2. Keys and accounts
 
-docs/publora.md: the org's keys and its members' (the same key may be brought twice), read as
-one list of accounts, each once however many keys reach it, each with its owner (the org, a
-member, nobody); each member's engaging account for their leads; the key that sends chosen by
-the account; paces by account. Advocacy builds on it, adding nothing to it.
+docs/publora.md: the org's keys (the same key may be brought twice), read as one list of
+accounts, each once however many keys reach it, each with its owner (the org, a member,
+nobody); each member's identity, the account they engage as on their leads; the key that sends
+chosen by the account; paces by account. Advocacy builds on it, adding nothing to it.
 
 ## 3. Advocates
 
 - **`advocates`** (org, `account_id`, unique; `reacts`, `comments`, `reposts`, at least one
   on; `about`; `paused_at`; `created_by`, times). A member advocate is an account a member owns;
   an account no key reaches anymore keeps its advocate, whose parts wait (docs/publora.md, §3).
-- **Choosing:** from the full list of the org's LinkedIn profiles, across every key, the org's
-  and the members': a subset or all at once (`POST …/advocates` with a list), filterable by key
-  and owner. An account a later sync finds shows unchosen until chosen.
+- **Choosing:** from the full list of the org's LinkedIn profiles, across every key: a subset
+  or all at once (`POST …/advocates` with a list), filterable by key and owner. An account a
+  later sync finds shows unchosen until chosen.
 - **Commitments:** all three parts on by default; turning one off is the opt-out ("likes and
   comments, never reposts"). A member sets their own advocate's; admins set anyone's, on that
   person's word. **Paused** (on leave) keeps the advocate out of new boosts.
@@ -88,9 +88,8 @@ the account; paces by account. Advocacy builds on it, adding nothing to it.
 
 - **Senders are accounts** (docs/publora.md, §4): paced by account, so a member who is also an
   advocate is one LinkedIn account: one pace, one queue, one gap. A lead's engagements always go
-  out as its owner's engaging account, through the owner's own key only; an advocate's, through
-  a key that reaches it (its owner's for a member advocate). Daily limits stay per lead, and do
-  not apply to publications.
+  out as its owner's identity, an advocate's as its account, each through a key reaching it.
+  Daily limits stay per lead, and do not apply to publications.
 - **`schedules` is rebuilt** (D1 cannot alter a `NOT NULL`): its target a `proposal_id` or a
   `publication_id` with its `channel`; its sender a `member_id` or an `advocate_id`; a `CHECK`
   for exactly one of each; `schedules_open` per target, sender and part. `engagements` widens
