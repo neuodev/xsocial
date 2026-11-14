@@ -1,0 +1,180 @@
+# Advocacy
+
+When the org posts, its people should be seen engaging with it: a like, a comment, a repost from
+each of them, within the post's first hours. Advocacy makes it so. An admin chooses the
+**advocates**, LinkedIn accounts of the org's people, from any of its Publora keys, each with
+what they commit to; scheduling a publication plans their engagements on it; the agent writes
+one distinct comment for each, which a member approves, edits or has the agent revise; and the
+publisher sends them all. It is the same paced, retried, cancellable engine as the leads'
+engagements (`api/src/publisher.rs`), not a copy of it.
+
+## 1. Terms
+
+| Term | What it is |
+| --- | --- |
+| **key**, **account** | A Publora key of the org's or a member's; a social account, once per org however many keys reach it (docs/publora.md). |
+| **advocate** | A LinkedIn profile among the org's accounts, chosen to engage on the org's publications: a member's or anyone's, with what they commit to (reaction, comment, repost). |
+| **boost** | A publication's plan of advocates' engagements: who, which parts, and each comment. |
+
+**Engagement** and **schedule** widen, keeping their meanings: an engagement is a reaction,
+repost or comment on LinkedIn **on a lead's activity or on one of the org's publications**, made
+by a member **or an advocate**; a schedule is one the app will send. A proposal stays Claude's
+for an activity; a boost's comments are the boost's own.
+
+## 2. Keys and accounts
+
+docs/publora.md: the org's keys and its members' (the same key may be brought twice), read as
+one list of accounts, each once however many keys reach it, each with its owner (the org, a
+member, nobody); each member's engaging account for their leads; the key that sends chosen by
+the account; paces by account. Advocacy builds on it, adding nothing to it.
+
+## 3. Advocates
+
+- **`advocates`** (org, `account_id`, unique; `reacts`, `comments`, `reposts`, at least one
+  on; `about`; `paused_at`; `created_by`, times). A member advocate is an account a member owns;
+  an account no key reaches anymore keeps its advocate, whose parts wait (docs/publora.md, §3).
+- **Choosing:** from the full list of the org's LinkedIn profiles, across every key, the org's
+  and the members': a subset or all at once (`POST …/advocates` with a list), filterable by key
+  and owner. An account a later sync finds shows unchosen until chosen.
+- **Commitments:** all three parts on by default; turning one off is the opt-out ("likes and
+  comments, never reposts"). A member sets their own advocate's; admins set anyone's, on that
+  person's word. **Paused** (on leave) keeps the advocate out of new boosts.
+- **Voice:** a member advocate is written for by their own strategy on the org's
+  (docs/strategy.md, §5). Anyone else by `about`: who they are and how they write ("Head of
+  Sales, 12 years in logistics; short, warm, no emoji"), read by the brief's new task.
+
+## 4. Boosts
+
+- **When:** scheduling or publishing now a publication with a LinkedIn channel the org owns
+  (`channel_owners`, member null) makes its boost: every advocate not paused, each with the
+  parts they commit to. An org setting, `boost-by-default` (on), lets it start empty instead.
+- **Per publication:** the composer's properties gain **Boost** ("14 advocates · 14 likes ·
+  11 comments · 9 reposts"); its picker removes an advocate or one part for this post only, or
+  turns the boost off. One advocate is never on twice: their account's key and platform are
+  unique.
+- **`boosts`** (org, `publication_id`, `channel`, `created_by`, times) and **`boost_parts`**
+  (boost, advocate, `part`, `reaction`, `text`, `status`, `schedule_id`). A part's life:
+
+  ```
+  reaction, repost ───────────────────────────────> scheduled ──> (the schedule's own)
+  comment: writing ──> to-approve ──> approved ───> scheduled
+                           │  ▲
+                           └──┘ edited, revised (back to to-approve if the agent wrote it)
+  ```
+
+- **Following the publication:** rescheduled, its parts' schedules are re-timed; back to
+  draft, deleted or failed, they are cancelled (our routes at once; Publora's own app by the
+  webhook, or at send time when the post is found gone, §6).
+
+## 5. The comments: written, approved, revised
+
+- **Written by the writer**, on the desktop of whoever scheduled the publication, leasing the
+  boost as proposals are leased (docs/cloud.md, §4): one Claude Code run writes every
+  advocate's comment at once, so no two say the same thing, each in its advocate's voice, from
+  the brief's new task `advocate-comment` (the org's strategy, the advocate's voice; never a
+  pitch, never praising "our" post as a stranger would). Each is checked as proposals' are
+  (`lint`, the self-checks) and must differ from the others (core: no shared opening, no
+  sentence alike).
+- **Approved by a member** in the boost (§8): one, a selection, or all. Reactions and reposts
+  need no approval: the advocate committed to them.
+- **Edited by hand** in place, approved as it is; or **revised by the agent**: "Ask the agent"
+  on a comment opens the chat on it ("shorter, mention the Q3 numbers"), the agent rewriting it
+  by `revise_boost_comment`, as a diff, back to approve. "Rewrite all" runs the writer again
+  on those not yet approved.
+- **Late approval:** a comment approved after its window (§6) goes out at once, paced; past
+  `MAX_LATE_HOURS` (24) after the post went out, it lapses, shown as such.
+
+## 6. Sending: the publisher widened
+
+- **Senders are accounts** (docs/publora.md, §4): paced by account, so a member who is also an
+  advocate is one LinkedIn account: one pace, one queue, one gap. A lead's engagements always go
+  out as its owner's engaging account, through the owner's own key only; an advocate's, through
+  a key that reaches it (its owner's for a member advocate). Daily limits stay per lead, and do
+  not apply to publications.
+- **`schedules` is rebuilt** (D1 cannot alter a `NOT NULL`): its target a `proposal_id` or a
+  `publication_id` with its `channel`; its sender a `member_id` or an `advocate_id`; a `CHECK`
+  for exactly one of each; `schedules_open` per target, sender and part. `engagements` widens
+  the same way. Everything that lists, retries or cancels schedules keeps working on both.
+- **Where it goes:** a publication's post is found by `get-post` on the publishing key, its channel's
+  `postedId`. Not out yet, the part waits, re-checked every 5 minutes up to 2 hours past the
+  publication's time, then fails "the post did not go out"; failed or gone, it is cancelled.
+- **When (core's `boosting`, pure):** each part's moment is drawn at random in its window from
+  the moment the post goes out, then the account's pace moves it on as for any part
+  (`allowed_from`). Reactions in 5–60 minutes, comments 15–120, reposts 2–8 hours: 14
+  advocates react about one every 4 minutes in the first hour, not in a burst. A post scheduled
+  for 09:00 has Sara's like due at 09:00 + 0.4 × 55 + 5 = 09:27.
+- **Retries, for every schedule** (leads' too): today a failure other than LinkedIn's 429 is
+  final. Now a passing one (network, a timeout, Publora's 5xx) is retried 5, 15 then 45
+  minutes later (`attempts`), then failed; a refusal (the account to reconnect, a key refused)
+  fails at once, saying what to do. A 429 stays the pace's (paused, gaps stretched, re-timed).
+  A send cut short is retried for a reaction (giving it twice is harmless) and failed, as today,
+  for a comment or a repost (it may be on LinkedIn already). "Retry" and "Retry all" remain.
+
+## 7. Agent-first
+
+| part | tools |
+| --- | --- |
+| advocates | `list_advocates`, `add_advocates`, `update_advocate` (parts, about, paused), `remove_advocate` |
+| boosts | `get_boost`, `set_boost` (advocates and parts of one publication), `revise_boost_comment`, `approve_boost_comments` |
+| sending | `list_schedules`, `retry_schedule(s)`, `cancel_schedule(s)`, widened to publications |
+
+**Unasked, it only writes.** It never approves a comment, boosts or unboosts unless asked in the
+chat: in its prompt and in those tools' descriptions, as for scheduling (docs/content.md, §5).
+
+## 8. Screens (DESIGN.md: Linear's)
+
+Lists of rows, edited in place, every change optimistic, the keyboard first; no dialog where a
+row or a popover will do.
+
+- **Org → Advocates:** one list of the org's LinkedIn profiles, across every key, a row each:
+  a checkbox (click, shift-click, ⌘A: chosen ones are advocates), avatar, name, owner, three
+  part toggles as icon chips (♡ 💬 ↻), paused greyed. A filter bar (key, owner, part, chosen);
+  the peek on the right edits `about`.
+- **The composer:** the Boost property and its picker (search, checkbox rows, part chips).
+- **The publication's Boost** (a section below its preview, "Boost 9 / 14 approved"):
+
+  ```
+  Boost · 14 advocates                       [✓ Approve 5 comments]
+  (SA) Sara Ali      ♡ ↻ 💬  "Proud of what the team shipped…"   To approve
+  (MK) Mo Kamal      ♡ 💬    "The routing change cut…"           Approved · 09:41
+  (JD) Jane Doe      ♡ ↻     —                                   Sent ↗
+  (TR) Tom Reed      ♡       —                                   Failed · Retry ↻
+  ```
+
+  `j`/`k` move, `a` approves, `e` edits, `r` asks the agent, `x` selects; its one primary
+  action approves what is selected, else all to approve.
+- **Schedules:** the publication's parts beside the leads', "on Acme's post · as Sara (advocate)",
+  filterable by target. **Content → Scheduled** rows show "5 to approve".
+
+## 9. Stages
+
+Each builds, passes its checks and is reviewed alone; one too large splits: a, the API; b, the
+desktop.
+
+1. **This plan**, with docs/publora.md.
+2. **Keys and accounts:** docs/publora.md's stages 2–4, first.
+3. **Lead reassignment:** a lead given to another member takes its waiting engagements off
+   the previous owner's account (cancelled), and its unsettled proposals back to be written.
+4. **Retries:** `attempts`, passing failures retried, for the leads' schedules first.
+5. **Advocates:** table, routes, tools, Org → Advocates.
+6. **Schedules and engagements on publications:** the rebuild, publication targets, advocate
+   senders, core's `boosting`, the Schedules screen widened.
+7. **Boosts:** planned on scheduling, reactions and reposts scheduled, the composer's property,
+   the publication's Boost section, following reschedules and cancels.
+8. **Comments:** the brief's `advocate-comment`, the writer's lease, approving, editing,
+   revising with the agent, the tools.
+9. **Results:** what each advocate did on the publication, and what boosted posts gained
+   against the others in Insights (docs/content.md, §4.7).
+
+## 10. Open questions
+
+1. **Widening "engagement" and "schedule"** to publications (§1), or a word of their own; this
+   plan widens them, to keep one engine and one Schedules screen.
+2. **Only the publishing key publishes:** a publication's channels must share one Publora
+   (docs/publora.md, §10).
+3. **Members' own posts** (their channels: employee advocacy) boosted too: later; the plan
+   boosts the org's channels only.
+4. **Consent:** a comment goes out in a real person's name. An advocate's commitments record
+   who set them and when; should a non-member also approve their own comments (a link)?
+5. **LinkedIn's eye:** colleagues engaging on cue may read as coordinated; the spread windows,
+   each account's pace and distinct comments are the mitigation. Tune the windows after a month.
