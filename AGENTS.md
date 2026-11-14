@@ -4,9 +4,9 @@
 
 - Split any change larger than one focused edit into stages, each building and passing alone.
 - Before each stage, brief the user on what you'll do and deliberately won't; then start at once.
-- Once a stage is done, neither commit nor stage it (`git add`, only right before a commit the
-  user asked for). Stop, brief the user on what you did (what changed, what was checked, what is
-  left open), and wait for their feedback before committing or starting the next stage.
+- Never commit, nor stage (`git add`), unless the user said "commit" for that change; a stage
+  approved, or "continue", is not it. Once a stage is done, stop, brief the user (what changed,
+  what was checked, what is left open), and wait for their word before the next stage.
 - Never start the app's or the extension's servers (`pnpm dev`, `tauri dev`, Vite): the user does.
 - Never block on a long command (tests, checks, typechecks, lints, builds): run it in the
   background and go on as if it passed, or answer the user; never wait or poll for it (no `sleep`,
@@ -246,5 +246,5 @@ toolchain pinned in `rust-toolchain.toml`. Its people are new to Rust. When writ
   else none; imperative, lower case, no period. Breaking: `!` and a `BREAKING CHANGE:` footer.
 - Never commit to `main`. Before a change's first commit, branch off `main`, named
   `<type>/<short-kebab-summary>` after its commit type (`git switch -c feat/post-composer`).
-- Commit after every meaningful change once the user has seen it (see Working in stages). Never
+- Commit only when the user says to commit (see Working in stages), never on your own. Never
   push unasked; merge a PR by rebase (`gh pr merge --rebase`), never with a merge commit.

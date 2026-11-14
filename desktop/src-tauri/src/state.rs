@@ -100,7 +100,7 @@ use crate::writer::Writer;
 use crate::{channel, office, schedule};
 use crate::{priority, profile};
 use xsocial_core::changes::Topic;
-use xsocial_core::channels::{Channel, Owner};
+use xsocial_core::channels::{Channel, Owner, Platform};
 use xsocial_core::limits::PaceNow;
 use xsocial_core::messages::{AttachmentKind, MAX_ATTACHMENTS};
 use xsocial_core::publora::Connection;
@@ -1877,17 +1877,22 @@ impl AppState {
         Ok(changed)
     }
 
-    /// Chooses the LinkedIn account to comment as, by its id in Publora ("linkedin-Tz9W5i6ZYG"),
-    /// after checking with Publora that the saved key has it. Queued comments that are due go
-    /// out from then on.
+    /// Chooses the user's identity, the LinkedIn account they engage as, by its id in Publora
+    /// ("linkedin-Tz9W5i6ZYG"), after checking a key of the org's reaches it (docs/publora.md,
+    /// §4). The API makes it theirs, refusing one the org or another member owns. Queued
+    /// comments that are due go out as it from then on, through any key reaching it.
     pub async fn set_publora_platform(&self, platform_id: &str) -> Result<(), Error> {
-        let connections = self.publora_connections().await?;
-        if !connections
+        let linkedin_filter = AccountFilter {
+            platform: Some(Platform::Linkedin),
+            key: None,
+        };
+        let linkedin_accounts = self.publora_accounts(&linkedin_filter).await?;
+        if !linkedin_accounts
             .iter()
-            .any(|connection| connection.platform_id == platform_id)
+            .any(|account| account.platform_id == platform_id)
         {
             return Err(Error(format!(
-                "your Publora account has no LinkedIn connection {platform_id}: connect it on app.publora.com"
+                "no key of the org reaches the LinkedIn account {platform_id}: connect it on app.publora.com"
             )));
         }
         self.change_member_settings(json!({ "publoraPlatform": platform_id }))

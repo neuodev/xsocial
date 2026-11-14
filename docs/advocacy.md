@@ -157,7 +157,8 @@ desktop.
 4. **Retries:** `attempts`, passing failures retried, for the leads' schedules first.
 5. **Advocates:** table, routes, tools, Org → Advocates.
 6. **Schedules and engagements on publications:** the rebuild, publication targets, advocate
-   senders, core's `boosting`, the Schedules screen widened.
+   senders, paces by account (docs/publora.md, §4), core's `boosting`, the Schedules screen
+   widened.
 7. **Boosts:** planned on scheduling, reactions and reposts scheduled, the composer's property,
    the publication's Boost section, following reschedules and cancels.
 8. **Comments:** the brief's `advocate-comment`, the writer's lease, approving, editing,

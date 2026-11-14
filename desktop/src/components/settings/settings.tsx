@@ -27,7 +27,7 @@ import { Knowledge } from "@/components/settings/knowledge";
 import { Logs } from "@/components/settings/logs";
 import { Priority } from "@/components/settings/priority";
 import { Publishing } from "@/components/settings/publishing";
-import { Publora } from "@/components/settings/publora";
+import { Publora, signedUserOf } from "@/components/settings/publora";
 import { Secret } from "@/components/settings/secret";
 import { Section } from "@/components/settings/sections";
 import { Skills } from "@/components/settings/skills/skills";
@@ -90,7 +90,9 @@ export function Settings({
 			</Section>
 			<Section section="publishing" open={open}>
 				<WithStatus status={status}>
-					{(loaded) => <Publishing status={loaded} onChanged={onChanged} />}
+					{(loaded) => (
+						<Publishing status={loaded} userId={signedUserOf(account)} onChanged={onChanged} />
+					)}
 				</WithStatus>
 			</Section>
 			<Section section="publora" open={open}>

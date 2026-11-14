@@ -28,6 +28,7 @@ use chrono_tz::Tz;
 use futures_util::future::{try_join3, try_join4};
 use serde::{Deserialize, Serialize};
 use worker::{Request, Response};
+use xsocial_core::channels::Owner;
 use xsocial_core::github::check_github_token;
 use xsocial_core::limits::PaceNow;
 use xsocial_core::settings::{
@@ -443,8 +444,14 @@ pub async fn set_member(
     if let Some(on) = change.advanced {
         settings.advanced = on;
     }
+    // Their identity (docs/publora.md, §4): an account of the org's that is free or theirs,
+    // which choosing makes theirs; one the org or another member owns is refused.
     if let Some(platform) = change.publora_platform {
-        settings.publora_platform = filled(platform);
+        let chosen_identity = filled(platform);
+        if let Some(identity) = &chosen_identity {
+            claim_identity(call, org, &entered.user, identity).await?;
+        }
+        settings.publora_platform = chosen_identity;
     }
     if let Some(name) = change.time_zone {
         // Stored as the database names it: " africa/cairo " is not a name, "Africa/Cairo" is.
@@ -545,6 +552,50 @@ pub fn cipher(call: &Call<'_>) -> Result<Cipher, Refusal> {
     Cipher::new(call.secrets_key.as_deref()).map_err(Refusal::internal)
 }
 
+/// Makes the account `identity` ("linkedin-jane") `user`'s own in `org` as they choose it as the
+/// account they engage as: a 409 when it is the org's or another member's ([`identity_problem`]).
+async fn claim_identity(
+    call: &Call<'_>,
+    org: &str,
+    user: &str,
+    identity: &str,
+) -> Result<(), Refusal> {
+    let owners = call.db.owners();
+    let channel_owners = owners.list(org).await?;
+    let current_owner = channel_owners
+        .iter()
+        .find(|(channel, _)| channel == identity)
+        .map(|(_, owner)| owner);
+    if let Some(problem) = identity_problem(current_owner, user) {
+        return Err(Refusal::new(409, problem));
+    }
+    let user_owner = Owner::Member {
+        member_id: user.to_string(),
+    };
+    owners
+        .set(org, identity, &user_owner, user, call.now)
+        .await?;
+    Ok(())
+}
+
+/// Why `user` can't choose an account owned by `current_owner` as their identity, or `None`
+/// when they can: one nobody has, or theirs already.
+///
+/// | current owner    | problem                         |
+/// | ---------------- | ------------------------------- |
+/// | nobody           | none                            |
+/// | the user         | none                            |
+/// | the org          | "This account is the org's…"    |
+/// | another member   | "This account is another…"      |
+fn identity_problem(current_owner: Option<&Owner>, user: &str) -> Option<&'static str> {
+    match current_owner {
+        None => None,
+        Some(Owner::Member { member_id }) if member_id == user => None,
+        Some(Owner::Org) => Some("This account is the org's: choose your own LinkedIn profile."),
+        Some(Owner::Member { .. }) => Some("This account is another member's."),
+    }
+}
+
 /// Words as kept: trimmed, and none when blank.
 fn filled(words: Option<String>) -> Option<String> {
     words
@@ -575,6 +626,18 @@ mod tests {
         assert!(mock_problem(true, false).is_some_and(|problem| problem.contains("developing")));
         assert_eq!(mock_problem(false, false), None, "always back to Publora");
         assert_eq!(mock_problem(false, true), None);
+    }
+
+    // `identity_problem`'s table, row by row.
+    #[test]
+    fn lets_a_member_choose_a_free_account_or_their_own() {
+        let member = |id: &str| Owner::Member {
+            member_id: id.to_string(),
+        };
+        assert_eq!(identity_problem(None, "u1"), None);
+        assert_eq!(identity_problem(Some(&member("u1")), "u1"), None);
+        assert!(identity_problem(Some(&Owner::Org), "u1").is_some());
+        assert!(identity_problem(Some(&member("u2")), "u1").is_some());
     }
 
     #[test]

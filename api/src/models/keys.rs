@@ -173,6 +173,52 @@ impl Keys<'_> {
         Ok(publishing_row.map(Row::into_sealed_key))
     }
 
+    /// `org`'s working keys reaching its account `platform_id` ("linkedin-jane"), as their last
+    /// syncs saw it, in the order a part tries them: the publishing key first, then the oldest.
+    /// None for an account no working key reaches, or the org has not seen yet.
+    pub async fn list_working_keys_reaching_account(
+        &self,
+        org: &str,
+        platform_id: &str,
+    ) -> worker::Result<Vec<SealedKey>> {
+        let reaching_rows: Vec<Row> = self
+            .db
+            .statement(
+                &format!(
+                    "SELECT {KEY} FROM publora_keys
+                     WHERE org_id = ?1 AND status = 'working'
+                       AND id IN (SELECT key_accounts.key_id FROM key_accounts
+                                  JOIN publora_accounts
+                                      ON publora_accounts.id = key_accounts.account_id
+                                  WHERE publora_accounts.org_id = ?1
+                                    AND publora_accounts.platform_id = ?2)
+                     ORDER BY publishes DESC, created_at, id"
+                ),
+                &[D1Type::Text(org), D1Type::Text(platform_id)],
+            )?
+            .all()
+            .await?
+            .results()?;
+        Ok(reaching_rows
+            .into_iter()
+            .map(Row::into_sealed_key)
+            .collect())
+    }
+
+    /// Marks `org`'s key `id` refused at `now`: Publora answered it 401 as it sent, so parts try
+    /// the next key reaching their account, and the key shows to be saved again.
+    pub async fn mark_refused(&self, org: &str, id: &str, now: i64) -> worker::Result<()> {
+        self.db
+            .statement(
+                "UPDATE publora_keys SET status = 'refused', updated_at = ?3
+                 WHERE org_id = ?1 AND id = ?2",
+                &[D1Type::Text(org), D1Type::Text(id), ms(now)],
+            )?
+            .run()
+            .await?;
+        Ok(())
+    }
+
     /// Keeps `key` in `org`; false when the org has a key of that name already ("Agency" and
     /// "agency" alike), nothing kept. A key brought while the org publishes through none becomes
     /// the publishing one, so the first one publishes.

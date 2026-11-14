@@ -65,8 +65,8 @@ trait Publishing {
 }
 
 impl Publishing for As<'_> {
-    /// Sets the org up to publish: its Publora key `key` (which forgets the members' chosen
-    /// connections), then the user's connection, in Cairo's time zone, with a daily limit their
+    /// Sets the org up to publish: its Publora key `key`, then the user's identity (Jane's
+    /// LinkedIn account, which the key reaches), in Cairo's time zone, with a daily limit their
     /// leads are far from (so the publisher checks it each run). What falls due goes at once,
     /// at any hour.
     fn publishing(&self, org: &str, key: &str) {
@@ -519,11 +519,62 @@ fn posts_now_through_the_mocked_publora(test: &Test) {
     assert!(test.api.publora.sent_with(key).is_empty());
 }
 
+/// When Publora refuses the key a part goes through first (the publishing key, lapsed since its
+/// last sync), the part goes through the next key reaching the member's identity, and the lapsed
+/// key shows refused.
+fn posts_through_the_next_key_when_publora_refuses_one(test: &Test) {
+    let lapsed_key = "lapsed-fallthrough";
+    let (jane, org, post, _) = set_up(test, lapsed_key);
+    let agency_key = "key-fallthrough-agency";
+    let added_key = test.by(&jane).post(
+        &format!("/v1/orgs/{org}/publora/keys"),
+        json!({ "name": "Agency", "key": agency_key }),
+    );
+    assert_eq!(added_key.status, StatusCode::CREATED, "{added_key:?}");
+
+    let liked_post = test.by(&jane).schedule(
+        &org,
+        &post,
+        "?now=true",
+        json!({ "reaction": "like", "repost": false, "comment": null }),
+    );
+    assert_eq!(liked_post.status, StatusCode::OK, "{liked_post:?}");
+    assert_eq!(
+        test.by(&jane).parts(&org, &post),
+        parts(&[("reaction", "done")])
+    );
+    let sent_paths = |key: &str| -> Vec<String> {
+        test.api
+            .publora
+            .sent_with(key)
+            .into_iter()
+            .map(|sent| format!("{} {}", sent.method, sent.path))
+            .collect()
+    };
+    assert_eq!(
+        sent_paths(lapsed_key),
+        ["POST linkedin-reactions"],
+        "tried first"
+    );
+    assert_eq!(
+        sent_paths(agency_key),
+        ["POST linkedin-reactions"],
+        "then sent"
+    );
+    let listed_keys = test.by(&jane).get(&format!("/v1/orgs/{org}/publora/keys"));
+    assert_eq!(
+        listed_keys.body["keys"][0]["status"], "refused",
+        "{listed_keys:?}"
+    );
+    assert_eq!(listed_keys.body["keys"][1]["status"], "working");
+}
+
 fn main() {
     support::people::run(
         13,
         &tests![
             posts_now_as_the_members_connection,
+            posts_through_the_next_key_when_publora_refuses_one,
             sends_a_retried_part_as_it_falls_due,
             queues_what_linkedin_limits_after_the_pause,
             rearms_waiting_orgs_on_the_cron_without_sending_early,

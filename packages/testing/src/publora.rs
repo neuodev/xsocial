@@ -7,6 +7,7 @@
 //!
 //! Each test gives its org a key of its own, and reads back only what was sent with it
 //! ([`Publora::sent_with`]), the webhooks apart ([`Publora::webhooks_with`]). A key
+//! `lapsed-…` reads its accounts but is refused (401) everything else. A key
 //! `refuse-<code>` is refused with that status, as Publora refuses: `refuse-429` is LinkedIn
 //! limiting the account, `{ "error": "LINKEDIN_RATE_LIMITED", "retryAfter": 7200 }`
 //! ([`LIMITED_FOR`]).
@@ -244,6 +245,10 @@ fn is_connections_read(sent: &Sent) -> bool {
 /// The key that reaches Tom as well as Jane holds this: "sk_pub_agency_1".
 const AGENCY: &str = "agency";
 
+/// A key starting with this reads its accounts but is refused (401) everything else, as a key
+/// Publora stops taking between two syncs: "lapsed-1", for a part to try the next key.
+const LAPSED: &str = "lapsed-";
+
 /// The accounts connected to `key`'s Publora, as `GET /platform-connections` answers: Jane on
 /// LinkedIn and X, and one on a platform we don't publish to, for every key; Tom too for a key
 /// holding [`AGENCY`], so two keys reach Jane, one account.
@@ -278,6 +283,10 @@ fn reply(state: &State, method: &str, path: &str, key: &str, body: &Value) -> (u
             );
         }
         return (code, json!({ "error": "refused by the stand-in" }));
+    }
+    // A lapsed key reads its accounts, and nothing else.
+    if key.starts_with(LAPSED) && !(method == "GET" && path == "platform-connections") {
+        return (401, json!({ "error": "refused by the stand-in" }));
     }
     // The path without its query, and the query's pairs: "list-posts?page=2" → "list-posts",
     // [("page", "2")].
