@@ -158,6 +158,8 @@ impl Topic {
 /// | `leads/l1/tags`, `companies/c1/tags` | leads, companies     |
 /// | `review/a1/settle`              | activities                |
 /// | `me/settings`, `secrets/apify`  | settings                  |
+/// | `publora/keys/k1`               | settings                  |
+/// | `publora/accounts/a1/owner`     | settings, channels        |
 /// | `repositories/r1`               | settings                  |
 /// | `me/strategy/draft`             | strategy                  |
 /// | `chats/c1/messages`, `messages/m1/tool` | chats             |
@@ -192,6 +194,10 @@ pub fn topics_of(segments: &[&str]) -> Vec<Topic> {
     }
     if let ["repositories", _, "pulls", _, "annotations", ..] = segments {
         return vec![Topic::Annotations];
+    }
+    // An account's owner is the composer's channel's too: both lists show it.
+    if let ["publora", "accounts", _, "owner"] = segments {
+        return vec![Topic::Settings, Topic::Channels];
     }
     let (first, second) = match segments {
         ["me", second, ..] => ("me", *second),
@@ -309,6 +315,11 @@ mod tests {
         assert_eq!(topics_of(&["review", "a1", "settle"]), [Topic::Activities]);
         assert_eq!(topics_of(&["me", "settings"]), [Topic::Settings]);
         assert_eq!(topics_of(&["repositories", "r1"]), [Topic::Settings]);
+        assert_eq!(topics_of(&["publora", "keys", "k1"]), [Topic::Settings]);
+        assert_eq!(
+            topics_of(&["publora", "accounts", "a1", "owner"]),
+            [Topic::Settings, Topic::Channels]
+        );
         assert_eq!(topics_of(&["me", "strategy", "draft"]), [Topic::Strategy]);
         assert_eq!(topics_of(&["strategy", "draft"]), [Topic::Strategy]);
         assert_eq!(topics_of(&["chats", "c1", "messages"]), [Topic::Chats]);

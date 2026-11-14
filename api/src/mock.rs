@@ -7,6 +7,7 @@
 //! | asked                | answers                                                             |
 //! | -------------------- | ------------------------------------------------------------------- |
 //! | connections          | [`CONNECTIONS`]: two LinkedIn accounts, an X one, a Bluesky one to reconnect, and one on a platform we don't publish to |
+//! | a key's connections  | the same, and Tom for a key holding "agency" ([`connections_for`]) |
 //! | a comment            | `urn:li:comment:(<post>,<now>)`                                     |
 //! | a reaction           | done                                                                |
 //! | a repost             | `urn:li:share:<now>`                                                |
@@ -45,20 +46,50 @@ const CONNECTIONS: [(&str, &str, &str, &str); 5] = [
     ("myspace-mock-jane", "Jane Mock", "janemock", "active"),
 ];
 
+/// The pretend account only an agency's key reaches, beside [`CONNECTIONS`]: (Publora id, name,
+/// username, how it stands).
+const AGENCY_CONNECTION: (&str, &str, &str, &str) =
+    ("linkedin-mock-tom", "Tom Mock", "tom-mock", "active");
+
+/// What a key's value holds for the pretend Publora to answer it as an agency's: "sk_agency_1".
+const AGENCY: &str = "agency";
+
 /// The accounts connected to the pretend Publora, as `GET /platform-connections` answers.
 pub fn connections() -> Connections {
     Connections {
-        connections: CONNECTIONS
-            .iter()
-            .map(|(platform_id, name, username, status)| Connection {
-                platform_id: platform_id.to_string(),
-                display_name: Some(name.to_string()),
-                username: Some(username.to_string()),
-                profile_image_url: None,
-                profile_url: None,
-                connection_status: Some(status.to_string()),
-            })
-            .collect(),
+        connections: CONNECTIONS.iter().map(pretend_connection).collect(),
+    }
+}
+
+/// The accounts connected to the pretend Publora of the key `key_value`, for the org's accounts
+/// (src/socials.rs): [`CONNECTIONS`] for every key, and Tom too for a key holding [`AGENCY`], so
+/// two keys reach Jane, one account.
+///
+/// | key            | accounts                              |
+/// | -------------- | ------------------------------------- |
+/// | `sk_mock_1`    | Jane, Acme, Jane's X, Bluesky, MySpace |
+/// | `sk_agency_1`  | the same, and Tom                     |
+pub fn connections_for(key_value: &str) -> Connections {
+    let mut key_connections = connections();
+    if key_value.contains(AGENCY) {
+        key_connections
+            .connections
+            .push(pretend_connection(&AGENCY_CONNECTION));
+    }
+    key_connections
+}
+
+/// The pretend account `(platform_id, name, username, status)` as Publora answers one.
+fn pretend_connection(
+    (platform_id, name, username, status): &(&str, &str, &str, &str),
+) -> Connection {
+    Connection {
+        platform_id: platform_id.to_string(),
+        display_name: Some(name.to_string()),
+        username: Some(username.to_string()),
+        profile_image_url: None,
+        profile_url: None,
+        connection_status: Some(status.to_string()),
     }
 }
 

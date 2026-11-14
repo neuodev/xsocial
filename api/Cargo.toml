@@ -151,6 +151,10 @@ name = "keys"
 harness = false
 
 [[test]]
+name = "socials"
+harness = false
+
+[[test]]
 name = "analytics"
 harness = false
 

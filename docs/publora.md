@@ -26,9 +26,11 @@ org Acme
 └─ key "Agency" (again) ───── (the same key brought twice: its accounts are still one each)
 ```
 
-Accounts are unique by Publora's id, which carries the network's own id for the profile, so the
-same person connected through two keys is one account. (Checked against Publora's docs in stage
-2; the mock reaches one account through two keys to test it.)
+Accounts are unique by Publora's id, so the same person connected through two keys is one
+account. Publora's docs say only "Unique ID in format `platform-id`"; that its suffix is the
+network's own id (`Tz9W5i6ZYG` reads as LinkedIn's member id), the same in every workspace, is
+unverified: to be checked by connecting one profile in two Publora workspaces. The mock reaches
+one account through two keys to test it.
 
 ## 2. Keys
 
@@ -49,10 +51,12 @@ same person connected through two keys is one account. (Checked against Publora'
 
 ## 3. Accounts
 
-- **`publora_accounts`**: `id`, `org_id`, `platform_id` (unique per org), `platform`
-  (`linkedin`, `x`…), `kind` (`profile`, `page`), `name`, `username`, `picture_url`,
-  `reconnect` (Publora's `reconnect_required`), `owner` (`org`, `member`, null) and
-  `member_id`, `seen_at`, times. They replace `channel_owners` (0027).
+- **`publora_accounts`** (0056): `id`, `org_id`, `platform_id` (unique per org), `platform`
+  (`linkedin`, `twitter`…), `name`, `username`, `picture_url`, `profile_url`,
+  `connection_status` (Publora's: `active`, `reconnect_required`), `seen_at`, times. Publora
+  doesn't tell a page from a profile, so no `kind` until it does. **Owners stay in
+  `channel_owners`** (0027), by the same Publora id: its member foreign key takes a leaving
+  member's rows with them, which a member column on accounts could not.
 - **`key_accounts`** (`key_id`, `account_id`): which keys reach which account, as each key's
   last sync saw it.
 - **Synced from Publora:** each key's `GET /platform-connections`, as it is added, when
@@ -95,9 +99,10 @@ One migration a stage, then a first sync:
 
 1. The org's `publora-key` secret becomes its first key, "Publora", `publishes`; its sealed
    value moves as it is, its binding kept in its `place` (`<org>:publora-key`). (Stage 2a.)
-2. Each member's `publora_platform` becomes an account they own, reached by that key, and their
-   identity; each `channel_owners` row becomes its account's owner. (Stage 2b.)
-3. `paces` move from each member to their identity. (Stage 4.)
+2. Each member's `publora_platform` becomes an account they own, reached by that key; each
+   `channel_owners` row becomes its account's owner. (Stage 2b.)
+3. That account becomes their identity, replacing `publora_platform`, and `paces` move from
+   each member to it, as the publisher sends by account. (Stage 4: sending never reads two.)
 4. The first listing syncs: names and pictures fill in, other accounts appear, nobody's.
 
 Nothing a member set is lost, and nothing goes out differently until a second key is added.
@@ -110,12 +115,13 @@ POST   /v1/orgs/<org>/publora/keys                 { name, key }                
 PUT    /v1/orgs/<org>/publora/keys/<id>            { name?, key?, publishes? }         (admins)
 DELETE /v1/orgs/<org>/publora/keys/<id>                                                (admins)
 POST   /v1/orgs/<org>/publora/keys/<id>/sync       read its accounts now
-GET    /v1/orgs/<org>/publora/accounts             the accounts, synced as §3; ?platform=&owner=&key=
+GET    /v1/orgs/<org>/publora/accounts             the accounts, synced as §3; ?platform=&key=
 PUT    /v1/orgs/<org>/publora/accounts/<id>/owner  { owner: { kind: "org" } | { kind: "member", memberId } | null }
 PUT    /v1/orgs/<org>/me/identity                  { accountId }, or null to let it go
 ```
 
-`/channels` stays for the composer: the accounts the publishing key reaches. `PUT` and `DELETE
+`/channels` stays for the composer, still read live from the publishing key's Publora (and the
+mock with no key) until the desktop moves to accounts in stage 3. `PUT` and `DELETE
 /secrets/publora-key` stay for desktops from before keys: the publishing key's value, replaced
 or brought as the first, and removed. MCP: `list_publora_keys`, `add_publora_key`,
 `remove_publora_key`, `sync_publora_key`, `list_publora_accounts`, `set_account_owner`,
@@ -152,11 +158,10 @@ Accounts                          [Platform ▾] [Owner ▾] [Key ▾]
 1. **This plan**, with docs/advocacy.md.
 2. **Keys and accounts on the API:** 2a, the keys (table, migration, routes, the old secret
    routes on the publishing key, the publisher reading it); 2b, the accounts (tables, sync, the
-   mock with two keys reaching one account, owners, identities).
-3. **The desktop:** `remote/`, `AppState`, commands and tools, Settings → Publora, the identity
-   picker.
-4. **Sending by account:** paces by account, the key chosen as §4, a refused key falling
-   through to the next.
+   mock with two keys reaching one account, owners, `/channels` read from them).
+3. **The desktop:** `remote/`, `AppState`, commands and tools, Settings → Publora.
+4. **Sending by account:** identities (`member_settings.identity`, the picker), paces by
+   account, the key chosen as §4, a refused key falling through to the next.
 5. docs/advocacy.md's stages, on top.
 
 ## 10. Open questions

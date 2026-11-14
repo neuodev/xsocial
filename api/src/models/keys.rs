@@ -6,7 +6,7 @@
 //! them, can do (src/keys.rs, `find_same_keys`). A name is kept once per org, whatever its case.
 
 use serde::{Deserialize, Serialize};
-use worker::D1Type;
+use worker::{D1PreparedStatement, D1Type};
 
 use super::{Db, changes, ms};
 
@@ -16,7 +16,8 @@ pub struct Keys<'a> {
 
 /// One of the org's Publora keys as the routes answer it: never its value, only its hint. In
 /// JSON: `{ "id": "…", "name": "Agency", "hint": "sk_pub_4b…5m", "publishes": false,
-/// "createdBy": "…", "createdAt": 1791000000000, "updatedAt": 1791000000000 }`.
+/// "status": "working", "syncedAt": 1791000000000, "createdBy": "…", "createdAt": 1791000000000,
+/// "updatedAt": 1791000000000 }`.
 #[derive(Debug, Clone, Serialize)]
 #[serde(rename_all = "camelCase")]
 pub struct Key {
@@ -25,10 +26,33 @@ pub struct Key {
     pub hint: String,
     /// Whether the org's publications live in its Publora: one of the org's keys at most.
     pub publishes: bool,
+    /// How it stood at its last sync (migrations/0056_accounts.sql).
+    pub status: KeyStatus,
+    /// When its accounts were last read from Publora; none before its first sync.
+    pub synced_at: Option<i64>,
     /// The admin who brought it.
     pub created_by: String,
     pub created_at: i64,
     pub updated_at: i64,
+}
+
+/// How a key stood at its last sync: Publora took it, or refused it (401), its value to be
+/// saved again. In JSON and in its column: `working`, `refused`.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "kebab-case")]
+pub enum KeyStatus {
+    Working,
+    Refused,
+}
+
+impl KeyStatus {
+    /// Its text, as the column holds it.
+    pub fn as_str(self) -> &'static str {
+        match self {
+            KeyStatus::Working => "working",
+            KeyStatus::Refused => "refused",
+        }
+    }
 }
 
 /// A key with its sealed value, for the API alone to open: what it is sealed as, and what it is
@@ -64,6 +88,8 @@ struct Row {
     sealed: String,
     place: String,
     publishes: i64,
+    status: KeyStatus,
+    synced_at: Option<i64>,
     created_by: String,
     created_at: i64,
     updated_at: i64,
@@ -78,6 +104,8 @@ impl Row {
                 name: self.name,
                 hint: self.hint,
                 publishes: self.publishes == 1,
+                status: self.status,
+                synced_at: self.synced_at,
                 created_by: self.created_by,
                 created_at: self.created_at,
                 updated_at: self.updated_at,
@@ -89,8 +117,8 @@ impl Row {
 }
 
 /// The columns of a [`Row`], as its fields are named.
-const KEY: &str = "id, name, hint, sealed, place, publishes, created_by AS createdBy,
-                   created_at AS createdAt, updated_at AS updatedAt";
+const KEY: &str = "id, name, hint, sealed, place, publishes, status, synced_at AS syncedAt,
+                   created_by AS createdBy, created_at AS createdAt, updated_at AS updatedAt";
 
 impl Keys<'_> {
     /// Every one of `org`'s keys, in the order they were brought, with what each is sealed as.
@@ -249,6 +277,27 @@ impl Keys<'_> {
                 )?,
             ])
             .await
+    }
+
+    /// The statement recording that `org`'s key `id` was synced at `now` and stood as `status`,
+    /// for one batch with what the sync saw (models/socials.rs, `save_seen`), or alone for a
+    /// key Publora refused.
+    pub fn record_sync(
+        &self,
+        org: &str,
+        id: &str,
+        status: KeyStatus,
+        now: i64,
+    ) -> worker::Result<D1PreparedStatement> {
+        self.db.statement(
+            "UPDATE publora_keys SET status = ?3, synced_at = ?4 WHERE org_id = ?1 AND id = ?2",
+            &[
+                D1Type::Text(org),
+                D1Type::Text(id),
+                D1Type::Text(status.as_str()),
+                ms(now),
+            ],
+        )
     }
 
     /// Removes `org`'s key `id`; false when it was not the org's.
