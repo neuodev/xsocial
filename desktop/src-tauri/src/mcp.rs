@@ -13,6 +13,7 @@ mod annotations;
 mod assets;
 mod companies;
 mod content;
+mod fields;
 mod fit;
 mod github;
 mod issues;
@@ -142,7 +143,9 @@ interview them for it a part at a time: read what the app holds first (the strat
 get_knowledge, list_refs, list_publications), propose each part from it, ask for what you cannot \
 tell rather than make it up, and save each part alone once they confirm it. A list's page may \
 hold fewer items than asked, to stay within what one answer can carry (mcp/fit.rs): that is not \
-its end; its `next` goes on, null only after the last.";
+its end; its `next` goes on, null only after the last. Every tool takes `fields`, dotted paths of \
+the answer to keep (\"name\", \"leads.name\"): on a list, each item keeps them and the page its \
+`next` and `total`; ask for only what you need when you need few fields of many items.";
 
 /// The most activities one get_activity call returns.
 const MAX_PAGE: u32 = 100;
@@ -2969,20 +2972,33 @@ impl ServerHandler for Server {
         info(self.state.version())
     }
 
+    // Every tool is listed with `fields` among its inputs, and its output schema's fields
+    // optional, so an answer cut to some of them still matches it (mcp/fields.rs).
     async fn list_tools(
         &self,
         _request: Option<PaginatedRequestParams>,
         context: RequestContext<RoleServer>,
     ) -> Result<ListToolsResult, ErrorData> {
-        let tools = self.router_for(&context).list_all();
+        let tools = self
+            .router_for(&context)
+            .list_all()
+            .into_iter()
+            .map(fields::advertised)
+            .collect();
         Ok(ListToolsResult::with_all_items(tools))
     }
 
     async fn call_tool(
         &self,
-        request: CallToolRequestParams,
+        mut request: CallToolRequestParams,
         context: RequestContext<RoleServer>,
     ) -> Result<CallToolResponse, ErrorData> {
+        // The fields asked for, out of the arguments before the tool reads them (it takes no
+        // field it doesn't know); a `fields` that is no list of paths is refused, saying so.
+        let paths = match fields::take(&mut request.arguments) {
+            Ok(paths) => paths,
+            Err(why) => return Ok(CallToolResult::error(vec![ContentBlock::text(why)]).into()),
+        };
         if !OPEN_SIGNED_OUT.contains(&request.name.as_ref()) {
             if !self.state.is_signed_in() {
                 return Ok(CallToolResult::error(vec![ContentBlock::text(SIGN_IN_FIRST)]).into());
@@ -3010,11 +3026,11 @@ impl ServerHandler for Server {
             "failed": answer.is_err(),
         });
         logs::record(logs::Level::Info, "mcp-called", &tool, context);
-        answer
+        Ok(fields::cut(answer?, paths.as_deref()))
     }
 
     fn get_tool(&self, name: &str) -> Option<Tool> {
-        self.tool_router.get(name).cloned()
+        self.tool_router.get(name).cloned().map(fields::advertised)
     }
 }
 
