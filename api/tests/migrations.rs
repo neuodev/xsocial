@@ -180,6 +180,7 @@ fn applies_every_migration_to_an_empty_database() {
         "company_tags",
         "lead_tag_links",
         "company_tag_links",
+        "company_lookups",
     ] {
         assert_eq!(count(&db, table), 0, "{table}");
     }
@@ -1443,6 +1444,25 @@ fn records_a_research_of_a_profile() {
 
     assert!(add("a", "https://www.linkedin.com/in/jane-doe").is_ok());
     assert!(add("b", "https://example.com/jane").is_err());
+}
+
+#[test]
+fn records_a_company_lookup_and_its_cost() {
+    let db = with_jane_at_acme();
+    let add = |id: &str, page: &str, cost: f64| {
+        db.execute(
+            "INSERT INTO company_lookups (id, org_id, member_id, linkedin_url, cost_usd, created_at)
+             VALUES (?1, 'acme', 'jane', ?2, ?3, 1)",
+            params![id, page, cost],
+        )
+    };
+
+    assert!(add("a", "https://www.linkedin.com/company/neuodev", 0.004).is_ok());
+    assert!(
+        add("b", "https://www.linkedin.com/in/jane-doe", 0.004).is_err(),
+        "a company's"
+    );
+    assert!(add("c", "https://www.linkedin.com/company/neuodev", -0.004).is_err());
 }
 
 // --- schedules -----------------------------------------------------------------------------

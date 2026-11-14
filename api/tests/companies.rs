@@ -114,6 +114,7 @@ fn fills_in_what_harvestapi_told_and_keeps_its_item(test: &Test) {
                          "industries": ["Software Development", " "], "employeeCount": 228000,
                          "employeeRange": "10001+", "foundedYear": 1975 },
             "raw": item,
+            "costUsd": 0.004,
         }),
     );
     let kept = test.by(&jane).get(&raw);
@@ -126,6 +127,13 @@ fn fills_in_what_harvestapi_told_and_keeps_its_item(test: &Test) {
         .by(&jane)
         .put(&details, json!({ "details": { "nope": 1 }, "raw": {} }));
     let without_item = test.by(&jane).put(&details, json!({ "details": {} }));
+    let negative = test.by(&jane).put(
+        &details,
+        json!({ "details": {}, "raw": {}, "costUsd": -0.004 }),
+    );
+    let usage = test
+        .by(&jane)
+        .get(&format!("/v1/orgs/{org}/analytics/usage?since=0"));
     let nothing = test.by(&jane).put(
         &format!("/v1/orgs/{org}/companies/nothing/details"),
         json!({ "details": {}, "raw": {} }),
@@ -148,7 +156,18 @@ fn fills_in_what_harvestapi_told_and_keeps_its_item(test: &Test) {
     assert_eq!(partly.body["followerCount"], 25);
     assert_eq!(unknown.status, StatusCode::BAD_REQUEST);
     assert_eq!(without_item.status, StatusCode::BAD_REQUEST);
+    assert_eq!(negative.status, StatusCode::BAD_REQUEST);
     assert_eq!(nothing.status, StatusCode::NOT_FOUND);
+    assert_eq!(usage.status, StatusCode::OK, "{usage:?}");
+    let lookups = usage.body["lookups"].as_array().unwrap();
+    assert_eq!(
+        lookups.len(),
+        1,
+        "the one look-up that said its cost: {lookups:?}"
+    );
+    assert_eq!(lookups[0]["costUsd"], 0.004);
+    assert_eq!(lookups[0]["memberId"], json!(jane.id));
+    assert_eq!(lookups[0]["linkedinUrl"], json!(page("1035")));
 }
 
 fn finds_a_company_by_any_page_or_its_numeric_id(test: &Test) {

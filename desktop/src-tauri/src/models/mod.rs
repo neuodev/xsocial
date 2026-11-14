@@ -18,6 +18,7 @@ pub mod folders;
 pub mod images;
 pub mod leads;
 pub mod links;
+pub mod lookups;
 pub mod messages;
 pub mod notes;
 pub mod proposals;

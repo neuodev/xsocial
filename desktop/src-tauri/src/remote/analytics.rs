@@ -8,6 +8,7 @@ use serde::Deserialize;
 use crate::coverage::Checks;
 use crate::models::activities::Collected;
 use crate::models::leads::Standing;
+use crate::models::lookups::Lookup;
 use crate::models::researches::Research;
 use crate::models::runs::Run;
 use crate::remote::{Remote, query};
@@ -30,13 +31,15 @@ pub struct CoverageFacts {
     pub checks: Vec<Checks>,
 }
 
-/// What each of the org's runs spent, and its members' research (`GET /analytics/usage`).
+/// What each of the org's runs spent, its members' research, and the companies they looked up
+/// (`GET /analytics/usage`).
 #[derive(Debug, Deserialize)]
 #[serde(rename_all = "camelCase")]
 pub struct UsageFacts {
     pub run_budget_cents: u32,
     pub runs: Vec<Spent>,
     pub researches: Vec<Research>,
+    pub lookups: Vec<Lookup>,
 }
 
 /// What one run spent on Apify, in US dollars.

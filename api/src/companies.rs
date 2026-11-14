@@ -7,11 +7,13 @@
 //! the extension's panel on a company page), assigned at first to them. The desktop then asks
 //! HarvestAPI about it and sends back what it told (`PUT …/details`), as `lookedUpAt` is null:
 //! the details it read, stored on the company, and the item itself, kept whole in R2 as a
-//! scrape's items are ([`raw_key`]), the latest look-up's, read back with `GET …/raw`.
+//! scrape's items are ([`raw_key`]), the latest look-up's, read back with `GET …/raw`; and what
+//! Apify charged, recorded for the usage chart (models/lookups.rs).
 //!
 //! ```json
 //! PUT  /v1/orgs/<org>/companies/<id>/details  { "details": { "linkedinId": "1035", "name": "Microsoft", … },
-//!                                               "raw": { "id": "1035", "universalName": "microsoft", … } }
+//!                                               "raw": { "id": "1035", "universalName": "microsoft", … },
+//!                                               "costUsd": 0.004 }
 //! 200                                         { "id": "…", "name": "Microsoft", "lookedUpAt": 1767225600000, … }
 //! POST /v1/orgs/<org>/companies               { "page": "linkedin.com/company/neuodev/people",
 //!                                               "name": "Neuodev", "logoUrl": null }
@@ -32,6 +34,7 @@ use crate::http::{self, Refusal};
 use crate::leads::named;
 use crate::models::companies::{Assigned, Company, Filter, MAX_WORDS, NewCompany};
 use crate::models::employees::Named;
+use crate::models::lookups::Lookup;
 use crate::{orgs, random};
 
 /// The most leads one request links or unlinks.
@@ -50,14 +53,19 @@ struct NewOne {
     logo_url: Option<String>,
 }
 
-/// `PUT /v1/orgs/<org>/companies/<id>/details`: what HarvestAPI told, read and as received.
+/// `PUT /v1/orgs/<org>/companies/<id>/details`: what HarvestAPI told, read and as received, and
+/// what Apify charged for it.
 #[derive(Deserialize)]
-#[serde(deny_unknown_fields)]
+#[serde(deny_unknown_fields, rename_all = "camelCase")]
 struct LookedUp {
     /// What the desktop read of the item (packages/core, companies::Details).
     details: Details,
     /// The item, as the actor returned it.
     raw: Value,
+    /// What Apify charged for the look-up, in US dollars, recorded for the usage chart
+    /// (models/lookups.rs); none recorded when not said.
+    #[serde(default)]
+    cost_usd: Option<f64>,
 }
 
 /// `PUT /v1/orgs/<org>/companies/<id>/assignee`.
@@ -220,16 +228,23 @@ pub async fn add(org: &str, request: &mut Request, call: &Call<'_>) -> Result<Re
 /// `PUT /v1/orgs/<org>/companies/<id>/details`: stores what HarvestAPI told of the company: the
 /// item as received in R2, over the last look-up's ([`raw_key`]), then the details the desktop
 /// read of it (packages/core, companies::Details) on the company, which it answers; a 404 for no
-/// such company. The item goes first, as a scrape's do: cut short before the details land, the
-/// desktop sends both again, and the item is only written over.
+/// such company, a 400 for a cost below 0. The item goes first, as a scrape's do: cut short
+/// before the details land, the desktop sends both again, and the item is only written over.
+/// What it cost is recorded last, once the company took the details, as who looked it up.
 pub async fn look_up(
     org: &str,
     id: &str,
     request: &mut Request,
     call: &Call<'_>,
 ) -> Result<Response, Refusal> {
-    orgs::enter(request, call, org).await?;
+    let entered = orgs::enter(request, call, org).await?;
     let body: LookedUp = http::body(request).await?;
+    if body
+        .cost_usd
+        .is_some_and(|usd| !usd.is_finite() || usd < 0.0)
+    {
+        return Err(Refusal::bad_request("A cost is a number, 0 or more."));
+    }
     exists(call, org, id).await?;
 
     // The item whole, as text: `{"id":"1035","universalName":"microsoft",…}`.
@@ -243,6 +258,17 @@ pub async fn look_up(
         .look_up(org, id, &body.details.cleaned(), call.now)
         .await?
         .ok_or_else(Refusal::not_found)?;
+
+    if let Some(cost_usd) = body.cost_usd {
+        let lookup = Lookup {
+            id: random::id()?,
+            member_id: entered.user,
+            linkedin_url: company.linkedin_url.clone(),
+            cost_usd,
+            created_at: call.now,
+        };
+        call.db.lookups().add(org, &lookup).await?;
+    }
     Ok(http::json(200, &company)?)
 }
 

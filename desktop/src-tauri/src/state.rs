@@ -47,7 +47,7 @@ use crate::analytics::costs::{self, Costs};
 use crate::apify::Apify;
 use crate::assistant::{Asked, Assistant, Busy};
 use crate::backup::{self, Backup};
-use crate::budget::{self, ResearchDay, RunSpend};
+use crate::budget::{self, LookupDay, ResearchDay, RunSpend};
 use crate::cloud::{Invitation, Invited, Made, Member, Role as OrgRole, Session};
 use crate::coverage::{self, BudgetCoverage};
 use crate::db::{self, Database};
@@ -428,6 +428,9 @@ pub struct Usage {
     /// The research the agent ran on profiles (src/research.rs), day by day over the same days,
     /// today last.
     pub research: Vec<ResearchDay>,
+    /// The companies looked up on HarvestAPI (src/companies.rs), day by day over the same days,
+    /// today last.
+    pub lookups: Vec<LookupDay>,
 }
 
 /// A chat with the Xsocial agent, its messages oldest first, and whether Claude is answering in
@@ -1556,6 +1559,7 @@ impl AppState {
                 })
                 .collect(),
             research: budget::research_daily(&facts.researches, &dates, local_date),
+            lookups: budget::lookup_daily(&facts.lookups, &dates, local_date),
         })
     }
 
@@ -3695,6 +3699,11 @@ pub mod tests {
         assert_eq!(usage.runs.len(), 1);
         assert!((usage.runs[0].spent_usd - 0.002).abs() < 1e-9);
         assert_eq!(usage.research.len(), 7);
+        assert_eq!(
+            usage.lookups.len(),
+            7,
+            "a day each, though none was looked up"
+        );
         let costs = app.costs().await.unwrap();
         assert!(
             costs
