@@ -45,6 +45,7 @@ pub mod scrapes;
 pub mod sessions;
 pub mod settings;
 pub mod skills;
+pub mod socials;
 pub mod strategies;
 pub mod tagging;
 pub mod tags;
@@ -215,9 +216,14 @@ impl Db {
         issues::comments::IssueComments { db: self }
     }
 
-    /// The org's Publora keys, the org's own and its members'.
+    /// The org's Publora keys.
     pub fn keys(&self) -> keys::Keys<'_> {
         keys::Keys { db: self }
+    }
+
+    /// The org's social accounts, which its Publora keys reach.
+    pub fn socials(&self) -> socials::Socials<'_> {
+        socials::Socials { db: self }
     }
 
     pub fn issue_pulls(&self) -> issues::pulls::IssuePulls<'_> {

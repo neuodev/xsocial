@@ -37,36 +37,45 @@ struct Owning {
 /// `GET /v1/orgs/<org>/channels`: the org's channels, in the order Publora lists them, each with
 /// whose it is. One on a platform we don't publish to yet is left out. A 409 until an admin saves
 /// the org's Publora key; a 502 saying why when Publora refuses (a rejected key, Publora down).
-pub async fn list(org: &str, request: &mut Request, call: &Call<'_>) -> Result<Response, Refusal> {
+pub async fn list_channels(
+    org: &str,
+    request: &mut Request,
+    call: &Call<'_>,
+) -> Result<Response, Refusal> {
     orgs::enter(request, call, org).await?;
-    let channels = owned(call, org).await?;
-    Ok(http::json(200, &Channels { channels })?)
+    let org_channels = list_owned_channels(call, org).await?;
+    Ok(http::json(
+        200,
+        &Channels {
+            channels: org_channels,
+        },
+    )?)
 }
 
 /// `PUT /v1/orgs/<org>/channels/<channel>/owner`: makes `owner` whose the channel is (the org,
 /// or a member of it), or nobody's for `null`; the channel, with its owner. An admin sets any; a
 /// member only takes a channel nobody has as their own, or lets theirs go (403 otherwise). A 404
 /// for a channel the org's Publora hasn't; a 400 for a member not of the org.
-pub async fn set_owner(
+pub async fn set_channel_owner(
     org: &str,
     channel: &str,
     request: &mut Request,
     call: &Call<'_>,
 ) -> Result<Response, Refusal> {
     let entered = orgs::enter(request, call, org).await?;
-    let Owning { owner } = http::body(request).await?;
-    let channels = owned(call, org).await?;
-    let Some(found) = channels
+    let owner_change: Owning = http::body(request).await?;
+    let org_channels = list_owned_channels(call, org).await?;
+    let Some(named_channel) = org_channels
         .into_iter()
-        .find(|each| each.connection.platform_id == channel)
+        .find(|org_channel| org_channel.connection.platform_id == channel)
     else {
         return Err(Refusal::not_found());
     };
-    if !may_set(
+    if !may_set_owner(
         entered.role,
         &entered.user,
-        found.owner.as_ref(),
-        owner.as_ref(),
+        named_channel.owner.as_ref(),
+        owner_change.owner.as_ref(),
     ) {
         return Err(Refusal::new(
             403,
@@ -76,52 +85,56 @@ pub async fn set_owner(
 
     // To the org, or to one of its members (checked: the table's key would refuse another as
     // an error, not a 400); else nobody's.
-    if let Some(Owner::Member { member_id }) = &owner
+    if let Some(Owner::Member { member_id }) = &owner_change.owner
         && call.db.members().role(org, member_id).await?.is_none()
     {
         return Err(Refusal::bad_request("That isn't a member of the org."));
     }
     let owners = call.db.owners();
-    match &owner {
-        Some(new) => {
+    match &owner_change.owner {
+        Some(new_owner) => {
             owners
-                .set(org, channel, new, &entered.user, call.now)
+                .set(org, channel, new_owner, &entered.user, call.now)
                 .await?
         }
         None => {
             owners.clear(org, channel).await?;
         }
     }
-    Ok(http::json(200, &Channel { owner, ..found })?)
+    let owned_channel = Channel {
+        owner: owner_change.owner,
+        ..named_channel
+    };
+    Ok(http::json(200, &owned_channel)?)
 }
 
-/// The org's channels from its Publora, each with whose it is: 409 without a key, 502 when
-/// Publora refuses.
-async fn owned(call: &Call<'_>, org: &str) -> Result<Vec<Channel>, Refusal> {
+/// The org's channels from its publishing key's Publora, each with whose it is: 409 without a
+/// key, 502 when Publora refuses.
+async fn list_owned_channels(call: &Call<'_>, org: &str) -> Result<Vec<Channel>, Refusal> {
     let Some(publora) = call.publisher().client(org, call.now).await? else {
         return Err(Refusal::new(
             409,
             "The org has no Publora key yet: an admin saves it in Settings.",
         ));
     };
-    let mut channels = publora
+    let mut org_channels = publora
         .channels()
         .await
         .map_err(|error| Refusal::new(502, sentence(&error.to_string())))?;
-    let owners = call.db.owners().list(org).await?;
-    for channel in &mut channels {
-        channel.owner = owners
+    let channel_owners = call.db.owners().list(org).await?;
+    for org_channel in &mut org_channels {
+        org_channel.owner = channel_owners
             .iter()
-            .find(|(id, _)| *id == channel.connection.platform_id)
+            .find(|(owned_channel, _)| *owned_channel == org_channel.connection.platform_id)
             .map(|(_, owner)| owner.clone());
     }
-    Ok(channels)
+    Ok(org_channels)
 }
 
-/// Whether `user`, of `role`, may make a channel `now` owned by `then`: an admin anything; a
-/// member only take a channel nobody has as their own, or let theirs go.
+/// Whether `user`, of `role`, may make a channel or account owned by `current` owned by `next`:
+/// an admin anything; a member only take one nobody has as their own, or let theirs go.
 ///
-/// | role   | now             | then           | may |
+/// | role   | current         | next           | may |
 /// | ------ | --------------- | -------------- | --- |
 /// | admin  | any             | any            | yes |
 /// | member | nobody          | themselves     | yes |
@@ -130,15 +143,20 @@ async fn owned(call: &Call<'_>, org: &str) -> Result<Vec<Channel>, Refusal> {
 /// | member | the org         | themselves     | no  |
 /// | member | nobody          | the org        | no  |
 /// | member | another member  | nobody         | no  |
-fn may_set(role: Role, user: &str, now: Option<&Owner>, then: Option<&Owner>) -> bool {
+pub fn may_set_owner(
+    role: Role,
+    user: &str,
+    current: Option<&Owner>,
+    next: Option<&Owner>,
+) -> bool {
     if role == Role::Admin {
         return true;
     }
-    let theirs = |owner: Option<&Owner>| matches!(owner, Some(Owner::Member { member_id }) if member_id == user);
-    match (now, then) {
-        (None, then) => then.is_none() || theirs(then),
-        (now, None) => theirs(now),
-        (now, then) => theirs(now) && theirs(then),
+    let is_users_own = |owner: Option<&Owner>| matches!(owner, Some(Owner::Member { member_id }) if member_id == user);
+    match (current, next) {
+        (None, next) => next.is_none() || is_users_own(next),
+        (current, None) => is_users_own(current),
+        (current, next) => is_users_own(current) && is_users_own(next),
     }
 }
 
@@ -156,28 +174,48 @@ mod tests {
     #[test]
     fn lets_a_member_take_or_let_go_only_their_own() {
         let org = Some(Owner::Org);
-        assert!(may_set(
+        assert!(may_set_owner(
             Role::Admin,
             "u1",
             org.as_ref(),
             member("u2").as_ref()
         ));
-        assert!(may_set(Role::Member, "u1", None, member("u1").as_ref()));
-        assert!(may_set(Role::Member, "u1", member("u1").as_ref(), None));
-        assert!(may_set(
+        assert!(may_set_owner(
+            Role::Member,
+            "u1",
+            None,
+            member("u1").as_ref()
+        ));
+        assert!(may_set_owner(
+            Role::Member,
+            "u1",
+            member("u1").as_ref(),
+            None
+        ));
+        assert!(may_set_owner(
             Role::Member,
             "u1",
             member("u1").as_ref(),
             member("u1").as_ref()
         ));
-        assert!(!may_set(
+        assert!(!may_set_owner(
             Role::Member,
             "u1",
             org.as_ref(),
             member("u1").as_ref()
         ));
-        assert!(!may_set(Role::Member, "u1", None, org.as_ref()));
-        assert!(!may_set(Role::Member, "u1", member("u2").as_ref(), None));
-        assert!(!may_set(Role::Member, "u1", None, member("u2").as_ref()));
+        assert!(!may_set_owner(Role::Member, "u1", None, org.as_ref()));
+        assert!(!may_set_owner(
+            Role::Member,
+            "u1",
+            member("u2").as_ref(),
+            None
+        ));
+        assert!(!may_set_owner(
+            Role::Member,
+            "u1",
+            None,
+            member("u2").as_ref()
+        ));
     }
 }

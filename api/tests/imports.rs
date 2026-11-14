@@ -423,25 +423,30 @@ fn imports_every_table_once_however_often_it_is_sent(test: &Test) {
     assert_eq!(after.status, StatusCode::CONFLICT, "done");
 
     // The post's Apify item went to R2: the publisher finds where the post is from it.
-    let key = format!("key-imported-{}", test.n);
+    let publora_key = format!("key-imported-{}", test.n);
     test.by(&jane).put(
         &format!("/v1/orgs/{org}/secrets/publora-key"),
-        json!({ "value": key }),
+        json!({ "value": publora_key }),
     );
     test.by(&jane).put(
         &format!("/v1/orgs/{org}/me/settings"),
         json!({ "publoraPlatform": "linkedin-jane" }),
     );
-    let liked = test.by(&jane).post(
+    let liked_post = test.by(&jane).post(
         &format!(
             "/v1/orgs/{org}/activities/{}/schedules?now=true",
             local.id("post")
         ),
         json!({ "reaction": "celebrate", "repost": false, "comment": null }),
     );
-    assert_eq!(liked.status, StatusCode::OK, "{liked:?}");
-    let sent = test.api.publora.sent_with(&key);
-    assert_eq!(sent[0].body["postedId"], "urn:li:share:8001");
+    assert_eq!(liked_post.status, StatusCode::OK, "{liked_post:?}");
+    // The key's accounts were read as it was saved (src/socials.rs); the reaction came after.
+    let requests_sent = test.api.publora.sent_with(&publora_key);
+    let reaction_sent = requests_sent
+        .iter()
+        .find(|request| request.path == "linkedin-reactions")
+        .unwrap_or_else(|| panic!("no reaction among {requests_sent:?}"));
+    assert_eq!(reaction_sent.body["postedId"], "urn:li:share:8001");
 }
 
 /// What the org has already, under its own ids, takes the local rows' place: the lead (which

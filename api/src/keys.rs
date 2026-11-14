@@ -32,6 +32,7 @@ use crate::models::keys::{Key, NewKey, SealedKey};
 use crate::orgs;
 use crate::random;
 use crate::settings::{admin, cipher};
+use crate::socials;
 
 /// The longest name of a key, in characters: "Agency EU" is 9.
 const MAX_NAME: usize = 100;
@@ -245,8 +246,9 @@ async fn find_key(call: &Call<'_>, org: &str, id: &str) -> Result<SealedKey, Ref
 }
 
 /// Stores the key `key_to_store`, sealed under its own place, and answers it with the org's keys
-/// of the same value. The org's first key publishes: Publora is asked to send its news to the
-/// API's origin. A 409 past [`MAX_KEYS`], or for a name the org has already.
+/// of the same value. The org's first key publishes: the members' connections are forgotten, and
+/// Publora is asked to send its news to the API's origin. A 409 past [`MAX_KEYS`], or for a name
+/// the org has already.
 async fn store_key(call: &Call<'_>, key_to_store: &KeyToStore<'_>) -> Result<AddedKey, Refusal> {
     let (org, value) = (key_to_store.org, key_to_store.value);
     let keys = call.db.keys();
@@ -277,12 +279,19 @@ async fn store_key(call: &Call<'_>, key_to_store: &KeyToStore<'_>) -> Result<Add
     if !keys.add(org, &new_key).await? {
         return Err(name_taken_refusal(key_to_store.name));
     }
-    let stored_key = find_key(call, org, &id).await?.key;
-    if stored_key.publishes {
+    let stored_key = find_key(call, org, &id).await?;
+    // A publishing key is a new Publora for the members' connections, as any before it was:
+    // they are forgotten, and its webhook registered.
+    if stored_key.key.publishes {
+        call.db
+            .batch(vec![call.db.settings().forget_platforms(org)?])
+            .await?;
         events::register(call, org, None, value, key_to_store.origin).await;
     }
+    // Its accounts read at once; Publora refusing or not answering is the key's status to show.
+    socials::sync_key(call, org, &stored_key).await?;
     Ok(AddedKey {
-        key: stored_key,
+        key: find_key(call, org, &id).await?.key,
         same_as: same_keys,
     })
 }
@@ -335,6 +344,9 @@ async fn replace_key_value(
             .await?;
         events::register(call, org, old_value, new_value, origin).await;
     }
+    // The new value's accounts read at once, in place of the old one's.
+    let replaced_key = find_key(call, org, &sealed_key.key.id).await?;
+    socials::sync_key(call, org, &replaced_key).await?;
     Ok(())
 }
 
@@ -383,7 +395,7 @@ fn find_same_keys(
 }
 
 /// `sealed_key`'s value, opened under its place; a 500 when it cannot be.
-fn open_key(call: &Call<'_>, sealed_key: &SealedKey) -> Result<String, Refusal> {
+pub fn open_key(call: &Call<'_>, sealed_key: &SealedKey) -> Result<String, Refusal> {
     cipher(call)?
         .open(&sealed_key.sealed, &sealed_key.place)
         .map_err(Refusal::internal)

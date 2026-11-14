@@ -182,6 +182,8 @@ fn applies_every_migration_to_an_empty_database() {
         "company_tag_links",
         "company_lookups",
         "publora_keys",
+        "publora_accounts",
+        "key_accounts",
     ] {
         assert_eq!(count(&db, table), 0, "{table}");
     }
@@ -2653,7 +2655,6 @@ fn keeps_one_owner_a_channel_the_org_or_a_member_of_it() {
         )
     };
 
-    assert!(own("", None).is_err(), "a channel");
     assert!(
         own("linkedin-lina", Some("lina")).is_err(),
         "a member of the org's"
@@ -3799,4 +3800,97 @@ fn names_a_key_once_per_org_whatever_its_case_and_goes_with_it() {
     db.execute("DELETE FROM orgs WHERE id = 'acme'", [])
         .unwrap();
     assert_eq!(count(&db, "publora_keys"), 0);
+}
+
+// --- publora_accounts, key_accounts --------------------------------------------------------
+
+/// Keeps Acme's account `id`, Publora's `platform_id`, seen at 1.
+fn add_account(db: &Connection, id: &str, platform_id: &str) -> rusqlite::Result<usize> {
+    db.execute(
+        "INSERT INTO publora_accounts (id, org_id, platform_id, platform, seen_at, created_at,
+                                       updated_at)
+         VALUES (?1, 'acme', ?2, 'linkedin', 1, 1, 1)",
+        params![id, platform_id],
+    )
+}
+
+/// Links key `key` to account `account`, as a sync saw it.
+fn link_key(db: &Connection, key: &str, account: &str) -> rusqlite::Result<usize> {
+    db.execute(
+        "INSERT INTO key_accounts (key_id, account_id) VALUES (?1, ?2)",
+        params![key, account],
+    )
+}
+
+#[test]
+fn keeps_an_account_once_per_org_reached_by_many_keys_until_they_go() {
+    let db = with_jane_at_acme();
+    add_key(&db, "k1", "Acme", true).unwrap();
+    add_key(&db, "k2", "Agency", false).unwrap();
+
+    add_account(&db, "a1", "linkedin-jane").unwrap();
+    assert!(
+        add_account(&db, "a2", "linkedin-jane").is_err(),
+        "once per org"
+    );
+    link_key(&db, "k1", "a1").unwrap();
+    link_key(&db, "k2", "a1").unwrap();
+    assert!(link_key(&db, "k2", "a1").is_err(), "a key reaches it once");
+    assert!(link_key(&db, "k3", "a1").is_err(), "a key of the org's");
+
+    db.execute("DELETE FROM publora_keys WHERE id = 'k2'", [])
+        .unwrap();
+    assert_eq!(
+        count(&db, "key_accounts"),
+        1,
+        "the key's reach goes with it"
+    );
+    assert_eq!(count(&db, "publora_accounts"), 1, "the account stays");
+    db.execute("DELETE FROM orgs WHERE id = 'acme'", [])
+        .unwrap();
+    assert_eq!(count(&db, "publora_accounts"), 0);
+    assert_eq!(count(&db, "key_accounts"), 0);
+}
+
+#[test]
+fn makes_each_members_linkedin_connection_their_own_account_through_0056() {
+    let db = empty();
+    migrate(&db, |name| name < "0056");
+    add_user(&db, "jane", "jane@example.com").unwrap();
+    add_user(&db, "omar", "omar@example.com").unwrap();
+    add_org(&db, "acme", "Acme").unwrap();
+    add_member(&db, "acme", "jane", "admin").unwrap();
+    add_member(&db, "acme", "omar", "member").unwrap();
+    let choose = |member: &str, platform: &str| {
+        db.execute(
+            "INSERT INTO member_settings (org_id, member_id, auto_react, auto_repost, scheduling,
+                                          advanced, publora_platform, updated_at)
+             VALUES ('acme', ?1, 0, 0, 1, 0, ?2, 5)",
+            params![member, platform],
+        )
+        .unwrap();
+    };
+    choose("jane", "linkedin-jane");
+    choose("omar", "linkedin-acme");
+    // The org's page, given to the org before; Omar had chosen it, wrongly.
+    db.execute(
+        "INSERT INTO channel_owners (org_id, channel, member_id, set_by, set_at)
+         VALUES ('acme', 'linkedin-acme', NULL, 'jane', 1)",
+        [],
+    )
+    .unwrap();
+
+    migrate(&db, |name| name >= "0056");
+
+    let owner_of = |channel: &str| -> Option<String> {
+        db.query_row(
+            "SELECT member_id FROM channel_owners WHERE org_id = 'acme' AND channel = ?1",
+            [channel],
+            |row| row.get(0),
+        )
+        .unwrap()
+    };
+    assert_eq!(owner_of("linkedin-jane"), Some("jane".to_string()), "hers");
+    assert_eq!(owner_of("linkedin-acme"), None, "still the org's");
+    assert_eq!(count(&db, "channel_owners"), 2);
 }

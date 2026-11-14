@@ -13,7 +13,7 @@
 //!
 //! | request                                | answer                                                    |
 //! | -------------------------------------- | --------------------------------------------------------- |
-//! | GET /api/v1/platform-connections       | `linkedin-jane`, `twitter-jane`, and `myspace-jane`, on a platform we don't publish to |
+//! | GET /api/v1/platform-connections       | `linkedin-jane`, `twitter-jane`, and `myspace-jane`, on a platform we don't publish to; with a key holding `agency`, `linkedin-tom` too (Jane reached by two keys) |
 //! | POST /api/v1/linkedin-reactions        | `{ "success": true }`                                     |
 //! | DELETE /api/v1/linkedin-reactions      | `{ "success": true }`                                     |
 //! | POST /api/v1/linkedin-reshare          | `{ "reshare": { "id": "urn:li:share:9001" } }`            |
@@ -220,6 +220,30 @@ fn answer(stream: TcpStream, state: &State) {
     let _ = (&stream).write_all(response.as_bytes());
 }
 
+/// The key that reaches Tom as well as Jane holds this: "sk_pub_agency_1".
+const AGENCY: &str = "agency";
+
+/// The accounts connected to `key`'s Publora, as `GET /platform-connections` answers: Jane on
+/// LinkedIn and X, and one on a platform we don't publish to, for every key; Tom too for a key
+/// holding [`AGENCY`], so two keys reach Jane, one account.
+fn connections_for(key: &str) -> Value {
+    let mut connections = vec![
+        json!({ "platformId": "linkedin-jane", "displayName": "Jane Doe", "username": "jane",
+                "profileImageUrl": null, "profileUrl": "https://linkedin.com/in/jane",
+                "connectionStatus": "active" }),
+        json!({ "platformId": "twitter-jane", "username": "jane" }),
+        json!({ "platformId": "myspace-jane", "username": "jane" }),
+    ];
+    if key.contains(AGENCY) {
+        connections.push(json!({
+            "platformId": "linkedin-tom", "displayName": "Tom Reed", "username": "tom",
+            "profileImageUrl": null, "profileUrl": "https://linkedin.com/in/tom",
+            "connectionStatus": "reconnect_required",
+        }));
+    }
+    json!({ "success": true, "connections": connections })
+}
+
 /// What Publora answers `method path` with `key` and `body`, as the table above says.
 fn reply(state: &State, method: &str, path: &str, key: &str, body: &Value) -> (u16, Value) {
     // A key `refuse-<code>` is refused with that status; a 429 as Publora gives LinkedIn's limit,
@@ -246,16 +270,7 @@ fn reply(state: &State, method: &str, path: &str, key: &str, body: &Value) -> (u
     };
     let parts: Vec<&str> = route.split('/').collect();
     match (method, parts.as_slice()) {
-        ("GET", ["platform-connections"]) => (
-            200,
-            json!({ "success": true, "connections": [
-                { "platformId": "linkedin-jane", "displayName": "Jane Doe", "username": "jane",
-                  "profileImageUrl": null, "profileUrl": "https://linkedin.com/in/jane",
-                  "connectionStatus": "active" },
-                { "platformId": "twitter-jane", "username": "jane" },
-                { "platformId": "myspace-jane", "username": "jane" },
-            ] }),
-        ),
+        ("GET", ["platform-connections"]) => (200, connections_for(key)),
         ("POST" | "DELETE", ["linkedin-reactions"]) => (200, json!({ "success": true })),
         ("POST", ["linkedin-reshare"]) => (
             200,

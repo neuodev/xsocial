@@ -61,6 +61,7 @@ mod schedules;
 mod secrets;
 mod settings;
 mod skills;
+mod socials;
 mod strategy;
 mod tagging;
 mod tags;
@@ -390,11 +391,18 @@ async fn answer(
         Route::AddPubloraKey(org) => keys::add_key(org, request, call).await,
         Route::UpdatePubloraKey { org, key } => keys::update_key(org, key, request, call).await,
         Route::DeletePubloraKey { org, key } => keys::delete_key(org, key, request, call).await,
+        Route::SyncPubloraKey { org, key } => {
+            socials::sync_publora_key(org, key, request, call).await
+        }
+        Route::PubloraAccounts(org) => socials::list_accounts(org, request, call).await,
+        Route::SetPubloraAccountOwner { org, account } => {
+            socials::set_account_owner(org, account, request, call).await
+        }
 
-        Route::Channels(org) => channels::list(org, request, call).await,
+        Route::Channels(org) => channels::list_channels(org, request, call).await,
         Route::ChannelStats { org, channel } => metrics::channel(org, channel, request, call).await,
         Route::SetChannelOwner { org, channel } => {
-            channels::set_owner(org, channel, request, call).await
+            channels::set_channel_owner(org, channel, request, call).await
         }
         Route::ContentTags(org) => content::tags::list(org, request, call).await,
         Route::AddContentTag(org) => content::tags::add(org, request, call).await,

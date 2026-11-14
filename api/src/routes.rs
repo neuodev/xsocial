@@ -135,6 +135,9 @@
 //! POST   /v1/orgs/<org>/publora/keys          bring one                         (admins)
 //! PUT    /v1/orgs/<org>/publora/keys/<id>     rename, replace or publish through one (admins)
 //! DELETE /v1/orgs/<org>/publora/keys/<id>     remove one                        (admins)
+//! POST   /v1/orgs/<org>/publora/keys/<id>/sync read one's accounts from Publora now
+//! GET    /v1/orgs/<org>/publora/accounts      its accounts, across every key (?platform=&key=)
+//! PUT    /v1/orgs/<org>/publora/accounts/<id>/owner  whose one is: the org's, a member's, or nobody's
 //!
 //! GET    /v1/orgs/<org>/channels              its channels, read from Publora
 //! GET    /v1/orgs/<org>/channels/<id>/stats   one's followers and totals, read from Publora
@@ -680,6 +683,15 @@ pub enum Route<'a> {
     DeletePubloraKey {
         org: &'a str,
         key: &'a str,
+    },
+    SyncPubloraKey {
+        org: &'a str,
+        key: &'a str,
+    },
+    PubloraAccounts(&'a str),
+    SetPubloraAccountOwner {
+        org: &'a str,
+        account: &'a str,
     },
 
     Channels(&'a str),
@@ -1458,6 +1470,15 @@ pub fn route<'a>(method: &Method, path: &'a str) -> Routed<'a> {
             (Method::Put, Route::UpdatePubloraKey { org, key }),
             (Method::Delete, Route::DeletePubloraKey { org, key }),
         ]),
+        ["v1", "orgs", org, "publora", "keys", key, "sync"] => {
+            to(&[(Method::Post, Route::SyncPubloraKey { org, key })])
+        }
+        ["v1", "orgs", org, "publora", "accounts"] => {
+            to(&[(Method::Get, Route::PubloraAccounts(org))])
+        }
+        ["v1", "orgs", org, "publora", "accounts", account, "owner"] => {
+            to(&[(Method::Put, Route::SetPubloraAccountOwner { org, account })])
+        }
 
         ["v1", "orgs", org, "channels"] => to(&[(Method::Get, Route::Channels(org))]),
         ["v1", "orgs", org, "channels", channel, "stats"] => {
@@ -3179,6 +3200,24 @@ mod tests {
                 Method::Delete,
                 "/v1/orgs/o/publora/keys/k",
                 Route::DeletePubloraKey { org: "o", key: "k" },
+            ),
+            (
+                Method::Post,
+                "/v1/orgs/o/publora/keys/k/sync",
+                Route::SyncPubloraKey { org: "o", key: "k" },
+            ),
+            (
+                Method::Get,
+                "/v1/orgs/o/publora/accounts",
+                Route::PubloraAccounts("o"),
+            ),
+            (
+                Method::Put,
+                "/v1/orgs/o/publora/accounts/a/owner",
+                Route::SetPubloraAccountOwner {
+                    org: "o",
+                    account: "a",
+                },
             ),
             (Method::Get, "/v1/orgs/o/channels", Route::Channels("o")),
             (

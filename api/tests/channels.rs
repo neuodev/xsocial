@@ -14,13 +14,13 @@ use serde_json::json;
 
 use support::people::{As, Test, text};
 
-/// Saves `key` as `org`'s Publora key, as its admin `by`.
-fn save_key(by: &As<'_>, org: &str, key: &str) {
-    let saved = by.put(
+/// Saves `key` as `org`'s Publora key, as its admin `admin`.
+fn save_key(admin: &As<'_>, org: &str, key: &str) {
+    let saved_key = admin.put(
         &format!("/v1/orgs/{org}/secrets/publora-key"),
         json!({ "value": key }),
     );
-    assert_eq!(saved.status, StatusCode::OK, "{saved:?}");
+    assert_eq!(saved_key.status, StatusCode::OK, "{saved_key:?}");
 }
 
 /// A member lists the org's channels once an admin saved its Publora key: LinkedIn and X, as
@@ -33,21 +33,25 @@ fn lists_the_channels_publora_has(test: &Test) {
     let org = test.by(&jane).org("Acme");
     let code = test.by(&jane).invite(&org, &test.email("omar"), "member");
     assert_eq!(test.by(&omar).join(&code).status, StatusCode::OK);
-    let channels = format!("/v1/orgs/{org}/channels");
+    let channels_path = format!("/v1/orgs/{org}/channels");
 
-    let none = test.by(&omar).get(&channels);
-    assert_eq!(none.status, StatusCode::CONFLICT, "{none:?}");
+    let before_key = test.by(&omar).get(&channels_path);
+    assert_eq!(before_key.status, StatusCode::CONFLICT, "{before_key:?}");
     assert!(
-        text(&none.body["error"]).contains("Publora key"),
-        "{none:?}"
+        text(&before_key.body["error"]).contains("Publora key"),
+        "{before_key:?}"
     );
 
-    let key = "key-channels";
-    save_key(&test.by(&jane), &org, key);
-    let listed = test.by(&omar).get(&channels);
-    assert_eq!(listed.status, StatusCode::OK, "{listed:?}");
+    let channels_key = "key-channels";
+    save_key(&test.by(&jane), &org, channels_key);
+    let listed_channels = test.by(&omar).get(&channels_path);
     assert_eq!(
-        listed.body["channels"],
+        listed_channels.status,
+        StatusCode::OK,
+        "{listed_channels:?}"
+    );
+    assert_eq!(
+        listed_channels.body["channels"],
         json!([
             { "platform": "linkedin", "platformId": "linkedin-jane", "displayName": "Jane Doe",
               "username": "jane", "profileImageUrl": null,
@@ -59,20 +63,28 @@ fn lists_the_channels_publora_has(test: &Test) {
         ])
     );
 
-    assert_eq!(test.by(&jane).get(&channels).status, StatusCode::OK);
-    let asked: Vec<String> = test
+    // Once as the key was saved, its accounts read (src/socials.rs), then once each listing.
+    assert_eq!(test.by(&jane).get(&channels_path).status, StatusCode::OK);
+    let requests_sent: Vec<String> = test
         .api
         .publora
-        .sent_with(key)
+        .sent_with(channels_key)
         .iter()
         .map(|sent| format!("{} {}", sent.method, sent.path))
         .collect();
     assert_eq!(
-        asked,
-        ["GET platform-connections", "GET platform-connections"]
+        requests_sent,
+        [
+            "GET platform-connections",
+            "GET platform-connections",
+            "GET platform-connections"
+        ]
     );
 
-    assert_eq!(test.by(&lina).get(&channels).status, StatusCode::NOT_FOUND);
+    assert_eq!(
+        test.by(&lina).get(&channels_path).status,
+        StatusCode::NOT_FOUND
+    );
 }
 
 /// Whose each channel is: a member takes one nobody has as theirs and lets it go, but gives
@@ -87,41 +99,68 @@ fn keeps_whose_each_channel_is(test: &Test) {
     let code = test.by(&jane).invite(&org, &test.email("omar"), "member");
     assert_eq!(test.by(&omar).join(&code).status, StatusCode::OK);
     save_key(&test.by(&jane), &org, "key-owners");
-    let owner = |channel: &str| format!("/v1/orgs/{org}/channels/{channel}/owner");
-    let omars = json!({ "owner": { "kind": "member", "memberId": omar.id } });
+    let owner_path = |channel: &str| format!("/v1/orgs/{org}/channels/{channel}/owner");
+    let omar_owner = json!({ "owner": { "kind": "member", "memberId": omar.id } });
 
     // Omar takes LinkedIn as his own; the listing says so.
-    let taken = test.by(&omar).put(&owner("linkedin-jane"), omars.clone());
-    assert_eq!(taken.status, StatusCode::OK, "{taken:?}");
-    assert_eq!(taken.body["owner"], omars["owner"]);
-    let listed = test.by(&jane).get(&format!("/v1/orgs/{org}/channels"));
-    assert_eq!(listed.body["channels"][0]["owner"], omars["owner"]);
-    assert_eq!(listed.body["channels"][1]["owner"], json!(null));
+    let taken_by_omar = test
+        .by(&omar)
+        .put(&owner_path("linkedin-jane"), omar_owner.clone());
+    assert_eq!(taken_by_omar.status, StatusCode::OK, "{taken_by_omar:?}");
+    assert_eq!(taken_by_omar.body["owner"], omar_owner["owner"]);
+    let listed_channels = test.by(&jane).get(&format!("/v1/orgs/{org}/channels"));
+    assert_eq!(
+        listed_channels.body["channels"][0]["owner"],
+        omar_owner["owner"]
+    );
+    assert_eq!(listed_channels.body["channels"][1]["owner"], json!(null));
 
     // He gives nothing to the org, nor takes what is the org's; Jane, an admin, does.
-    let to_org = json!({ "owner": { "kind": "org" } });
-    let refused = test.by(&omar).put(&owner("twitter-jane"), to_org.clone());
-    assert_eq!(refused.status, StatusCode::FORBIDDEN, "{refused:?}");
-    let given = test.by(&jane).put(&owner("twitter-jane"), to_org.clone());
-    assert_eq!(given.body["owner"], to_org["owner"]);
-    let taken_back = test.by(&omar).put(&owner("twitter-jane"), omars.clone());
-    assert_eq!(taken_back.status, StatusCode::FORBIDDEN, "{taken_back:?}");
+    let org_owner = json!({ "owner": { "kind": "org" } });
+    let refused_to_omar = test
+        .by(&omar)
+        .put(&owner_path("twitter-jane"), org_owner.clone());
+    assert_eq!(
+        refused_to_omar.status,
+        StatusCode::FORBIDDEN,
+        "{refused_to_omar:?}"
+    );
+    let given_to_org = test
+        .by(&jane)
+        .put(&owner_path("twitter-jane"), org_owner.clone());
+    assert_eq!(given_to_org.body["owner"], org_owner["owner"]);
+    let taken_from_org = test
+        .by(&omar)
+        .put(&owner_path("twitter-jane"), omar_owner.clone());
+    assert_eq!(
+        taken_from_org.status,
+        StatusCode::FORBIDDEN,
+        "{taken_from_org:?}"
+    );
 
     // Not to someone outside the org; not on a channel Publora hasn't.
-    let outsider = json!({ "owner": { "kind": "member", "memberId": lina.id } });
-    let stranger = test.by(&jane).put(&owner("linkedin-jane"), outsider);
-    assert_eq!(stranger.status, StatusCode::BAD_REQUEST, "{stranger:?}");
-    let missing = test.by(&jane).put(&owner("linkedin-gone"), to_org);
-    assert_eq!(missing.status, StatusCode::NOT_FOUND, "{missing:?}");
+    let lina_owner = json!({ "owner": { "kind": "member", "memberId": lina.id } });
+    let given_to_lina = test.by(&jane).put(&owner_path("linkedin-jane"), lina_owner);
+    assert_eq!(
+        given_to_lina.status,
+        StatusCode::BAD_REQUEST,
+        "{given_to_lina:?}"
+    );
+    let unknown_channel = test.by(&jane).put(&owner_path("linkedin-gone"), org_owner);
+    assert_eq!(
+        unknown_channel.status,
+        StatusCode::NOT_FOUND,
+        "{unknown_channel:?}"
+    );
 
     // Omar lets his go: nobody's again.
-    let gone = test
+    let let_go = test
         .by(&omar)
-        .put(&owner("linkedin-jane"), json!({ "owner": null }));
-    assert_eq!(gone.body["owner"], json!(null));
+        .put(&owner_path("linkedin-jane"), json!({ "owner": null }));
+    assert_eq!(let_go.body["owner"], json!(null));
     assert_eq!(
         test.by(&lina)
-            .put(&owner("linkedin-jane"), json!({ "owner": null }))
+            .put(&owner_path("linkedin-jane"), json!({ "owner": null }))
             .status,
         StatusCode::NOT_FOUND
     );
@@ -133,11 +172,15 @@ fn says_why_publora_refuses(test: &Test) {
     let org = test.by(&jane).org("Acme");
     save_key(&test.by(&jane), &org, "refuse-401");
 
-    let refused = test.by(&jane).get(&format!("/v1/orgs/{org}/channels"));
-    assert_eq!(refused.status, StatusCode::BAD_GATEWAY, "{refused:?}");
+    let refused_listing = test.by(&jane).get(&format!("/v1/orgs/{org}/channels"));
+    assert_eq!(
+        refused_listing.status,
+        StatusCode::BAD_GATEWAY,
+        "{refused_listing:?}"
+    );
     assert!(
-        text(&refused.body["error"]).contains("rejected the API key"),
-        "{refused:?}"
+        text(&refused_listing.body["error"]).contains("rejected the API key"),
+        "{refused_listing:?}"
     );
 }
 
@@ -151,27 +194,31 @@ fn lists_the_mocked_publoras_channels(test: &Test) {
     let org = test.by(&jane).org("Acme");
     let code = test.by(&jane).invite(&org, &test.email("omar"), "member");
     assert_eq!(test.by(&omar).join(&code).status, StatusCode::OK);
-    let settings = format!("/v1/orgs/{org}/settings");
-    let mock = |on: bool| json!({ "mockPublora": on });
+    let settings_path = format!("/v1/orgs/{org}/settings");
+    let mock_change = |on: bool| json!({ "mockPublora": on });
 
     assert_eq!(
-        test.by(&omar).put(&settings, mock(true)).status,
+        test.by(&omar).put(&settings_path, mock_change(true)).status,
         StatusCode::FORBIDDEN
     );
-    let on = test.by(&jane).put(&settings, mock(true));
-    assert_eq!(on.status, StatusCode::OK, "{on:?}");
-    assert_eq!(on.body["mockPublora"], true);
+    let mock_on = test.by(&jane).put(&settings_path, mock_change(true));
+    assert_eq!(mock_on.status, StatusCode::OK, "{mock_on:?}");
+    assert_eq!(mock_on.body["mockPublora"], true);
 
-    let listed = test.by(&omar).get(&format!("/v1/orgs/{org}/channels"));
-    assert_eq!(listed.status, StatusCode::OK, "{listed:?}");
-    let ids: Vec<String> = listed.body["channels"]
+    let listed_channels = test.by(&omar).get(&format!("/v1/orgs/{org}/channels"));
+    assert_eq!(
+        listed_channels.status,
+        StatusCode::OK,
+        "{listed_channels:?}"
+    );
+    let channel_ids: Vec<String> = listed_channels.body["channels"]
         .as_array()
         .unwrap()
         .iter()
         .map(|channel| text(&channel["platformId"]))
         .collect();
     assert_eq!(
-        ids,
+        channel_ids,
         [
             "linkedin-mock-jane",
             "linkedin-mock-acme",
@@ -179,22 +226,35 @@ fn lists_the_mocked_publoras_channels(test: &Test) {
             "bluesky-mock-jane"
         ]
     );
-    let connections = test
+    let listed_connections = test
         .by(&omar)
         .get(&format!("/v1/orgs/{org}/publora/connections"));
-    assert_eq!(connections.body["connections"].as_array().unwrap().len(), 2);
-
-    let me = format!("/v1/orgs/{org}/me/settings");
-    let chosen = test
-        .by(&omar)
-        .put(&me, json!({ "publoraPlatform": "linkedin-mock-jane" }));
-    assert_eq!(chosen.status, StatusCode::OK, "{chosen:?}");
     assert_eq!(
-        test.by(&jane).put(&settings, mock(false)).status,
+        listed_connections.body["connections"]
+            .as_array()
+            .unwrap()
+            .len(),
+        2
+    );
+
+    let my_settings_path = format!("/v1/orgs/{org}/me/settings");
+    let chosen_connection = test.by(&omar).put(
+        &my_settings_path,
+        json!({ "publoraPlatform": "linkedin-mock-jane" }),
+    );
+    assert_eq!(
+        chosen_connection.status,
+        StatusCode::OK,
+        "{chosen_connection:?}"
+    );
+    assert_eq!(
+        test.by(&jane)
+            .put(&settings_path, mock_change(false))
+            .status,
         StatusCode::OK
     );
     assert_eq!(
-        test.by(&omar).get(&me).body["publoraPlatform"],
+        test.by(&omar).get(&my_settings_path).body["publoraPlatform"],
         serde_json::Value::Null
     );
     assert_eq!(
