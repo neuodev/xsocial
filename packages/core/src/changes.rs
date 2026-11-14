@@ -152,6 +152,7 @@ impl Topic {
 /// | ------------------------------- | ---------------------------- |
 /// | `leads`, `notes/n1`             | leads                        |
 /// | `leads/archive`, `leads/remove` | leads, activities, companies |
+/// | `leads/owner`                   | leads, activities, proposals, schedules |
 /// | `companies`, `companies/c1/assignee` | companies               |
 /// | `companies/c1/leads`, `companies/c1/leads/remove` | companies, leads |
 /// | `lead-tags/t1`, `company-tags`  | tags, and leads or companies |
@@ -175,6 +176,16 @@ pub fn topics_of(segments: &[&str]) -> Vec<Topic> {
     // and off its companies' leads (or back).
     if let ["leads", "archive" | "unarchive" | "remove"] = segments {
         return vec![Topic::Leads, Topic::Activities, Topic::Companies];
+    }
+    // A lead given to another member takes its review to them, its unsettled proposals back to
+    // be written, and the previous owner's waiting schedules off their queue.
+    if let ["leads", "owner"] = segments {
+        return vec![
+            Topic::Leads,
+            Topic::Activities,
+            Topic::Proposals,
+            Topic::Schedules,
+        ];
     }
     // A lead linked to a company (or unlinked) shows on both: the company's leads, the lead's
     // companies.
@@ -287,6 +298,15 @@ mod tests {
     #[test]
     fn names_what_a_path_changed() {
         assert_eq!(topics_of(&["leads"]), [Topic::Leads]);
+        assert_eq!(
+            topics_of(&["leads", "owner"]),
+            [
+                Topic::Leads,
+                Topic::Activities,
+                Topic::Proposals,
+                Topic::Schedules
+            ]
+        );
         assert_eq!(
             topics_of(&["leads", "archive"]),
             [Topic::Leads, Topic::Activities, Topic::Companies]

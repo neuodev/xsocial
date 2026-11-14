@@ -410,8 +410,15 @@ impl Leads<'_> {
     }
 
     /// Gives `owner` at `now` `org`'s leads on the list whose id is one of `ids` or whose profile
-    /// is one of `urls`; how many changed hands (one already theirs does not).
-    pub async fn assign(
+    /// is one of `urls`; how many changed hands (one already theirs does not). In one batch, so a
+    /// lead's engagements and proposals follow it at once (docs/advocacy.md, stage 3):
+    ///
+    /// 1. what the previous owner had waiting or failed on its activities is cancelled, never to
+    ///    go out as them (one being sent finishes; the new owner's own stay);
+    /// 2. its proposals written but not yet settled go back to be written, by the new owner's
+    ///    writer, in their voice;
+    /// 3. the lead is the new owner's.
+    pub async fn assign_leads_to_member(
         &self,
         org: &str,
         ids: &[String],
@@ -419,25 +426,63 @@ impl Leads<'_> {
         owner: &str,
         now: i64,
     ) -> worker::Result<usize> {
-        let (ids, urls) = (json(ids)?, json(urls)?);
-        let result = self
+        let (ids_json, urls_json) = (json(ids)?, json(urls)?);
+        let bound = [
+            D1Type::Text(org),
+            D1Type::Text(&ids_json),
+            D1Type::Text(&urls_json),
+            D1Type::Text(owner),
+            ms(now),
+        ];
+        // The leads changing hands, as each statement before the last reads them: named, on the
+        // list, not the new owner's yet.
+        let changing_leads = "SELECT id FROM leads
+            WHERE org_id = ?1 AND removed_at IS NULL AND owner_id <> ?4
+              AND (id IN (SELECT value FROM json_each(?2))
+                   OR linkedin_url IN (SELECT value FROM json_each(?3)))";
+        let assignment_results = self
             .db
-            .statement(
-                "UPDATE leads SET owner_id = ?4, updated_at = ?5
-                 WHERE org_id = ?1 AND removed_at IS NULL AND owner_id <> ?4
-                   AND (id IN (SELECT value FROM json_each(?2))
-                        OR linkedin_url IN (SELECT value FROM json_each(?3)))",
-                &[
-                    D1Type::Text(org),
-                    D1Type::Text(&ids),
-                    D1Type::Text(&urls),
-                    D1Type::Text(owner),
-                    ms(now),
-                ],
-            )?
-            .run()
+            .batch_results(vec![
+                self.db.statement(
+                    &format!(
+                        "UPDATE schedules SET status = 'cancelled', error = NULL, updated_at = ?5
+                         WHERE org_id = ?1 AND status IN ('scheduled', 'failed')
+                           AND member_id <> ?4
+                           AND proposal_id IN (
+                               SELECT proposals.id FROM proposals
+                               JOIN activities ON activities.id = proposals.activity_id
+                               WHERE proposals.org_id = ?1
+                                 AND activities.lead_id IN ({changing_leads}))"
+                    ),
+                    &bound,
+                )?,
+                self.db.statement(
+                    &format!(
+                        "UPDATE proposals
+                         SET status = 'writing', lease_id = NULL, lease_until = NULL,
+                             updated_at = ?5
+                         WHERE org_id = ?1 AND status = 'written'
+                           AND activity_id IN (
+                               SELECT id FROM activities
+                               WHERE org_id = ?1 AND settled_at IS NULL
+                                 AND archived_at IS NULL
+                                 AND lead_id IN ({changing_leads}))"
+                    ),
+                    &bound,
+                )?,
+                self.db.statement(
+                    "UPDATE leads SET owner_id = ?4, updated_at = ?5
+                     WHERE org_id = ?1 AND removed_at IS NULL AND owner_id <> ?4
+                       AND (id IN (SELECT value FROM json_each(?2))
+                            OR linkedin_url IN (SELECT value FROM json_each(?3)))",
+                    &bound,
+                )?,
+            ])
             .await?;
-        changes(&result)
+        let leads_moved = assignment_results
+            .last()
+            .ok_or_else(|| worker::Error::RustError("a batch with no results".to_string()))?;
+        changes(leads_moved)
     }
 
     /// Deletes (takes off `org`'s list) at `now` its leads, archived or not, whose id is one of

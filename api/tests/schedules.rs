@@ -427,6 +427,49 @@ fn plans_reactions_and_reposts_on_its_own(test: &Test) {
     assert!(test.by(&jane).parts(&org, &quiet).is_empty());
 }
 
+/// A lead given to another member takes its engagements and proposals with it: what the previous
+/// owner had waiting on it is cancelled, never to go out as them, and its proposals not yet
+/// settled go back to be written by the new owner's writer, in their voice.
+fn gives_a_leads_engagements_and_proposals_to_its_new_owner(test: &Test) {
+    let (jane, org, lead) = jane_collected(test);
+    test.by(&jane).write_all(&org, |_| None);
+    let post = test.by(&jane).activity_id(&org, "p1");
+    let liked_post = test.by(&jane).schedule(
+        &org,
+        &post,
+        json!({ "reaction": "like", "repost": false, "comment": null }),
+    );
+    assert_eq!(liked_post.status, StatusCode::OK, "{liked_post:?}");
+    let omar = test.person("omar");
+    let code = test.by(&jane).invite(&org, &test.email("omar"), "member");
+    assert_eq!(test.by(&omar).join(&code).status, StatusCode::OK);
+
+    let reassigned = test.by(&jane).put(
+        &format!("/v1/orgs/{org}/leads/owner"),
+        json!({ "leads": [lead], "owner": omar.id }),
+    );
+    assert_eq!(reassigned.status, StatusCode::OK, "{reassigned:?}");
+    assert_eq!(reassigned.body["assigned"], 1);
+
+    assert_eq!(
+        test.by(&jane).parts(&org, &post),
+        parts(&[("reaction", "cancelled")]),
+        "never sent as Jane"
+    );
+    let lease_path = format!("/v1/orgs/{org}/proposals/lease");
+    let omars_lease = test.by(&omar).post(&lease_path, json!({}));
+    assert_eq!(
+        omars_lease.status,
+        StatusCode::OK,
+        "Omar's writer writes it again: {omars_lease:?}"
+    );
+    assert_eq!(
+        test.by(&jane).post(&lease_path, json!({})).status,
+        StatusCode::NO_CONTENT,
+        "Jane's has nothing to write"
+    );
+}
+
 fn main() {
     support::people::run(
         11,
@@ -434,6 +477,7 @@ fn main() {
             schedules_what_the_owner_chose_paced_at_any_hour,
             refuses_what_cannot_be_sent,
             keeps_each_members_schedules_their_own,
+            gives_a_leads_engagements_and_proposals_to_its_new_owner,
             cancels_what_waits_and_what_was_made_by_hand,
             cancels_many_schedules_at_once,
             plans_reactions_and_reposts_on_its_own,
