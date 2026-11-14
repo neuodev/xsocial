@@ -8,11 +8,15 @@ import {
 } from "@xsocial/common";
 import { Avatar, type Choice, PropertySet } from "@xsocial/ui";
 import { Building } from "lucide-react";
-import { startTransition, useOptimistic } from "react";
+import { startTransition, useOptimistic, useState } from "react";
 import { difference } from "remeda";
 
 import { api, toastFailure } from "@/api";
-import { useCommand } from "@/hooks/command";
+import { type Loaded, useCommand } from "@/hooks/command";
+import { useSettled } from "@/hooks/settled";
+
+/** How long typing in the menu must pause before the companies are searched, in milliseconds. */
+const SETTLE_MS = 300;
 
 /**
  * The companies a lead works at, on their profile (profile/profile.tsx): each with its logo and
@@ -27,16 +31,19 @@ import { useCommand } from "@/hooks/command";
  *   │ (G) Globex                   │
  *   └──────────────────────────────┘
  *
- * The menu lists the companies followed latest, a page of them (50), and the lead's own beside
- * them; typing narrows them. Every pick is optimistic: it shows at once, each link or unlink is
+ * The menu lists the lead's own and the companies followed latest, a page of them (50); typing
+ * searches all the org follows, by name, tagline, industry, place or site, the last results
+ * staying listed while the next load ("acme" → Acme, Acme Cloud). Every pick is optimistic: it shows at once, each link or unlink is
  * sent, and it holds until the lead's companies load again; a refusal toasts, and the reload puts
  * back what is true.
  */
 export function Employers({ leadId }: { leadId: LeadId }) {
 	const [linked, reload] = useCommand(() => api.leadCompanies(leadId), leadId);
-	const [followed] = useCommand(() => api.companies({}, null), "followed");
+	const [query, setQuery] = useState("");
+	const search = useSettled(query.trim(), SETTLE_MS);
+	const [found] = useCommand(() => api.companies({ search }, null), `followed:${search}`);
 	const own = linked.state === "ready" ? linked.data : [];
-	const latest = followed.state === "ready" ? followed.data.items : [];
+	const latest = useLastFound(found);
 	const [shown, setShown] = useOptimistic<CompanyId[]>(own.map((company) => company.id));
 
 	/**
@@ -68,9 +75,24 @@ export function Employers({ leadId }: { leadId: LeadId }) {
 			choices={choices}
 			values={shown}
 			onChange={pick}
+			onQuery={setQuery}
 			trigger={<Named has={companies.filter((company) => shown.includes(company.id))} />}
 		/>
 	);
+}
+
+/**
+ * The companies of the last search answered: kept while the next loads, so typing never empties
+ * the menu between keys; none before the first answers.
+ *
+ *   "ac" answered [Acme, Acorn] → typing "acm", loading → still [Acme, Acorn] → answered [Acme]
+ */
+function useLastFound(found: Loaded<{ items: Company[] }>): Company[] {
+	const [last, setLast] = useState<Company[]>([]);
+	const answered = found.state === "ready" ? found.data.items : null;
+	// React's way to keep what an earlier render saw: set during render, rendered again at once.
+	if (answered !== null && answered !== last) setLast(answered);
+	return answered ?? last;
 }
 
 /**

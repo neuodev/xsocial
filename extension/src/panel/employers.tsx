@@ -7,7 +7,7 @@ import {
 	type LeadId,
 	safe,
 } from "@xsocial/common";
-import { Avatar, type Choice, PropertySet, toast } from "@xsocial/ui";
+import { Avatar, type Choice, PropertySet, toast, useSettled } from "@xsocial/ui";
 import { Building } from "lucide-react";
 import { startTransition, useCallback, useEffect, useOptimistic, useState } from "react";
 import { difference } from "remeda";
@@ -15,11 +15,15 @@ import { difference } from "remeda";
 import type { Lead } from "@/desktop";
 import { desktop } from "@/panel/connection";
 
+/** How long typing in the menu must pause before the companies are searched, in milliseconds. */
+const SETTLE_MS = 300;
+
 /**
  * The companies a lead works at, under their card beside their profile (profile.tsx), picked
  * from Linear's menu (@xsocial/ui's `PropertySet`), as the window's lead profile does
- * (desktop/src/components/companies/employers.tsx): the companies followed latest, a page of
- * them, and the lead's own beside them.
+ * (desktop/src/components/companies/employers.tsx): the lead's own and the companies followed
+ * latest, a page of them; typing searches all the org follows, the last results staying listed
+ * while the next load.
  *
  *   Companies
  *   (🏢 Neuodev, Acme)   ← opens the menu: ✓ Neuodev, ✓ Acme, Globex …
@@ -30,6 +34,8 @@ import { desktop } from "@/panel/connection";
 export function Employers({ lead }: { lead: Lead }) {
 	const [own, setOwn] = useState<Company[]>([]);
 	const [latest, setLatest] = useState<Company[]>([]);
+	const [query, setQuery] = useState("");
+	const search = useSettled(query.trim(), SETTLE_MS);
 	const [shown, setShown] = useOptimistic<CompanyId[]>(own.map((company) => company.id));
 
 	/** The lead's companies, read again after each pick. */
@@ -39,17 +45,30 @@ export function Employers({ lead }: { lead: Lead }) {
 		setOwn(answer.unwrap());
 	}, [lead.id]);
 
-	/** The companies followed, read once, beside the lead's own. */
-	const readFollowed = useCallback(async () => {
-		const answer = await safe(desktop().companies());
-		if (answer.errored()) return toast(answer.error().message);
-		setLatest(answer.unwrap());
-	}, []);
-
 	useEffect(() => {
 		void read();
+	}, [read]);
+
+	/**
+	 * The companies followed matching what is typed, beside the lead's own, read per search; an
+	 * answer coming once the search changed again is dropped, never listing "ac"'s over "acme"'s.
+	 */
+	useEffect(() => {
+		let current = true;
+
+		/** Reads the search's companies, and lists them while it is still the search. */
+		async function readFollowed() {
+			const answer = await safe(desktop().companies(search));
+			if (!current) return;
+			if (answer.errored()) return toast(answer.error().message);
+			setLatest(answer.unwrap());
+		}
+
 		void readFollowed();
-	}, [read, readFollowed]);
+		return () => {
+			current = false;
+		};
+	}, [search]);
 
 	/**
 	 * Links the lead to each company newly picked and unlinks them from each left, then reads.
@@ -83,6 +102,7 @@ export function Employers({ lead }: { lead: Lead }) {
 				choices={choices}
 				values={shown}
 				onChange={pick}
+				onQuery={setQuery}
 				trigger={<Named has={companies.filter((company) => shown.includes(company.id))} />}
 			/>
 		</section>
