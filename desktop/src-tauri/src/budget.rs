@@ -1,5 +1,5 @@
 //! What each run spent on Apify, against the run budget in US dollars, and the research the
-//! agent ran, day by day, which no budget caps. Pure rules, no clock and no database, so each
+//! agent ran and the companies looked up, day by day, which no budget caps. Pure rules, no clock and no database, so each
 //! case below is a test; `AppState::usage` (src/state.rs) feeds them the API's usage facts, each
 //! run's spending already added up there.
 
@@ -7,6 +7,7 @@ use chrono::NaiveDate;
 use schemars::JsonSchema;
 use serde::Serialize;
 
+use crate::models::lookups::Lookup;
 use crate::models::researches::Research;
 
 /// One run on the usage chart.
@@ -61,6 +62,44 @@ pub fn research_daily(
         .collect()
 }
 
+/// One day of the companies looked up on HarvestAPI (src/companies.rs), as each is followed or
+/// looked up again, which no budget caps.
+#[derive(Debug, Clone, PartialEq, Serialize, JsonSchema)]
+#[serde(rename_all = "camelCase")]
+pub struct LookupDay {
+    /// The local date, "2026-10-11".
+    pub date: String,
+    /// How many companies were looked up that day, the same one again counting again.
+    pub lookups: i64,
+    /// What Apify charged for them, in US dollars.
+    pub cost_usd: f64,
+}
+
+/// The chart's days of company look-ups: for each of `days`, how many and what they cost.
+/// `date_of` gives a row's local date, as for [`research_daily`].
+///
+/// For example, two on Oct 11 at $0.004 each, none on Oct 12:
+/// `[{ "2026-10-11", 2, 0.008 }, { "2026-10-12", 0, 0.0 }]`.
+pub fn lookup_daily(
+    rows: &[Lookup],
+    days: &[NaiveDate],
+    date_of: impl Fn(i64) -> NaiveDate,
+) -> Vec<LookupDay> {
+    days.iter()
+        .map(|day| {
+            let today: Vec<&Lookup> = rows
+                .iter()
+                .filter(|row| date_of(row.created_at) == *day)
+                .collect();
+            LookupDay {
+                date: day.format("%Y-%m-%d").to_string(),
+                lookups: i64::try_from(today.len()).unwrap_or(i64::MAX),
+                cost_usd: today.iter().map(|row| row.cost_usd).sum(),
+            }
+        })
+        .collect()
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -100,5 +139,25 @@ mod tests {
         assert_eq!((charted[0].researches, charted[0].returned), (2, 33));
         assert!((charted[0].cost_usd - 0.08).abs() < 1e-9);
         assert_eq!((charted[1].researches, charted[1].cost_usd), (1, 0.0));
+    }
+
+    #[test]
+    fn counts_each_days_company_lookups() {
+        let lookup = |created_at: i64| Lookup {
+            linkedin_url: "https://www.linkedin.com/company/neuodev".to_string(),
+            cost_usd: 0.004,
+            created_at,
+        };
+        let rows = [lookup(0), lookup(1)];
+        let days = [date(11), date(12)];
+
+        let charted = lookup_daily(&rows, &days, date_of);
+
+        assert_eq!(
+            (charted[0].date.as_str(), charted[0].lookups),
+            ("2026-10-11", 2)
+        );
+        assert!((charted[0].cost_usd - 0.008).abs() < 1e-9);
+        assert_eq!((charted[1].lookups, charted[1].cost_usd), (0, 0.0));
     }
 }

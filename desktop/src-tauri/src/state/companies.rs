@@ -205,7 +205,7 @@ async fn look_up(account: &Arc<Account>, notify: &Notify, id: &str) -> Result<Co
         .await
         .map_err(Error)?;
     let stored = remote
-        .look_up_company(id, &found.details, &found.raw)
+        .look_up_company(id, &found.details, &found.raw, found.cost_usd)
         .await?
         .ok_or_else(no_such_company)?;
     notify(&[Topic::Companies]);

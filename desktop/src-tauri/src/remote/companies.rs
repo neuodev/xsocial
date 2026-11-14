@@ -99,14 +99,16 @@ impl Remote {
     }
 
     /// Stores what HarvestAPI told of the company `id`: the details read, and its item as
-    /// received. `None` when there is no such company (removed meanwhile).
+    /// received; and what Apify charged for it, in US dollars, for the usage chart. `None` when
+    /// there is no such company (removed meanwhile).
     pub async fn look_up_company(
         &self,
         id: &str,
         details: &Details,
         raw: &Value,
+        cost_usd: f64,
     ) -> Result<Option<Company>, Error> {
-        let body = json!({ "details": details, "raw": raw });
+        let body = json!({ "details": details, "raw": raw, "costUsd": cost_usd });
         self.put_or_missing(&format!("/companies/{}/details", segment(id)), body)
             .await
     }

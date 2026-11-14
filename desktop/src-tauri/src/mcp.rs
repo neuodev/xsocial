@@ -1942,7 +1942,7 @@ impl Server {
     }
 
     #[tool(
-        description = "What was spent on Apify over the last `days` days: `runs` is each run, oldest first, with what Apify charged for checking its leads (`spentUsd`), against `budgetUsd`, what one run may spend as set now (set_run_budget); a run spent up to its budget left some leads for the next run. `research` is the profiles you researched each day, today last, which the run budget does not cover."
+        description = "What was spent on Apify over the last `days` days: `runs` is each run, oldest first, with what Apify charged for checking its leads (`spentUsd`), against `budgetUsd`, what one run may spend as set now (set_run_budget); a run spent up to its budget left some leads for the next run. `research` is the profiles you researched each day, today last, and `lookups` the companies looked up on HarvestAPI each day (as each is followed, or looked up again), neither of which the run budget covers."
     )]
     async fn get_usage(
         &self,

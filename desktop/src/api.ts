@@ -499,13 +499,28 @@ const ResearchDaySchema = z.strictObject({
 
 export type ResearchDay = z.infer<typeof ResearchDaySchema>;
 
+/** One day of the companies looked up on HarvestAPI (src-tauri/src/budget.rs, `LookupDay`). */
+const LookupDaySchema = z.strictObject({
+	/** The local date, "2026-10-11". */
+	date: z.string(),
+	/** Companies looked up that day, the same one again counting again. */
+	lookups: z.int(),
+	/** What Apify charged for them, in US dollars. */
+	costUsd: z.number(),
+});
+
+export type LookupDay = z.infer<typeof LookupDaySchema>;
+
+/** What was spent on Apify: the runs, against their budget, the research and the look-ups. */
 const UsageSchema = z.strictObject({
-	// What one run may spend, in US dollars, as set now; it covers the runs, not the research.
+	/** What one run may spend, in US dollars, as set now; it covers the runs alone. */
 	budgetUsd: z.number(),
-	// Each run, oldest first.
+	/** Each run, oldest first. */
 	runs: z.array(RunSpendSchema),
-	// Each day, oldest first, today last.
+	/** The research, each day, oldest first, today last. */
 	research: z.array(ResearchDaySchema),
+	/** The company look-ups, each day, oldest first, today last. */
+	lookups: z.array(LookupDaySchema),
 });
 
 export type Usage = z.infer<typeof UsageSchema>;

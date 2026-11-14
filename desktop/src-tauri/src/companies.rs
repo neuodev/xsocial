@@ -15,9 +15,17 @@ use serde_json::{Map, Value, json};
 use xsocial_core::companies::Details;
 
 use crate::apify::Apify;
+use crate::sources::Price;
 
 /// The actor that reads a company's page.
 pub const ACTOR: &str = "harvestapi/linkedin-company";
+
+/// What the actor charges: $0.004 a company found, nothing to start, nothing for none.
+const PRICE: Price = Price {
+    start_usd: 0.0,
+    item_usd: 0.004,
+    empty_usd: 0.0,
+};
 
 /// The most one look-up may charge, in US dollars: one company is $0.004, so this is room for
 /// the actor's start and nothing like a runaway.
@@ -26,11 +34,13 @@ const MAX_CHARGE_USD: f64 = 0.02;
 /// How long a look-up may take before Apify stops it: one company is done in well under a minute.
 pub const RUN_TIMEOUT: Duration = Duration::from_secs(3 * 60);
 
-/// What a look-up found: the details read, and the item as the actor returned it.
+/// What a look-up found: the details read, the item as the actor returned it, and what Apify
+/// charged for it, in US dollars, priced from what it returned (sources::Price::charged).
 #[derive(Debug, Clone, PartialEq)]
 pub struct Found {
     pub details: Details,
     pub raw: Value,
+    pub cost_usd: f64,
 }
 
 /// What to ask the actor for the company at the canonical page `url`: that page alone.
@@ -47,6 +57,7 @@ pub async fn look_up(apify: &Apify, url: &str) -> Result<Found, String> {
         .run(ACTOR, &input(url), 1, Some(MAX_CHARGE_USD), |_| {})
         .await
         .map_err(|error| format!("HarvestAPI failed: {error}"))?;
+    let cost_usd = PRICE.charged(finished.items.len(), finished.cost_usd);
     let raw = finished
         .items
         .into_iter()
@@ -55,6 +66,7 @@ pub async fn look_up(apify: &Apify, url: &str) -> Result<Found, String> {
     Ok(Found {
         details: read(&raw),
         raw,
+        cost_usd,
     })
 }
 
@@ -202,6 +214,20 @@ fn joined(location: &Map<String, Value>) -> Option<String> {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn prices_a_look_up_by_what_it_found_or_what_apify_said_if_more() {
+        assert!((PRICE.charged(1, None) - 0.004).abs() < 1e-9);
+        assert!(
+            (PRICE.charged(1, Some(0.001)) - 0.004).abs() < 1e-9,
+            "Apify lags"
+        );
+        assert!((PRICE.charged(1, Some(0.005)) - 0.005).abs() < 1e-9);
+        assert!(
+            PRICE.charged(0, None).abs() < 1e-9,
+            "nothing found, nothing charged"
+        );
+    }
 
     #[test]
     fn asks_for_the_one_page() {

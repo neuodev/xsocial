@@ -8,14 +8,14 @@
 //! GET  /v1/orgs/<org>/analytics/engagement?since=   one's own leads: what became of their activities
 //! GET  /v1/orgs/<org>/analytics/costs?since=&offset=  the org's charges, posts and replies per lead per day
 //! GET  /v1/orgs/<org>/analytics/coverage?since=     the org's runs by tier, and their checks
-//! GET  /v1/orgs/<org>/analytics/usage?since=        what each run spent, and the research
+//! GET  /v1/orgs/<org>/analytics/usage?since=        what each run spent, the research, the look-ups
 //! POST /v1/orgs/<org>/researches                    { "profileUrl": "…", "returned": 7, "costUsd": 0.018, … }
 //! ```
 //!
 //! `since` is a moment in milliseconds; `offset`, the caller's time zone's offset from UTC in
 //! minutes (120 in Cairo in winter): which day a moment falls on.
 
-use futures_util::future::{try_join, try_join3};
+use futures_util::future::{try_join, try_join3, try_join4};
 use serde::{Deserialize, Serialize};
 use worker::{Request, Response};
 use xsocial_core::leads::canonical_url;
@@ -24,6 +24,7 @@ use crate::Call;
 use crate::http::{self, Refusal};
 use crate::models::activities::{Collected, LeadDay};
 use crate::models::leads::Standing;
+use crate::models::lookups::Lookup;
 use crate::models::researches::Research;
 use crate::models::runs::{Run, Spent};
 use crate::models::scrapes::{Charge, Checks};
@@ -60,6 +61,7 @@ struct Usage {
     run_budget_cents: u32,
     runs: Vec<Spent>,
     researches: Vec<Research>,
+    lookups: Vec<Lookup>,
 }
 
 /// `POST /v1/orgs/<org>/researches`: a research as it ended on the member's desktop.
@@ -145,21 +147,24 @@ pub async fn coverage(
 }
 
 /// `GET /v1/orgs/<org>/analytics/usage?since=`: what each of the org's runs since a moment spent
-/// on Apify, against the run budget as set now, and the research its members ran.
+/// on Apify, against the run budget as set now, the research its members ran, and the
+/// companies they looked up.
 pub async fn usage(org: &str, request: &mut Request, call: &Call<'_>) -> Result<Response, Refusal> {
     orgs::enter(request, call, org).await?;
     let since = since(request)?;
-    // The three read at once.
-    let (settings, runs, researches) = try_join3(
+    // The four read at once.
+    let (settings, runs, researches, lookups) = try_join4(
         call.db.settings().org(org),
         call.db.runs().spent_since(org, since),
         call.db.researches().since(org, since),
+        call.db.lookups().since(org, since),
     )
     .await?;
     let facts = Usage {
         run_budget_cents: settings.run_budget_cents,
         runs,
         researches,
+        lookups,
     };
     Ok(http::json(200, &facts)?)
 }

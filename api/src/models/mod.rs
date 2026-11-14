@@ -25,6 +25,7 @@ pub mod issues;
 pub mod knowledge;
 pub mod layers;
 pub mod leads;
+pub mod lookups;
 pub mod members;
 pub mod migrations;
 pub mod notes;
@@ -143,6 +144,10 @@ impl Db {
 
     pub fn strategies(&self) -> strategies::Strategies<'_> {
         strategies::Strategies { db: self }
+    }
+
+    pub fn lookups(&self) -> lookups::Lookups<'_> {
+        lookups::Lookups { db: self }
     }
 
     pub fn researches(&self) -> researches::Researches<'_> {
