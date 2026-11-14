@@ -1,12 +1,12 @@
 <svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 1024 1024">
 	<title>Xsocial</title>
 	<!-- The app icon on Apple's grid: an 824px rounded tile, centred on a transparent 1024px
-	     canvas, holding the white mark at 62.5% of the tile's width, as large as the glyphs of
-	     the apps beside it in the Dock (and the same proportion as extension.svg):
-	     width 824 × 0.625 = 515, scale 515 / 82.463 = 6.245, height 75.284 × 6.245 = 470.2,
-	     x 100 + (824 − 515) / 2 = 254.5, y 100 + (824 − 470.2) / 2 = 276.9. -->
+	     canvas, holding the white mark at 62.5% of the tile's height, its longer side, as large
+	     as the glyphs of the apps beside it in the Dock (and the same proportion as extension.svg):
+	     height 824 × 0.625 = 515, scale 515 / 75.284 = 6.841, width 72.858 × 6.841 = 498.4,
+	     x 100 + (824 − 498.4) / 2 = 262.8, y 100 + (824 − 515) / 2 = 254.5. -->
 	<rect x="100" y="100" width="824" height="824" rx="185" fill="#171717"/>
-	<g transform="translate(254.5 276.9) scale(6.245)">
-		<path fill="#ffffff" d="M10.768 0L36.231 37.642L10.768 75.284L0 68L20.536 37.642L0 7.284ZM71.695 0L46.232 37.642L71.695 75.284L82.463 68L61.927 37.642L82.463 7.284Z"/>
+	<g transform="translate(262.8 254.5) scale(6.841)">
+		<path fill="#ffffff" d="M1.715 3.583A3.9 3.9 0 0 0 0.67 8.999L17.089 33.272A7.8 7.8 0 0 1 17.089 42.012L0.67 66.285A3.9 3.9 0 0 0 1.715 71.701L6.022 74.614A3.9 3.9 0 0 0 11.437 73.569L27.857 49.296A20.8 20.8 0 0 0 27.857 25.988L11.437 1.715A3.9 3.9 0 0 0 6.022 0.67ZM66.836 0.67A3.9 3.9 0 0 0 61.421 1.715L45.001 25.988A20.8 20.8 0 0 0 45.001 49.296L61.421 73.569A3.9 3.9 0 0 0 66.836 74.614L71.143 71.701A3.9 3.9 0 0 0 72.188 66.285L55.769 42.012A7.8 7.8 0 0 1 55.769 33.272L72.188 8.999A3.9 3.9 0 0 0 71.143 3.583Z"/>
 	</g>
 </svg>
