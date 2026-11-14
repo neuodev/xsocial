@@ -314,8 +314,11 @@ export type Desktop = {
 	 * back as it is (`added` false).
 	 */
 	followCompany: (page: string) => Promise<Followed>;
-	/** The companies followed, the latest first, a page of them, for linking a lead to one. */
-	companies: () => Promise<Company[]>;
+	/**
+	 * The companies followed holding every word of `search` ("" for all), the latest first, a
+	 * page of them, for linking a lead to one.
+	 */
+	companies: (search: string) => Promise<Company[]>;
 	/** A page of a company's leads, from the lead `cursor` on (null for the first). */
 	companyLeads: (companyId: CompanyId, cursor: LeadId | null) => Promise<CompanyLeads>;
 	/** Links leads to a company; how many were linked anew. */
@@ -510,8 +513,10 @@ export function connect(): Desktop {
 		findCompany: async (page) =>
 			FoundCompanySchema.parse(await call("find_company", { page })).company,
 		followCompany: async (page) => FollowedSchema.parse(await call("follow_company", { page })),
-		companies: async () =>
-			CompanyPageSchema.parse(await call("list_companies", { limit: COMPANIES_PAGE })).companies,
+		companies: async (search) =>
+			CompanyPageSchema.parse(
+				await call("list_companies", { filter: { search }, limit: COMPANIES_PAGE }),
+			).companies,
 		companyLeads: async (companyId, cursor) =>
 			CompanyLeadsSchema.parse(
 				await call("list_company_leads", { id: companyId, cursor, limit: COMPANIES_PAGE }),
