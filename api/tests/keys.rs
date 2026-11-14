@@ -132,7 +132,8 @@ fn changes_the_orgs_keys_by_its_admins(test: &Test) {
         "publishing moves to another key, never to none"
     );
 
-    // Omar's LinkedIn connection was the publishing key's Publora: moving it forgets it.
+    // Omar's identity is one of the org's accounts, whichever key reaches it: moving publishing
+    // keeps it.
     let my_settings_path = format!("/v1/orgs/{org}/me/settings");
     test.by(&omar).put(
         &my_settings_path,
@@ -146,7 +147,7 @@ fn changes_the_orgs_keys_by_its_admins(test: &Test) {
     assert_eq!(listed_keys[0]["publishes"], false, "Acme no longer");
     assert_eq!(
         test.by(&omar).get(&my_settings_path).body["publoraPlatform"],
-        Value::Null
+        "linkedin-Tz9W5i6ZYG"
     );
 
     let replaced_key = test.by(&jane).put(

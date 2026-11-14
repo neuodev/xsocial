@@ -131,13 +131,13 @@ pub async fn schedule(
     let publisher = call.publisher();
     if now
         && publisher
-            .account(org, &entered.user, call.now)
+            .find_member_senders(org, &entered.user, call.now)
             .await?
             .is_none()
     {
         return Err(Refusal::new(
             409,
-            "Set up publishing first: an admin saves the org's Publora key, and you choose your \
+            "Set up publishing first: an admin adds the org's Publora keys, and you choose your \
              LinkedIn account, in Settings.",
         ));
     }

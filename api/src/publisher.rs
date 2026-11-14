@@ -26,7 +26,7 @@
 //! A sender that stops between 1 and 4 leaves its schedule `sending`: past [`SENDING_FOR`], the
 //! next run fails it, as it may or may not be on LinkedIn (`models::schedules::INTERRUPTED`).
 
-use futures_util::future::{join, try_join, try_join_all, try_join3, try_join4};
+use futures_util::future::{join, try_join, try_join_all, try_join3};
 use serde_json::{Map, Value};
 use worker::Bucket;
 use xsocial_core::engagements::{Content, Source};
@@ -38,6 +38,7 @@ use crate::cipher::Cipher;
 use crate::collection::{bundle_key, item_key};
 use crate::models::Db;
 use crate::models::engagements::Made;
+use crate::models::keys::SealedKey;
 use crate::models::schedules::Schedule;
 use crate::publora::Publora;
 use crate::random;
@@ -79,11 +80,27 @@ impl From<worker::Error> for NotSent {
 }
 
 /// Why [`Publisher::make`] did not make a part: LinkedIn limited the account, asking it to wait
-/// this long (milliseconds; `None` when it did not say), or it refused for this reason, in words
+/// this long (milliseconds; `None` when it did not say); Publora refused the key it went through
+/// (401), for the next key reaching the account to try; or it refused for this reason, in words
 /// for the member.
 enum Refused {
     Limited(Option<i64>),
+    KeyRejected,
     Failed(String),
+}
+
+/// One way a member's part can go out: a Publora client, and the org's key it holds (`None` for
+/// the pretend Publora, which takes none), to mark refused should Publora refuse it.
+pub struct Sender {
+    pub publora: Publora,
+    pub key_id: Option<String>,
+}
+
+/// What a member's parts go out as: their identity's Publora id ("linkedin-jane"), and the ways
+/// to send as it, in the order to try them (never empty).
+pub struct Senders {
+    pub platform: String,
+    pub senders: Vec<Sender>,
 }
 
 impl From<String> for Refused {
@@ -93,8 +110,12 @@ impl From<String> for Refused {
 }
 
 impl From<crate::publora::Error> for Refused {
-    /// A 429 is a limit, with how long LinkedIn asks to wait; anything else, a refusal in words.
+    /// A 429 is a limit, with how long LinkedIn asks to wait; a 401, the key refused; anything
+    /// else, a refusal in words.
     fn from(error: crate::publora::Error) -> Self {
+        if error.is_key_refused() {
+            return Self::KeyRejected;
+        }
         match error.limited() {
             Some(wait) => Self::Limited(wait),
             None => Self::Failed(error.to_string()),
@@ -115,22 +136,25 @@ pub fn allowed_from(pace: &Pace, now: i64, last: Option<i64>, recent: &[i64]) ->
 }
 
 impl Publisher<'_> {
-    /// Makes `org`'s schedule `id` on LinkedIn now, past the queue and the gap, and records what
-    /// came of it: an engagement, the schedule failed with why ([`NotSent::Failed`]), or, when
-    /// LinkedIn limited the account, back in the queue ([`NotSent::Limited`]). While the account
-    /// is paused, nothing is sent: the part waits for the pause's end with the rest.
+    /// Makes `org`'s schedule `id` on LinkedIn now, past the queue and the gap, as its member's
+    /// identity through the first key reaching it that Publora takes ([`Publisher::find_member_senders`]),
+    /// and records what came of it: an engagement, the schedule failed with why
+    /// ([`NotSent::Failed`]), or, when LinkedIn limited the account, back in the queue
+    /// ([`NotSent::Limited`]). While the account is paused, nothing is sent: the part waits for
+    /// the pause's end with the rest. When Publora refuses every key reaching it, the part waits
+    /// too ([`NotSent::NotSetUp`]), for a key to be saved again.
     pub async fn send(&self, org: &str, id: &str, now: i64) -> Result<(), NotSent> {
         let schedules = self.db.schedules();
         // The part, and the account it goes out as: refused while not set up.
         let schedule = schedules.find(org, id).await?.ok_or(NotSent::Taken)?;
         let member = schedule.member_id.as_str();
-        // The account it goes out as, and the member's pace, read at once.
-        let (account, pace) = try_join(
-            self.account(org, member, now),
+        // The ways to send as the member's identity, and the member's pace, read at once.
+        let (member_senders, pace) = try_join(
+            self.find_member_senders(org, member, now),
             self.db.paces().get(org, member),
         )
         .await?;
-        let (publora, platform) = account.ok_or(NotSent::NotSetUp)?;
+        let member_senders = member_senders.ok_or(NotSent::NotSetUp)?;
         // Paused (until 13:00, at 12:00): not sent, and the queue, this part in it, re-timed
         // from 13:00, so what the member sees is when it really goes.
         if let Some(until) = pace.paused_until.filter(|until| *until > now) {
@@ -140,8 +164,11 @@ impl Publisher<'_> {
         if !schedules.claim(org, id, now).await? {
             return Err(NotSent::Taken);
         }
-        // Made, refused for good, or limited: each recorded as such.
-        match self.make(org, &publora, &platform, &schedule).await {
+        // Made, refused for good, limited, or no key Publora takes: each recorded as such.
+        match self
+            .make_through_first_accepted_key(org, &member_senders, &schedule, now)
+            .await?
+        {
             Ok(urn) => {
                 // Made as Publora answered, after `now`: the clock moved while it was asked.
                 self.record(org, &schedule, urn.as_deref(), &pace, crate::now())
@@ -156,7 +183,36 @@ impl Publisher<'_> {
                 schedules.fail(org, id, &reason, now).await?;
                 Err(NotSent::Failed(reason))
             }
+            // Every key reaching the account refused: back in the queue, never sent.
+            Err(Refused::KeyRejected) => {
+                schedules.unclaim(org, id, now).await?;
+                Err(NotSent::NotSetUp)
+            }
         }
+    }
+
+    /// Makes `schedule` through each of `member_senders` in turn until Publora takes one: a key
+    /// it refuses (401) is marked refused (models/keys.rs) and the next is tried. `KeyRejected`
+    /// once every one was; any other answer is the first's that gave one.
+    async fn make_through_first_accepted_key(
+        &self,
+        org: &str,
+        member_senders: &Senders,
+        schedule: &Schedule,
+        now: i64,
+    ) -> worker::Result<Result<Option<String>, Refused>> {
+        for sender in &member_senders.senders {
+            let made = self
+                .make(org, &sender.publora, &member_senders.platform, schedule)
+                .await;
+            let Err(Refused::KeyRejected) = made else {
+                return Ok(made);
+            };
+            if let Some(key_id) = &sender.key_id {
+                self.db.keys().mark_refused(org, key_id, now).await?;
+            }
+        }
+        Ok(Err(Refused::KeyRejected))
     }
 
     /// The publisher's run at `now`: fails what was cut short mid-send, then sends, for each of
@@ -210,12 +266,11 @@ impl Publisher<'_> {
     pub async fn next_wake(&self, org: &str, now: i64) -> worker::Result<Option<i64>> {
         let schedules = self.db.schedules();
         // The next part to fall due, when the oldest part being sent would be cut short
-        // (claimed at 12:00 → 12:05), whether the org can send, and who has a part overdue: read
-        // at once, as this runs after every change to the org's data.
-        let (next_due, oldest_sending, key, due) = try_join4(
+        // (claimed at 12:00 → 12:05), and who has a part overdue: read at once, as this runs
+        // after every change to the org's data.
+        let (next_due, oldest_sending, due_members) = try_join3(
             schedules.next_due_after(org, now),
             schedules.oldest_sending(org),
-            self.key(org),
             schedules.due_members(org, now),
         )
         .await?;
@@ -223,44 +278,82 @@ impl Publisher<'_> {
             next_due,
             oldest_sending.map(|claimed| claimed + SENDING_FOR),
         ];
-        // For each member who can send and has a part overdue, when their pace next allows:
-        // every member's read at once.
-        if key.is_some() {
-            let members = try_join_all(due.iter().map(|member| async move {
-                let (settings, allowed) = try_join(
-                    self.db.settings().member(org, member),
-                    self.allowed_for(org, member, now),
-                )
-                .await?;
-                let sends = settings.scheduling && settings.publora_platform.is_some();
-                Ok::<_, worker::Error>(sends.then_some(allowed))
-            }))
+        // For each member who can send (scheduling on, and some key sending as their identity)
+        // and has a part overdue, when their pace next allows: every member's read at once.
+        let member_wakes = try_join_all(due_members.iter().map(|member| async move {
+            let (member_settings, member_senders, allowed) = try_join3(
+                self.db.settings().member(org, member),
+                self.find_member_senders(org, member, now),
+                self.allowed_for(org, member, now),
+            )
             .await?;
-            wakes.extend(members);
-        }
+            let can_send = member_settings.scheduling && member_senders.is_some();
+            Ok::<_, worker::Error>(can_send.then_some(allowed))
+        }))
+        .await?;
+        wakes.extend(member_wakes);
         Ok(wakes.into_iter().flatten().min())
     }
 
-    /// The org's Publora account and `member`'s LinkedIn connection in it; `None` until both
-    /// are set (Settings).
-    pub async fn account(
+    /// How `member`'s parts go out (docs/publora.md, §4): as their identity, the account they
+    /// chose (`publora_platform`), through each working key of the org's reaching it, the
+    /// publishing key first, then the oldest; the pretend Publora when the org mocks it. An
+    /// account no synced key reaches yet (chosen before keys came) goes through the publishing
+    /// key, as it always did. `None` until they chose an identity and some key can send as it.
+    ///
+    /// | org mocks it | identity | keys reaching it      | senders                |
+    /// | ------------ | -------- | --------------------- | ---------------------- |
+    /// | yes          | chosen   | any                   | the mock               |
+    /// | no           | none     | any                   | none                   |
+    /// | no           | chosen   | Acme ✓, Agency        | Acme, then Agency      |
+    /// | no           | chosen   | none (not synced yet) | the publishing key     |
+    /// | no           | chosen   | none, nor publishing  | none                   |
+    pub async fn find_member_senders(
         &self,
         org: &str,
         member: &str,
         now: i64,
-    ) -> worker::Result<Option<(Publora, String)>> {
-        // The org's account and the member's connection, read at once.
-        let (publora, settings) = try_join(
-            self.client(org, now),
+    ) -> worker::Result<Option<Senders>> {
+        // The org's settings (does it mock Publora?) and the member's identity, read at once.
+        let (org_settings, member_settings) = try_join(
+            self.db.settings().org(org),
             self.db.settings().member(org, member),
         )
         .await?;
-        let Some(publora) = publora else {
+        let Some(platform) = member_settings.publora_platform else {
             return Ok(None);
         };
-        Ok(settings
-            .publora_platform
-            .map(|platform| (publora, platform)))
+        if org_settings.mock_publora {
+            let mock_sender = Sender {
+                publora: Publora::mock(now),
+                key_id: None,
+            };
+            return Ok(Some(Senders {
+                platform,
+                senders: vec![mock_sender],
+            }));
+        }
+        let keys = self.db.keys();
+        let mut sending_keys = keys
+            .list_working_keys_reaching_account(org, &platform)
+            .await?;
+        if sending_keys.is_empty() {
+            sending_keys.extend(keys.find_publishing(org).await?);
+        }
+        let mut key_senders = Vec::with_capacity(sending_keys.len());
+        for sending_key in &sending_keys {
+            key_senders.push(Sender {
+                publora: Publora::new(self.publora_url, self.open_key(sending_key)?),
+                key_id: Some(sending_key.key.id.clone()),
+            });
+        }
+        if key_senders.is_empty() {
+            return Ok(None);
+        }
+        Ok(Some(Senders {
+            platform,
+            senders: key_senders,
+        }))
     }
 
     /// The org's Publora account, at `now`: the pretend one when the org mocks it (src/mock.rs;
@@ -288,12 +381,16 @@ impl Publisher<'_> {
         let Some(publishing_key) = self.db.keys().find_publishing(org).await? else {
             return Ok(None);
         };
+        Ok(Some(self.open_key(&publishing_key)?))
+    }
+
+    /// `sealed_key`'s value, unsealed under its own place.
+    fn open_key(&self, sealed_key: &SealedKey) -> worker::Result<String> {
         let cipher = Cipher::new(self.secrets_key)
             .map_err(|error| worker::Error::RustError(error.to_string()))?;
-        let publishing_value = cipher
-            .open(&publishing_key.sealed, &publishing_key.place)
-            .map_err(|error| worker::Error::RustError(error.to_string()))?;
-        Ok(Some(publishing_value))
+        cipher
+            .open(&sealed_key.sealed, &sealed_key.place)
+            .map_err(|error| worker::Error::RustError(error.to_string()))
     }
 
     /// When `member` of `org` may next send, from `now` on, as [`allowed_from`] reads their pace,

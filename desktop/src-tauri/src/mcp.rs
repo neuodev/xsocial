@@ -1651,7 +1651,7 @@ impl Server {
     }
 
     #[tool(
-        description = "Chooses the LinkedIn account schedules are sent as, by its platformId from list_publora_connections. Only when the user chooses it."
+        description = "Chooses the user's identity, the LinkedIn account their schedules are sent as, by its platformId from list_publora_accounts (filter.platform \"linkedin\"): one nobody owns, or theirs already, through any of the org's keys. Choosing it makes it theirs; one the org or another member owns is refused. Only when the user chooses it."
     )]
     async fn set_publora_platform(
         &self,

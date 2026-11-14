@@ -17,9 +17,8 @@
 //!
 //! The org's posts live in its **publishing** key's Publora (docs/content.md), whose webhook is
 //! registered with it (events.rs). The org's first key publishes; an admin moves it to another.
-//! Until the accounts come (docs/publora.md, stage 2b), each member's LinkedIn connection is one
-//! of the publishing key's, so whenever that key's Publora changes (its value replaced, another
-//! key publishing, the key removed) their connections are forgotten, as a new org key always did.
+//! A member's identity, the account they engage as, is one of the org's accounts whichever key
+//! reaches it (docs/publora.md, §4): no key's change forgets it.
 
 use serde::{Deserialize, Serialize};
 use worker::{Request, Response};
@@ -182,9 +181,8 @@ pub async fn update_key(
 }
 
 /// `DELETE /v1/orgs/<org>/publora/keys/<id>`: removes the key, for the org's admins. The
-/// publishing key takes the org's webhook with it, deleted in Publora under it, and the members'
-/// connections, which were its Publora's: the org publishes through no key until an admin
-/// chooses another.
+/// publishing key takes the org's webhook with it, deleted in Publora under it: the org publishes
+/// through no key until an admin chooses another.
 pub async fn delete_key(
     org: &str,
     id: &str,
@@ -246,9 +244,8 @@ async fn find_key(call: &Call<'_>, org: &str, id: &str) -> Result<SealedKey, Ref
 }
 
 /// Stores the key `key_to_store`, sealed under its own place, and answers it with the org's keys
-/// of the same value. The org's first key publishes: the members' connections are forgotten, and
-/// Publora is asked to send its news to the API's origin. A 409 past [`MAX_KEYS`], or for a name
-/// the org has already.
+/// of the same value. The org's first key publishes: Publora is asked to send its news to the
+/// API's origin. A 409 past [`MAX_KEYS`], or for a name the org has already.
 async fn store_key(call: &Call<'_>, key_to_store: &KeyToStore<'_>) -> Result<AddedKey, Refusal> {
     let (org, value) = (key_to_store.org, key_to_store.value);
     let keys = call.db.keys();
@@ -280,12 +277,8 @@ async fn store_key(call: &Call<'_>, key_to_store: &KeyToStore<'_>) -> Result<Add
         return Err(name_taken_refusal(key_to_store.name));
     }
     let stored_key = find_key(call, org, &id).await?;
-    // A publishing key is a new Publora for the members' connections, as any before it was:
-    // they are forgotten, and its webhook registered.
+    // A publishing key's Publora sends the org's posts' news: its webhook registered.
     if stored_key.key.publishes {
-        call.db
-            .batch(vec![call.db.settings().forget_platforms(org)?])
-            .await?;
         events::register(call, org, None, value, key_to_store.origin).await;
     }
     // Its accounts read at once; Publora refusing or not answering is the key's status to show.
@@ -297,22 +290,19 @@ async fn store_key(call: &Call<'_>, key_to_store: &KeyToStore<'_>) -> Result<Add
 }
 
 /// Removes `org`'s key `sealed_key`. The publishing key takes the org's webhook with it, deleted
-/// in Publora under it, and the members' connections, which were its Publora's.
+/// in Publora under it.
 async fn erase_key(call: &Call<'_>, org: &str, sealed_key: &SealedKey) -> Result<(), Refusal> {
     if sealed_key.key.publishes {
         let value = open_key(call, sealed_key)?;
         events::unregister(call, org, Some(value)).await;
-        call.db
-            .batch(vec![call.db.settings().forget_platforms(org)?])
-            .await?;
     }
     call.db.keys().remove(org, &sealed_key.key.id).await?;
     Ok(())
 }
 
-/// Replaces `sealed_key`'s value with `new_value`, sealed under its own place. For the publishing
-/// key, whose Publora account may now be another, the org's webhook moves to it (registered under
-/// the new value, the old one's deleted under the old) and the members' connections are forgotten.
+/// Replaces `sealed_key`'s value with `new_value`, sealed under its own place, and reads its
+/// accounts again. For the publishing key, whose Publora account may now be another, the org's
+/// webhook moves to it (registered under the new value, the old one's deleted under the old).
 async fn replace_key_value(
     call: &Call<'_>,
     org: &str,
@@ -339,9 +329,6 @@ async fn replace_key_value(
         )
         .await?;
     if sealed_key.key.publishes {
-        call.db
-            .batch(vec![call.db.settings().forget_platforms(org)?])
-            .await?;
         events::register(call, org, old_value, new_value, origin).await;
     }
     // The new value's accounts read at once, in place of the old one's.
@@ -351,8 +338,7 @@ async fn replace_key_value(
 }
 
 /// Makes `next_key` the key the org publishes through: the webhook moves to it from the key
-/// publishing before (`next_value` is `next_key`'s when just replaced; else it is opened), and
-/// the members' connections, the other Publora's, are forgotten.
+/// publishing before (`next_value` is `next_key`'s when just replaced; else it is opened).
 async fn switch_publishing_key(
     call: &Call<'_>,
     org: &str,
@@ -371,9 +357,6 @@ async fn switch_publishing_key(
         None => open_key(call, next_key)?,
     };
     keys.set_publishing(org, &next_key.key.id, call.now).await?;
-    call.db
-        .batch(vec![call.db.settings().forget_platforms(org)?])
-        .await?;
     events::register(call, org, previous_value, &next_value, origin).await;
     Ok(())
 }

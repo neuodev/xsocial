@@ -73,18 +73,20 @@ one account through two keys to test it.
 
 Leads → activities → proposals → schedules, as today, with the sender read from accounts:
 
-- **`member_settings.identity`** (an account's id) replaces `publora_platform`. A member, an
-  admin acting as a member too, picks it among **every LinkedIn profile of the org's accounts,
-  through any key**, that is free or theirs; picking it makes the account theirs. One another
-  member owns is not offered ("This account is Mo's").
+- **The identity is `member_settings.publora_platform`**, the account's Publora id, unique per
+  org, so desktops from before keys keep reading and choosing it. A member, an admin acting as a
+  member too, picks it among **every LinkedIn profile of the org's accounts, through any key**,
+  that is free or theirs; picking it makes the account theirs, and one the org or another member
+  owns is refused (409, "This account is another member's"). No key's change forgets it.
 - **A lead's engagements go out as its owner's identity.** Until they have one that a working
   key reaches, their schedules wait, as today without a connection.
 - **Which key sends:** any `working` key reaching the account, the publishing key first, then
-  the oldest. When Publora refuses the key, it is marked `refused` and the part is tried at once
-  on the next key reaching the account; when it refuses the account (to reconnect), the part
-  fails, saying so. No key reaching it: the part waits.
-- **Paced by account,** not member (`paces` re-keyed to `account_id`): one LinkedIn account,
-  one pace, however many keys reach it.
+  the oldest. When Publora refuses the key (401), it is marked `refused` and the part is tried
+  at once on the next key reaching the account; when it refuses the account (to reconnect), the
+  part fails, saying so. No key reaching it, or every one refused: the part waits.
+- **Paced by account,** not member (`paces` re-keyed to the account) once advocates send
+  (docs/advocacy.md, stage 6): until then each identity is one member's, so a member's pace is
+  their account's already.
 
 ## 5. Advocates
 
@@ -101,8 +103,8 @@ One migration a stage, then a first sync:
    value moves as it is, its binding kept in its `place` (`<org>:publora-key`). (Stage 2a.)
 2. Each member's `publora_platform` becomes an account they own, reached by that key; each
    `channel_owners` row becomes its account's owner. (Stage 2b.)
-3. That account becomes their identity, replacing `publora_platform`, and `paces` move from
-   each member to it, as the publisher sends by account. (Stage 4: sending never reads two.)
+3. That account is their identity as it was, `publora_platform`; an account no synced key
+   reaches yet sends through the publishing key, as it always did. (Stage 4.)
 4. The first listing syncs: names and pictures fill in, other accounts appear, nobody's.
 
 Nothing a member set is lost, and nothing goes out differently until a second key is added.
@@ -117,7 +119,7 @@ DELETE /v1/orgs/<org>/publora/keys/<id>                                         
 POST   /v1/orgs/<org>/publora/keys/<id>/sync       read its accounts now
 GET    /v1/orgs/<org>/publora/accounts             the accounts, synced as §3; ?platform=&key=
 PUT    /v1/orgs/<org>/publora/accounts/<id>/owner  { owner: { kind: "org" } | { kind: "member", memberId } | null }
-PUT    /v1/orgs/<org>/me/identity                  { accountId }, or null to let it go
+PUT    /v1/orgs/<org>/me/settings                  { publoraPlatform: "linkedin-…" }: the identity
 ```
 
 `/channels` stays for the composer, still read live from the publishing key's Publora (and the
@@ -125,9 +127,9 @@ mock with no key) until the desktop moves to accounts in stage 3. `PUT` and `DEL
 /secrets/publora-key` stay for desktops from before keys: the publishing key's value, replaced
 or brought as the first, and removed. MCP (mcp/publora.rs): `list_publora_keys`,
 `add_publora_key`, `update_publora_key`, `remove_publora_key`, `sync_publora_key`,
-`list_publora_accounts`, `set_publora_account_owner`, and in stage 4 `set_identity` (then
-replacing `set_publora_key`, `list_publora_connections`, `set_publora_platform`,
-`set_channel_owner`). A key's value goes in, never out: tools answer hints.
+`list_publora_accounts`, `set_publora_account_owner`; `set_publora_platform` sets the identity
+among them (its name kept for the agents using it). A key's value goes in, never out: tools
+answer hints.
 
 ## 8. Screens (DESIGN.md)
 
@@ -150,8 +152,8 @@ Accounts                          [Platform ▾] [Owner ▾] [Key ▾]
   Rename, Replace key, Refresh, Publishes, Remove; `⌘↵` saves, `Esc` closes.
 - An account's owner is a picker in its row (admins: anyone; a member: Me or nobody); ✓ marks
   an identity; its keys show on hover. `unreached` rows sit greyed at the end.
-- **Settings → Publishing → Identity** is a picker over the org's LinkedIn profiles, free or
-  yours, each saying through which keys it is reached.
+- **Settings → Publishing → Your LinkedIn account** is a picker over the org's LinkedIn
+  profiles, free or yours, from every key; the key field it had moved to Settings → Publora.
 
 ## 9. Stages
 
@@ -160,8 +162,9 @@ Accounts                          [Platform ▾] [Owner ▾] [Key ▾]
    routes on the publishing key, the publisher reading it); 2b, the accounts (tables, sync, the
    mock with two keys reaching one account, owners, `/channels` read from them).
 3. **The desktop:** `remote/`, `AppState`, commands and tools, Settings → Publora.
-4. **Sending by account:** identities (`member_settings.identity`, the picker), paces by
-   account, the key chosen as §4, a refused key falling through to the next.
+4. **Sending by account:** 4a, the API (identities claimed as chosen, the key chosen as §4, a
+   refused key falling through to the next, no key's change forgetting them); 4b, the desktop's
+   identity picker over the org's accounts.
 5. docs/advocacy.md's stages, on top.
 
 ## 10. Open questions

@@ -87,7 +87,7 @@ impl Server {
     }
 
     #[tool(
-        description = "Changes one of the org's keys (admins only): renames it (`change.name`), replaces its value (`change.key`, from app.publora.com; its accounts read again), or makes it the one the org's posts go out through (`change.publishes`: true; the members' LinkedIn connections are then chosen again). Returns the key. Only when the user asks."
+        description = "Changes one of the org's keys (admins only): renames it (`change.name`), replaces its value (`change.key`, from app.publora.com; its accounts read again), or makes it the one the org's posts go out through (`change.publishes`: true). Returns the key. Only when the user asks."
     )]
     async fn update_publora_key(
         &self,

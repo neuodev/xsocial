@@ -85,7 +85,8 @@ fn changes_an_orgs_settings_by_its_admins(test: &Test) {
 }
 
 /// An admin sets the org's secrets, shown only by their hints; a member's desktop reads the whole
-/// Apify token, never the Publora key; a new Publora key forgets each member's connection.
+/// Apify token, never the Publora key; a new Publora key keeps each member's identity, one of the
+/// org's accounts whichever key reaches it.
 fn keeps_an_orgs_secrets_sealed(test: &Test) {
     let (jane, omar, org) = jane_and_omar(test);
     let secret = |name: &str| format!("/v1/orgs/{org}/secrets/{name}");
@@ -122,8 +123,8 @@ fn keeps_an_orgs_secrets_sealed(test: &Test) {
         test.by(&omar).get(&secret("publora-key")).status,
         StatusCode::FORBIDDEN
     );
-    let forgotten = test.by(&omar).get(&format!("/v1/orgs/{org}/me/settings"));
-    assert_eq!(forgotten.body["publoraPlatform"], Value::Null);
+    let kept_identity = test.by(&omar).get(&format!("/v1/orgs/{org}/me/settings"));
+    assert_eq!(kept_identity.body["publoraPlatform"], "linkedin-Tz9W5i6ZYG");
 
     for (name, value) in [
         ("apify-token", json!("https://www.linkedin.com/in/jane-doe")),

@@ -68,7 +68,7 @@ export function Publora({ account }: { account: AccountStanding }) {
 }
 
 /** The signed-in user's id; null while signed out or out of reach of the server. */
-function signedUserOf(account: AccountStanding): UserId | null {
+export function signedUserOf(account: AccountStanding): UserId | null {
 	if (account.state !== "signed-in") return null;
 	return account.user.id;
 }
@@ -288,7 +288,7 @@ function PublishThrough({
 	return (
 		<IconButton
 			label={`Publish through ${publoraKey.name}`}
-			hint="The org's posts go out through this key's Publora from now on; each member chooses their LinkedIn account again."
+			hint="The org's posts go out through this key's Publora from now on."
 			icon={<Megaphone aria-hidden="true" className="size-4" />}
 			onClick={() =>
 				changeKeys({ kind: "publishing", id: publoraKey.id }, () =>
