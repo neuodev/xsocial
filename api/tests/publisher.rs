@@ -217,10 +217,11 @@ fn posts_now_as_the_members_connection(test: &Test) {
     );
 }
 
-/// What Publora refuses fails its schedule with why, in words to act on; retried once the
-/// cause is fixed, it is due at once, and the org's object sends it on its own.
+/// What Publora refuses (here a 400, no failure in passing) fails its schedule with why, in
+/// words to act on; retried once the cause is fixed, it is due at once, and the org's object
+/// sends it on its own.
 fn sends_a_retried_part_as_it_falls_due(test: &Test) {
-    let refused_key = "refuse-500";
+    let refused_key = "refuse-400";
     let (jane, org, post, _) = set_up(test, refused_key);
 
     let refused = test.by(&jane).schedule(
@@ -233,7 +234,7 @@ fn sends_a_retried_part_as_it_falls_due(test: &Test) {
     assert!(
         refused
             .error()
-            .starts_with("Could not publish it: Publora answered 500"),
+            .starts_with("Could not publish it: Publora answered 400"),
         "{refused:?}"
     );
     let schedules = test
@@ -267,10 +268,52 @@ fn sends_a_retried_part_as_it_falls_due(test: &Test) {
     assert_eq!(sent[0].body["reactionType"], "PRAISE");
 }
 
+/// What fails in passing (Publora's 500) goes back in the queue, to be tried again 5 minutes
+/// later, rather than failing: Post now says when.
+fn retries_a_part_that_failed_in_passing(test: &Test) {
+    let (jane, org, post, _) = set_up(test, "refuse-500");
+    let passing_failure = test.by(&jane).schedule(
+        &org,
+        &post,
+        "?now=true",
+        json!({ "reaction": "like", "repost": false, "comment": null }),
+    );
+    assert_eq!(
+        passing_failure.status,
+        StatusCode::BAD_GATEWAY,
+        "{passing_failure:?}"
+    );
+    assert!(
+        passing_failure
+            .error()
+            .starts_with("Could not publish it yet: Publora answered 500"),
+        "{passing_failure:?}"
+    );
+    assert!(
+        passing_failure.error().contains("It is tried again at"),
+        "{passing_failure:?}"
+    );
+    assert_eq!(
+        test.by(&jane).parts(&org, &post),
+        parts(&[("reaction", "scheduled")]),
+        "back in the queue, not failed"
+    );
+    let jane_schedules = test
+        .by(&jane)
+        .get(&format!("/v1/orgs/{org}/activities/{post}/schedules"));
+    let retry_due_at = jane_schedules.body["schedules"][0]["dueAt"]
+        .as_i64()
+        .unwrap_or_default();
+    assert!(
+        retry_due_at >= now() + 4 * MINUTE,
+        "due about 5 minutes later: {jane_schedules:?}"
+    );
+}
+
 /// A part that failed on a lead given to another member since is cancelled with the lead's
 /// change of hands, and retrying it is refused: it never goes out as the previous owner.
 fn cancels_a_failed_part_of_a_lead_given_to_another(test: &Test) {
-    let (jane, org, post, _) = set_up(test, "refuse-500");
+    let (jane, org, post, _) = set_up(test, "refuse-400");
     let refused_like = test.by(&jane).schedule(
         &org,
         &post,
@@ -615,6 +658,7 @@ fn main() {
             posts_now_as_the_members_connection,
             posts_through_the_next_key_when_publora_refuses_one,
             cancels_a_failed_part_of_a_lead_given_to_another,
+            retries_a_part_that_failed_in_passing,
             sends_a_retried_part_as_it_falls_due,
             queues_what_linkedin_limits_after_the_pause,
             rearms_waiting_orgs_on_the_cron_without_sending_early,

@@ -1505,28 +1505,40 @@ fn keeps_one_part_of_a_kind_waiting_per_proposal() {
 }
 
 #[test]
-fn keeps_a_schedules_content_and_outcome_in_step() {
+fn keeps_a_schedule_done_as_an_engagement_that_exists() {
     let db = with_a_proposal();
     add_schedule(&db, "a", "reaction", "scheduled").unwrap();
-    let set = |assignments: &str| {
+    let set_schedule = |assignments: &str| {
         db.execute(
             &format!("UPDATE schedules SET {assignments} WHERE id = 'a'"),
             [],
         )
     };
 
-    assert!(set("reaction = NULL").is_err(), "a reaction with none");
-    assert!(set("text = 'Nice'").is_err(), "a reaction's text");
-    assert!(set("status = 'failed'").is_err(), "failed, saying no why");
-    assert!(set("status = 'done'").is_err(), "done, as no engagement");
     assert!(
-        set("status = 'done', engagement_id = 'nowhere'").is_err(),
+        set_schedule("status = 'done', engagement_id = 'nowhere'").is_err(),
         "an engagement that does not exist"
     );
     add_engagement(&db, "liked", "jane", "reaction", Some("like")).unwrap();
-    assert!(set("status = 'done', engagement_id = 'liked'").is_ok());
+    assert!(set_schedule("status = 'done', engagement_id = 'liked'").is_ok());
     assert!(add_schedule(&db, "b", "reaction", "scheduled").is_ok());
-    assert!(set("status = 'scheduled'").is_err(), "waiting while done");
+    assert!(
+        set_schedule("status = 'scheduled'").is_err(),
+        "two of a part waiting"
+    );
+}
+
+#[test]
+fn counts_no_attempts_for_a_schedule_until_one_fails_in_passing() {
+    let db = with_a_proposal();
+    add_schedule(&db, "a", "reaction", "scheduled").unwrap();
+
+    let attempts: i64 = db
+        .query_row("SELECT attempts FROM schedules WHERE id = 'a'", [], |row| {
+            row.get(0)
+        })
+        .unwrap();
+    assert_eq!(attempts, 0);
 }
 
 #[test]

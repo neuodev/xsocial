@@ -1,7 +1,7 @@
 //! Sends the org's schedules on LinkedIn through Publora (docs/cloud.md, §4): each reaction,
 //! repost and comment a member scheduled, and those the app planned on their settings, every one
-//! as the member's own LinkedIn connection, with the org's Publora key, which never leaves the
-//! API. Run by the org's Durable Object (src/object.rs): its alarm calls
+//! as the member's identity (docs/publora.md, §4), through a key of the org's reaching it, which
+//! never leaves the API. Run by the org's Durable Object (src/object.rs): its alarm calls
 //! [`Publisher::publish_due`], then sets itself for [`Publisher::next_wake`].
 //!
 //! Each time, for each member with a part due: if they have scheduling on and their LinkedIn
@@ -20,11 +20,14 @@
 //! 4. it is recorded as the member's engagement (source `schedule`), its schedule `done` and a
 //!    clean send counted in their pace; or, when LinkedIn limited the account (429), it goes back
 //!    in the queue, the pace learns the limit and the member's whole queue is re-timed from the
-//!    end of the pause ([`Publisher::limited`]); or, when Publora refused it otherwise, its
+//!    end of the pause ([`Publisher::limited`]); or, when it failed in passing (Publora
+//!    unreachable, a timeout, its 5xx), back in the queue, tried again 5, 15 then 45 minutes
+//!    later ([`retry_delay_ms`]) before failing; or, when Publora refused it otherwise, its
 //!    schedule `failed`, with why, for the member to retry or cancel.
 //!
 //! A sender that stops between 1 and 4 leaves its schedule `sending`: past [`SENDING_FOR`], the
-//! next run fails it, as it may or may not be on LinkedIn (`models::schedules::INTERRUPTED`).
+//! next run queues a reaction again (giving it twice changes nothing) and fails anything else, as
+//! it may or may not be on LinkedIn (`models::schedules::INTERRUPTED`).
 
 use futures_util::future::{join, try_join, try_join_all, try_join3};
 use serde_json::{Map, Value};
@@ -67,6 +70,9 @@ pub enum NotSent {
     /// LinkedIn has the member's account paused, from a limit now or before: the part waits in
     /// the queue, re-timed with the rest of it to go from `until` (milliseconds) on.
     Limited { until: i64 },
+    /// It failed in passing, for `reason`, and went back in the queue, to be tried again at
+    /// `retry_at` (milliseconds).
+    Retrying { retry_at: i64, reason: String },
     /// It could not be made, for this reason, which its schedule records as failed.
     Failed(String),
     /// The database, the bucket or the key failed; the part stays as it was, unless claimed.
@@ -86,7 +92,30 @@ impl From<worker::Error> for NotSent {
 enum Refused {
     Limited(Option<i64>),
     KeyRejected,
+    /// It failed in passing (`publora::Error::is_passing`), for this reason: tried again later.
+    Passing(String),
     Failed(String),
+}
+
+/// The most times a part is tried again after failing in passing, before it fails for good.
+pub const MOST_ATTEMPTS: u32 = 3;
+
+/// How long a part waits before its next try after failing in passing, by how many tries it has
+/// had: 5, 15, then 45 minutes, in milliseconds.
+const RETRY_DELAYS_MS: [i64; MOST_ATTEMPTS as usize] = [5 * 60_000, 15 * 60_000, 45 * 60_000];
+
+/// How long a part that failed in passing after `attempts` earlier tries waits before the next;
+/// `None` once it has had [`MOST_ATTEMPTS`]: it fails for good then.
+///
+/// | attempts | waits      |
+/// | -------- | ---------- |
+/// | 0        | 5 minutes  |
+/// | 1        | 15 minutes |
+/// | 2        | 45 minutes |
+/// | 3        | none       |
+pub fn retry_delay_ms(attempts: u32) -> Option<i64> {
+    let index = usize::try_from(attempts).ok()?;
+    RETRY_DELAYS_MS.get(index).copied()
 }
 
 /// One way a member's part can go out: a Publora client, and the org's key it holds (`None` for
@@ -115,6 +144,9 @@ impl From<crate::publora::Error> for Refused {
     fn from(error: crate::publora::Error) -> Self {
         if error.is_key_refused() {
             return Self::KeyRejected;
+        }
+        if error.is_passing() {
+            return Self::Passing(error.to_string());
         }
         match error.limited() {
             Some(wait) => Self::Limited(wait),
@@ -183,6 +215,18 @@ impl Publisher<'_> {
                 schedules.fail(org, id, &reason, now).await?;
                 Err(NotSent::Failed(reason))
             }
+            // Failed in passing: tried again 5, 15 then 45 minutes later, then failed for good.
+            Err(Refused::Passing(reason)) => match retry_delay_ms(schedule.attempts) {
+                Some(delay_ms) => {
+                    let retry_at = now + delay_ms;
+                    schedules.retry_later(org, id, retry_at, now).await?;
+                    Err(NotSent::Retrying { retry_at, reason })
+                }
+                None => {
+                    schedules.fail(org, id, &reason, now).await?;
+                    Err(NotSent::Failed(reason))
+                }
+            },
             // Every key reaching the account refused: back in the queue, never sent.
             Err(Refused::KeyRejected) => {
                 schedules.unclaim(org, id, now).await?;
@@ -215,41 +259,50 @@ impl Publisher<'_> {
         Ok(Err(Refused::KeyRejected))
     }
 
-    /// The publisher's run at `now`: fails what was cut short mid-send, then sends, for each of
-    /// the org's members with a part due, the one due earliest, if their pace allows it now.
-    /// True when anything changed (sent, failed, held back, or re-timed after a limit), for the
-    /// desktops to be told.
+    /// The publisher's run at `now`: recovers what was cut short mid-send (a reaction queued
+    /// again, anything else failed), then sends, for each of the org's members with a part due,
+    /// the one due earliest, if their pace allows it now. True when anything changed (sent,
+    /// failed, retried later, held back, or re-timed after a limit), for the desktops to be told.
     pub async fn publish_due(&self, org: &str, now: i64) -> worker::Result<bool> {
         let schedules = self.db.schedules();
-        // Parts claimed over 5 minutes ago (`SENDING_FOR`) were cut short mid-send: failed.
+        // Parts claimed over 5 minutes ago (`SENDING_FOR`) were cut short mid-send.
         let mut changed = schedules
-            .fail_interrupted(org, now - SENDING_FOR, now)
+            .recover_interrupted_sends(org, now - SENDING_FOR, MOST_ATTEMPTS, now)
             .await?
             > 0;
         for member in schedules.due_members(org, now).await? {
             // A member who has not set up sending, or whose pace does not allow it yet (paused,
             // in the gap after their last, at their ceiling), is left for a later run: both read
             // at once. The members go one after another, each send its own.
-            let (settings, allowed) = try_join(
+            let (member_settings, allowed_at) = try_join(
                 self.db.settings().member(org, &member),
                 self.allowed_for(org, &member, now),
             )
             .await?;
-            if !settings.scheduling || settings.publora_platform.is_none() || allowed > now {
+            if !member_settings.scheduling
+                || member_settings.publora_platform.is_none()
+                || allowed_at > now
+            {
                 continue;
             }
             // Parts of leads at their daily limit today, in the member's time zone, move on to
             // a later day before the next is picked.
-            if let Some(limit) = settings.daily_limit {
-                let today = pacing::day_of(now, &settings.zone());
-                changed |= schedules.hold_back(org, &member, now, limit, today).await? > 0;
+            if let Some(daily_limit) = member_settings.daily_limit {
+                let today = pacing::day_of(now, &member_settings.zone());
+                changed |= schedules
+                    .hold_back(org, &member, now, daily_limit, today)
+                    .await?
+                    > 0;
             }
             // The part due earliest goes; anything else waits for the gap after it.
-            let Some(next) = schedules.next_due(org, &member, now).await? else {
+            let Some(next_part) = schedules.next_due(org, &member, now).await? else {
                 continue;
             };
-            match self.send(org, &next.id, now).await {
-                Ok(()) | Err(NotSent::Failed(_) | NotSent::Limited { .. }) => changed = true,
+            match self.send(org, &next_part.id, now).await {
+                Ok(())
+                | Err(NotSent::Failed(_) | NotSent::Limited { .. } | NotSent::Retrying { .. }) => {
+                    changed = true
+                }
                 Err(NotSent::NotSetUp | NotSent::Taken) => {}
                 Err(NotSent::Broken(error)) => return Err(error),
             }
@@ -576,6 +629,15 @@ mod tests {
     use xsocial_core::limits::Pace;
 
     const MINUTE: i64 = 60 * 1000;
+
+    // `retry_delay_ms`'s table, row by row.
+    #[test]
+    fn waits_longer_before_each_retry_then_gives_up() {
+        assert_eq!(retry_delay_ms(0), Some(5 * MINUTE));
+        assert_eq!(retry_delay_ms(1), Some(15 * MINUTE));
+        assert_eq!(retry_delay_ms(2), Some(45 * MINUTE));
+        assert_eq!(retry_delay_ms(MOST_ATTEMPTS), None);
+    }
 
     #[test]
     fn waits_for_the_pace_and_a_gap_after_what_was_done_by_hand() {

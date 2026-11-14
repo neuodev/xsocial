@@ -7,7 +7,7 @@ use schemars::JsonSchema;
 use serde::{Deserialize, Serialize};
 
 use crate::engagements::Content;
-use crate::proposals::{Action, Kind, Part, Reaction, Suggestion};
+use crate::proposals::{Action, Kind, MAX_CHARS, Part, Reaction, Suggestion};
 use crate::text_enum;
 
 /// Where a schedule stands.
@@ -63,6 +63,7 @@ impl Engage {
     /// | a reply  | no reaction, no repost, "Thanks!"             | "Thanks!"                 |
     /// | a reply  | like                                          | refused: a comment        |
     /// | any      | "   "                                         | refused: empty            |
+    /// | any      | 1,251 characters                              | refused: too long         |
     /// | any      | nothing                                       | refused: nothing          |
     pub fn contents(&self, kind: Kind) -> Result<Vec<Content>, &'static str> {
         if kind == Kind::Reply && (self.reaction.is_some() || self.repost) {
@@ -70,6 +71,10 @@ impl Engage {
         }
         let comment = match self.comment.as_deref().map(str::trim) {
             Some("") => return Err("the comment is empty: write one, or send none"),
+            // As LinkedIn takes them, in characters, not bytes.
+            Some(text) if text.chars().count() > MAX_CHARS => {
+                return Err("the comment is over the 1,250 characters LinkedIn takes: shorten it");
+            }
             Some(text) => Some(Content::Comment {
                 text: text.to_string(),
             }),
@@ -205,6 +210,26 @@ mod tests {
                 .is_err()
         );
         assert!(engage(None, false, None).contents(Kind::Comment).is_err());
+    }
+
+    // A comment as LinkedIn takes it: 1,250 characters (two-byte letters too), never 1,251.
+    #[test]
+    fn refuses_a_comment_longer_than_linkedin_takes() {
+        let comment_of = |text: String| Engage {
+            reaction: None,
+            repost: false,
+            comment: Some(text),
+        };
+        assert!(
+            comment_of("é".repeat(MAX_CHARS))
+                .contents(Kind::Comment)
+                .is_ok()
+        );
+        assert!(
+            comment_of("é".repeat(MAX_CHARS + 1))
+                .contents(Kind::Comment)
+                .is_err()
+        );
     }
 
     #[test]
