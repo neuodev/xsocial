@@ -59,6 +59,10 @@ export const ProjectIdSchema = ID.brand("ProjectId");
 export const RepositoryIdSchema = ID.brand("RepositoryId");
 /** A chat with the agent. */
 export const ChatIdSchema = ID.brand("ChatId");
+/** One of the org's Publora keys. */
+export const PubloraKeyIdSchema = ID.brand("PubloraKeyId");
+/** A social account one of the org's Publora keys reaches, once per org. */
+export const PubloraAccountIdSchema = ID.brand("PubloraAccountId");
 
 export type UserId = z.infer<typeof UserIdSchema>;
 export type OrgId = z.infer<typeof OrgIdSchema>;
@@ -82,3 +86,5 @@ export type IssueLabelId = z.infer<typeof IssueLabelIdSchema>;
 export type ProjectId = z.infer<typeof ProjectIdSchema>;
 export type RepositoryId = z.infer<typeof RepositoryIdSchema>;
 export type ChatId = z.infer<typeof ChatIdSchema>;
+export type PubloraKeyId = z.infer<typeof PubloraKeyIdSchema>;
+export type PubloraAccountId = z.infer<typeof PubloraAccountIdSchema>;
