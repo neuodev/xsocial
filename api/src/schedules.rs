@@ -179,6 +179,15 @@ pub async fn schedule(
                         format!("Could not publish it: {reason}."),
                     ));
                 }
+                Err(NotSent::Retrying { retry_at, reason }) => {
+                    return Err(Refusal::new(
+                        502,
+                        format!(
+                            "Could not publish it yet: {reason}. It is tried again at {}.",
+                            clock_in(retry_at, &settings.zone())
+                        ),
+                    ));
+                }
                 Err(NotSent::Broken(error)) => return Err(error.into()),
             }
         }
@@ -190,10 +199,23 @@ pub async fn schedule(
 /// in their time zone: "LinkedIn is limiting your account for now: it is queued, to go out
 /// from Oct 25, 14:30."
 fn paused_until(until: i64, zone: &Tz) -> String {
-    let when = chrono::DateTime::from_timestamp_millis(until)
-        .map(|at| at.with_timezone(zone).format("%b %-d, %H:%M").to_string())
-        .unwrap_or_else(|| "later".to_string());
-    format!("LinkedIn is limiting your account for now: it is queued, to go out from {when}.")
+    let paused_until_text = clock_in(until, zone);
+    format!(
+        "LinkedIn is limiting your account for now: it is queued, to go out from {paused_until_text}."
+    )
+}
+
+/// The moment `at` (milliseconds) as the member reads it in their `zone`: "Nov 15, 13:00";
+/// "later" for one out of chrono's range (none the publisher makes).
+fn clock_in(at: i64, zone: &Tz) -> String {
+    chrono::DateTime::from_timestamp_millis(at)
+        .map(|moment| {
+            moment
+                .with_timezone(zone)
+                .format("%b %-d, %H:%M")
+                .to_string()
+        })
+        .unwrap_or_else(|| "later".to_string())
 }
 
 /// `contents`, each to go out at once ("Post now"), skipping the queue: due `now`, each a

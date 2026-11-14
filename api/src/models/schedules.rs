@@ -48,6 +48,10 @@ pub struct Schedule {
     pub engagement_id: Option<String>,
     /// Why sending it failed, e.g. "Publora refused the key".
     pub error: Option<String>,
+    /// How many times sending it failed in passing and it went back in the queue
+    /// (migrations/0057_attempts.sql): the publisher's alone, never in its JSON.
+    #[serde(skip_serializing)]
+    pub attempts: u32,
     pub created_at: i64,
     pub updated_at: i64,
 }
@@ -67,6 +71,7 @@ struct Row {
     status: Status,
     engagement_id: Option<String>,
     error: Option<String>,
+    attempts: u32,
     created_at: i64,
     updated_at: i64,
 }
@@ -87,6 +92,7 @@ impl Row {
             status: self.status,
             engagement_id: self.engagement_id,
             error: self.error,
+            attempts: self.attempts,
             created_at: self.created_at,
             updated_at: self.updated_at,
         })
@@ -97,7 +103,8 @@ const SCHEDULE: &str = "schedules.id, schedules.member_id AS memberId,
     schedules.proposal_id AS proposalId,
     proposals.activity_id AS activityId, schedules.part, schedules.reaction, schedules.text,
     schedules.due_at AS dueAt, schedules.status, schedules.engagement_id AS engagementId,
-    schedules.error, schedules.created_at AS createdAt, schedules.updated_at AS updatedAt";
+    schedules.error, schedules.attempts, schedules.created_at AS createdAt,
+    schedules.updated_at AS updatedAt";
 
 /// What [`SCHEDULE`] reads from: each schedule with its proposal.
 const SCHEDULE_FROM: &str = "FROM schedules JOIN proposals ON proposals.id = schedules.proposal_id";
@@ -753,29 +760,80 @@ impl Schedules<'_> {
         )
     }
 
-    /// Fails at `now` `org`'s schedules claimed before `before` and still being sent: their
-    /// sender stopped mid-send ([`INTERRUPTED`]). How many.
-    pub async fn fail_interrupted(
+    /// Recovers at `now` `org`'s schedules claimed before `before` and still being sent, whose
+    /// sender stopped mid-send, in one batch: a reaction goes back in the queue, due now, one
+    /// attempt more (giving it twice changes nothing on LinkedIn), while it has had fewer than
+    /// `most_attempts`; anything else fails ([`INTERRUPTED`]): a comment or a repost may be on
+    /// LinkedIn already. How many changed.
+    ///
+    /// | part     | attempts before | becomes                        |
+    /// | -------- | --------------- | ------------------------------ |
+    /// | reaction | 0, 1, 2         | scheduled, due now, attempts+1 |
+    /// | reaction | 3 (the most)    | failed, `INTERRUPTED`          |
+    /// | comment  | any             | failed, `INTERRUPTED`          |
+    pub async fn recover_interrupted_sends(
         &self,
         org: &str,
         before: i64,
+        most_attempts: u32,
         now: i64,
     ) -> worker::Result<usize> {
-        let result = self
+        let recovery_results = self
+            .db
+            .batch_results(vec![
+                self.db.statement(
+                    "UPDATE schedules
+                     SET status = 'scheduled', due_at = ?3, attempts = attempts + 1,
+                         updated_at = ?3
+                     WHERE org_id = ?1 AND status = 'sending' AND updated_at < ?2
+                       AND part = 'reaction' AND attempts < ?4",
+                    &[
+                        D1Type::Text(org),
+                        ms(before),
+                        ms(now),
+                        D1Type::Integer(i32::try_from(most_attempts).unwrap_or(i32::MAX)),
+                    ],
+                )?,
+                self.db.statement(
+                    "UPDATE schedules SET status = 'failed', error = ?4, updated_at = ?3
+                     WHERE org_id = ?1 AND status = 'sending' AND updated_at < ?2",
+                    &[
+                        D1Type::Text(org),
+                        ms(before),
+                        ms(now),
+                        D1Type::Text(INTERRUPTED),
+                    ],
+                )?,
+            ])
+            .await?;
+        let mut recovered_count = 0;
+        for recovery_result in &recovery_results {
+            recovered_count += changes(recovery_result)?;
+        }
+        Ok(recovered_count)
+    }
+
+    /// Puts `org`'s claimed schedule `id` back in the queue at `now`, due at `due_at`, one
+    /// attempt more: sending it failed in passing, to be tried again then. False when it was no
+    /// longer being sent.
+    pub async fn retry_later(
+        &self,
+        org: &str,
+        id: &str,
+        due_at: i64,
+        now: i64,
+    ) -> worker::Result<bool> {
+        let requeued = self
             .db
             .statement(
-                "UPDATE schedules SET status = 'failed', error = ?4, updated_at = ?3
-                 WHERE org_id = ?1 AND status = 'sending' AND updated_at < ?2",
-                &[
-                    D1Type::Text(org),
-                    ms(before),
-                    ms(now),
-                    D1Type::Text(INTERRUPTED),
-                ],
+                "UPDATE schedules
+                 SET status = 'scheduled', due_at = ?3, attempts = attempts + 1, updated_at = ?4
+                 WHERE org_id = ?1 AND id = ?2 AND status = 'sending'",
+                &[D1Type::Text(org), D1Type::Text(id), ms(due_at), ms(now)],
             )?
             .run()
             .await?;
-        changes(&result)
+        Ok(changes(&requeued)? == 1)
     }
 
     /// The members of `org` with a part waiting that is due by `now`.

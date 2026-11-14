@@ -122,6 +122,22 @@ impl Error {
     pub fn is_key_refused(&self) -> bool {
         matches!(self, Self::Status { code: 401, .. })
     }
+
+    /// Whether it failed in passing, as a try later may not (docs/advocacy.md, stage 4): Publora
+    /// unreachable, a timeout (408), or its own error (5xx); never a refusal of what was asked.
+    ///
+    /// | error                 | in passing |
+    /// | --------------------- | ---------- |
+    /// | network (no answer)   | yes        |
+    /// | 408, 500, 502, 503    | yes        |
+    /// | 400, 401, 403, 404    | no         |
+    /// | 429 (LinkedIn's limit) | no: the pace's |
+    pub fn is_passing(&self) -> bool {
+        match self {
+            Self::Network(_) => true,
+            Self::Status { code, .. } => *code == 408 || (500..600).contains(code),
+        }
+    }
 }
 
 /// A publication to make in Publora, as `create-post` takes it: no time, so a draft.
