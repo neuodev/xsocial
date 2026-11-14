@@ -123,11 +123,11 @@ PUT    /v1/orgs/<org>/me/identity                  { accountId }, or null to let
 `/channels` stays for the composer, still read live from the publishing key's Publora (and the
 mock with no key) until the desktop moves to accounts in stage 3. `PUT` and `DELETE
 /secrets/publora-key` stay for desktops from before keys: the publishing key's value, replaced
-or brought as the first, and removed. MCP: `list_publora_keys`, `add_publora_key`,
-`remove_publora_key`, `sync_publora_key`, `list_publora_accounts`, `set_account_owner`,
-`set_identity` (replacing `set_publora_key`, `list_publora_connections`,
-`set_publora_platform`, `set_channel_owner`). A key's value goes in, never out: tools answer
-hints.
+or brought as the first, and removed. MCP (mcp/publora.rs): `list_publora_keys`,
+`add_publora_key`, `update_publora_key`, `remove_publora_key`, `sync_publora_key`,
+`list_publora_accounts`, `set_publora_account_owner`, and in stage 4 `set_identity` (then
+replacing `set_publora_key`, `list_publora_connections`, `set_publora_platform`,
+`set_channel_owner`). A key's value goes in, never out: tools answer hints.
 
 ## 8. Screens (DESIGN.md)
 

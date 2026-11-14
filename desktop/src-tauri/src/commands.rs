@@ -48,12 +48,14 @@ use crate::models::activities::{
 };
 use crate::models::chats::Chat;
 use crate::models::engagements::{ByHand, Engagement, Source as EngagementSource};
+use crate::models::keys::{AddedKey, KeyChange, PubloraKey};
 use crate::models::leads::{Lead, Seen};
 use crate::models::links::Link;
 use crate::models::messages::{AttachmentRef, Message};
 use crate::models::notes::Note;
 use crate::models::proposals::{Proposal, Status as ProposalStatus};
 use crate::models::runs::Run;
+use crate::models::socials::{AccountFilter, PubloraAccount};
 // Publora's LinkedIn connection, renamed apart from MCP's `Connection` above.
 use crate::analytics::costs::Costs;
 use crate::coverage::BudgetCoverage;
@@ -405,6 +407,66 @@ pub async fn set_channel_owner(
     owner: Option<Owner>,
 ) -> Result<Channel> {
     state.set_channel_owner(&channel, owner.as_ref()).await
+}
+
+/// The org's Publora keys, each only as its hint, for Settings → Publora.
+#[tauri::command]
+pub async fn publora_keys(state: State<'_, Arc<AppState>>) -> Result<Vec<PubloraKey>> {
+    state.publora_keys().await
+}
+
+/// Brings the Publora key `key` into the org as `name` (admins only); it, and the org's keys of
+/// the same value.
+#[tauri::command]
+pub async fn add_publora_key(
+    state: State<'_, Arc<AppState>>,
+    name: String,
+    key: String,
+) -> Result<AddedKey> {
+    state.add_publora_key(&name, &key).await
+}
+
+/// Renames the key `id`, replaces its value, or publishes through it, as `change` says (admins
+/// only); the key as it is then.
+#[tauri::command]
+pub async fn update_publora_key(
+    state: State<'_, Arc<AppState>>,
+    id: String,
+    change: KeyChange,
+) -> Result<PubloraKey> {
+    state.update_publora_key(&id, &change).await
+}
+
+/// Removes the key `id` (admins only); false when the org had none such.
+#[tauri::command]
+pub async fn delete_publora_key(state: State<'_, Arc<AppState>>, id: String) -> Result<bool> {
+    state.delete_publora_key(&id).await
+}
+
+/// Reads the key `id`'s accounts from its Publora now (Refresh); the key as its sync left it.
+#[tauri::command]
+pub async fn sync_publora_key(state: State<'_, Arc<AppState>>, id: String) -> Result<PubloraKey> {
+    state.sync_publora_key(&id).await
+}
+
+/// The org's social accounts, once each however many keys reach them, as `filter` narrows them.
+#[tauri::command]
+pub async fn publora_accounts(
+    state: State<'_, Arc<AppState>>,
+    filter: AccountFilter,
+) -> Result<Vec<PubloraAccount>> {
+    state.publora_accounts(&filter).await
+}
+
+/// Makes `owner` whose the account `id` is (the org, or a member), or nobody's for null; the
+/// account, with its owner.
+#[tauri::command]
+pub async fn set_publora_account_owner(
+    state: State<'_, Arc<AppState>>,
+    id: String,
+    owner: Option<Owner>,
+) -> Result<PubloraAccount> {
+    state.set_publora_account_owner(&id, owner.as_ref()).await
 }
 
 #[tauri::command]
