@@ -553,6 +553,9 @@ async fn answer(
         Route::PublicationBoost { org, publication } => {
             boosts::get_boost(&boosts::BoostAt { org, publication }, request, call).await
         }
+        Route::SetPublicationBoost { org, publication } => {
+            boosts::set_boost(&boosts::BoostAt { org, publication }, request, call).await
+        }
         Route::CancelBoostPart { org, part } => {
             boosts::cancel_boost_part(&boosts::BoostPartAt { org, part }, request, call).await
         }

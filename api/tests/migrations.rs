@@ -4105,3 +4105,49 @@ fn keeps_one_waiting_part_an_advocate_on_a_post_until_the_advocate_goes() {
         "the advocate's parts go with them"
     );
 }
+
+/// Leaves advocate `advocate`'s `part` out of publication `pub1`, as Jane chose.
+fn add_boost_skip(db: &Connection, advocate: &str, part: &str) -> rusqlite::Result<usize> {
+    db.execute(
+        "INSERT INTO boost_skips (org_id, publication_id, advocate_id, part, created_by,
+                                  created_at)
+         VALUES ('acme', 'pub1', ?1, ?2, 'jane', 1)",
+        params![advocate, part],
+    )
+}
+
+#[test]
+fn keeps_one_boost_choice_a_publication_and_each_skip_once_until_the_advocate_goes() {
+    let db = with_jane_at_acme();
+    add_account(&db, "a1", "linkedin-tom").unwrap();
+    add_advocate(&db, "v1", "a1").unwrap();
+    let choose = |boosted: i64| {
+        db.execute(
+            "INSERT INTO boosts (org_id, publication_id, boosted, updated_by, updated_at)
+             VALUES ('acme', 'pub1', ?1, 'jane', 1)",
+            params![boosted],
+        )
+    };
+
+    choose(1).unwrap();
+    assert!(choose(0).is_err(), "one choice a publication");
+    add_boost_skip(&db, "v1", "repost").unwrap();
+    assert!(
+        add_boost_skip(&db, "v1", "repost").is_err(),
+        "each part left out once"
+    );
+    add_boost_skip(&db, "v1", "reaction").unwrap();
+    assert!(
+        add_boost_skip(&db, "v9", "repost").is_err(),
+        "an advocate that is"
+    );
+
+    db.execute("DELETE FROM advocates WHERE id = 'v1'", [])
+        .unwrap();
+    assert_eq!(count(&db, "boost_skips"), 0, "goes with its advocate");
+    assert_eq!(
+        count(&db, "boosts"),
+        1,
+        "the choice stays the publication's"
+    );
+}

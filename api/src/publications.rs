@@ -256,8 +256,10 @@ pub async fn remove(
     if !deleted && !forgotten {
         return Err(Refusal::not_found());
     }
-    // Gone, its boost's waiting parts have no post to engage on.
+    // Gone, its boost's waiting parts have no post to engage on, and what was chosen of it
+    // nothing to plan.
     boosts::cancel_boost(call, org, id).await?;
+    call.db.boosts().remove(org, id).await?;
     Ok(http::done()?)
 }
 
@@ -449,6 +451,18 @@ async fn find_sendable(
         return Err(Refusal::bad_request(sentence(&problem)));
     }
     Ok(publication)
+}
+
+/// `org`'s publication `id`, whole, read from wherever its publications live, for a route of
+/// another domain holding none of its `Posts` (boosts.rs). As [`whole`] refuses; a 409 for an
+/// org with no Publora key yet.
+pub(crate) async fn find_publication(
+    call: &Call<'_>,
+    org: &str,
+    id: &str,
+) -> Result<Publication, Refusal> {
+    let posts = posts_of(call, org).await?;
+    whole(call, org, &posts, id).await
 }
 
 /// The publication `id`, whole: Publora's group with what we know of it. A 404 for none of that
