@@ -22,6 +22,15 @@ use crate::state::{ActivityCard, CardPage, Error};
 /// The most activities one request asks the cards of (api/src/review.rs, `MAX_CARDS`).
 pub const MAX_CARDS: usize = 100;
 
+/// The most activities one bulk settle names by id (api/src/review.rs, `MAX_SETTLED_IDS`).
+pub const MAX_SETTLED_IDS: usize = 1000;
+
+/// What a bulk settle answers: the ids it settled, in no particular order.
+#[derive(Deserialize)]
+struct SettledIds {
+    ids: Vec<String>,
+}
+
 /// The review's shelf as the API names it.
 fn shelf(shelf: Shelf) -> &'static str {
     match shelf {
@@ -188,6 +197,29 @@ impl Remote {
             Ok(acted) => Ok(acted.into()),
             Err(_) => self.card(id).await,
         }
+    }
+
+    /// Settles at once every activity waiting in the user's review at `importance` (all of them
+    /// with `None`), in one request however many they are; the ids it settled.
+    pub async fn settle_waiting(
+        &self,
+        importance: Option<Importance>,
+    ) -> Result<Vec<String>, Error> {
+        let body = json!({ "from": "review", "importance": importance });
+        let settled: SettledIds = self.post("/activities/settle", body).await?;
+        Ok(settled.ids)
+    }
+
+    /// Settles the user's activities `ids`, on any shelf, [`MAX_SETTLED_IDS`] a request; the ids
+    /// it settled, those unknown, another member's or settled already left out.
+    pub async fn settle_among(&self, ids: &[String]) -> Result<Vec<String>, Error> {
+        let mut settled = Vec::new();
+        for chunk in ids.chunks(MAX_SETTLED_IDS) {
+            let body = json!({ "from": "ids", "ids": chunk });
+            let answer: SettledIds = self.post("/activities/settle", body).await?;
+            settled.extend(answer.ids);
+        }
+        Ok(settled)
     }
 
     /// Snoozes the activity `id` until `until`, and returns its card.

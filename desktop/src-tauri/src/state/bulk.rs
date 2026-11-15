@@ -7,9 +7,11 @@
 //! `schedule_activities`, `settle_activities`, `snooze_activities`, `cancel_schedules`,
 //! `retry_schedules`) are thin wrappers over them.
 //!
-//! One call acts on at most [`AT_ONCE`]; past it, [`Bulk::remaining`] says how many more there
-//! are, for another call to take. Taken from the review, an activity already scheduled, settled
-//! or snoozed is no longer among them, so the next call goes on where the last one stopped.
+//! Settling is one request to the API, which settles them all in one statement, however many,
+//! and answers a count ([`Many`]). The others act on each item in turn: one call takes at most
+//! [`AT_ONCE`]; past it, [`Bulk::remaining`] says how many more there are, for another call to
+//! take. Taken from the review, an activity already scheduled or snoozed is no longer among
+//! them, so the next call goes on where the last one stopped.
 //!
 //! ```text
 //! schedule_activities { "activities": { "from": "review", "importance": "low" } }
@@ -97,6 +99,22 @@ pub struct Skipped {
     pub reason: String,
 }
 
+/// What an action the API does on many at once, in one statement (settling), did: how many it
+/// acted on, and, of those named by id, those it passed over, with why. A count rather than
+/// the ids, as "settle all" may take thousands, too many for a chat's answer to hold.
+///
+/// ```json
+/// { "done": 2357, "skipped": [] }
+/// ```
+#[derive(Debug, Default, PartialEq, Serialize, JsonSchema)]
+pub struct Many {
+    pub done: usize,
+    pub skipped: Vec<Skipped>,
+}
+
+/// Why an activity named by id was not settled.
+const NOT_SETTLED: &str = "It is not one of your activities waiting to be settled: unknown, another member's, or settled already.";
+
 impl Bulk {
     /// Records the outcome of acting on `id`: done, or skipped with the error's words.
     fn record(&mut self, id: String, outcome: Result<(), Error>) {
@@ -157,19 +175,24 @@ impl AppState {
         Ok(bulk)
     }
 
-    /// Settles each of `activities`: the user engaged with it, or chose not to, and it leaves
-    /// their review. What is still scheduled for it goes out all the same.
-    pub async fn settle_activities(&self, activities: &Activities) -> Result<Bulk, Error> {
+    /// Settles every one of `activities`: the user engaged with it, or chose not to, and it
+    /// leaves their review. What is still scheduled for it goes out all the same. The API
+    /// settles them in one statement, however many: the review's (or a level of it) in one
+    /// request, named ids [`MAX_SETTLED_IDS`](crate::remote::review::MAX_SETTLED_IDS) a request.
+    pub async fn settle_activities(&self, activities: &Activities) -> Result<Many, Error> {
         let remote = self.account.remote()?;
-        let (cards, mut bulk) = gather(&remote, activities, |_| true).await?;
-        let ids = cards.into_iter().map(|card| card.activity.id).collect();
-        let remote = &remote;
-        each_at_once(ids, &mut bulk, |id| async move {
-            remote.settle(&id).await.map(|_| ())
-        })
-        .await;
+        let many = match activities {
+            Activities::Review { importance } => Many {
+                done: remote.settle_waiting(*importance).await?.len(),
+                skipped: Vec::new(),
+            },
+            Activities::Ids { activity_ids } => {
+                let settled = remote.settle_among(activity_ids).await?;
+                passed_over(activity_ids, &settled, NOT_SETTLED)
+            }
+        };
         (self.notify)(&[Topic::Activities]);
-        Ok(bulk)
+        Ok(many)
     }
 
     /// Snoozes each of `activities` out of the review until tomorrow, as `snooze_activity` does
@@ -336,6 +359,30 @@ fn ids_of(schedules: &[Schedule]) -> Vec<String> {
         .iter()
         .map(|schedule| schedule.id.clone())
         .collect()
+}
+
+/// How acting at once on the ids `asked` went, given those the API answered `done`: each id
+/// asked counted once, those not done skipped with `reason`, in the order asked.
+///
+/// | asked            | done   | answer                         |
+/// | ---------------- | ------ | ------------------------------ |
+/// | a1, a2, a1, nope | a1, a2 | done: 2, skipped: nope (why)   |
+/// | a1               | none   | done: 0, skipped: a1 (why)     |
+fn passed_over(asked: &[String], done: &[String], reason: &str) -> Many {
+    let done: BTreeSet<&str> = done.iter().map(String::as_str).collect();
+    let mut seen = BTreeSet::new();
+    let mut many = Many::default();
+    for id in asked.iter().filter(|id| seen.insert(id.as_str())) {
+        if done.contains(id.as_str()) {
+            many.done += 1;
+        } else {
+            many.skipped.push(Skipped {
+                id: id.clone(),
+                reason: reason.to_string(),
+            });
+        }
+    }
+    many
 }
 
 /// The first [`AT_ONCE`] of `items`, counting the rest in `bulk` as remaining: 130 items → the
@@ -530,7 +577,7 @@ mod tests {
     // Through the API on its real build, with two replies waiting for review, each with its pick
     // "Well said.": both scheduled in one call as suggested, and a second call finds none left
     // to take; the queue cancelled in one call, nothing failed to retry; both settled in one
-    // call; an id the org has none of skipped with why.
+    // request, counted; an id the org has none of skipped with why, snoozed or settled.
     #[tokio::test]
     async fn schedules_cancels_and_settles_the_review_at_once() {
         let (app, _) = crate::state::tests::cloud_with_proposals().await;
@@ -568,7 +615,7 @@ mod tests {
             importance: Some(Importance::Medium),
         };
         let settled = app.settle_activities(&medium).await.unwrap();
-        assert_eq!(settled.done.len(), 2, "{settled:?}");
+        assert_eq!(settled.done, 2, "{settled:?}");
         let left = app.review(Shelf::Waiting, None, None, 20).await.unwrap();
         assert!(left.activities.is_empty());
 
@@ -581,6 +628,35 @@ mod tests {
             .unwrap();
         assert_eq!(snoozed.skipped.len(), 1, "{snoozed:?}");
         assert_eq!(snoozed.skipped[0].id, unknown);
+        let unsettled = app
+            .settle_activities(&Activities::Ids {
+                activity_ids: vec![unknown.clone()],
+            })
+            .await
+            .unwrap();
+        assert_eq!(unsettled.done, 0, "{unsettled:?}");
+        assert_eq!(unsettled.skipped[0].id, unknown);
+    }
+
+    #[test]
+    fn counts_each_id_once_and_skips_those_not_done() {
+        let ids = |ids: &[&str]| ids.iter().map(|id| id.to_string()).collect::<Vec<_>>();
+
+        let many = passed_over(
+            &ids(&["a1", "a2", "a1", "nope"]),
+            &ids(&["a2", "a1"]),
+            "why",
+        );
+
+        assert_eq!(many.done, 2);
+        assert_eq!(
+            many.skipped,
+            [Skipped {
+                id: "nope".to_string(),
+                reason: "why".to_string()
+            }]
+        );
+        assert_eq!(passed_over(&ids(&["a1"]), &[], "why").skipped.len(), 1);
     }
 
     #[test]
