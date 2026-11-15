@@ -175,6 +175,49 @@ impl Shelf {
     }
 }
 
+/// What one bulk settle takes ([`Activities::settle_many`]): `owner`'s activities in `org`, those
+/// `among` names, settled at `at`.
+pub struct Settling<'a> {
+    pub org: &'a str,
+    pub owner: &'a str,
+    pub among: Among<'a>,
+    pub at: i64,
+}
+
+/// Which of a member's activities a bulk settle takes.
+pub enum Among<'a> {
+    /// Those waiting in their review at `at` (not snoozed, nor archived), of one importance
+    /// (the unranked ones with medium), or all of them with `None`: what the review lists.
+    Waiting(Option<Importance>),
+    /// These, by id, a JSON array (`["a1","a2"]`), on any shelf, as settling one does; an id
+    /// not of the member's unsettled activities is passed over.
+    Ids(&'a str),
+}
+
+impl Among<'_> {
+    /// The condition on `activities` (joined to `leads` and `proposals`) picking these, the moment
+    /// being `?3` and what they name `?4`.
+    fn condition(&self) -> String {
+        match self {
+            Among::Waiting(_) => format!(
+                "{UNSETTLED} AND {} AND (?4 IS NULL OR {IMPORTANCE} = ?4)",
+                Shelf::Waiting.condition("?3")
+            ),
+            Among::Ids(_) => "activities.settled_at IS NULL
+                 AND activities.id IN (SELECT value FROM json_each(?4))"
+                .to_string(),
+        }
+    }
+
+    /// What `?4` holds: the importance kept (null for all), or the ids.
+    fn value(&self) -> D1Type<'_> {
+        match self {
+            Among::Waiting(importance) => optional(importance.map(Importance::as_str)),
+            Among::Ids(ids) => D1Type::Text(ids),
+        }
+    }
+}
+
 /// Which activities of the org's feed to list; every field left `None` widens it.
 pub struct FeedAsked<'a> {
     pub kind: Option<Kind>,
@@ -939,6 +982,35 @@ impl Activities<'_> {
             org,
             id,
             ms(at),
+        )
+        .await
+    }
+
+    /// Settles at once every activity `settling` names, of the leads its member owns, in one
+    /// statement however many they are, and returns their ids, in no particular order. One
+    /// settled already keeps its time and is not among them: 2,357 waiting, settled with
+    /// `Among::Waiting(None)` → their 2,357 ids; asked again → none.
+    pub async fn settle_many(&self, settling: &Settling<'_>) -> worker::Result<Vec<String>> {
+        // The outer `activities` is the table updated; the inner, in the subquery, the one
+        // joined to its lead and proposal to pick the rows.
+        let sql = format!(
+            "UPDATE activities SET settled_at = ?3
+             WHERE id IN (
+                 SELECT activities.id FROM activities
+                 JOIN leads ON leads.id = activities.lead_id
+                 LEFT JOIN proposals ON proposals.activity_id = activities.id
+                 WHERE activities.org_id = ?1 AND leads.owner_id = ?2 AND {})
+             RETURNING id",
+            settling.among.condition()
+        );
+        self.ids(
+            &sql,
+            &[
+                D1Type::Text(settling.org),
+                D1Type::Text(settling.owner),
+                ms(settling.at),
+                settling.among.value(),
+            ],
         )
         .await
     }

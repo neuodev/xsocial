@@ -337,6 +337,7 @@ async fn answer(
         Route::SetTags { org, activity } => review::set_tags(org, activity, request, call).await,
         Route::Raw { org, activity } => review::raw(org, activity, request, call).await,
         Route::Settle { org, activity } => review::settle(org, activity, request, call).await,
+        Route::SettleMany(org) => review::settle_many(org, request, call).await,
         Route::Snooze { org, activity } => review::snooze(org, activity, request, call).await,
         Route::Wake { org, activity } => review::wake(org, activity, request, call).await,
         Route::ArchiveActivity { org, activity } => {
