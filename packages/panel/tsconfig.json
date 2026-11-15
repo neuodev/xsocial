@@ -1,0 +1,31 @@
+{
+	"compilerOptions": {
+		// Run by the desktop window's webview and Chrome, both evergreen.
+		"target": "es2022",
+		"lib": ["es2022", "dom", "dom.iterable"],
+		"module": "es2022",
+		"moduleResolution": "bundler",
+		"jsx": "react-jsx",
+		"rootDir": "./src",
+		"outDir": "./dist",
+		"declaration": true,
+		// Imports are written without extensions and tsc emits them as written, which bundlers
+		// resolve but Node does not; tsc-alias (below) rewrites them in dist, as in ui.
+		"paths": {
+			"@/*": ["./src/*"]
+		},
+		"types": [],
+		"strict": true,
+		"skipLibCheck": true,
+		"isolatedModules": true,
+		"noUnusedLocals": true,
+		"noUnusedParameters": true,
+		"forceConsistentCasingInFileNames": true
+	},
+	"include": ["src/**/*.ts", "src/**/*.tsx"],
+	"exclude": ["src/**/*.test.ts"],
+	// Turns `@/…` aliases and relative imports into full `./….js` paths.
+	"tsc-alias": {
+		"resolveFullPaths": true
+	}
+}

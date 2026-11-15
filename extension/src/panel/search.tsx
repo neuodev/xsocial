@@ -1,8 +1,8 @@
+import { Outdated, Unreachable } from "@xsocial/panel";
 import { Avatar, Button, Notice, Skeleton } from "@xsocial/ui";
 import { useState } from "react";
 
 import { addable, tally, usePeople } from "@/panel/people";
-import { Outdated, Unreachable } from "@/panel/profile";
 import type { Person } from "@/search";
 
 // The panel beside a page of LinkedIn's people search: everyone on the page, with those who are
@@ -11,7 +11,7 @@ export function Search({ tabId }: { tabId: number }) {
 	const page = usePeople(tabId);
 	const { app, people } = page;
 	if (app.state === "failed") return <Unreachable error={app.error} retry={page.retry} />;
-	if (app.state === "outdated") return <Outdated versions={app.versions} retry={page.retry} />;
+	if (app.state === "outdated") return <Outdated advice={app.advice} retry={page.retry} />;
 	if (app.state === "loading" || people === null) return <Loading />;
 	if (people.length === 0) return <NoPeople />;
 	return (

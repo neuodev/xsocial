@@ -1,8 +1,8 @@
+import { Standing } from "@xsocial/panel";
 import { Notice, Skeleton } from "@xsocial/ui";
 import { useEffect, useState } from "react";
 
 import { type ApolloPerson, person, read } from "@/apollo";
-import { Standing } from "@/panel/profile";
 
 // The panel beside an Apollo person page: the LinkedIn profile Apollo links to, read from the
 // page, then where that profile stands with the app, as beside the profile on LinkedIn.

@@ -9,9 +9,8 @@ import {
 import { type Loaded, type Pages, toast, usePages } from "@xsocial/ui";
 import { useCallback, useEffect, useState } from "react";
 
-import { onEngaged } from "@/messages";
-import { type Blocked, blocked, desktop } from "@/panel/connection";
-import { DESTINATIONS, moved } from "@/panel/review/moves";
+import { type Blocked, type PanelClient, usePanelHost } from "@/host";
+import { DESTINATIONS, moved } from "@/review/moves";
 
 /**
  * Whether To review can ask the app at all, checked when it opens and on "Try again":
@@ -26,44 +25,25 @@ import { DESTINATIONS, moved } from "@/panel/review/moves";
 export type Gate = { state: "loading" } | { state: "open" } | Blocked;
 
 /**
- * How often the list and its counts are read again while open, in milliseconds: 30 × 1,000 = 30 s.
- * The app writes proposals after each run (8am and 1pm), and the user may act from the desktop
- * window or Claude, none of which the panel hears of.
- */
-export const REFRESH_EVERY = 30 * 1000;
-
-/**
  * Asks the app whether the panel can use it, when mounted and again on `retry`, from the
  * skeleton.
  */
 export function useGate(): { gate: Gate; retry: () => void } {
+	const host = usePanelHost();
 	const [gate, setGate] = useState<Gate>({ state: "loading" });
 
 	/** Shows the skeleton, asks the app, then shows what it said. */
 	const check = useCallback(async () => {
 		setGate({ state: "loading" });
-		const stop = await blocked();
+		const stop = await host.blocked();
 		if (stop) return setGate(stop);
 		setGate({ state: "open" });
-	}, []);
+	}, [host]);
 
 	useEffect(() => {
 		check();
 	}, [check]);
 	return { gate, retry: check };
-}
-
-/**
- * Calls `changed` every REFRESH_EVERY and as soon as the service worker records something the user
- * made by hand (record.ts), until the returned function stops it.
- */
-function onChanged(changed: () => void): () => void {
-	const timer = setInterval(changed, REFRESH_EVERY);
-	const stop = onEngaged(changed);
-	return () => {
-		clearInterval(timer);
-		stop();
-	};
 }
 
 /**
@@ -100,18 +80,19 @@ export type Acts = {
 /**
  * To review's activities of the `tab` open, a page at a time as the list scrolls, paged by cursor
  * in the app as in the desktop window (@xsocial/ui's `usePages`), and its tabs' counts; both read
- * again on each change (onChanged), without the skeleton in between, and once a card's button did
- * something (`acts`).
+ * again on each change (the host's `onChanged`), without the skeleton in between, and once a
+ * card's button did something (`acts`).
  */
 export function useReview(tab: Tab) {
+	const host = usePanelHost();
 	const [cards, more, reload] = usePages({
 		load: async (from) => {
-			const page = await pageOf(tab, from);
+			const page = await pageOf(host.client(), tab, from);
 			return { items: page.activities, next: page.next, total: null };
 		},
 		key: keyOf(tab),
 		id: (card: ActivityCard) => card.activity.id,
-		onChange: onChanged,
+		onChange: host.onChanged,
 		report: toast,
 	});
 	const [counts, recount, adjust] = useCounts();
@@ -141,12 +122,12 @@ export function useReview(tab: Tab) {
 		[reload, recount, adjust, tab.shelf],
 	);
 	const acts: Acts = {
-		settle: act("settle", (id) => desktop().settleActivity(id)),
-		snooze: act("snooze", (id) => desktop().snoozeActivity(id)),
-		wake: act("wake", (id) => desktop().wakeActivity(id)),
-		archive: act("archive", (id) => desktop().archiveActivity(id)),
-		unarchive: act("unarchive", (id) => desktop().unarchiveActivity(id)),
-		remove: act("remove", (id) => desktop().deleteActivity(id)),
+		settle: act("settle", (id) => host.client().settleActivity(id)),
+		snooze: act("snooze", (id) => host.client().snoozeActivity(id)),
+		wake: act("wake", (id) => host.client().wakeActivity(id)),
+		archive: act("archive", (id) => host.client().archiveActivity(id)),
+		unarchive: act("unarchive", (id) => host.client().unarchiveActivity(id)),
+		remove: act("remove", (id) => host.client().deleteActivity(id)),
 	};
 
 	/**
@@ -156,12 +137,12 @@ export function useReview(tab: Tab) {
 	 */
 	const schedule: Schedule = useCallback(
 		async (request) => {
-			const answer = await safe(() => desktop().scheduleEngagement(request));
+			const answer = await safe(() => host.client().scheduleEngagement(request));
 			await reload();
 			if (answer.errored()) return answer.error().message;
 			return null;
 		},
-		[reload],
+		[host, reload],
 	);
 
 	return { cards: shownOf(cards, gone), more, counts, acts, schedule };
@@ -200,10 +181,10 @@ export type Schedule = (request: {
 }) => Promise<string | null>;
 
 /** A page of the tab open: the snoozed or archived activities, or those waiting at its level. */
-function pageOf(tab: Tab, from: string | null) {
-	if (tab.shelf === "snoozed") return desktop().snoozed(from);
-	if (tab.shelf === "archived") return desktop().archived(from);
-	return desktop().review(tab.importance, from);
+function pageOf(client: PanelClient, tab: Tab, from: string | null) {
+	if (tab.shelf === "snoozed") return client.snoozed(from);
+	if (tab.shelf === "archived") return client.archived(from);
+	return client.review(tab.importance, from);
 }
 
 /**
@@ -220,26 +201,27 @@ function keyOf(tab: Tab): string {
  * How many activities wait for review, for the "To review" tab in the panel's header: null until
  * known, and while the app can't be asked or does not work with this extension (the view itself
  * says why, so the header stays quiet), or when none waits, so the tab reads "To review" alone.
- * Read when the panel opens and again on each change (onChanged).
+ * Read when the panel opens and again on each change (the host's `onChanged`).
  *
  *   3 waiting → 3;  none waiting → null;  app closed → null
  */
 export function useWaiting(): number | null {
+	const host = usePanelHost();
 	const [waiting, setWaiting] = useState<number | null>(null);
 
 	/** Asks the app how many wait, quiet (null) while it can't be asked. */
 	const read = useCallback(async () => {
-		const stop = await blocked();
+		const stop = await host.blocked();
 		if (stop) return setWaiting(null);
-		const counts = await safe(() => desktop().countToReview());
+		const counts = await safe(() => host.client().countToReview());
 		if (counts.errored()) return setWaiting(null);
 		setWaiting(waitingOf(counts.unwrap()));
-	}, []);
+	}, [host]);
 
 	useEffect(() => {
 		read();
-		return onChanged(read);
-	}, [read]);
+		return host.onChanged(read);
+	}, [host, read]);
 	return waiting;
 }
 
@@ -259,14 +241,15 @@ function waitingOf(counts: ToReview): number | null {
  * as a card's act will (moves.ts), until the app's next count says.
  */
 function useCounts(): [ToReview | null, () => void, (change: (now: ToReview) => ToReview) => void] {
+	const host = usePanelHost();
 	const [counts, setCounts] = useState<ToReview | null>(null);
 
 	/** Asks the app for the counts; a failure toasts and keeps them as they were. */
 	const recount = useCallback(async () => {
-		const answer = await safe(() => desktop().countToReview());
+		const answer = await safe(() => host.client().countToReview());
 		if (answer.errored()) return toast(answer.error().message);
 		setCounts(answer.unwrap());
-	}, []);
+	}, [host]);
 
 	/** Moves the counts at once, as a card's act will. */
 	const adjust = useCallback((change: (now: ToReview) => ToReview) => {
@@ -275,8 +258,8 @@ function useCounts(): [ToReview | null, () => void, (change: (now: ToReview) => 
 
 	useEffect(() => {
 		recount();
-		return onChanged(recount);
-	}, [recount]);
+		return host.onChanged(recount);
+	}, [host, recount]);
 	return [counts, recount, adjust];
 }
 

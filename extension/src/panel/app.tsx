@@ -1,3 +1,4 @@
+import { CompanyView, Review, useWaiting } from "@xsocial/panel";
 import {
 	AgentContext,
 	AgentPanel,
@@ -17,11 +18,8 @@ import { CHANNELS, channelFor } from "@/channel";
 import { companyUrl, isNotifications, isPeopleSearch, isProfileViews } from "@/linkedin";
 import { SOURCE } from "@/panel/agent/source";
 import { Apollo } from "@/panel/apollo";
-import { CompanyView } from "@/panel/company";
 import { Notifications } from "@/panel/notifications";
 import { Profile } from "@/panel/profile";
-import { Review } from "@/panel/review/list";
-import { useWaiting } from "@/panel/review/load";
 import { Search } from "@/panel/search";
 import { Settings } from "@/panel/settings";
 import { useActiveTab } from "@/panel/tab";

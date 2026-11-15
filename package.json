@@ -18,6 +18,7 @@
 		"api": "turbo run --filter=@xsocial/api",
 		"common": "turbo run --filter=@xsocial/common",
 		"core": "turbo run --filter=@xsocial/core",
+		"panel": "turbo run --filter=@xsocial/panel",
 		"ui": "turbo run --filter=@xsocial/ui",
 		"seed": "turbo run seed --filter=@xsocial/seed",
 		"seed:export": "turbo run export --filter=@xsocial/seed"

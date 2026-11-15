@@ -1,10 +1,12 @@
 import "@xsocial/ui/styles.css";
 
+import { PanelHostContext } from "@xsocial/panel";
 import { startDrops } from "@xsocial/ui";
 import { StrictMode } from "react";
 import { createRoot } from "react-dom/client";
 
 import { App } from "@/panel/app";
+import { EXTENSION_HOST } from "@/panel/host";
 
 // The panel follows the computer's light or dark mode: the theme picked in the desktop app's
 // Settings lives in that app's window, out of the extension's reach. `data-theme` switches
@@ -20,12 +22,15 @@ dark.addEventListener("change", applyTheme);
 // opening in the panel in its place.
 startDrops();
 
-// The panel, drawn into panel.html's one element.
+// The panel, drawn into panel.html's one element, its shared views (@xsocial/panel) asking the
+// app through the extension's host (host.ts).
 const root = document.getElementById("root");
 if (!root) throw new Error("panel.html must contain a #root element");
 
 createRoot(root).render(
 	<StrictMode>
-		<App />
+		<PanelHostContext.Provider value={EXTENSION_HOST}>
+			<App />
+		</PanelHostContext.Provider>
 	</StrictMode>,
 );

@@ -4,6 +4,7 @@ import {
 	CompanyIdSchema,
 	companiesOffered,
 	companyName,
+	type Lead,
 	type LeadId,
 	safe,
 } from "@xsocial/common";
@@ -12,14 +13,13 @@ import { Building } from "lucide-react";
 import { startTransition, useCallback, useEffect, useOptimistic, useState } from "react";
 import { difference } from "remeda";
 
-import type { Lead } from "@/desktop";
-import { desktop } from "@/panel/connection";
+import { type PanelClient, usePanelHost } from "@/host";
 
 /** How long typing in the menu must pause before the companies are searched, in milliseconds. */
 const SETTLE_MS = 300;
 
 /**
- * The companies a lead works at, under their card beside their profile (profile.tsx), picked
+ * The companies a lead works at, under their card beside their profile (standing.tsx), picked
  * from Linear's menu (@xsocial/ui's `PropertySet`), as the window's lead profile does
  * (desktop/src/components/companies/employers.tsx): the lead's own and the companies followed
  * latest, a page of them; typing searches all the org follows, the last results staying listed
@@ -32,6 +32,7 @@ const SETTLE_MS = 300;
  * the lead's companies are read again; a refusal toasts, and the read puts back what is true.
  */
 export function Employers({ lead }: { lead: Lead }) {
+	const host = usePanelHost();
 	const [own, setOwn] = useState<Company[]>([]);
 	const [latest, setLatest] = useState<Company[]>([]);
 	const [query, setQuery] = useState("");
@@ -40,10 +41,10 @@ export function Employers({ lead }: { lead: Lead }) {
 
 	/** The lead's companies, read again after each pick. */
 	const read = useCallback(async () => {
-		const answer = await safe(desktop().leadCompanies(lead.id));
+		const answer = await safe(host.client().leadCompanies(lead.id));
 		if (answer.errored()) return toast(answer.error().message);
 		setOwn(answer.unwrap());
-	}, [lead.id]);
+	}, [host, lead.id]);
 
 	useEffect(() => {
 		void read();
@@ -58,7 +59,7 @@ export function Employers({ lead }: { lead: Lead }) {
 
 		/** Reads the search's companies, and lists them while it is still the search. */
 		async function readFollowed() {
-			const answer = await safe(desktop().companies(search));
+			const answer = await safe(host.client().companies(search));
 			if (!current) return;
 			if (answer.errored()) return toast(answer.error().message);
 			setLatest(answer.unwrap());
@@ -68,7 +69,7 @@ export function Employers({ lead }: { lead: Lead }) {
 		return () => {
 			current = false;
 		};
-	}, [search]);
+	}, [host, search]);
 
 	/**
 	 * Links the lead to each company newly picked and unlinks them from each left, then reads.
@@ -80,7 +81,7 @@ export function Employers({ lead }: { lead: Lead }) {
 		const before = own.map((company) => company.id);
 		startTransition(async () => {
 			setShown(next);
-			const answer = await safe(relinked({ leadId: lead.id, before, next }));
+			const answer = await safe(relinked({ client: host.client(), leadId: lead.id, before, next }));
 			if (answer.errored()) toast(answer.error().message);
 			await read();
 		});
@@ -116,16 +117,18 @@ export function Employers({ lead }: { lead: Lead }) {
  *   before [a, b], next [b, c] → link to c, unlink from a
  */
 async function relinked({
+	client,
 	leadId,
 	before,
 	next,
 }: {
+	client: PanelClient;
 	leadId: LeadId;
 	before: CompanyId[];
 	next: CompanyId[];
 }): Promise<void> {
-	const links = difference(next, before).map((id) => desktop().linkLeads(id, [leadId]));
-	const unlinks = difference(before, next).map((id) => desktop().unlinkLeads(id, [leadId]));
+	const links = difference(next, before).map((id) => client.linkLeads(id, [leadId]));
+	const unlinks = difference(before, next).map((id) => client.unlinkLeads(id, [leadId]));
 	await Promise.all([...links, ...unlinks]);
 }
 
