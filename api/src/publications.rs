@@ -31,6 +31,7 @@ use xsocial_core::refs::filled;
 
 use crate::Call;
 use crate::assets::file_key;
+use crate::boosts::{self, BoostToPlan};
 use crate::content::ids_problem;
 use crate::http::{self, Refusal, sentence};
 use crate::orgs;
@@ -255,6 +256,8 @@ pub async fn remove(
     if !deleted && !forgotten {
         return Err(Refusal::not_found());
     }
+    // Gone, its boost's waiting parts have no post to engage on.
+    boosts::cancel_boost(call, org, id).await?;
     Ok(http::done()?)
 }
 
@@ -316,11 +319,20 @@ pub async fn schedule(
     }
     let time = iso_of(body.at).ok_or_else(|| Refusal::bad_request("That isn't a time."))?;
 
-    // A publication still being written, fitting every platform it goes out on; then sent.
+    // A publication still being written, fitting every platform it goes out on; then sent, and
+    // its boost planned for when it goes out (moved with it, rescheduled).
     let posts = posts_of(call, org).await?;
-    sendable(call, org, &posts, id).await?;
+    let publication_before_sending = find_sendable(call, org, &posts, id).await?;
     posts.send(id, Sending::At(time)).await?;
-    Ok(http::json(200, &whole(call, org, &posts, id).await?)?)
+    let scheduled_publication = whole(call, org, &posts, id).await?;
+    let boost_to_plan = BoostToPlan {
+        org,
+        publication: &scheduled_publication,
+        posted_at: body.at,
+        previous_posted_at: publication_before_sending.scheduled_at,
+    };
+    boosts::plan_boost(call, &boost_to_plan).await?;
+    Ok(http::json(200, &scheduled_publication)?)
 }
 
 /// `POST /v1/orgs/<org>/publications/<id>/publish`: sends a publication still being written now,
@@ -334,9 +346,18 @@ pub async fn publish(
 ) -> Result<Response, Refusal> {
     orgs::enter(request, call, org).await?;
     let posts = posts_of(call, org).await?;
-    sendable(call, org, &posts, id).await?;
+    let publication_before_sending = find_sendable(call, org, &posts, id).await?;
     posts.send(id, Sending::Now).await?;
-    Ok(http::json(200, &whole(call, org, &posts, id).await?)?)
+    // Its boost planned from now, moved here when it was scheduled for later.
+    let published_publication = whole(call, org, &posts, id).await?;
+    let boost_to_plan = BoostToPlan {
+        org,
+        publication: &published_publication,
+        posted_at: call.now,
+        previous_posted_at: publication_before_sending.scheduled_at,
+    };
+    boosts::plan_boost(call, &boost_to_plan).await?;
+    Ok(http::json(200, &published_publication)?)
 }
 
 /// `POST /v1/orgs/<org>/publications/<id>/unschedule`: takes a scheduled publication back to a
@@ -355,6 +376,8 @@ pub async fn unschedule(
         Status::Draft => Ok(http::json(200, &publication)?),
         Status::Scheduled => {
             posts.send(id, Sending::Draft).await?;
+            // Waiting for no time, its boost waits for nothing.
+            boosts::cancel_boost(call, org, id).await?;
             Ok(http::json(200, &whole(call, org, &posts, id).await?)?)
         }
         _ => Err(Refusal::bad_request(
@@ -407,10 +430,15 @@ fn span_of(request: &Request) -> Result<Option<Span>, Refusal> {
     }))
 }
 
-/// Refuses to send the publication `id` unless it is still being written and fits every one of
-/// its platforms: a 404 for none of that id, a 400 for one that went out, or one breaking a
-/// limit, saying which ("It can't go out yet: X takes 280 characters; this is 312.").
-async fn sendable(call: &Call<'_>, org: &str, posts: &Posts<'_>, id: &str) -> Result<(), Refusal> {
+/// The publication `id`, as it is before it is sent, if it is still being written and fits every
+/// one of its platforms: a 404 for none of that id, a 400 for one that went out, or one breaking
+/// a limit, saying which ("It can't go out yet: X takes 280 characters; this is 312.").
+async fn find_sendable(
+    call: &Call<'_>,
+    org: &str,
+    posts: &Posts<'_>,
+    id: &str,
+) -> Result<Publication, Refusal> {
     let publication = whole(call, org, posts, id).await?;
     if !publication.status.editable() {
         return Err(Refusal::bad_request(
@@ -420,7 +448,7 @@ async fn sendable(call: &Call<'_>, org: &str, posts: &Posts<'_>, id: &str) -> Re
     if let Some(problem) = unsendable(&publication) {
         return Err(Refusal::bad_request(sentence(&problem)));
     }
-    Ok(())
+    Ok(publication)
 }
 
 /// The publication `id`, whole: Publora's group with what we know of it. A 404 for none of that

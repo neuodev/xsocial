@@ -12,6 +12,7 @@
 pub mod activities;
 pub mod annotations;
 pub mod assets;
+pub mod boosting;
 pub mod changes;
 pub mod channels;
 pub mod comments;

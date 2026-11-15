@@ -19,6 +19,7 @@ mod analytics;
 mod annotations;
 mod assets;
 mod auth;
+mod boosts;
 mod channels;
 mod chats;
 mod cipher;
@@ -548,6 +549,9 @@ async fn answer(
         }
         Route::UnschedulePublication { org, publication } => {
             publications::unschedule(org, publication, request, call).await
+        }
+        Route::PublicationBoost { org, publication } => {
+            boosts::get_boost(org, publication, request, call).await
         }
         Route::PublicationMetrics { org, publication } => {
             metrics::publication(org, publication, request, call).await

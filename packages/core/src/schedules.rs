@@ -6,8 +6,8 @@
 use schemars::JsonSchema;
 use serde::{Deserialize, Serialize};
 
-use crate::engagements::Content;
-use crate::proposals::{Action, Kind, MAX_CHARS, Part, Reaction, Suggestion};
+use crate::engagements::{Content, Part, Reaction};
+use crate::proposals::{Action, Kind, MAX_CHARS, Suggestion};
 use crate::text_enum;
 
 /// Where a schedule stands.

@@ -227,6 +227,7 @@
 //! POST   /v1/orgs/<org>/publications/<id>/schedule    send it at a time, or another
 //! POST   /v1/orgs/<org>/publications/<id>/publish     send it now
 //! POST   /v1/orgs/<org>/publications/<id>/unschedule  back to a draft
+//! GET    /v1/orgs/<org>/publications/<id>/boost  its advocates' parts, on each LinkedIn post
 //! GET    /v1/orgs/<org>/publications/<id>/metrics     how it did on each channel
 //! GET    /v1/orgs/<org>/insights              what went out in a period says (?after=&before=)
 //!
@@ -948,6 +949,10 @@ pub enum Route<'a> {
         publication: &'a str,
     },
     UnschedulePublication {
+        org: &'a str,
+        publication: &'a str,
+    },
+    PublicationBoost {
         org: &'a str,
         publication: &'a str,
     },
@@ -1694,6 +1699,9 @@ pub fn route<'a>(method: &Method, path: &'a str) -> Routed<'a> {
             Method::Post,
             Route::UnschedulePublication { org, publication },
         )]),
+        ["v1", "orgs", org, "publications", publication, "boost"] => {
+            to(&[(Method::Get, Route::PublicationBoost { org, publication })])
+        }
         ["v1", "orgs", org, "publications", publication, "metrics"] => {
             to(&[(Method::Get, Route::PublicationMetrics { org, publication })])
         }
@@ -2770,6 +2778,14 @@ mod tests {
                 Method::Post,
                 "/v1/orgs/o/publications/p/unschedule",
                 Route::UnschedulePublication {
+                    org: "o",
+                    publication: "p",
+                },
+            ),
+            (
+                Method::Get,
+                "/v1/orgs/o/publications/p/boost",
+                Route::PublicationBoost {
                     org: "o",
                     publication: "p",
                 },

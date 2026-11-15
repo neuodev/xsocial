@@ -6,7 +6,7 @@
 use schemars::JsonSchema;
 use serde::{Deserialize, Serialize};
 
-use crate::models::proposals::Reaction;
+use crate::models::engagements::Reaction;
 
 /// What a response is, with what it carries. In JSON, tagged by its part:
 ///

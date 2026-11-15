@@ -11,7 +11,7 @@ use url::Url;
 
 use crate::activities::Kind;
 use crate::channels::{Channel, Platform};
-use crate::proposals::Reaction;
+use crate::engagements::Reaction;
 
 /// Where Publora's API is.
 pub const API: &str = "https://api.publora.com/api/v1";

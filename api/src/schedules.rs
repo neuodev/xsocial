@@ -28,10 +28,10 @@ use chrono_tz::Tz;
 use futures_util::future::{join, try_join, try_join4};
 use serde::{Deserialize, Serialize};
 use worker::{Request, Response};
-use xsocial_core::engagements::Content;
+use xsocial_core::engagements::{Content, Part};
 use xsocial_core::limits::{DAY, Pace};
 use xsocial_core::pacing::{self, Day};
-use xsocial_core::proposals::{Part, Suggestion};
+use xsocial_core::proposals::Suggestion;
 use xsocial_core::publora::Connection;
 use xsocial_core::schedules::{Auto, Engage, Status, auto_parts};
 

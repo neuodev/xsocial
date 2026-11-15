@@ -5,7 +5,8 @@ use schemars::JsonSchema;
 use serde::{Deserialize, Serialize};
 
 use crate::media::Media;
-use crate::models::proposals::{Reaction, Status as ProposalStatus};
+use crate::models::engagements::Reaction;
+use crate::models::proposals::Status as ProposalStatus;
 
 // An activity's kind and importance, shared with the API (packages/core).
 pub use xsocial_core::activities::{Importance, Kind};

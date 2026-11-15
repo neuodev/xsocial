@@ -30,9 +30,9 @@ use serde::{Deserialize, Serialize};
 use serde_json::{Map, Value};
 use worker::{Request, Response};
 use xsocial_core::activities::Kind;
+use xsocial_core::engagements::Reaction;
 use xsocial_core::media;
 use xsocial_core::priority::Tier;
-use xsocial_core::proposals::Reaction;
 use xsocial_core::runs::Status;
 use xsocial_core::scrapes::{Source, Status as ScrapeStatus};
 

@@ -451,9 +451,9 @@ fn to_retry(failed: Vec<Schedule>, open: &[Schedule]) -> Vec<Schedule> {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::models::engagements::Content;
+    use crate::models::engagements::{Content, Reaction};
     use crate::models::proposals::proposal::Choice;
-    use crate::models::proposals::{Action, Kind, Reaction, Suggestion};
+    use crate::models::proposals::{Action, Kind, Suggestion};
 
     // A schedule `id` of proposal `proposal`, sending `content`, in `status`.
     fn schedule(id: &str, proposal: &str, content: Content, status: ScheduleStatus) -> Schedule {

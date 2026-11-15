@@ -6,7 +6,7 @@
 
 use serde::{Deserialize, Serialize};
 use worker::{D1PreparedStatement, D1Result, D1Type};
-use xsocial_core::proposals::Reaction;
+use xsocial_core::engagements::Reaction;
 
 use super::activities::LeadDay;
 use super::{Db, ms, optional};

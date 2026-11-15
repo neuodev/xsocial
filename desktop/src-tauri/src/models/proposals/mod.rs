@@ -28,9 +28,10 @@
 //!
 //! # Where things are
 //!
-//! - the enums ([`Kind`], [`Status`], [`Reaction`], [`Action`], [`Part`]), what Claude suggests
-//!   ([`Suggestion`]), the choices it wrote ([`Written`]) and the shape every proposal has
-//!   (`proposed`) are shared with the API, from packages/core (`xsocial_core::proposals`).
+//! - the enums ([`Kind`], [`Status`], [`Action`]), what Claude suggests ([`Suggestion`]), the
+//!   choices it wrote ([`Written`]) and the shape every proposal has (`proposed`) are shared with
+//!   the API, from packages/core (`xsocial_core::proposals`); a reaction and the parts of an
+//!   engagement are the engagements' (models/engagements.rs).
 //! - proposal.rs: a proposal as read ([`Proposal`], [`Choice`]).
 //!
 //! The proposals are the org's, on the API (remote/proposals.rs); the table here is only read by
@@ -39,4 +40,4 @@
 pub mod proposal;
 
 pub use proposal::Proposal;
-pub use xsocial_core::proposals::{Action, Kind, Reaction, Status, Suggestion, Written};
+pub use xsocial_core::proposals::{Action, Kind, Status, Suggestion, Written};

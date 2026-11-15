@@ -9,8 +9,7 @@
 
 use serde::{Deserialize, Serialize};
 use worker::{D1PreparedStatement, D1Result, D1Type};
-use xsocial_core::engagements::{Content, Source};
-use xsocial_core::proposals::{Part, Reaction};
+use xsocial_core::engagements::{Content, Part, Reaction, Source};
 
 use super::{Db, changes, ms, optional};
 

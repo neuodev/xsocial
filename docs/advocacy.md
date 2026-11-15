@@ -47,15 +47,17 @@ chosen by the account; paces by account. Advocacy builds on it, adding nothing t
 
 ## 4. Boosts
 
-- **When:** scheduling or publishing now a publication with a LinkedIn channel the org owns
-  (`channel_owners`, member null) makes its boost: every advocate not paused, each with the
-  parts they commit to. An org setting, `boost-by-default` (on), lets it start empty instead.
+- **When:** scheduling or publishing now a publication with a LinkedIn channel, the org's or a
+  member's own (a CEO's), makes its boost (src/boosts.rs): on each such channel, every advocate
+  not paused but the channel's own account, each with the parts they commit to, due at random
+  in its window (§6). An org setting, `boost-by-default` (on), lets it start empty instead.
 - **Per publication:** the composer's properties gain **Boost** ("14 advocates · 14 likes ·
   11 comments · 9 reposts"); its picker removes an advocate or one part for this post only, or
   turns the boost off. One advocate is never on twice: their account's key and platform are
   unique.
-- **`boosts`** (org, `publication_id`, `channel`, `created_by`, times) and **`boost_parts`**
-  (boost, advocate, `part`, `reaction`, `text`, `status`, `schedule_id`). A part's life:
+- **Its parts are schedules** (0060: `publication_id` and `channel` for a target, `advocate_id`
+  for a sender), one waiting per advocate, part and post; a reaction is a like. A comment is
+  written and approved before it is one (§5), in a table of its own then. A part's life:
 
   ```
   reaction, repost ───────────────────────────────> scheduled ──> (the schedule's own)
@@ -176,8 +178,7 @@ desktop.
    plan widens them, to keep one engine and one Schedules screen.
 2. **Only the publishing key publishes:** a publication's channels must share one Publora
    (docs/publora.md, §10).
-3. **Members' own posts** (their channels: employee advocacy) boosted too: later; the plan
-   boosts the org's channels only.
+3. **Members' own posts** (a CEO's, a CTO's) are boosted as the org's are: settled.
 4. **Consent:** a comment goes out in a real person's name. An advocate's commitments record
    who set them and when; should a non-member also approve their own comments (a link)?
 5. **LinkedIn's eye:** colleagues engaging on cue may read as coordinated; the spread windows,
