@@ -338,6 +338,7 @@ async fn answer(
         Route::Raw { org, activity } => review::raw(org, activity, request, call).await,
         Route::Settle { org, activity } => review::settle(org, activity, request, call).await,
         Route::SettleMany(org) => review::settle_many(org, request, call).await,
+        Route::SnoozeMany(org) => review::snooze_many(org, request, call).await,
         Route::Snooze { org, activity } => review::snooze(org, activity, request, call).await,
         Route::Wake { org, activity } => review::wake(org, activity, request, call).await,
         Route::ArchiveActivity { org, activity } => {
@@ -382,6 +383,7 @@ async fn answer(
         Route::CancelSchedule { org, schedule } => {
             schedules::cancel(org, schedule, request, call).await
         }
+        Route::CancelSchedules(org) => schedules::cancel_many(org, request, call).await,
         Route::PubloraConnections(org) => schedules::connections(org, request, call).await,
 
         Route::Channels(org) => channels::list(org, request, call).await,

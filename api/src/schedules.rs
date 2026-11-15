@@ -14,6 +14,7 @@
 //! GET  /v1/orgs/<org>/schedules/count?status=failed           { "count": 1 }
 //! POST /v1/orgs/<org>/schedules/<id>/retry
 //! POST /v1/orgs/<org>/schedules/<id>/cancel
+//! POST /v1/orgs/<org>/schedules/cancel            { "from": "all" } or { "from": "ids", "ids": […] }
 //! GET  /v1/orgs/<org>/publora/connections        the LinkedIn accounts to send as
 //! ```
 //!
@@ -25,7 +26,7 @@ use std::convert::Infallible;
 
 use chrono_tz::Tz;
 use futures_util::future::{join, try_join, try_join4};
-use serde::Serialize;
+use serde::{Deserialize, Serialize};
 use worker::{Request, Response};
 use xsocial_core::engagements::Content;
 use xsocial_core::limits::{DAY, Pace};
@@ -38,7 +39,7 @@ use crate::Call;
 use crate::http::{self, Refusal, sentence};
 use crate::models::activities::Activity;
 use crate::models::proposals::{Holding, Proposal};
-use crate::models::schedules::{NewSchedule, Queued, Schedule};
+use crate::models::schedules::{BulkCancel, NewSchedule, Queued, Schedule};
 use crate::models::settings::MemberSettings;
 use crate::orgs::{self, Entered};
 use crate::publisher::NotSent;
@@ -65,6 +66,31 @@ struct Count {
 #[derive(Serialize)]
 struct Connections {
     connections: Vec<Connection>,
+}
+
+/// The most schedules one bulk cancel names by id: 1,000 ids are some 40 KB of JSON, one bound
+/// value well within D1's limits. Cancelling all of them has no limit.
+const MAX_CANCELLED_IDS: usize = 1000;
+
+/// `POST /v1/orgs/<org>/schedules/cancel`: which of the user's schedules still waiting to cancel.
+///
+/// ```json
+/// { "from": "all" }
+/// { "from": "ids", "ids": ["s1", "s2"] }
+/// ```
+#[derive(Deserialize)]
+#[serde(tag = "from", rename_all = "kebab-case", deny_unknown_fields)]
+enum CancelAsked {
+    /// Every one in their queue.
+    All,
+    /// These, by id.
+    Ids { ids: Vec<String> },
+}
+
+/// What a bulk cancel answers: the ids it cancelled, in no particular order.
+#[derive(Serialize)]
+struct CancelledIds {
+    ids: Vec<String>,
 }
 
 /// `POST /v1/orgs/<org>/activities/<id>/schedules`: schedules the engagement the user chose for
@@ -318,6 +344,47 @@ pub async fn cancel(
         ));
     }
     of_proposal(call, org, &entered.user, &schedule.proposal_id).await
+}
+
+/// `POST /v1/orgs/<org>/schedules/cancel`: cancels at once the user's schedules still waiting,
+/// all of them or those the body names ([`CancelAsked`]), in one statement however many they
+/// are; none of them goes out. Answers the ids it cancelled: one being sent or finished,
+/// another member's, or unknown, is passed over, not refused. A 400 for more than
+/// [`MAX_CANCELLED_IDS`] ids. Cancelling none changes nothing, so no desktop is told.
+///
+///   { "from": "all" } → 200 { "ids": ["s1", "s2", …] }
+pub async fn cancel_many(
+    org: &str,
+    request: &mut Request,
+    call: &Call<'_>,
+) -> Result<Response, Refusal> {
+    let entered = orgs::enter(request, call, org).await?;
+    let body: CancelAsked = http::body(request).await?;
+    // The ids as the JSON array the query reads; `None` for all of them.
+    let ids_json = match body {
+        CancelAsked::All => None,
+        CancelAsked::Ids { ids } if ids.len() > MAX_CANCELLED_IDS => {
+            return Err(Refusal::bad_request(format!(
+                "Name at most {MAX_CANCELLED_IDS} schedules by id at once."
+            )));
+        }
+        CancelAsked::Ids { ids } => Some(
+            serde_json::to_string(&ids)
+                .map_err(|error| Refusal::internal(format!("the ids to cancel: {error}")))?,
+        ),
+    };
+    let cancelled = call
+        .db
+        .schedules()
+        .cancel_many(&BulkCancel {
+            org,
+            member: &entered.user,
+            ids: ids_json.as_deref(),
+            now: call.now,
+        })
+        .await?;
+    let nothing = cancelled.is_empty();
+    http::unchanged_if(nothing, http::json(200, &CancelledIds { ids: cancelled })?)
 }
 
 /// `GET /v1/orgs/<org>/publora/connections`: the LinkedIn accounts connected to the org's
