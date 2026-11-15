@@ -13,8 +13,9 @@
 use serde::{Deserialize, Serialize};
 use worker::{D1PreparedStatement, D1Result, D1Type};
 use xsocial_core::activities::{Importance, Kind};
+use xsocial_core::engagements::Reaction;
 use xsocial_core::media::Media;
-use xsocial_core::proposals::{Reaction, Status as ProposalStatus};
+use xsocial_core::proposals::Status as ProposalStatus;
 
 use super::proposals::{Holding, guarded, held};
 use super::{Db, changes, json, ms, optional};

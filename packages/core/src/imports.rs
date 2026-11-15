@@ -19,13 +19,11 @@ use serde::{Deserialize, Serialize};
 use serde_json::Value;
 
 use crate::activities::{Importance, Kind as ActivityKind};
-use crate::engagements::Source as EngagementSource;
+use crate::engagements::{Part, Reaction, Source as EngagementSource};
 use crate::leads::canonical_url;
 use crate::messages::{IMAGE_TYPES, Role, ToolStatus};
 use crate::priority::Tier;
-use crate::proposals::{
-    Action, Kind as ProposalKind, MAX_CHARS, Part, Reaction, Status as ProposalStatus,
-};
+use crate::proposals::{Action, Kind as ProposalKind, MAX_CHARS, Status as ProposalStatus};
 use crate::refs::{filled, is_post_urn};
 use crate::runs::{Status as RunStatus, Trigger};
 use crate::schedules::Status as ScheduleStatus;

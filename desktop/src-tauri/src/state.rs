@@ -3187,7 +3187,7 @@ pub mod tests {
     use std::sync::Mutex;
 
     use super::*;
-    use crate::models::proposals::Reaction;
+    use crate::models::engagements::Reaction;
     use crate::models::scrapes::Source;
     use crate::vault::Saved;
 

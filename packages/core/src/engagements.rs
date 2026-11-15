@@ -7,8 +7,44 @@
 use schemars::JsonSchema;
 use serde::{Deserialize, Serialize};
 
-use crate::proposals::{Part, Reaction};
 use crate::text_enum;
+
+/// One part of an engagement, made on LinkedIn on its own: a reaction, a repost, or a comment
+/// (a reply is a comment too). What a proposal suggests, a schedule sends (a lead's, a boost's)
+/// and an engagement records. Declared in the order they go out when approved together: the
+/// reaction, the repost, then the comment.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum Part {
+    Reaction,
+    Repost,
+    Comment,
+}
+
+text_enum!(Part {
+    Reaction => "reaction",
+    Repost => "repost",
+    Comment => "comment",
+});
+
+/// One of LinkedIn's reactions to a post, by the name LinkedIn shows.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum Reaction {
+    Like,
+    Celebrate,
+    Support,
+    Love,
+    Insightful,
+    Funny,
+}
+
+text_enum!(Reaction {
+    Like => "like",
+    Celebrate => "celebrate",
+    Support => "support",
+    Love => "love",
+    Insightful => "insightful",
+    Funny => "funny",
+});
 
 /// Where the app learned of an engagement: it made it, or the user did and something told it.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]

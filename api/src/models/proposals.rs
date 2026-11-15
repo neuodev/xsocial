@@ -22,7 +22,8 @@
 
 use serde::{Deserialize, Serialize};
 use worker::{D1PreparedStatement, D1Result, D1Type};
-use xsocial_core::proposals::{Action, Kind, Reaction, Status, Suggestion, Written};
+use xsocial_core::engagements::Reaction;
+use xsocial_core::proposals::{Action, Kind, Status, Suggestion, Written};
 
 use super::{Db, json, ms, optional};
 

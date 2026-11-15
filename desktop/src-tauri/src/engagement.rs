@@ -1374,7 +1374,7 @@ pub fn transcript(request: &Request<'_>, images: &[&str], attempts: Vec<Value>) 
 mod tests {
     use super::*;
     use crate::models::activities::Target;
-    use crate::models::proposals::Reaction;
+    use crate::models::engagements::Reaction;
     use xsocial_core::proposals::MAX_CHARS;
 
     fn activity(kind: ActivityKind, text: Option<&str>) -> Activity {

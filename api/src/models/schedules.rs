@@ -11,9 +11,8 @@
 
 use serde::{Deserialize, Serialize};
 use worker::{D1PreparedStatement, D1Result, D1Type};
-use xsocial_core::engagements::Content;
+use xsocial_core::engagements::{Content, Part, Reaction};
 use xsocial_core::pacing::Day;
-use xsocial_core::proposals::{Part, Reaction};
 use xsocial_core::schedules::Status;
 
 use super::proposals::{Holding, guarded, held};
@@ -851,7 +850,8 @@ impl Schedules<'_> {
         Ok(changes(&requeued)? == 1)
     }
 
-    /// The members of `org` with a part waiting that is due by `now`.
+    /// The members of `org` with a part waiting that is due by `now`; an advocate's parts are no
+    /// member's.
     pub async fn due_members(&self, org: &str, now: i64) -> worker::Result<Vec<String>> {
         #[derive(Deserialize)]
         struct Member {
@@ -861,7 +861,8 @@ impl Schedules<'_> {
             .db
             .statement(
                 "SELECT DISTINCT member_id AS member FROM schedules
-                 WHERE org_id = ?1 AND status = 'scheduled' AND due_at <= ?2",
+                 WHERE org_id = ?1 AND status = 'scheduled' AND due_at <= ?2
+                   AND member_id IS NOT NULL",
                 &[D1Type::Text(org), ms(now)],
             )?
             .all()
@@ -1027,6 +1028,217 @@ impl Schedules<'_> {
     async fn moment(&self, sql: &str, values: &[D1Type<'_>]) -> worker::Result<Option<i64>> {
         let moment: Option<Moment> = self.db.statement(sql, values)?.first(None).await?;
         Ok(moment.and_then(|moment| moment.at))
+    }
+}
+
+// --- Boosts ---------------------------------------------------------------------------------
+
+/// One part of a publication's boost (docs/advocacy.md, §4): an advocate's reaction, repost or
+/// comment on one channel's post of it, a schedule like a lead's. In JSON, its content's fields
+/// sit beside the others:
+///
+/// ```json
+/// { "id": "…", "advocateId": "…", "publicationId": "…", "channel": "linkedin-jane",
+///   "part": "reaction", "reaction": "like", "dueAt": 1791000000000, "status": "scheduled",
+///   "account": null, "error": null, "createdAt": 1790999000000, "updatedAt": 1790999000000 }
+/// ```
+#[derive(Debug, Serialize)]
+#[serde(rename_all = "camelCase")]
+pub struct BoostPart {
+    pub id: String,
+    /// The advocate whose account sends it.
+    pub advocate_id: String,
+    pub publication_id: String,
+    /// The channel whose post it engages on: "linkedin-Tz9W5i6ZYG".
+    pub channel: String,
+    #[serde(flatten)]
+    pub content: Content,
+    /// When it is to be sent, in milliseconds.
+    pub due_at: i64,
+    pub status: Status,
+    /// The account it went out as, once claimed.
+    pub account: Option<String>,
+    /// Why sending it failed.
+    pub error: Option<String>,
+    pub created_at: i64,
+    pub updated_at: i64,
+}
+
+/// A boost's part as D1 answers it: its content in three columns.
+#[derive(Deserialize)]
+#[serde(rename_all = "camelCase")]
+struct BoostPartRow {
+    id: String,
+    advocate_id: String,
+    publication_id: String,
+    channel: String,
+    part: Part,
+    reaction: Option<Reaction>,
+    text: Option<String>,
+    due_at: i64,
+    status: Status,
+    account: Option<String>,
+    error: Option<String>,
+    created_at: i64,
+    updated_at: i64,
+}
+
+impl BoostPartRow {
+    fn boost_part(self) -> worker::Result<BoostPart> {
+        let content =
+            Content::from_columns(self.part, self.reaction, self.text).ok_or_else(|| {
+                worker::Error::RustError(format!("boost part {} has half its content", self.id))
+            })?;
+        Ok(BoostPart {
+            id: self.id,
+            advocate_id: self.advocate_id,
+            publication_id: self.publication_id,
+            channel: self.channel,
+            content,
+            due_at: self.due_at,
+            status: self.status,
+            account: self.account,
+            error: self.error,
+            created_at: self.created_at,
+            updated_at: self.updated_at,
+        })
+    }
+}
+
+/// A part to plan in a boost, its id and time made by the caller.
+pub struct NewBoostPart<'a> {
+    pub id: &'a str,
+    pub advocate_id: &'a str,
+    pub content: &'a Content,
+    pub due_at: i64,
+}
+
+/// The parts to plan on one channel's post of a publication: Publora's post group id, the channel
+/// ("linkedin-jane"), the parts, and when they are planned.
+pub struct ChannelBoostParts<'a> {
+    pub publication: &'a str,
+    pub channel: &'a str,
+    pub parts: &'a [NewBoostPart<'a>],
+    pub now: i64,
+}
+
+/// A publication's boost moved with it, rescheduled: its post group id, by how much (from 09:00
+/// to 11:00 is +2 hours, in milliseconds), and when.
+pub struct BoostShift<'a> {
+    pub publication: &'a str,
+    pub shift_ms: i64,
+    pub now: i64,
+}
+
+impl Schedules<'_> {
+    /// Plans `channel_parts` in `org`, in one statement, for the caller's batch; a part the
+    /// advocate has waiting on that post already keeps its own time (planning again changes
+    /// nothing).
+    pub fn add_boost_parts(
+        &self,
+        org: &str,
+        channel_parts: &ChannelBoostParts<'_>,
+    ) -> worker::Result<D1PreparedStatement> {
+        // One JSON array for all of them: `[{ "id": "…", "advocateId": "…", "part": "reaction",
+        // "reaction": "like", "text": null, "dueAt": 1791000000000 }]`.
+        let parts_json = json(
+            &channel_parts
+                .parts
+                .iter()
+                .map(|part| {
+                    serde_json::json!({
+                        "id": part.id,
+                        "advocateId": part.advocate_id,
+                        "part": part.content.part(),
+                        "reaction": part.content.reaction(),
+                        "text": part.content.text(),
+                        "dueAt": part.due_at,
+                    })
+                })
+                .collect::<Vec<_>>(),
+        )?;
+        // `WHERE true` lets SQLite read `ON CONFLICT` as the upsert's, not the select's.
+        self.db.statement(
+            "INSERT INTO schedules (id, org_id, advocate_id, publication_id, channel, part,
+                                    reaction, text, due_at, status, created_at, updated_at)
+             SELECT json_extract(value, '$.id'), ?1, json_extract(value, '$.advocateId'), ?2, ?3,
+                    json_extract(value, '$.part'), json_extract(value, '$.reaction'),
+                    json_extract(value, '$.text'), json_extract(value, '$.dueAt'), 'scheduled',
+                    ?5, ?5
+             FROM json_each(?4) WHERE true
+             ON CONFLICT DO NOTHING",
+            &[
+                D1Type::Text(org),
+                D1Type::Text(channel_parts.publication),
+                D1Type::Text(channel_parts.channel),
+                D1Type::Text(&parts_json),
+                ms(channel_parts.now),
+            ],
+        )
+    }
+
+    /// Every part of `org`'s publication `publication`'s boost, on each channel, finished ones
+    /// included: by channel, then the soonest due first.
+    pub async fn boost_parts(
+        &self,
+        org: &str,
+        publication: &str,
+    ) -> worker::Result<Vec<BoostPart>> {
+        let rows: Vec<BoostPartRow> = self
+            .db
+            .statement(
+                "SELECT id, advocate_id AS advocateId, publication_id AS publicationId, channel,
+                        part, reaction, text, due_at AS dueAt, status, account, error,
+                        created_at AS createdAt, updated_at AS updatedAt
+                 FROM schedules
+                 WHERE org_id = ?1 AND publication_id = ?2
+                 ORDER BY channel, due_at, created_at, id",
+                &[D1Type::Text(org), D1Type::Text(publication)],
+            )?
+            .all()
+            .await?
+            .results()?;
+        rows.into_iter().map(BoostPartRow::boost_part).collect()
+    }
+
+    /// Moves every waiting part of the boost `boost_shift` names, in `org`, as the publication
+    /// moved: rescheduled from 09:00 to 11:00, a like due at 09:27 is due at 11:27. For the
+    /// caller's batch.
+    pub fn shift_boost(
+        &self,
+        org: &str,
+        boost_shift: &BoostShift<'_>,
+    ) -> worker::Result<D1PreparedStatement> {
+        self.db.statement(
+            "UPDATE schedules SET due_at = due_at + ?3, updated_at = ?4
+             WHERE org_id = ?1 AND publication_id = ?2 AND status = 'scheduled'",
+            &[
+                D1Type::Text(org),
+                D1Type::Text(boost_shift.publication),
+                ms(boost_shift.shift_ms),
+                ms(boost_shift.now),
+            ],
+        )
+    }
+
+    /// Cancels at `now` every part of `org`'s publication `publication`'s boost still waiting:
+    /// it went back to a draft, or was deleted. One being sent goes on. How many were cancelled.
+    pub async fn cancel_boost(
+        &self,
+        org: &str,
+        publication: &str,
+        now: i64,
+    ) -> worker::Result<usize> {
+        let result = self
+            .db
+            .statement(
+                "UPDATE schedules SET status = 'cancelled', updated_at = ?3
+                 WHERE org_id = ?1 AND publication_id = ?2 AND status = 'scheduled'",
+                &[D1Type::Text(org), D1Type::Text(publication), ms(now)],
+            )?
+            .run()
+            .await?;
+        changes(&result)
     }
 }
 

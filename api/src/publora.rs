@@ -18,10 +18,10 @@ use serde_json::{Value, json};
 use wasm_bindgen::JsValue;
 use worker::{Fetch, Headers, Method, Request, RequestInit};
 use xsocial_core::channels::{Channel, Platform};
+use xsocial_core::engagements::Reaction;
 use xsocial_core::metrics::{
     LinkedinFollowers, LinkedinStatistics, PlatformStatistics, ProfileStatistics,
 };
-use xsocial_core::proposals::Reaction;
 use xsocial_core::publications::{
     CreatedPost, ListedPosts, PostGroup, UploadUrl, refusal as posts_refusal,
 };

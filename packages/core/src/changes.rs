@@ -166,6 +166,7 @@ impl Topic {
 /// | `publora/keys/k1`               | settings                  |
 /// | `publora/accounts/a1/owner`     | settings, channels, advocates |
 /// | `advocates`, `advocates/a1`     | advocates                 |
+/// | `publications/p1`, `publications/p1/schedule` | publications, schedules (its boost) |
 /// | `repositories/r1`               | settings                  |
 /// | `me/strategy/draft`             | strategy                  |
 /// | `chats/c1/messages`, `messages/m1/tool` | chats             |
@@ -210,6 +211,14 @@ pub fn topics_of(segments: &[&str]) -> Vec<Topic> {
     }
     if let ["repositories", _, "pulls", _, "annotations", ..] = segments {
         return vec![Topic::Annotations];
+    }
+    // A publication sent, taken back or deleted plans or cancels its boost's parts: schedules.
+    // A delete is the publication's own path, as its edits are: those change no boost, but a
+    // reload of the schedules costs little.
+    if let ["publications", _, "schedule" | "publish" | "unschedule"] | ["publications", _] =
+        segments
+    {
+        return vec![Topic::Publications, Topic::Schedules];
     }
     // An account's owner is the composer's channel's too, and says whose advocate it is: all
     // three lists show it.
@@ -348,6 +357,18 @@ mod tests {
             [Topic::Settings, Topic::Channels, Topic::Advocates]
         );
         assert_eq!(topics_of(&["advocates"]), [Topic::Advocates]);
+        assert_eq!(
+            topics_of(&["publications", "p1", "schedule"]),
+            [Topic::Publications, Topic::Schedules]
+        );
+        assert_eq!(
+            topics_of(&["publications", "p1"]),
+            [Topic::Publications, Topic::Schedules]
+        );
+        assert_eq!(
+            topics_of(&["publications", "p1", "media"]),
+            [Topic::Publications]
+        );
         assert_eq!(topics_of(&["advocates", "a1"]), [Topic::Advocates]);
         assert_eq!(topics_of(&["me", "strategy", "draft"]), [Topic::Strategy]);
         assert_eq!(topics_of(&["strategy", "draft"]), [Topic::Strategy]);

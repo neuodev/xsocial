@@ -459,8 +459,7 @@ mod tests {
     use chrono::FixedOffset;
 
     use crate::media::Media;
-    use crate::models::engagements::{Engagement, Source};
-    use crate::models::proposals::Reaction;
+    use crate::models::engagements::{Engagement, Reaction, Source};
     use crate::models::responses::{Person, Response};
 
     // Cairo's offset, so a local day differs from the UTC one and a mix-up would show.

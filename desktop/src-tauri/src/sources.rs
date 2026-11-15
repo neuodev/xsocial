@@ -15,8 +15,8 @@ use serde::Deserialize;
 use serde_json::{Value, json};
 
 use crate::models::activities::{Engagement, Found, Kind, ReactionCount, Target};
+use crate::models::engagements::Reaction;
 use crate::models::leads::canonical_url;
-use crate::models::proposals::Reaction;
 use crate::models::scrapes::Source;
 use crate::priority;
 

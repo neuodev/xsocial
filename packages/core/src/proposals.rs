@@ -7,6 +7,7 @@
 use schemars::JsonSchema;
 use serde::{Deserialize, Serialize};
 
+use crate::engagements::Reaction;
 use crate::text_enum;
 
 /// What the proposal answers, and so how it engages with it.
@@ -41,26 +42,6 @@ text_enum!(Status {
     Failed => "failed",
 });
 
-/// One of LinkedIn's reactions to a post, by the name LinkedIn shows.
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
-pub enum Reaction {
-    Like,
-    Celebrate,
-    Support,
-    Love,
-    Insightful,
-    Funny,
-}
-
-text_enum!(Reaction {
-    Like => "like",
-    Celebrate => "celebrate",
-    Support => "support",
-    Love => "love",
-    Insightful => "insightful",
-    Funny => "funny",
-});
-
 /// What Claude suggests doing with a lead's post beyond reacting to it, which every post gets.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum Action {
@@ -74,22 +55,6 @@ pub enum Action {
 
 text_enum!(Action {
     None => "none",
-    Repost => "repost",
-    Comment => "comment",
-});
-
-/// One thing a proposal does on LinkedIn, scheduled and made on its own: reacting to the post,
-/// reposting it, or commenting (a reply is a comment too). Declared in the order they go out
-/// when approved together: the reaction, the repost, then the comment.
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
-pub enum Part {
-    Reaction,
-    Repost,
-    Comment,
-}
-
-text_enum!(Part {
-    Reaction => "reaction",
     Repost => "repost",
     Comment => "comment",
 });

@@ -3989,3 +3989,49 @@ fn keeps_an_account_an_advocate_once_committing_to_every_part_until_it_goes() {
         .unwrap();
     assert_eq!(count(&db, "advocates"), 0, "goes with its account");
 }
+
+/// Plans advocate `advocate`'s like on `channel`'s post of publication `pub1`, as `id`, in
+/// `status`: a boost's part, with no member nor proposal.
+fn add_boost_part(
+    db: &Connection,
+    id: &str,
+    advocate: &str,
+    channel: &str,
+    status: &str,
+) -> rusqlite::Result<usize> {
+    db.execute(
+        "INSERT INTO schedules (id, org_id, advocate_id, publication_id, channel, part, reaction,
+                                due_at, status, created_at, updated_at)
+         VALUES (?1, 'acme', ?2, 'pub1', ?3, 'reaction', 'like', 5, ?4, 1, 1)",
+        params![id, advocate, channel, status],
+    )
+}
+
+#[test]
+fn keeps_one_waiting_part_an_advocate_on_a_post_until_the_advocate_goes() {
+    let db = with_a_proposal();
+    add_account(&db, "a1", "linkedin-tom").unwrap();
+    add_advocate(&db, "v1", "a1").unwrap();
+
+    add_boost_part(&db, "s1", "v1", "linkedin-jane", "scheduled").unwrap();
+    assert!(
+        add_boost_part(&db, "s2", "v1", "linkedin-jane", "scheduled").is_err(),
+        "one waiting like on a post"
+    );
+    add_boost_part(&db, "s3", "v1", "linkedin-jane", "cancelled").unwrap();
+    add_boost_part(&db, "s4", "v1", "linkedin-acme", "scheduled").unwrap();
+    assert!(
+        add_boost_part(&db, "s5", "v9", "linkedin-jane", "scheduled").is_err(),
+        "an advocate of the org's"
+    );
+    // A lead's part beside them, as ever.
+    add_schedule(&db, "s6", "reaction", "scheduled").unwrap();
+
+    db.execute("DELETE FROM advocates WHERE id = 'v1'", [])
+        .unwrap();
+    assert_eq!(
+        count(&db, "schedules"),
+        1,
+        "the advocate's parts go with them"
+    );
+}

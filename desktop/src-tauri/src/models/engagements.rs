@@ -9,9 +9,9 @@
 use schemars::JsonSchema;
 use serde::{Deserialize, Serialize};
 
-// What an engagement is, where the app learned of it, and the rules engagements are told apart
-// by, shared with the API (packages/core).
-pub use xsocial_core::engagements::{ByHand, Content, Source, comment_id_of, post_id_of};
+// What an engagement is (its reaction among them), where the app learned of it, and the rules
+// engagements are told apart by, shared with the API (packages/core).
+pub use xsocial_core::engagements::{ByHand, Content, Reaction, Source, comment_id_of, post_id_of};
 
 /// One thing done on LinkedIn, as stored. In JSON, its content's fields sit beside the others:
 ///
