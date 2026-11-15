@@ -84,9 +84,10 @@ Leads → activities → proposals → schedules, as today, with the sender read
   the oldest. When Publora refuses the key (401), it is marked `refused` and the part is tried
   at once on the next key reaching the account; when it refuses the account (to reconnect), the
   part fails, saying so. No key reaching it, or every one refused: the part waits.
-- **Paced by account,** not member (`paces` re-keyed to the account) once advocates send
-  (docs/advocacy.md, stage 6): until then each identity is one member's, so a member's pace is
-  their account's already.
+- **Paced by account,** not member (0059: `paces` keyed by the account's Publora id, each part
+  claimed recording the account it goes out as): LinkedIn limits an account, so a member and an
+  advocate sending as it share its pause, gaps and ceiling, and a pace stays with its account as
+  its owner changes. A member's daily limit per lead stays theirs.
 
 ## 5. Advocates
 

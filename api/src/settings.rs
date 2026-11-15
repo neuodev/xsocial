@@ -25,7 +25,7 @@
 //! the agent's questions of GitHub go through it (src/github.rs).
 
 use chrono_tz::Tz;
-use futures_util::future::{try_join3, try_join4};
+use futures_util::future::{try_join, try_join4};
 use serde::{Deserialize, Serialize};
 use worker::{Request, Response};
 use xsocial_core::channels::Owner;
@@ -377,16 +377,21 @@ pub async fn member(
     call: &Call<'_>,
 ) -> Result<Response, Refusal> {
     let entered = orgs::enter(request, call, org).await?;
-    // Their settings, their strategy (for its instructions) and their pace, read at once.
-    let (settings, own, pace) = try_join3(
+    // Their settings and their strategy (for its instructions), read at once; then the pace of
+    // the account their settings name as their identity.
+    let (settings, own) = try_join(
         async { Ok::<_, Refusal>(call.db.settings().member(org, &entered.user).await?) },
         async {
             let current = strategy::current(call, org, Whose::Member(&entered.user)).await?;
             Ok::<MemberStrategy, Refusal>(current.strategy)
         },
-        async { Ok::<_, Refusal>(call.db.paces().get(org, &entered.user).await?) },
     )
     .await?;
+    let pace = call
+        .db
+        .paces()
+        .get_or_base(org, settings.publora_platform.as_deref())
+        .await?;
     let view = MemberView {
         instructions: own.instructions,
         settings,
@@ -480,7 +485,12 @@ pub async fn set_member(
         call.now,
     )?);
     call.db.batch(statements).await?;
-    let pace = call.db.paces().get(org, &entered.user).await?;
+    // The pace of their identity as saved: a newly chosen account brings its own.
+    let pace = call
+        .db
+        .paces()
+        .get_or_base(org, settings.publora_platform.as_deref())
+        .await?;
     let view = MemberView {
         instructions: own.instructions,
         settings,

@@ -10,7 +10,7 @@
 //! `lapsed-…` reads its accounts but is refused (401) everything else. A key
 //! `refuse-<code>` is refused with that status, as Publora refuses: `refuse-429` is LinkedIn
 //! limiting the account, `{ "error": "LINKEDIN_RATE_LIMITED", "retryAfter": 7200 }`
-//! ([`LIMITED_FOR`]).
+//! ([`LIMITED_FOR`]); a suffix tells one test's key from another's (`refuse-429-account`).
 //!
 //! | request                                | answer                                                    |
 //! | -------------------------------------- | --------------------------------------------------------- |
@@ -273,9 +273,14 @@ fn connections_for(key: &str) -> Value {
 /// What Publora answers `method path` with `key` and `body`, as the table above says.
 fn reply(state: &State, method: &str, path: &str, key: &str, body: &Value) -> (u16, Value) {
     // A key `refuse-<code>` is refused with that status; a 429 as Publora gives LinkedIn's limit,
-    // asking to wait two hours.
-    if let Some(code) = key.strip_prefix("refuse-") {
-        let code = code.parse().unwrap_or(500);
+    // asking to wait two hours. A suffix after the code tells a test's key apart from another's,
+    // refused the same: "refuse-429-account" is a 429 too.
+    if let Some(refusal) = key.strip_prefix("refuse-") {
+        let code = refusal
+            .split('-')
+            .next()
+            .and_then(|code| code.parse().ok())
+            .unwrap_or(500);
         if code == 429 {
             return (
                 429,

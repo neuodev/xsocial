@@ -454,6 +454,44 @@ fn queues_what_linkedin_limits_after_the_pause(test: &Test) {
     );
 }
 
+/// A pace is the account's, not the member's: LinkedIn limits Jane's account, and her pace shows
+/// it paused; choosing another account as her identity shows that one's pace (the base, never
+/// limited), and choosing hers again shows it paused still.
+fn keeps_a_pace_with_its_account(test: &Test) {
+    let (jane, org, post, _) = set_up(test, "refuse-429-account");
+    let settings_path = format!("/v1/orgs/{org}/me/settings");
+    let limited = test.by(&jane).schedule(
+        &org,
+        &post,
+        "?now=true",
+        json!({ "reaction": "like", "repost": false, "comment": null }),
+    );
+    assert_eq!(limited.status, StatusCode::TOO_MANY_REQUESTS, "{limited:?}");
+    let jane_pace = test.by(&jane).get(&settings_path).body["pace"].clone();
+    assert!(jane_pace["pausedUntil"].is_number(), "{jane_pace}");
+    assert_eq!(jane_pace["strikes"], 1);
+
+    let as_tom = test
+        .by(&jane)
+        .put(&settings_path, json!({ "publoraPlatform": "linkedin-tom" }));
+    assert_eq!(as_tom.status, StatusCode::OK, "{as_tom:?}");
+    assert_eq!(
+        as_tom.body["pace"],
+        json!({ "pausedUntil": null, "minGapMinutes": 10, "maxGapMinutes": 20,
+                "mostADay": null, "strikes": 0 }),
+        "Tom's account was never limited"
+    );
+
+    let as_jane_again = test.by(&jane).put(
+        &settings_path,
+        json!({ "publoraPlatform": "linkedin-jane" }),
+    );
+    assert_eq!(
+        as_jane_again.body["pace"], jane_pace,
+        "her account's pause, kept with it"
+    );
+}
+
 /// The cron's backstop sets each waiting org's alarm again and sends nothing itself: a reply
 /// paced 10 to 20 minutes away is still waiting after it ran, and nothing reached Publora.
 fn rearms_waiting_orgs_on_the_cron_without_sending_early(test: &Test) {
@@ -661,6 +699,7 @@ fn main() {
             retries_a_part_that_failed_in_passing,
             sends_a_retried_part_as_it_falls_due,
             queues_what_linkedin_limits_after_the_pause,
+            keeps_a_pace_with_its_account,
             rearms_waiting_orgs_on_the_cron_without_sending_early,
             waits_until_publishing_is_set_up,
             posts_now_through_the_mocked_publora,

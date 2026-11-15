@@ -581,20 +581,32 @@ impl Schedules<'_> {
         row.map(Row::schedule).transpose()
     }
 
-    /// Claims `org`'s schedule `id` for sending at `now`: true when it was waiting and no other
-    /// part of its proposal is being sent (its parts go out one after the other), and it is now
-    /// `sending`, for the caller alone to send. One statement, so two senders cannot both get it.
-    pub async fn claim(&self, org: &str, id: &str, now: i64) -> worker::Result<bool> {
+    /// Claims `org`'s schedule `id` for sending at `now` as the account `account`
+    /// ("linkedin-jane"), which it records: true when it was waiting and no other part of its
+    /// proposal is being sent (its parts go out one after the other), and it is now `sending`,
+    /// for the caller alone to send. One statement, so two senders cannot both get it.
+    pub async fn claim(
+        &self,
+        org: &str,
+        id: &str,
+        account: &str,
+        now: i64,
+    ) -> worker::Result<bool> {
         let result = self
             .db
             .statement(
-                "UPDATE schedules SET status = 'sending', updated_at = ?3
+                "UPDATE schedules SET status = 'sending', account = ?4, updated_at = ?3
                  WHERE org_id = ?1 AND id = ?2 AND status = 'scheduled'
                    AND NOT EXISTS (
                        SELECT 1 FROM schedules AS busy
                        WHERE busy.proposal_id = schedules.proposal_id
                          AND busy.status = 'sending')",
-                &[D1Type::Text(org), D1Type::Text(id), ms(now)],
+                &[
+                    D1Type::Text(org),
+                    D1Type::Text(id),
+                    ms(now),
+                    D1Type::Text(account),
+                ],
             )?
             .run()
             .await?;
@@ -638,13 +650,14 @@ impl Schedules<'_> {
         Ok(orgs.into_iter().map(|waiting| waiting.org_id).collect())
     }
 
-    /// When the publisher made `member`'s engagements in `org` through Publora since `since`,
-    /// the oldest first: what LinkedIn counts toward the account's limits, which their pace's
-    /// ceiling caps (`xsocial_core::limits`). What they made by hand is not counted.
+    /// When the publisher made engagements in `org` as the account `account` ("linkedin-jane")
+    /// since `since`, the oldest first, whoever's queue each was in: what LinkedIn counts toward
+    /// the account's limits, which its pace's ceiling caps (`xsocial_core::limits`). What was made
+    /// by hand is not counted.
     pub async fn sent_since(
         &self,
         org: &str,
-        member: &str,
+        account: &str,
         since: i64,
     ) -> worker::Result<Vec<i64>> {
         #[derive(Deserialize)]
@@ -654,10 +667,12 @@ impl Schedules<'_> {
         let sent: Vec<Sent> = self
             .db
             .statement(
-                "SELECT made_at AS at FROM engagements
-                 WHERE org_id = ?1 AND member_id = ?2 AND source = 'schedule' AND made_at > ?3
-                 ORDER BY made_at",
-                &[D1Type::Text(org), D1Type::Text(member), ms(since)],
+                "SELECT engagements.made_at AS at FROM schedules
+                 JOIN engagements ON engagements.id = schedules.engagement_id
+                 WHERE schedules.org_id = ?1 AND schedules.account = ?2
+                   AND schedules.status = 'done' AND engagements.made_at > ?3
+                 ORDER BY engagements.made_at",
+                &[D1Type::Text(org), D1Type::Text(account), ms(since)],
             )?
             .all()
             .await?

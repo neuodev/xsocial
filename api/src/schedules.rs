@@ -562,16 +562,23 @@ async fn plan(
     contents: Vec<Content>,
 ) -> Result<Vec<Planned>, Refusal> {
     // The member's queue as the pacing reads it: what waits, what they made today, what the
-    // publisher sent for them in the last 24 hours, and their pace.
+    // publisher sent as their identity in the last 24 hours, and its pace (none sent, and the
+    // base pace, before they chose one).
     let zone = settings.zone();
     let today = pacing::day_of(call.now, &zone);
     let schedules = call.db.schedules();
+    let account = settings.publora_platform.as_deref();
     // The four read at once: one round trip's wait, not four.
     let (waiting, made, recent, pace) = try_join4(
         schedules.queue(org, member),
         schedules.made_since(org, member, today.start),
-        schedules.sent_since(org, member, call.now - DAY),
-        call.db.paces().get(org, member),
+        async {
+            match account {
+                Some(account) => schedules.sent_since(org, account, call.now - DAY).await,
+                None => Ok(Vec::new()),
+            }
+        },
+        call.db.paces().get_or_base(org, account),
     )
     .await?;
     let queue = Queue {

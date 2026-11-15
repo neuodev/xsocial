@@ -3134,34 +3134,80 @@ fn keeps_a_repositorys_layers_in_order_until_the_repository_goes() {
 // --- paces ---------------------------------------------------------------------------------
 
 #[test]
-fn keeps_one_pace_a_member_within_its_bounds_and_drops_it_as_they_leave() {
+fn keeps_one_pace_an_account_whoever_sends_as_it_until_its_org_goes() {
     let db = with_jane_at_acme();
-    let keep = |member: &str, stretch: i64, ceiling: Option<i64>, set_at: Option<i64>| {
+    let keep = |account: &str, stretch: i64| {
         db.execute(
-            "INSERT INTO paces (org_id, member_id, stretch, ceiling, ceiling_set_at,
+            "INSERT INTO paces (org_id, account, stretch, ceiling, ceiling_set_at,
                                 paused_until, strikes, clean, updated_at)
-             VALUES ('acme', ?1, ?2, ?3, ?4, 5, 1, 0, 1)",
-            params![member, stretch, ceiling, set_at],
+             VALUES ('acme', ?1, ?2, 16, 1, 5, 1, 0, 1)",
+            params![account, stretch],
         )
     };
 
-    assert!(keep("jane", 99, None, None).is_err(), "gaps under the base");
-    assert!(keep("jane", 801, None, None).is_err(), "gaps over ×8");
-    assert!(
-        keep("jane", 200, Some(0), Some(1)).is_err(),
-        "a ceiling of none"
-    );
-    assert!(
-        keep("jane", 200, Some(16), None).is_err(),
-        "a ceiling with no when"
-    );
-    assert!(keep("john", 200, None, None).is_err(), "not a member");
-    keep("jane", 200, Some(16), Some(1)).unwrap();
-    assert!(keep("jane", 400, None, None).is_err(), "one a member");
+    keep("linkedin-jane", 200).unwrap();
+    assert!(keep("linkedin-jane", 400).is_err(), "one an account");
+    keep("linkedin-tom", 100).unwrap();
 
     db.execute("DELETE FROM members WHERE user_id = 'jane'", [])
         .unwrap();
+    assert_eq!(count(&db, "paces"), 2, "an account's, as its sender leaves");
+    db.execute("DELETE FROM orgs WHERE id = 'acme'", [])
+        .unwrap();
     assert_eq!(count(&db, "paces"), 0);
+}
+
+#[test]
+fn moves_each_members_pace_to_their_identity_through_0059() {
+    let db = empty();
+    migrate(&db, |name| name < "0059");
+    add_user(&db, "jane", "jane@example.com").unwrap();
+    add_user(&db, "omar", "omar@example.com").unwrap();
+    add_user(&db, "sami", "sami@example.com").unwrap();
+    add_org(&db, "acme", "Acme").unwrap();
+    for member in ["jane", "omar", "sami"] {
+        add_member(&db, "acme", member, "member").unwrap();
+    }
+    // Jane and Omar both chose Jane's account before accounts had owners; Sami chose none.
+    let choose = |member: &str, platform: Option<&str>| {
+        db.execute(
+            "INSERT INTO member_settings (org_id, member_id, auto_react, auto_repost, scheduling,
+                                          advanced, publora_platform, updated_at)
+             VALUES ('acme', ?1, 0, 0, 1, 0, ?2, 5)",
+            params![member, platform],
+        )
+        .unwrap();
+    };
+    choose("jane", Some("linkedin-jane"));
+    choose("omar", Some("linkedin-jane"));
+    choose("sami", None);
+    let keep = |member: &str, stretch: i64| {
+        db.execute(
+            "INSERT INTO paces (org_id, member_id, stretch, ceiling, ceiling_set_at,
+                                paused_until, strikes, clean, updated_at)
+             VALUES ('acme', ?1, ?2, NULL, NULL, NULL, 0, 0, 1)",
+            params![member, stretch],
+        )
+        .unwrap();
+    };
+    keep("jane", 200);
+    keep("omar", 400);
+    keep("sami", 800);
+
+    migrate(&db, |name| name >= "0059");
+
+    let stretches: Vec<(String, i64)> = db
+        .prepare("SELECT account, stretch FROM paces ORDER BY account")
+        .unwrap()
+        .query_map([], |row| Ok((row.get(0)?, row.get(1)?)))
+        .unwrap()
+        .collect::<rusqlite::Result<_>>()
+        .unwrap();
+    assert_eq!(
+        stretches,
+        [("linkedin-jane".to_string(), 400)],
+        "the stricter of the two; none for an account nobody chose"
+    );
 }
 
 // --- issues --------------------------------------------------------------------------------

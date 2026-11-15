@@ -158,12 +158,13 @@ desktop.
 3. **Lead reassignment:** a lead given to another member takes its waiting engagements off
    the previous owner's account (cancelled), and its unsettled proposals back to be written.
 4. **Retries:** `attempts`, passing failures retried, for the leads' schedules first.
-5. **Advocates:** table, routes, tools, Org → Advocates.
-6. **Schedules and engagements on publications:** the rebuild, publication targets, advocate
-   senders, paces by account (docs/publora.md, §4), core's `boosting`, the Schedules screen
-   widened.
-7. **Boosts:** planned on scheduling, reactions and reposts scheduled, the composer's property,
-   the publication's Boost section, following reschedules and cancels.
+5. **Advocates:** table, routes, tools, Settings → Advocates.
+6. **Paces by account** (docs/publora.md, §4): `paces` keyed by the account, each part
+   recording the account it went out as, so whoever sends as an account shares its pace.
+7. **Boosts**, split as it goes: `schedules` and `engagements` rebuilt for publication targets
+   and advocate senders, with their first user; core's `boosting`; planned on scheduling,
+   reactions and reposts scheduled and sent; the composer's property, the publication's Boost
+   section, the Schedules screen widened; following reschedules and cancels.
 8. **Comments:** the brief's `advocate-comment`, the writer's lease, approving, editing,
    revising with the agent, the tools.
 9. **Results:** what each advocate did on the publication, and what boosted posts gained
