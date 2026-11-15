@@ -5,6 +5,7 @@ import type { ReactNode } from "react";
 export const SECTIONS = [
 	"account",
 	"org",
+	"advocates",
 	"collection",
 	"publishing",
 	"publora",

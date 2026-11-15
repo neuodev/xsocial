@@ -22,6 +22,7 @@ export const TOPICS = [
 	"refs",
 	"assets",
 	"channels",
+	"advocates",
 	"chats",
 	"knowledge",
 	"skills",
