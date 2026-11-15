@@ -169,7 +169,14 @@ pub async fn schedule(
         // rest into the queue. One the publisher took first, being due, is on its way anyway.
         for id in scheduled {
             match publisher.send(org, id, call.now).await {
-                Ok(()) | Err(NotSent::Taken | NotSent::NotSetUp) => {}
+                // A lead's part is on an activity, never a boosted post: never waits for one.
+                Ok(())
+                | Err(
+                    NotSent::Taken
+                    | NotSent::NotSetUp
+                    | NotSent::PostNotOut { .. }
+                    | NotSent::PostGone,
+                ) => {}
                 Err(NotSent::Limited { until }) => {
                     return Err(Refusal::new(429, paused_until(until, &settings.zone())));
                 }
