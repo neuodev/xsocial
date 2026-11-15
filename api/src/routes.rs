@@ -138,6 +138,10 @@
 //! POST   /v1/orgs/<org>/publora/keys/<id>/sync read one's accounts from Publora now
 //! GET    /v1/orgs/<org>/publora/accounts      its accounts, across every key (?platform=&key=)
 //! PUT    /v1/orgs/<org>/publora/accounts/<id>/owner  whose one is: the org's, a member's, or nobody's
+//! GET    /v1/orgs/<org>/advocates             its advocates, chosen from its accounts
+//! POST   /v1/orgs/<org>/advocates             choose accounts as advocates      (admins, a member their own)
+//! PUT    /v1/orgs/<org>/advocates/<id>        what one commits to, who they are, paused (admins, a member their own)
+//! DELETE /v1/orgs/<org>/advocates/<id>        remove one                        (admins, a member their own)
 //!
 //! GET    /v1/orgs/<org>/channels              its channels, read from Publora
 //! GET    /v1/orgs/<org>/channels/<id>/stats   one's followers and totals, read from Publora
@@ -692,6 +696,16 @@ pub enum Route<'a> {
     SetPubloraAccountOwner {
         org: &'a str,
         account: &'a str,
+    },
+    Advocates(&'a str),
+    AddAdvocates(&'a str),
+    UpdateAdvocate {
+        org: &'a str,
+        advocate: &'a str,
+    },
+    RemoveAdvocate {
+        org: &'a str,
+        advocate: &'a str,
     },
 
     Channels(&'a str),
@@ -1479,6 +1493,14 @@ pub fn route<'a>(method: &Method, path: &'a str) -> Routed<'a> {
         ["v1", "orgs", org, "publora", "accounts", account, "owner"] => {
             to(&[(Method::Put, Route::SetPubloraAccountOwner { org, account })])
         }
+        ["v1", "orgs", org, "advocates"] => to(&[
+            (Method::Get, Route::Advocates(org)),
+            (Method::Post, Route::AddAdvocates(org)),
+        ]),
+        ["v1", "orgs", org, "advocates", advocate] => to(&[
+            (Method::Put, Route::UpdateAdvocate { org, advocate }),
+            (Method::Delete, Route::RemoveAdvocate { org, advocate }),
+        ]),
 
         ["v1", "orgs", org, "channels"] => to(&[(Method::Get, Route::Channels(org))]),
         ["v1", "orgs", org, "channels", channel, "stats"] => {
@@ -3217,6 +3239,28 @@ mod tests {
                 Route::SetPubloraAccountOwner {
                     org: "o",
                     account: "a",
+                },
+            ),
+            (Method::Get, "/v1/orgs/o/advocates", Route::Advocates("o")),
+            (
+                Method::Post,
+                "/v1/orgs/o/advocates",
+                Route::AddAdvocates("o"),
+            ),
+            (
+                Method::Put,
+                "/v1/orgs/o/advocates/a",
+                Route::UpdateAdvocate {
+                    org: "o",
+                    advocate: "a",
+                },
+            ),
+            (
+                Method::Delete,
+                "/v1/orgs/o/advocates/a",
+                Route::RemoveAdvocate {
+                    org: "o",
+                    advocate: "a",
                 },
             ),
             (Method::Get, "/v1/orgs/o/channels", Route::Channels("o")),

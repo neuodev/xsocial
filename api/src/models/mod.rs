@@ -9,6 +9,7 @@
 //! so a timestamp in milliseconds is bound as [`ms`], exact up to 2^53 (the year 287,396).
 
 pub mod activities;
+pub mod advocates;
 pub mod annotations;
 pub mod assets;
 pub mod blacklist;
@@ -224,6 +225,11 @@ impl Db {
     /// The org's social accounts, which its Publora keys reach.
     pub fn socials(&self) -> socials::Socials<'_> {
         socials::Socials { db: self }
+    }
+
+    /// The org's advocates, chosen from its accounts.
+    pub fn advocates(&self) -> advocates::Advocates<'_> {
+        advocates::Advocates { db: self }
     }
 
     pub fn issue_pulls(&self) -> issues::pulls::IssuePulls<'_> {
