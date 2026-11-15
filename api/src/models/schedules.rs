@@ -1060,6 +1060,9 @@ pub struct BoostPart {
     pub account: Option<String>,
     /// Why sending it failed.
     pub error: Option<String>,
+    /// How many times sending it failed in passing (0057): the publisher's alone.
+    #[serde(skip_serializing)]
+    pub attempts: u32,
     pub created_at: i64,
     pub updated_at: i64,
 }
@@ -1079,6 +1082,7 @@ struct BoostPartRow {
     status: Status,
     account: Option<String>,
     error: Option<String>,
+    attempts: u32,
     created_at: i64,
     updated_at: i64,
 }
@@ -1099,10 +1103,23 @@ impl BoostPartRow {
             status: self.status,
             account: self.account,
             error: self.error,
+            attempts: self.attempts,
             created_at: self.created_at,
             updated_at: self.updated_at,
         })
     }
+}
+
+/// The columns of a [`BoostPartRow`], as its fields are named.
+const BOOST_PART: &str = "id, advocate_id AS advocateId, publication_id AS publicationId,
+    channel, part, reaction, text, due_at AS dueAt, status, account, error, attempts,
+    created_at AS createdAt, updated_at AS updatedAt";
+
+/// A claimed part put back in the queue: which, when it is due again, and when it was put back.
+pub struct Requeue<'a> {
+    pub id: &'a str,
+    pub due_at: i64,
+    pub now: i64,
 }
 
 /// A part to plan in a boost, its id and time made by the caller.
@@ -1187,18 +1204,148 @@ impl Schedules<'_> {
         let rows: Vec<BoostPartRow> = self
             .db
             .statement(
-                "SELECT id, advocate_id AS advocateId, publication_id AS publicationId, channel,
-                        part, reaction, text, due_at AS dueAt, status, account, error,
-                        created_at AS createdAt, updated_at AS updatedAt
-                 FROM schedules
-                 WHERE org_id = ?1 AND publication_id = ?2
-                 ORDER BY channel, due_at, created_at, id",
+                &format!(
+                    "SELECT {BOOST_PART} FROM schedules
+                     WHERE org_id = ?1 AND publication_id = ?2
+                     ORDER BY channel, due_at, created_at, id"
+                ),
                 &[D1Type::Text(org), D1Type::Text(publication)],
             )?
             .all()
             .await?
             .results()?;
         rows.into_iter().map(BoostPartRow::boost_part).collect()
+    }
+
+    /// `org`'s boost part `id`, whoever's: for the publisher. `None` for none, or a lead's part.
+    pub async fn find_boost_part(&self, org: &str, id: &str) -> worker::Result<Option<BoostPart>> {
+        let row: Option<BoostPartRow> = self
+            .db
+            .statement(
+                &format!(
+                    "SELECT {BOOST_PART} FROM schedules
+                     WHERE org_id = ?1 AND id = ?2 AND publication_id IS NOT NULL"
+                ),
+                &[D1Type::Text(org), D1Type::Text(id)],
+            )?
+            .first(None)
+            .await?;
+        row.map(BoostPartRow::boost_part).transpose()
+    }
+
+    /// The advocates of `org` with a boost part waiting that is due by `now`.
+    pub async fn due_advocates(&self, org: &str, now: i64) -> worker::Result<Vec<String>> {
+        #[derive(Deserialize)]
+        struct DueAdvocate {
+            advocate: String,
+        }
+        let due_advocates: Vec<DueAdvocate> = self
+            .db
+            .statement(
+                "SELECT DISTINCT advocate_id AS advocate FROM schedules
+                 WHERE org_id = ?1 AND status = 'scheduled' AND due_at <= ?2
+                   AND advocate_id IS NOT NULL",
+                &[D1Type::Text(org), ms(now)],
+            )?
+            .all()
+            .await?
+            .results()?;
+        Ok(due_advocates
+            .into_iter()
+            .map(|due_advocate| due_advocate.advocate)
+            .collect())
+    }
+
+    /// `advocate`'s boost part in `org` to send next: the waiting one due earliest by `now`;
+    /// `None` when nothing is due yet.
+    pub async fn next_due_boost_part(
+        &self,
+        org: &str,
+        advocate: &str,
+        now: i64,
+    ) -> worker::Result<Option<BoostPart>> {
+        let row: Option<BoostPartRow> = self
+            .db
+            .statement(
+                &format!(
+                    "SELECT {BOOST_PART} FROM schedules
+                     WHERE org_id = ?1 AND advocate_id = ?2 AND status = 'scheduled'
+                       AND due_at <= ?3
+                     ORDER BY due_at, created_at, id
+                     LIMIT 1"
+                ),
+                &[D1Type::Text(org), D1Type::Text(advocate), ms(now)],
+            )?
+            .first(None)
+            .await?;
+        row.map(BoostPartRow::boost_part).transpose()
+    }
+
+    /// `advocate`'s boost parts in `org` waiting to go out, in the order they go, as
+    /// `(id, due_at)`: what a limit on their account re-times, as [`Schedules::waiting`] a
+    /// member's.
+    pub async fn waiting_for_advocate(
+        &self,
+        org: &str,
+        advocate: &str,
+    ) -> worker::Result<Vec<(String, i64)>> {
+        #[derive(Deserialize)]
+        #[serde(rename_all = "camelCase")]
+        struct Waiting {
+            id: String,
+            due_at: i64,
+        }
+        let waiting: Vec<Waiting> = self
+            .db
+            .statement(
+                "SELECT id, due_at AS dueAt FROM schedules
+                 WHERE org_id = ?1 AND advocate_id = ?2 AND status = 'scheduled'
+                 ORDER BY due_at, created_at, id",
+                &[D1Type::Text(org), D1Type::Text(advocate)],
+            )?
+            .all()
+            .await?
+            .results()?;
+        Ok(waiting
+            .into_iter()
+            .map(|waiting| (waiting.id, waiting.due_at))
+            .collect())
+    }
+
+    /// Puts `org`'s claimed part `requeue.id` back in the queue, due at `requeue.due_at`, its
+    /// attempts as they were: its post was not out yet, to be looked for again then. False when
+    /// it was no longer being sent.
+    pub async fn requeue(&self, org: &str, requeue: &Requeue<'_>) -> worker::Result<bool> {
+        let result = self
+            .db
+            .statement(
+                "UPDATE schedules SET status = 'scheduled', due_at = ?3, updated_at = ?4
+                 WHERE org_id = ?1 AND id = ?2 AND status = 'sending'",
+                &[
+                    D1Type::Text(org),
+                    D1Type::Text(requeue.id),
+                    ms(requeue.due_at),
+                    ms(requeue.now),
+                ],
+            )?
+            .run()
+            .await?;
+        Ok(changes(&result)? == 1)
+    }
+
+    /// Cancels at `now` `org`'s claimed part `id`: its post is gone, so it goes nowhere. False
+    /// when it was no longer being sent.
+    pub async fn cancel_claimed(&self, org: &str, id: &str, now: i64) -> worker::Result<bool> {
+        let result = self
+            .db
+            .statement(
+                "UPDATE schedules SET status = 'cancelled', updated_at = ?3
+                 WHERE org_id = ?1 AND id = ?2 AND status = 'sending'",
+                &[D1Type::Text(org), D1Type::Text(id), ms(now)],
+            )?
+            .run()
+            .await?;
+        Ok(changes(&result)? == 1)
     }
 
     /// Moves every waiting part of the boost `boost_shift` names, in `org`, as the publication

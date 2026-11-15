@@ -101,6 +101,19 @@ pub struct Made<'a> {
     pub now: i64,
 }
 
+/// An engagement the publisher made as an advocate on a channel's post of a publication
+/// (migrations/0061_boosted_engagements.sql), to record: its id, whose, on which post, what, as
+/// which post or comment on LinkedIn (none for a reaction), and when.
+pub struct MadeOnPost<'a> {
+    pub id: &'a str,
+    pub advocate: &'a str,
+    pub publication: &'a str,
+    pub channel: &'a str,
+    pub content: &'a Content,
+    pub linkedin_urn: Option<&'a str>,
+    pub made_at: i64,
+}
+
 /// The engagements of `result`, the answer to [`Engagements::on_activities_statement`].
 pub fn on_activities_from(result: &D1Result) -> worker::Result<Vec<Engagement>> {
     let rows: Vec<Row> = result.results()?;
@@ -279,6 +292,36 @@ impl Engagements<'_> {
                 D1Type::Text(made.source.as_str()),
                 ms(made.made_at),
                 ms(made.now),
+            ],
+        )
+    }
+
+    /// Records `made_on_post` in `org`, made by the publisher: an advocate's engagement on a
+    /// channel's post of a publication, unless their reaction stands there or they reposted it
+    /// already (the table's unique indexes). For the caller's batch, before the schedule's
+    /// `finish`, which tells which.
+    pub fn record_on_post(
+        &self,
+        org: &str,
+        made_on_post: &MadeOnPost<'_>,
+    ) -> worker::Result<D1PreparedStatement> {
+        let part = made_on_post.content.part();
+        self.db.statement(
+            "INSERT INTO engagements (id, org_id, advocate_id, publication_id, channel, part,
+                                      reaction, text, linkedin_urn, source, made_at, created_at)
+             VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9, 'schedule', ?10, ?10)
+             ON CONFLICT DO NOTHING",
+            &[
+                D1Type::Text(made_on_post.id),
+                D1Type::Text(org),
+                D1Type::Text(made_on_post.advocate),
+                D1Type::Text(made_on_post.publication),
+                D1Type::Text(made_on_post.channel),
+                D1Type::Text(part.as_str()),
+                optional(made_on_post.content.reaction().map(Reaction::as_str)),
+                optional(made_on_post.content.text()),
+                optional(made_on_post.linkedin_urn),
+                ms(made_on_post.made_at),
             ],
         )
     }

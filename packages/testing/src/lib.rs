@@ -193,6 +193,29 @@ impl Api {
         &self.base
     }
 
+    /// Runs `sql` on the API's own local D1 while it serves, as `wrangler d1 execute` does: for
+    /// what no route can arrange and no test can wait for, such as a boost's part due in 5
+    /// minutes made due now (the Worker's clock is not a test's to move). A change the API should
+    /// act on (its publisher's alarm) still needs a call after it, as any write re-arms it.
+    pub fn execute_sql(&self, sql: &str) {
+        let crate_folder = Path::new(env!("CARGO_MANIFEST_DIR")).join("../../api");
+        let persist = self.folder.join("state");
+        wrangler(
+            &crate_folder,
+            &[
+                "d1",
+                "execute",
+                "xsocial",
+                "--local",
+                "--yes",
+                "--persist-to",
+                persist.to_str().expect("the folder's path is text"),
+                "--command",
+                sql,
+            ],
+        );
+    }
+
     /// Calls `method path`, from `ip`, signed in with `token` if given, with `body` as JSON if
     /// given.
     pub fn call(

@@ -1,7 +1,13 @@
-//! Boosts (src/boosts.rs), over HTTP on the real build (packages/testing), against the stand-in
-//! Publora (packages/testing/src/publora.rs): a publication scheduled plans its advocates' parts
-//! on each of its LinkedIn posts, the org's or a member's own; they move as it is rescheduled,
-//! and are cancelled as it goes back to a draft or is deleted.
+//! Boosts (src/boosts.rs, src/publisher/boosting.rs), over HTTP on the real build
+//! (packages/testing), against the stand-in Publora (packages/testing/src/publora.rs): a
+//! publication scheduled plans its advocates' parts on each of its LinkedIn posts, the org's or a
+//! member's own; they move as it is rescheduled, and are cancelled as it goes back to a draft or
+//! is deleted; due, each goes out as its advocate's account on the post, or waits for a post not
+//! out yet.
+//!
+//! A part falls due 5 minutes or more after its post, which no test waits for: a test makes it
+//! due now in the API's D1 (`execute_sql`), then nudges the org with a write, which re-arms its
+//! publisher.
 //!
 //! The stand-in reaches Jane on LinkedIn and X with every key, and Tom too with a key holding
 //! "agency". Each test makes its own people and orgs (packages/testing/src/people.rs), and its
@@ -12,11 +18,17 @@ use xsocial_testing::{self as support, tests};
 use reqwest::StatusCode;
 use serde_json::{Value, json};
 
+use std::thread;
+use std::time::{Duration, Instant};
+
 use support::people::{Person, Test, text};
 
 const MINUTE: i64 = 60_000;
 const HOUR: i64 = 60 * MINUTE;
 const DAY: i64 = 24 * HOUR;
+
+/// How long a test waits for the publisher to act on what fell due.
+const SENT_WITHIN: Duration = Duration::from_secs(30);
 
 /// Now, in milliseconds since the epoch.
 fn now() -> i64 {
@@ -224,6 +236,130 @@ fn plans_moves_and_cancels_a_publications_boost(test: &Test) {
     );
 }
 
+/// Makes every waiting part of `org`'s publication `publication`'s boost due now, then nudges the
+/// org with a write (Jane's advocate's `about`), which re-arms its publisher.
+fn make_boost_due_now(test: &Test, jane: &Person, org: &str, publication: &str) {
+    test.api.execute_sql(&format!(
+        "UPDATE schedules SET due_at = 0
+         WHERE org_id = '{org}' AND publication_id = '{publication}' AND status = 'scheduled'"
+    ));
+    let advocates =
+        test.by(jane).get(&format!("/v1/orgs/{org}/advocates")).body["advocates"].clone();
+    let any_advocate = text(&advocates[0]["id"]);
+    let nudged = test.by(jane).put(
+        &format!("/v1/orgs/{org}/advocates/{any_advocate}"),
+        json!({ "about": "Nudged." }),
+    );
+    assert_eq!(nudged.status, StatusCode::OK, "{nudged:?}");
+}
+
+/// Waits until `org`'s publication `publication`'s boost holds what `settled` accepts; the boost.
+fn wait_for_boost(
+    test: &Test,
+    jane: &Person,
+    boost_path: &str,
+    settled: impl Fn(&Value) -> bool,
+) -> Value {
+    let started = Instant::now();
+    loop {
+        let boost = test.by(jane).get(boost_path).body;
+        if settled(&boost) {
+            return boost;
+        }
+        assert!(started.elapsed() < SENT_WITHIN, "still {boost}");
+        thread::sleep(Duration::from_millis(250));
+    }
+}
+
+/// Published now, a publication on Jane's LinkedIn post plans Tom's like (he opted out of
+/// reposts; Jane never engages on her own post); due, it goes out as Tom's account, through the
+/// org's key reaching it, on the post Publora made: a like on `urn:li:share:…`, the part done.
+fn sends_an_advocates_part_on_the_post_as_their_account(test: &Test) {
+    let key = "sk_pub_agency_boost_sends";
+    let (jane, org, _) = acme_with_advocates(test, key);
+    let publications = format!("/v1/orgs/{org}/publications");
+    let drafted = test.by(&jane).post(
+        &publications,
+        json!({ "content": "We shipped the routing change.", "channels": ["linkedin-jane"] }),
+    );
+    let id = text(&drafted.body["id"]);
+    let published = test
+        .by(&jane)
+        .post(&format!("{publications}/{id}/publish"), json!({}));
+    assert_eq!(published.status, StatusCode::OK, "{published:?}");
+    let boost_path = format!("{publications}/{id}/boost");
+
+    make_boost_due_now(test, &jane, &org, &id);
+    let boost = wait_for_boost(test, &jane, &boost_path, |boost| {
+        boost["parts"][0]["status"] == "done"
+    });
+
+    let tom_like = &boost["parts"][0];
+    assert_eq!(tom_like["part"], "reaction", "{boost}");
+    assert_eq!(tom_like["account"], "linkedin-tom");
+    let reactions: Vec<_> = test
+        .api
+        .publora
+        .sent_with(key)
+        .into_iter()
+        .filter(|sent| sent.path.contains("linkedin-reactions"))
+        .collect();
+    assert_eq!(reactions.len(), 1, "{reactions:?}");
+    assert_eq!(reactions[0].body["platformId"], "linkedin-tom");
+    assert_eq!(reactions[0].body["reactionType"], "LIKE");
+    assert!(
+        text(&reactions[0].body["postedId"]).starts_with("urn:li:share:"),
+        "{reactions:?}"
+    );
+}
+
+/// Scheduled for tomorrow, a publication's post is not out yet when its part is made due now:
+/// the part waits, due again 5 minutes on, and nothing reaches Publora.
+fn waits_for_a_post_not_out_yet(test: &Test) {
+    let key = "sk_pub_agency_boost_waits";
+    let (jane, org, _) = acme_with_advocates(test, key);
+    let publications = format!("/v1/orgs/{org}/publications");
+    let drafted = test.by(&jane).post(
+        &publications,
+        json!({ "content": "We shipped the routing change.", "channels": ["linkedin-jane"] }),
+    );
+    let id = text(&drafted.body["id"]);
+    let scheduled = test.by(&jane).post(
+        &format!("{publications}/{id}/schedule"),
+        json!({ "at": now() + DAY }),
+    );
+    assert_eq!(scheduled.status, StatusCode::OK, "{scheduled:?}");
+    let boost_path = format!("{publications}/{id}/boost");
+
+    let looked_at = now();
+    make_boost_due_now(test, &jane, &org, &id);
+    let boost = wait_for_boost(test, &jane, &boost_path, |boost| {
+        boost["parts"][0]["dueAt"].as_i64() > Some(0)
+    });
+
+    let tom_like = &boost["parts"][0];
+    assert_eq!(tom_like["status"], "scheduled", "{boost}");
+    assert!(
+        tom_like["dueAt"].as_i64() >= Some(looked_at + 5 * MINUTE),
+        "{boost}"
+    );
+    let reactions = test
+        .api
+        .publora
+        .sent_with(key)
+        .into_iter()
+        .filter(|sent| sent.path.contains("linkedin-reactions"))
+        .count();
+    assert_eq!(reactions, 0);
+}
+
 fn main() {
-    support::people::run(37, &tests![plans_moves_and_cancels_a_publications_boost]);
+    support::people::run(
+        37,
+        &tests![
+            plans_moves_and_cancels_a_publications_boost,
+            sends_an_advocates_part_on_the_post_as_their_account,
+            waits_for_a_post_not_out_yet,
+        ],
+    );
 }
