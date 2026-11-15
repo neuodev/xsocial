@@ -115,6 +115,7 @@ export { SidePeek } from "@/peek";
 export { Pill } from "@/pill";
 export { Popover } from "@/popover";
 export { countsLine, PostCard, type ShownPost } from "@/post";
+export { type Presence, usePresence } from "@/presence";
 export { type Choice, Property, type PropertyLook, PropertySet } from "@/property";
 export { REACTION_LOOKS, ReactionPicker } from "@/reaction";
 export { onRetry, retryFailed } from "@/retry";

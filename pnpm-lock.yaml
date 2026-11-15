@@ -44,6 +44,9 @@ importers:
       '@xsocial/common':
         specifier: workspace:*
         version: link:../packages/common
+      '@xsocial/panel':
+        specifier: workspace:*
+        version: link:../packages/panel
       '@xsocial/ui':
         specifier: workspace:*
         version: link:../packages/ui

@@ -69,6 +69,7 @@ import {
 	type ScheduleId,
 	SchedulePageSchema,
 	type ScheduleStatus,
+	type Seen,
 	type SessionId,
 	SessionIdSchema,
 	type Strategy,
@@ -2045,13 +2046,14 @@ const InvitedSchema = z.strictObject({
 export type Invited = z.infer<typeof InvitedSchema>;
 
 /**
- * What the Browser screen's bar shows (src-tauri/src/browser/handle.rs, `Navigation`): the
- * page's address (null before the first page has one), whether there is a page to go back and
- * forward to, and whether one is loading. Answered by `showBrowser`, and told as it changes
- * (`browser-changed`).
+ * What the Browser screen's bar and panel show (src-tauri/src/browser/handle.rs, `Navigation`):
+ * the page's address and title (each null before the first page has one), whether there is a
+ * page to go back and forward to, and whether one is loading. Answered by `showBrowser`, and
+ * told as it changes (`browser-changed`).
  */
 export const BrowserNavigationSchema = z.strictObject({
 	address: z.string().nullable(),
+	title: z.string().nullable(),
 	back: z.boolean(),
 	forward: z.boolean(),
 	loading: z.boolean(),
@@ -2138,6 +2140,13 @@ export const api = {
 	countLeads: (query: { search: string; owner: string | null }) =>
 		call(LeadCountsSchema, "count_leads", { query }),
 	addLeads: (text: string) => call(AddedSchema, "add_leads", { text }),
+	/** The lead of a profile, on the list or archived; null for neither (the Browser screen's panel). */
+	findLead: (profile: string) => call(LeadSchema.nullable(), "find_lead", { profile }),
+	/**
+	 * Adds profiles with what their pages showed; refused when every one is on the blocklist (the
+	 * Browser screen's panel adds the one open).
+	 */
+	addSeenLeads: (people: Seen[]) => call(AddedSchema, "add_seen_leads", { people }),
 	removeLead: (id: LeadId) => call(z.boolean(), "remove_lead", { id }),
 	// How many of the leads were removed (deleted), on the list or archived.
 	removeLeads: (ids: LeadId[]) => call(z.int(), "remove_leads", { ids }),
@@ -2225,6 +2234,8 @@ export const api = {
 		return { items: page.companies, next: page.next, total: page.total };
 	},
 	company: (id: CompanyId) => call(CompanySchema, "company", { id }),
+	/** The company followed at a page (any of its pages); null for none (the Browser screen's panel). */
+	findCompany: (page: string) => call(CompanySchema.nullable(), "find_company", { page }),
 	/** Followed at once; looked up on HarvestAPI behind it (its `lookedUpAt` null meanwhile). */
 	followCompany: (company: NewCompany) => call(FollowedSchema, "follow_company", { company }),
 	/** Asks HarvestAPI again, waiting for its answer (billed to the org's Apify account). */
@@ -2655,6 +2666,8 @@ export const api = {
 	// null keeps them all.
 	review: (importance: Importance | null, from: string | null) =>
 		call(CardPageSchema, "review", { importance, from }),
+	/** How many activities wait for review, in all and at each level (the Browser screen's panel). */
+	countToReview: () => call(ToReviewSchema, "count_to_review"),
 	// Schedules the engagement the user chose for an activity, paced in the queue, or sent at once
 	// with `now`.
 	scheduleEngagement: (request: { activityId: ActivityId; engage: Engage; now: boolean }) =>

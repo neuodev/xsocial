@@ -94,7 +94,7 @@ export function Employers({ lead }: { lead: Lead }) {
 		icon: <Avatar label={companyName(company)} url={company.logoUrl} size="xs" shape="square" />,
 	}));
 	return (
-		<section aria-label="Their companies" className="flex flex-col gap-1">
+		<section aria-label="Their companies" className="flex flex-col items-start gap-1">
 			<h2 className="text-label-sm text-ink">Companies</h2>
 			<PropertySet
 				aria-label="Companies"

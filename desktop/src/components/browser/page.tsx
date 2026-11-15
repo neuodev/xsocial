@@ -3,19 +3,21 @@ import { useState } from "react";
 
 import { type BrowserNavigation, toastFailure } from "@/api";
 import { BrowserBar } from "@/components/browser/bar";
+import { BrowserPanel, usePanelOpen } from "@/components/browser/panel";
 import { type BrowserState, useBrowserOver } from "@/components/browser/view";
 import { useHeld } from "@/hooks/optimistic/held";
 
 /**
- * The Browser screen: the web (LinkedIn first), browsed in the app, by hand. Its controls sit in the panel's top
- * bar (bar.tsx); the whole panel under it is the browser itself (a system webview the app lays
- * over it, src-tauri/src/browser/) while the screen shows. It opens on the last page open,
- * LinkedIn's feed the first time.
+ * The Browser screen: the web (LinkedIn first), browsed in the app, by hand. Its controls sit in
+ * the panel's top bar (bar.tsx); under it, the browser itself (a system webview the app lays over
+ * its place, src-tauri/src/browser/) while the screen shows, and at its right the Xsocial panel,
+ * the extension's side panel's views (panel.tsx). It opens on the last page open, LinkedIn's feed
+ * the first time.
  *
- *   Browser › www.linkedin.com/feed/                         (←) (→) (↻)  (↗)
- *   ┌───────────────────────────────────────────────────────────────────────┐
- *   │ the site                                                              │
- *   └───────────────────────────────────────────────────────────────────────┘
+ *   Browser          [ www.linkedin.com/feed/        ◌ ]          (←) (→) (↻)  (↗)
+ *   ┌──────────────────────────────────────────────┬────────────────────────┐
+ *   │ the site                                     │ [This page] To review  │
+ *   └──────────────────────────────────────────────┴────────────────────────┘
  *
  * What shows under the browser is seen only before it opens (a skeleton) or when it couldn't
  * (why). A navigation shows as a load at once, held until the page's own load is told (`useHeld`);
@@ -25,6 +27,7 @@ export function BrowserPage() {
 	const [panel, setPanel] = useState<HTMLElement | null>(null);
 	const browser = useBrowserOver(panel);
 	const [navigation, holdNavigation, dropNavigation] = useHeld(navigationOf(browser));
+	const [panelOpen, togglePanel] = usePanelOpen();
 
 	async function navigate(command: Promise<unknown>) {
 		if (navigation !== null) holdNavigation({ ...navigation, loading: true });
@@ -33,9 +36,16 @@ export function BrowserPage() {
 	}
 
 	return (
-		<div ref={setPanel} className="h-full">
-			<BrowserBar navigation={navigation} onNavigate={(command) => void navigate(command)} />
-			<UnderBrowser browser={browser} />
+		<div className="flex h-full">
+			<div ref={setPanel} className="min-w-0 flex-1">
+				<BrowserBar
+					navigation={navigation}
+					onNavigate={(command) => void navigate(command)}
+					panel={{ open: panelOpen, toggle: togglePanel }}
+				/>
+				<UnderBrowser browser={browser} />
+			</div>
+			<BrowserPanel open={panelOpen} navigation={navigation} />
 		</div>
 	);
 }

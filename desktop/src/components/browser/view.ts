@@ -3,7 +3,7 @@ import { safe } from "@xsocial/common";
 import { useEffect, useState } from "react";
 
 import { api, type BrowserNavigation, BrowserNavigationSchema, type PanelArea } from "@/api";
-import { useOverlayOpen } from "@/components/browser/overlay";
+import { useOverlayOver } from "@/components/browser/overlay";
 
 /** The event the browser tells what its bar shows on, as each page loads (browser/handle.rs). */
 const BROWSER_CHANGED = "browser-changed";
@@ -20,12 +20,12 @@ export type BrowserState =
 /**
  * Lays the browser (src-tauri/src/browser/) over `panel`, the Browser screen's panel, while it
  * shows: at the panel's place each time it resizes (the window resized, the sidebar collapsed, the
- * agent's panel docked beside it), hidden while an overlay is open (overlay.ts) and as the page
+ * agent's panel docked beside it), hidden while an overlay covers it (overlay.ts) and as the page
  * leaves. Answers where the browser stands, told as each page loads.
  */
 export function useBrowserOver(panel: HTMLElement | null): BrowserState {
 	const [browser, setBrowser] = useState<BrowserState>({ state: "opening" });
-	const overlayOpen = useOverlayOpen();
+	const overlayOver = useOverlayOver(panel);
 
 	/** What the toolbar shows, as each page loads; what isn't one (a newer app's) is left out. */
 	useEffect(() => {
@@ -40,11 +40,11 @@ export function useBrowserOver(panel: HTMLElement | null): BrowserState {
 
 	/**
 	 * Shown over the panel each time it resizes (the first time as it is watched), and hidden as
-	 * the panel goes or an overlay opens. A show answered after that hides it again, as the hide
+	 * the panel goes or an overlay opens over it. A show answered after that hides it again, as the hide
 	 * may have reached the app before it.
 	 */
 	useEffect(() => {
-		if (panel === null || overlayOpen) return;
+		if (panel === null || overlayOver) return;
 		const watchedPanel = panel;
 		let showing = true;
 		async function showOverPanel() {
@@ -63,7 +63,7 @@ export function useBrowserOver(panel: HTMLElement | null): BrowserState {
 			resizes.disconnect();
 			void safe(api.hideBrowser());
 		};
-	}, [panel, overlayOpen]);
+	}, [panel, overlayOver]);
 
 	return browser;
 }
