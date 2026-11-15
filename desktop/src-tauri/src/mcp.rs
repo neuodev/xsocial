@@ -68,7 +68,7 @@ use crate::page::{self, Page, Within};
 use crate::profile::Profile;
 use crate::research::{Plan, Researched, Within as Period};
 use crate::search;
-use crate::state::bulk::{Activities, Bulk, Schedules};
+use crate::state::bulk::{Activities, Bulk, Many, Schedules};
 use crate::state::references::ReferencePage;
 use crate::state::{
     ActivityCard, Added, Analytics, AppState, BlockedAdded, CardPage, ChatView, CheckPage, Engage,
@@ -2547,12 +2547,12 @@ impl Server {
     }
 
     #[tool(
-        description = "Settles many lead activities at once, as settle_activity does one: those waiting for review at one importance (or all of them), or those named by id; each leaves the review, and what is still scheduled for it goes out all the same. At most 100 per call: `remaining` says how many more there are, to call again for. Returns the ids `done` and those `skipped` with why. Only when the user asks."
+        description = "Settles many lead activities at once, as settle_activity does one: those waiting for review at one importance (or all of them), or those named by id (on any shelf); each leaves the review, and what is still scheduled for it goes out all the same. All of them in one call, however many (thousands included): never call it again for the same ones. Returns how many were settled (`done`, a count) and, of those named by id, those `skipped` with why. Only when the user asks."
     )]
     async fn settle_activities(
         &self,
         Parameters(args): Parameters<ActivitiesArgs>,
-    ) -> Result<Json<Bulk>, String> {
+    ) -> Result<Json<Many>, String> {
         self.state
             .settle_activities(&args.activities)
             .await
