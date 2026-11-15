@@ -7,6 +7,8 @@ import {
 	AdvocateIdSchema,
 	type AssetId,
 	AssetIdSchema,
+	type BoostPartId,
+	BoostPartIdSchema,
 	BriefSchema,
 	type ByHand,
 	CardPageSchema,
@@ -62,6 +64,7 @@ import {
 	PubloraAccountIdSchema,
 	type PubloraKeyId,
 	PubloraKeyIdSchema,
+	REACTIONS,
 	type ReferableKind,
 	ReferencePageSchema,
 	type RefId,
@@ -73,6 +76,7 @@ import {
 	type RunId,
 	RunIdSchema,
 	type Said,
+	SCHEDULE_STATUSES,
 	type ScheduleId,
 	SchedulePageSchema,
 	type ScheduleStatus,
@@ -735,6 +739,37 @@ export const AdvocateSchema = z.strictObject({
 });
 
 export type Advocate = z.infer<typeof AdvocateSchema>;
+
+/** A boost part's fields beside what it sends (`BoostPart` in src-tauri/src/models/boosts.rs). */
+const boostPartFields = {
+	id: BoostPartIdSchema,
+	/** The advocate whose account sends it. */
+	advocateId: AdvocateIdSchema,
+	/** The publication and the channel whose post it engages on: "linkedin-jane". */
+	publicationId: z.string(),
+	channel: z.string(),
+	/** When it goes; for one sent, when it was due. */
+	dueAt: z.number(),
+	status: z.enum(SCHEDULE_STATUSES),
+	/** The account it went out as, once sent. */
+	account: z.string().nullable(),
+	/** Why it failed; null unless it did. */
+	error: z.string().nullable(),
+	createdAt: z.number(),
+	updatedAt: z.number(),
+};
+
+/**
+ * One part of a publication's boost: an advocate's like, repost or comment on one of its posts,
+ * what it sends beside its other fields, tagged by its part.
+ */
+export const BoostPartSchema = z.discriminatedUnion("part", [
+	z.strictObject({ ...boostPartFields, part: z.literal("reaction"), reaction: z.enum(REACTIONS) }),
+	z.strictObject({ ...boostPartFields, part: z.literal("repost") }),
+	z.strictObject({ ...boostPartFields, part: z.literal("comment"), text: z.string() }),
+]);
+
+export type BoostPart = z.infer<typeof BoostPartSchema>;
 
 /** What an advocate commits to, each a part of their engagement on the org's posts. */
 export const ADVOCATE_PARTS = ["reacts", "comments", "reposts"] as const;
@@ -2298,6 +2333,13 @@ export const api = {
 		call(AdvocateSchema, "update_advocate", update),
 	/** Removes an advocate; false when the org had none such. */
 	removeAdvocate: (id: AdvocateId) => call(z.boolean(), "remove_advocate", { id }),
+	/** A publication's boost: its advocates' parts on each LinkedIn post, finished ones too. */
+	publicationBoost: (publication: string) =>
+		call(z.array(BoostPartSchema), "publication_boost", { publication }),
+	/** Takes a waiting boost part off its post; the publication's boost then. */
+	cancelBoostPart: (id: BoostPartId) => call(z.array(BoostPartSchema), "cancel_boost_part", { id }),
+	/** Tries a failed boost part again, due now; the publication's boost then. */
+	retryBoostPart: (id: BoostPartId) => call(z.array(BoostPartSchema), "retry_boost_part", { id }),
 	// A page of ideas in a board's order, for `usePages`.
 	ideas: async (filter: IdeaFilter, from: string | null) => {
 		const page = await call(IdeaPageSchema, "ideas", { filter, from });

@@ -27,6 +27,8 @@ import { Unavailable } from "@/components/common/unavailable";
 import { Viewers } from "@/components/common/viewers";
 import { AskAgent, postReference } from "@/components/content/ask";
 import { byPlatform, PLATFORM_NAMES } from "@/components/content/channels";
+import { BoostSection } from "@/components/content/drafts/boost";
+import { loadedChannels } from "@/components/content/drafts/channels";
 import { type Checking, useChecking } from "@/components/content/drafts/checking";
 import { askedOf, EMPTY_SEED, type Seed, titleOf } from "@/components/content/drafts/draft";
 import {
@@ -204,6 +206,7 @@ function Writer({
 							previewed={previewed}
 							live={live}
 						/>
+						<ScheduledBoost saved={saved} channels={channels} />
 					</div>
 					<Properties
 						draft={draft}
@@ -330,6 +333,23 @@ function Body({
 				shared={sharedOf(live, "content")}
 			/>
 			<Limits picked={draft.written.channels.length} checking={checking} />
+		</div>
+	);
+}
+
+// Under a scheduled post's text, its advocates' boost, planned for when it goes out (boost.tsx);
+// nothing for a draft, which has none yet.
+function ScheduledBoost({
+	saved,
+	channels,
+}: {
+	saved: Publication | null;
+	channels: Loaded<Channel[]>;
+}) {
+	if (saved === null || saved.status !== "scheduled") return null;
+	return (
+		<div className="mx-auto mt-12 w-full max-w-2xl">
+			<BoostSection publication={saved.id} channels={loadedChannels(channels)} />
 		</div>
 	);
 }

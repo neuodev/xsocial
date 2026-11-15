@@ -14,6 +14,7 @@
 pub mod advocates;
 pub mod annotations;
 pub mod assets;
+pub mod boosts;
 pub mod browser;
 pub mod companies;
 pub mod content;

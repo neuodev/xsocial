@@ -551,7 +551,13 @@ async fn answer(
             publications::unschedule(org, publication, request, call).await
         }
         Route::PublicationBoost { org, publication } => {
-            boosts::get_boost(org, publication, request, call).await
+            boosts::get_boost(&boosts::BoostAt { org, publication }, request, call).await
+        }
+        Route::CancelBoostPart { org, part } => {
+            boosts::cancel_boost_part(&boosts::BoostPartAt { org, part }, request, call).await
+        }
+        Route::RetryBoostPart { org, part } => {
+            boosts::retry_boost_part(&boosts::BoostPartAt { org, part }, request, call).await
         }
         Route::PublicationMetrics { org, publication } => {
             metrics::publication(org, publication, request, call).await

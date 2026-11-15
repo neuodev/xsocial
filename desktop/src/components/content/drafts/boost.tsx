@@ -1,0 +1,199 @@
+import { Avatar, IconButton, Skeleton } from "@xsocial/ui";
+import { cva } from "class-variance-authority";
+import { RotateCw, X } from "lucide-react";
+import { startTransition, useOptimistic } from "react";
+
+import {
+	type Advocate,
+	api,
+	type BoostPart,
+	type Channel,
+	type PubloraAccount,
+	toastFailure,
+} from "@/api";
+import {
+	applyBoostChange,
+	type BoostChange,
+	describePartStanding,
+	findAdvocateAccount,
+	isPendingPart,
+	labelPart,
+	nameAdvocate,
+} from "@/components/content/drafts/boosting";
+import { nameOf } from "@/components/content/drafts/results";
+import { plural } from "@/format";
+import { type Loaded, useCommand } from "@/hooks/command";
+
+/**
+ * A publication's Boost section (docs/advocacy.md, §4 and §8), under its post: its advocates'
+ * likes, reposts and comments on each of its LinkedIn posts, a row each, with where it stands; a
+ * waiting one taken off this post (✕), a failed one tried again (↻). Each change shows at once
+ * (boosting.ts), held until the boost loads again; a refusal toasts and the reload undoes it.
+ * Nothing for a publication never boosted.
+ *
+ *   Boost · 3 parts
+ *   (TR) Tom Reed   Like     on Jane Mock     Due Sat 9:27 AM     (✕)
+ *   (JD) Jane Doe   Repost   on Tom Reed      Sent
+ *   (JD) Jane Doe   Like     on Tom Reed      Failed: Publora is down   (↻)
+ */
+export function BoostSection({
+	publication,
+	channels,
+}: {
+	/** The publication's id: Publora's post group id. */
+	publication: string;
+	/** The org's channels, to name each post's account. */
+	channels: Channel[];
+}) {
+	const [loadedParts, reloadParts] = useCommand(
+		() => api.publicationBoost(publication),
+		publication,
+		{ quiet: true },
+	);
+	const [advocates] = useCommand(api.advocates, "", { quiet: true });
+	const [accounts] = useCommand(() => api.publoraAccounts({ platform: "linkedin" }), "linkedin", {
+		quiet: true,
+	});
+	const [parts, showBoostChange] = useOptimistic(loadedParts, applyBoostChangeToLoaded);
+
+	/** Shows `change` at once, runs `command` (a refusal a toast), then holds until the reload. */
+	function changeBoost(change: BoostChange, command: () => Promise<unknown>) {
+		startTransition(async () => {
+			showBoostChange(change);
+			await toastFailure(command());
+			await reloadParts();
+		});
+	}
+
+	if (parts.state === "loading") {
+		return <Skeleton className="h-16 w-full" label="Loading the boost" />;
+	}
+	if (parts.state === "failed" || parts.data.length === 0) return null;
+	const partNames: PartNames = {
+		advocates: listLoaded(advocates),
+		accounts: listLoaded(accounts),
+		channels,
+	};
+	return (
+		<section aria-label="Boost" className="flex flex-col gap-2">
+			<h2 className="text-label-sm text-ink">
+				Boost <span className="text-faint">· {plural(parts.data.length, "part", "parts")}</span>
+			</h2>
+			<ul className="flex flex-col">
+				{parts.data.map((part) => (
+					<BoostRow key={part.id} part={part} partNames={partNames} changeBoost={changeBoost} />
+				))}
+			</ul>
+		</section>
+	);
+}
+
+/** What a row names its advocate and its post's account by: the advocates, their accounts, and
+ * the org's channels. */
+type PartNames = { advocates: Advocate[]; accounts: PubloraAccount[]; channels: Channel[] };
+
+/** The parts loaded with `change` shown on them; still loading or failed, as they are. */
+function applyBoostChangeToLoaded(
+	parts: Loaded<BoostPart[]>,
+	change: BoostChange,
+): Loaded<BoostPart[]> {
+	if (parts.state !== "ready") return parts;
+	return { state: "ready", data: applyBoostChange(parts.data, change) };
+}
+
+/** What was loaded, or none while it loads or if it could not be. */
+function listLoaded<T>(loaded: Loaded<T[]>): T[] {
+	if (loaded.state !== "ready") return [];
+	return loaded.data;
+}
+
+/** How a part's standing reads: a failure in the danger colour, one over and done greyed. */
+const standingClass = cva("shrink-0 text-body-sm", {
+	variants: {
+		status: {
+			scheduled: "text-mute",
+			sending: "text-mute",
+			done: "text-faint",
+			failed: "text-danger",
+			cancelled: "text-faint line-through",
+		},
+	},
+});
+
+/**
+ * One part, one line: its advocate's picture and name, the part, the post it is on, where it
+ * stands, and what can be done with it.
+ */
+function BoostRow({
+	part,
+	partNames,
+	changeBoost,
+}: {
+	part: BoostPart;
+	partNames: PartNames;
+	changeBoost: (change: BoostChange, command: () => Promise<unknown>) => void;
+}) {
+	const advocateAccount = findAdvocateAccount({ advocateId: part.advocateId, ...partNames });
+	const advocateName = nameAdvocate(advocateAccount);
+	return (
+		<li className="flex min-h-10 items-center gap-3 text-body-md">
+			<Avatar label={advocateName} url={findAccountPicture(advocateAccount)} size="sm" />
+			<bdi className="w-36 shrink-0 truncate text-ink">{advocateName}</bdi>
+			<span className="w-24 shrink-0 text-body-sm text-body">{labelPart(part)}</span>
+			<span className="min-w-0 flex-1 truncate text-body-sm text-faint">
+				on {nameOf(part.channel, partNames.channels)}
+			</span>
+			<span className={standingClass({ status: part.status })}>{describePartStanding(part)}</span>
+			<PartAction part={part} changeBoost={changeBoost} />
+		</li>
+	);
+}
+
+/** The advocate's picture, from their account; none without one. */
+function findAccountPicture(account: PubloraAccount | null): string | null {
+	if (account === null) return null;
+	return account.pictureUrl;
+}
+
+/**
+ * What can be done with a part: a waiting one taken off this post, a failed one tried again;
+ * nothing for one sending, over, or just retried (until it is saved).
+ */
+function PartAction({
+	part,
+	changeBoost,
+}: {
+	part: BoostPart;
+	changeBoost: (change: BoostChange, command: () => Promise<unknown>) => void;
+}) {
+	if (isPendingPart(part)) return null;
+	if (part.status === "scheduled") {
+		return (
+			<IconButton
+				label="Take off this post"
+				hint="This advocate's part won't go out on this post; their others stay."
+				size="sm"
+				icon={<X aria-hidden="true" />}
+				onClick={() =>
+					changeBoost({ kind: "cancelled", id: part.id }, () => api.cancelBoostPart(part.id))
+				}
+			/>
+		);
+	}
+	if (part.status === "failed") {
+		return (
+			<IconButton
+				label="Try again"
+				hint="Goes out again now, paced by the advocate's account."
+				size="sm"
+				icon={<RotateCw aria-hidden="true" />}
+				onClick={() =>
+					changeBoost({ kind: "retried", id: part.id, at: Date.now() }, () =>
+						api.retryBoostPart(part.id),
+					)
+				}
+			/>
+		);
+	}
+	return null;
+}

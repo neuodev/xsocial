@@ -1115,6 +1115,14 @@ const BOOST_PART: &str = "id, advocate_id AS advocateId, publication_id AS publi
     channel, part, reaction, text, due_at AS dueAt, status, account, error, attempts,
     created_at AS createdAt, updated_at AS updatedAt";
 
+/// A failed boost part tried again: the failed one's id, the new one's, and when (it is due
+/// then).
+pub struct BoostPartRetry<'a> {
+    pub failed_id: &'a str,
+    pub new_id: &'a str,
+    pub now: i64,
+}
+
 /// A claimed part put back in the queue: which, when it is due again, and when it was put back.
 pub struct Requeue<'a> {
     pub id: &'a str,
@@ -1326,6 +1334,55 @@ impl Schedules<'_> {
                     D1Type::Text(requeue.id),
                     ms(requeue.due_at),
                     ms(requeue.now),
+                ],
+            )?
+            .run()
+            .await?;
+        Ok(changes(&result)? == 1)
+    }
+
+    /// Cancels at `now` `org`'s boost part `id` still waiting: one advocate's part taken off one
+    /// post. False when it was no longer waiting, or is a lead's.
+    pub async fn cancel_boost_part(&self, org: &str, id: &str, now: i64) -> worker::Result<bool> {
+        let result = self
+            .db
+            .statement(
+                "UPDATE schedules SET status = 'cancelled', updated_at = ?3
+                 WHERE org_id = ?1 AND id = ?2 AND status = 'scheduled'
+                   AND publication_id IS NOT NULL",
+                &[D1Type::Text(org), D1Type::Text(id), ms(now)],
+            )?
+            .run()
+            .await?;
+        Ok(changes(&result)? == 1)
+    }
+
+    /// Schedules again, due at `retry.now`, as `retry.new_id`, the failed boost part
+    /// `retry.failed_id` of `org`: the same advocate's same part on the same post, unless one
+    /// waits there already (the table's `schedules_boost_open`). The failed one stays, as its
+    /// record. False when it was not a failed boost part, or one waits already.
+    pub async fn retry_boost_part(
+        &self,
+        org: &str,
+        retry: &BoostPartRetry<'_>,
+    ) -> worker::Result<bool> {
+        let result = self
+            .db
+            .statement(
+                "INSERT INTO schedules (id, org_id, advocate_id, publication_id, channel, part,
+                                        reaction, text, due_at, status, created_at, updated_at)
+                 SELECT ?3, failed.org_id, failed.advocate_id, failed.publication_id,
+                        failed.channel, failed.part, failed.reaction, failed.text, ?4,
+                        'scheduled', ?4, ?4
+                 FROM schedules AS failed
+                 WHERE failed.org_id = ?1 AND failed.id = ?2 AND failed.status = 'failed'
+                   AND failed.publication_id IS NOT NULL
+                 ON CONFLICT DO NOTHING",
+                &[
+                    D1Type::Text(org),
+                    D1Type::Text(retry.failed_id),
+                    D1Type::Text(retry.new_id),
+                    ms(retry.now),
                 ],
             )?
             .run()

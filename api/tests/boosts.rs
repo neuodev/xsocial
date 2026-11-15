@@ -353,6 +353,91 @@ fn waits_for_a_post_not_out_yet(test: &Test) {
     assert_eq!(reactions, 0);
 }
 
+/// Any member takes one advocate's waiting part off a post (not twice), and tries a failed one
+/// again, due now, the failed one kept (not twice while the new one waits); a part of another
+/// org's is not found.
+fn cancels_and_retries_one_boost_part(test: &Test) {
+    let (jane, org, advocates) = acme_with_advocates(test, "sk_pub_agency_boost_parts");
+    let jane_advocate = text(&advocates["linkedin-jane"]);
+    let publications = format!("/v1/orgs/{org}/publications");
+    let drafted = test.by(&jane).post(
+        &publications,
+        json!({ "content": "We shipped the routing change.", "channels": ["linkedin-tom"] }),
+    );
+    let id = text(&drafted.body["id"]);
+    test.by(&jane).post(
+        &format!("{publications}/{id}/schedule"),
+        json!({ "at": now() + DAY }),
+    );
+    let boost = test
+        .by(&jane)
+        .get(&format!("{publications}/{id}/boost"))
+        .body;
+    // Jane's like and repost on Tom's post.
+    let part_id = |boost: &Value, part: &str| {
+        boost["parts"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .find(|boost_part| {
+                boost_part["part"] == part && boost_part["advocateId"] == jane_advocate.as_str()
+            })
+            .map(|boost_part| text(&boost_part["id"]))
+            .unwrap_or_else(|| panic!("no {part} in {boost}"))
+    };
+    let (like, repost) = (part_id(&boost, "reaction"), part_id(&boost, "repost"));
+    let part_path =
+        |part: &str, action: &str| format!("/v1/orgs/{org}/boost-parts/{part}/{action}");
+
+    let cancelled = test
+        .by(&jane)
+        .post(&part_path(&repost, "cancel"), json!({}));
+    assert_eq!(cancelled.status, StatusCode::OK, "{cancelled:?}");
+    let statuses = parts_of(&cancelled.body);
+    assert!(
+        statuses.contains(&(
+            jane_advocate.clone(),
+            "linkedin-tom".to_string(),
+            "repost".to_string(),
+            "cancelled".to_string()
+        )),
+        "{statuses:?}"
+    );
+    assert_eq!(
+        test.by(&jane)
+            .post(&part_path(&repost, "cancel"), json!({}))
+            .status,
+        StatusCode::CONFLICT
+    );
+
+    // The like failed (as the publisher would record it), then tried again: due now.
+    test.api.execute_sql(&format!(
+        "UPDATE schedules SET status = 'failed', error = 'Publora is down' WHERE id = '{like}'"
+    ));
+    let retried = test.by(&jane).post(&part_path(&like, "retry"), json!({}));
+    assert_eq!(retried.status, StatusCode::OK, "{retried:?}");
+    let likes: Vec<_> = parts_of(&retried.body)
+        .into_iter()
+        .filter(|(_, _, part, _)| part == "reaction")
+        .map(|(_, _, _, status)| status)
+        .collect();
+    assert_eq!(likes.len(), 2, "the failed one kept: {likes:?}");
+    assert!(likes.contains(&"failed".to_string()));
+    assert_eq!(
+        test.by(&jane)
+            .post(&part_path(&like, "retry"), json!({}))
+            .status,
+        StatusCode::CONFLICT,
+        "one waits on the post already"
+    );
+    assert_eq!(
+        test.by(&jane)
+            .post(&part_path("no-such-part", "cancel"), json!({}))
+            .status,
+        StatusCode::NOT_FOUND
+    );
+}
+
 fn main() {
     support::people::run(
         37,
@@ -360,6 +445,7 @@ fn main() {
             plans_moves_and_cancels_a_publications_boost,
             sends_an_advocates_part_on_the_post_as_their_account,
             waits_for_a_post_not_out_yet,
+            cancels_and_retries_one_boost_part,
         ],
     );
 }
