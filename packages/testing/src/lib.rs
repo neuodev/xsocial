@@ -23,7 +23,7 @@ pub const SECRETS_KEY: &str = "dGVzdHMtb25seS1rZXkteHNvY2lhbC1zZWNyZXRzISE=";
 
 use std::net::TcpListener;
 use std::path::{Path, PathBuf};
-use std::process::{Child, ChildStdin, Command, Stdio};
+use std::process::{Child, ChildStdin, Command, Output, Stdio};
 use std::sync::OnceLock;
 use std::sync::atomic::{AtomicU32, Ordering};
 use std::time::{Duration, Instant};
@@ -200,20 +200,29 @@ impl Api {
     pub fn execute_sql(&self, sql: &str) {
         let crate_folder = Path::new(env!("CARGO_MANIFEST_DIR")).join("../../api");
         let persist = self.folder.join("state");
-        wrangler(
-            &crate_folder,
-            &[
-                "d1",
-                "execute",
-                "xsocial",
-                "--local",
-                "--yes",
-                "--persist-to",
-                persist.to_str().expect("the folder's path is text"),
-                "--command",
-                sql,
-            ],
-        );
+        let args = [
+            "d1",
+            "execute",
+            "xsocial",
+            "--local",
+            "--yes",
+            "--persist-to",
+            persist.to_str().expect("the folder's path is text"),
+            "--command",
+            sql,
+        ];
+        // `wrangler dev` writes the same SQLite file while it serves the other tests: a write
+        // landing as it does is refused (SQLITE_BUSY) and tried again, the last try's failure
+        // failing the test.
+        for _ in 1..SQL_TRIES {
+            let output = run_wrangler(&crate_folder, &args);
+            if !is_busy(&output) {
+                assert_ran(&output, &args);
+                return;
+            }
+            thread::sleep(SQL_RETRY_GAP);
+        }
+        wrangler(&crate_folder, &args);
     }
 
     /// Calls `method path`, from `ip`, signed in with `token` if given, with `body` as JSON if
@@ -359,14 +368,37 @@ pub fn number() -> u32 {
     n
 }
 
+/// How many times [`Api::execute_sql`] tries its SQL while `wrangler dev` holds the D1 busy.
+const SQL_TRIES: u32 = 10;
+
+/// How long [`Api::execute_sql`] waits between tries: 10 tries span about 2 seconds.
+const SQL_RETRY_GAP: Duration = Duration::from_millis(200);
+
 /// Runs `wrangler <args>` to the end, failing the tests if it fails.
 fn wrangler(folder: &Path, args: &[&str]) {
-    let output = pnpm(folder)
+    let output = run_wrangler(folder, args);
+    assert_ran(&output, args);
+}
+
+/// Runs `wrangler <args>` to the end; what it wrote, and how it ended.
+fn run_wrangler(folder: &Path, args: &[&str]) -> Output {
+    pnpm(folder)
         .args(["exec", "wrangler"])
         .args(args)
         .stdin(Stdio::null())
         .output()
-        .expect("wrangler runs");
+        .expect("wrangler runs")
+}
+
+/// Whether wrangler was refused because SQLite was busy (another process writing the file).
+fn is_busy(output: &Output) -> bool {
+    let said = [&output.stdout, &output.stderr];
+    said.iter()
+        .any(|bytes| String::from_utf8_lossy(bytes).contains("SQLITE_BUSY"))
+}
+
+/// Fails the tests, showing what it wrote, unless `wrangler <args>` succeeded.
+fn assert_ran(output: &Output, args: &[&str]) {
     assert!(
         output.status.success(),
         "wrangler {} failed:\n{}{}",
