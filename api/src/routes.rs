@@ -101,6 +101,7 @@
 //! GET    /v1/orgs/<org>/feed/counts           its counts by importance (?kind=&leads=)
 //! GET    /v1/orgs/<org>/activities/<id>       one activity
 //! POST   /v1/orgs/<org>/activities/<id>/settle  settle it                     (its lead's owner)
+//! POST   /v1/orgs/<org>/activities/settle       settle one's own at once (by importance or id)
 //! POST   /v1/orgs/<org>/activities/<id>/snooze  snooze it                     (its lead's owner)
 //! POST   /v1/orgs/<org>/activities/<id>/wake    wake it                       (its lead's owner)
 //! POST   /v1/orgs/<org>/activities/<id>/archive    archive it                 (its lead's owner)
@@ -596,6 +597,7 @@ pub enum Route<'a> {
         org: &'a str,
         activity: &'a str,
     },
+    SettleMany(&'a str),
     Snooze {
         org: &'a str,
         activity: &'a str,
@@ -1351,6 +1353,9 @@ pub fn route<'a>(method: &Method, path: &'a str) -> Routed<'a> {
         ["v1", "orgs", org, "feed"] => to(&[(Method::Get, Route::Feed(org))]),
         ["v1", "orgs", org, "feed", "counts"] => to(&[(Method::Get, Route::FeedCounts(org))]),
         ["v1", "orgs", org, "activities", "cards"] => to(&[(Method::Post, Route::Cards(org))]),
+        ["v1", "orgs", org, "activities", "settle"] => {
+            to(&[(Method::Post, Route::SettleMany(org))])
+        }
         ["v1", "orgs", org, "activities", activity, "importance"] => {
             to(&[(Method::Put, Route::SetImportance { org, activity })])
         }
@@ -2492,6 +2497,11 @@ mod tests {
                     org: "o",
                     activity: "a",
                 },
+            ),
+            (
+                Method::Post,
+                "/v1/orgs/o/activities/settle",
+                Route::SettleMany("o"),
             ),
             (
                 Method::Post,

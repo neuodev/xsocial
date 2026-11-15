@@ -196,6 +196,90 @@ fn snoozes_wakes_and_settles_an_activity(test: &Test) {
     );
 }
 
+/// One request settles many of one's activities at once: those waiting of one importance, then
+/// all the rest, a snoozed one left as it is; or some by id, on any shelf, another member's and
+/// an unknown one passed over. Asked again, it settles none; more than 1,000 ids are refused.
+fn settles_many_activities_at_once(test: &Test) {
+    let (jane, org, _) = jane_collected(test);
+    let omar = test.person("omar");
+    let code = test.by(&jane).invite(&org, &test.email("omar"), "member");
+    assert_eq!(test.by(&omar).join(&code).status, StatusCode::OK);
+    let omars = test.by(&omar).add_lead(&org, "omar-k");
+    test.by(&omar).scraped(&org, &omars, &["p7"]);
+    test.by(&jane)
+        .write_all(&org, |link| link.ends_with("p1").then_some("low"));
+    test.by(&omar).write_all(&org, |_| None);
+    let settle = |by: &As, body: Value| {
+        let answer = by.post(&format!("/v1/orgs/{org}/activities/settle"), body);
+        assert_eq!(answer.status, StatusCode::OK, "{answer:?}");
+        let mut ids: Vec<String> = answer.body["ids"]
+            .as_array()
+            .expect("the ids settled")
+            .iter()
+            .map(text)
+            .collect();
+        ids.sort();
+        ids
+    };
+    let (post, comment, theirs) = (
+        test.by(&jane).activity_id(&org, "p1"),
+        test.by(&jane).activity_id(&org, "c1"),
+        test.by(&jane).activity_id(&org, "p7"),
+    );
+    let waiting = format!("/v1/orgs/{org}/review");
+
+    // The low p1 only; then the rest, all of it.
+    let low = settle(
+        &test.by(&jane),
+        json!({ "from": "review", "importance": "low" }),
+    );
+    assert_eq!(low, [post.as_str()]);
+    assert_eq!(test.by(&jane).ids(&waiting), ["c1"]);
+    let rest = settle(&test.by(&jane), json!({ "from": "review" }));
+    assert_eq!(rest, [comment.as_str()]);
+    assert!(test.by(&jane).ids(&waiting).is_empty());
+    assert!(settle(&test.by(&jane), json!({ "from": "review" })).is_empty());
+    // Omar's own review is untouched.
+    assert_eq!(test.by(&omar).ids(&waiting), ["p7"]);
+
+    // By id: Omar's snoozed p7 settles; Jane's settled one, and an unknown id, are passed over.
+    let later = 4_102_444_800_000_i64;
+    let snoozed = test.by(&omar).post(
+        &format!("/v1/orgs/{org}/activities/{theirs}/snooze"),
+        json!({ "until": later }),
+    );
+    assert_eq!(snoozed.status, StatusCode::OK, "{snoozed:?}");
+    let by_id = json!({ "from": "ids", "ids": [theirs, post, "nope"] });
+    assert!(
+        settle(&test.by(&jane), by_id.clone()).is_empty(),
+        "not hers"
+    );
+    assert_eq!(settle(&test.by(&omar), by_id), [theirs.as_str()]);
+    assert!(
+        test.by(&omar)
+            .ids(&format!("{waiting}?shelf=snoozed"))
+            .is_empty()
+    );
+
+    let too_many: Vec<String> = (0..1001).map(|n| n.to_string()).collect();
+    for refused in [
+        json!({ "from": "ids", "ids": too_many }),
+        json!({ "from": "everything" }),
+        json!({ "from": "review", "importance": "urgent" }),
+    ] {
+        assert_eq!(
+            test.by(&jane)
+                .post(
+                    &format!("/v1/orgs/{org}/activities/settle"),
+                    refused.clone()
+                )
+                .status,
+            StatusCode::BAD_REQUEST,
+            "{refused}"
+        );
+    }
+}
+
 /// Archived, an activity leaves the review (snoozed or not) for the archived shelf, staying in
 /// the feed; unarchived, it waits again; deleted, it is in no list, and none of it can be undone.
 fn archives_unarchives_and_deletes_an_activity(test: &Test) {
@@ -583,6 +667,7 @@ fn main() {
         &tests![
             lists_ones_review_most_important_first,
             snoozes_wakes_and_settles_an_activity,
+            settles_many_activities_at_once,
             archives_unarchives_and_deletes_an_activity,
             archiving_a_lead_takes_it_out_of_runs_and_the_review,
             shows_the_orgs_feed_to_every_member,

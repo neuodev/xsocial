@@ -11,6 +11,7 @@
 //! GET  /v1/orgs/<org>/review/counts?shelf=snoozed        { "high": 2, "medium": 5, "low": 1 }
 //! POST /v1/orgs/<org>/activities/<id>/snooze             { "until": 1792000000000 }
 //! POST /v1/orgs/<org>/activities/<id>/settle
+//! POST /v1/orgs/<org>/activities/settle                  { "from": "review", "importance": "low" }
 //! POST /v1/orgs/<org>/activities/<id>/archive            (on the shelf `archived`)
 //! POST /v1/orgs/<org>/activities/<id>/unarchive
 //! POST /v1/orgs/<org>/activities/<id>/remove             (deletes it)
@@ -40,7 +41,7 @@ use crate::Call;
 use crate::collection::{bundle_key, item_key};
 use crate::http::{self, Refusal};
 use crate::models;
-use crate::models::activities::{Activity, FeedAsked, Shelf};
+use crate::models::activities::{Activity, Among, FeedAsked, Settling, Shelf};
 use crate::models::engagements::Engagement;
 use crate::models::proposals::Proposal;
 use crate::models::responses::Response as ResponseMade;
@@ -56,6 +57,32 @@ const MAX_LEADS: usize = 100;
 struct Snooze {
     /// Until when, in milliseconds: a moment to come.
     until: i64,
+}
+
+/// The most activities one bulk settle names by id: 1,000 ids are some 40 KB of JSON, one bound
+/// value well within D1's limits. Settling the review by importance has no limit.
+const MAX_SETTLED_IDS: usize = 1000;
+
+/// `POST /v1/orgs/<org>/activities/settle`: which of the user's activities to settle at once.
+///
+/// ```json
+/// { "from": "review", "importance": "low" }
+/// { "from": "review" }
+/// { "from": "ids", "ids": ["a1", "a2"] }
+/// ```
+#[derive(Deserialize)]
+#[serde(tag = "from", rename_all = "kebab-case", deny_unknown_fields)]
+enum SettleAsked {
+    /// Those waiting in their review, of one importance, or all of them when none is given.
+    Review { importance: Option<Importance> },
+    /// These, by id, on any shelf.
+    Ids { ids: Vec<String> },
+}
+
+/// What a bulk settle answers: the ids it settled, in no particular order.
+#[derive(Serialize)]
+struct SettledIds {
+    ids: Vec<String>,
 }
 
 #[derive(Serialize)]
@@ -259,6 +286,50 @@ pub async fn settle(
         return Err(Refusal::new(409, "This activity is settled already."));
     }
     respond(call, &entered, org, id).await
+}
+
+/// `POST /v1/orgs/<org>/activities/settle`: settles at once the user's activities the body names
+/// ([`SettleAsked`]), in one statement however many they are, and answers the ids it settled.
+/// Only those of leads the user owns: an id of another member's, or unknown, or settled
+/// already, is passed over, not refused. A 400 for more than [`MAX_SETTLED_IDS`] ids. Settling
+/// none changes nothing, so no desktop is told.
+///
+///   { "from": "review", "importance": "low" } → 200 { "ids": ["a1", "a2", …] }
+pub async fn settle_many(
+    org: &str,
+    request: &mut Request,
+    call: &Call<'_>,
+) -> Result<Response, Refusal> {
+    let entered = orgs::enter(request, call, org).await?;
+    let body: SettleAsked = http::body(request).await?;
+    // The ids as the JSON array the query reads, set only when ids were asked: declared out
+    // here, as `Among::Ids` borrows it past the match.
+    let ids_json;
+    let among = match body {
+        SettleAsked::Review { importance } => Among::Waiting(importance),
+        SettleAsked::Ids { ids } => {
+            if ids.len() > MAX_SETTLED_IDS {
+                return Err(Refusal::bad_request(format!(
+                    "Settle at most {MAX_SETTLED_IDS} activities by id at once."
+                )));
+            }
+            ids_json = serde_json::to_string(&ids)
+                .map_err(|error| Refusal::internal(format!("the ids to settle: {error}")))?;
+            Among::Ids(&ids_json)
+        }
+    };
+    let settled = call
+        .db
+        .activities()
+        .settle_many(&Settling {
+            org,
+            owner: &entered.user,
+            among,
+            at: call.now,
+        })
+        .await?;
+    let nothing = settled.is_empty();
+    http::unchanged_if(nothing, http::json(200, &SettledIds { ids: settled })?)
 }
 
 /// `POST /v1/orgs/<org>/activities/<id>/snooze`: out of the lead's owner's review until a moment
