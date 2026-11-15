@@ -5,12 +5,16 @@
 //! [`Publisher::publish_due`], then sets itself for [`Publisher::next_wake`].
 //!
 //! Each time, for each member with a part due: if they have scheduling on and their LinkedIn
-//! connection chosen, and their pace allows it now ([`allowed_from`]: not paused after a limit,
-//! a gap after their last, room under their ceiling; `xsocial_core::limits`), and their daily
+//! connection chosen, and its pace allows it now ([`allowed_from`]: not paused after a limit,
+//! a gap after their last, room under its ceiling; `xsocial_core::limits`), and their daily
 //! limit lets the lead have it today in their time zone (`Schedules::hold_back`), the part due
 //! earliest is sent. One part per member each time: the gap keeps the next at least 10 minutes
 //! away anyway. "Post now" sends at once through [`Publisher::send`], past the queue and the
 //! gap, but never while LinkedIn has the account paused.
+//!
+//! A pace is the account's, not the member's (models/paces.rs): LinkedIn limits an account, so
+//! whoever sends as it shares its pause, its gaps and its ceiling, counted from what went out as
+//! it (`Schedules::sent_since`, by the account each part was claimed as).
 //!
 //! A part goes out in four steps:
 //!
@@ -18,7 +22,7 @@
 //! 2. where it goes is read from the Apify item of its activity (`xsocial_core::publora::target`);
 //! 3. Publora makes it on LinkedIn;
 //! 4. it is recorded as the member's engagement (source `schedule`), its schedule `done` and a
-//!    clean send counted in their pace; or, when LinkedIn limited the account (429), it goes back
+//!    clean send counted in its account's pace; or, when LinkedIn limited the account (429), it goes back
 //!    in the queue, the pace learns the limit and the member's whole queue is re-timed from the
 //!    end of the pause ([`Publisher::limited`]); or, when it failed in passing (Publora
 //!    unreachable, a timeout, its 5xx), back in the queue, tried again 5, 15 then 45 minutes
@@ -125,6 +129,14 @@ pub struct Sender {
     pub key_id: Option<String>,
 }
 
+/// A part Publora made: its schedule, the account it went out as ("linkedin-jane"), and what it
+/// made on LinkedIn, as its URN (none for a reaction).
+struct Sent<'a> {
+    schedule: &'a Schedule,
+    account: &'a str,
+    urn: Option<&'a str>,
+}
+
 /// What a member's parts go out as: their identity's Publora id ("linkedin-jane"), and the ways
 /// to send as it, in the order to try them (never empty).
 pub struct Senders {
@@ -155,10 +167,10 @@ impl From<crate::publora::Error> for Refused {
     }
 }
 
-/// The first moment from `now` on a member may send by their `pace`, given when they last acted
-/// on LinkedIn (`last`, by hand or through the publisher) and when the publisher sent for them
-/// in the last 24 hours (`recent`, oldest first): what their pace allows
-/// (`Pace::next_allowed`: after a pause, a gap after their last send, room under their ceiling),
+/// The first moment from `now` on a member may send by their account's `pace`, given when they
+/// last acted on LinkedIn (`last`, by hand or through the publisher) and when the publisher sent
+/// as the account in the last 24 hours (`recent`, oldest first): what the pace allows
+/// (`Pace::next_allowed`: after a pause, a gap after its last send, room under its ceiling),
 /// and a shortest gap after anything they did by hand too. At 12:00, with the base pace, sent at
 /// 11:40 and a like by hand at 11:55: 12:05.
 pub fn allowed_from(pace: &Pace, now: i64, last: Option<i64>, recent: &[i64]) -> i64 {
@@ -180,20 +192,20 @@ impl Publisher<'_> {
         // The part, and the account it goes out as: refused while not set up.
         let schedule = schedules.find(org, id).await?.ok_or(NotSent::Taken)?;
         let member = schedule.member_id.as_str();
-        // The ways to send as the member's identity, and the member's pace, read at once.
-        let (member_senders, pace) = try_join(
-            self.find_member_senders(org, member, now),
-            self.db.paces().get(org, member),
-        )
-        .await?;
-        let member_senders = member_senders.ok_or(NotSent::NotSetUp)?;
+        // The ways to send as the member's identity, then that account's pace.
+        let member_senders = self
+            .find_member_senders(org, member, now)
+            .await?
+            .ok_or(NotSent::NotSetUp)?;
+        let account = member_senders.platform.as_str();
+        let pace = self.db.paces().get(org, account).await?;
         // Paused (until 13:00, at 12:00): not sent, and the queue, this part in it, re-timed
         // from 13:00, so what the member sees is when it really goes.
         if let Some(until) = pace.paused_until.filter(|until| *until > now) {
-            self.retime(org, member, &pace, now).await?;
+            self.retime(org, member, account, &pace, now).await?;
             return Err(NotSent::Limited { until });
         }
-        if !schedules.claim(org, id, now).await? {
+        if !schedules.claim(org, id, account, now).await? {
             return Err(NotSent::Taken);
         }
         // Made, refused for good, limited, or no key Publora takes: each recorded as such.
@@ -203,12 +215,18 @@ impl Publisher<'_> {
         {
             Ok(urn) => {
                 // Made as Publora answered, after `now`: the clock moved while it was asked.
-                self.record(org, &schedule, urn.as_deref(), &pace, crate::now())
-                    .await?;
+                let made = Sent {
+                    schedule: &schedule,
+                    account,
+                    urn: urn.as_deref(),
+                };
+                self.record(org, &made, &pace, crate::now()).await?;
                 Ok(())
             }
             Err(Refused::Limited(wait)) => {
-                let until = self.limited(org, &schedule, &pace, wait, now).await?;
+                let until = self
+                    .limited(org, &schedule, account, &pace, wait, now)
+                    .await?;
                 Err(NotSent::Limited { until })
             }
             Err(Refused::Failed(reason)) => {
@@ -261,7 +279,7 @@ impl Publisher<'_> {
 
     /// The publisher's run at `now`: recovers what was cut short mid-send (a reaction queued
     /// again, anything else failed), then sends, for each of the org's members with a part due,
-    /// the one due earliest, if their pace allows it now. True when anything changed (sent,
+    /// the one due earliest, if their account's pace allows it now. True when anything changed (sent,
     /// failed, retried later, held back, or re-timed after a limit), for the desktops to be told.
     pub async fn publish_due(&self, org: &str, now: i64) -> worker::Result<bool> {
         let schedules = self.db.schedules();
@@ -271,18 +289,19 @@ impl Publisher<'_> {
             .await?
             > 0;
         for member in schedules.due_members(org, now).await? {
-            // A member who has not set up sending, or whose pace does not allow it yet (paused,
-            // in the gap after their last, at their ceiling), is left for a later run: both read
-            // at once. The members go one after another, each send its own.
-            let (member_settings, allowed_at) = try_join(
-                self.db.settings().member(org, &member),
-                self.allowed_for(org, &member, now),
-            )
-            .await?;
-            if !member_settings.scheduling
-                || member_settings.publora_platform.is_none()
-                || allowed_at > now
-            {
+            // A member who has not set up sending (scheduling off, no identity), or whose
+            // account's pace does not allow it yet (paused, in the gap after its last, at its
+            // ceiling), is left for a later run. The members go one after another, each send its
+            // own.
+            let member_settings = self.db.settings().member(org, &member).await?;
+            let Some(account) = member_settings
+                .publora_platform
+                .as_deref()
+                .filter(|_| member_settings.scheduling)
+            else {
+                continue;
+            };
+            if self.allowed_for(org, &member, account, now).await? > now {
                 continue;
             }
             // Parts of leads at their daily limit today, in the member's time zone, move on to
@@ -312,7 +331,7 @@ impl Publisher<'_> {
 
     /// When the publisher should run next, after `now`: the earliest of when the next part falls
     /// due, when a part being sent would be taken to be cut short, and, for each member who can
-    /// send and has a part due already, when their pace next lets them ([`allowed_from`], e.g.
+    /// send and has a part due already, when their account's pace next lets them ([`allowed_from`], e.g.
     /// 12:05 at 12:00 after one at 11:55, or 14:00 when paused until then). `None` when nothing
     /// waits. A member who cannot send (scheduling off, no connection, no key) waits for the
     /// change that lets them, which runs the publisher again.
@@ -332,16 +351,21 @@ impl Publisher<'_> {
             oldest_sending.map(|claimed| claimed + SENDING_FOR),
         ];
         // For each member who can send (scheduling on, and some key sending as their identity)
-        // and has a part overdue, when their pace next allows: every member's read at once.
+        // and has a part overdue, when their account's pace next allows: every member's read at
+        // once.
         let member_wakes = try_join_all(due_members.iter().map(|member| async move {
-            let (member_settings, member_senders, allowed) = try_join3(
+            let (member_settings, member_senders) = try_join(
                 self.db.settings().member(org, member),
                 self.find_member_senders(org, member, now),
-                self.allowed_for(org, member, now),
             )
             .await?;
-            let can_send = member_settings.scheduling && member_senders.is_some();
-            Ok::<_, worker::Error>(can_send.then_some(allowed))
+            let Some(member_senders) = member_senders.filter(|_| member_settings.scheduling) else {
+                return Ok::<_, worker::Error>(None);
+            };
+            let allowed = self
+                .allowed_for(org, member, &member_senders.platform, now)
+                .await?;
+            Ok(Some(allowed))
         }))
         .await?;
         wakes.extend(member_wakes);
@@ -446,29 +470,37 @@ impl Publisher<'_> {
             .map_err(|error| worker::Error::RustError(error.to_string()))
     }
 
-    /// When `member` of `org` may next send, from `now` on, as [`allowed_from`] reads their pace,
-    /// their last act on LinkedIn and what the publisher sent for them in the last 24 hours.
-    async fn allowed_for(&self, org: &str, member: &str, now: i64) -> worker::Result<i64> {
+    /// When `member` of `org` may next send as their identity `account`, from `now` on, as
+    /// [`allowed_from`] reads the account's pace, the member's last act on LinkedIn and what the
+    /// publisher sent as the account in the last 24 hours.
+    async fn allowed_for(
+        &self,
+        org: &str,
+        member: &str,
+        account: &str,
+        now: i64,
+    ) -> worker::Result<i64> {
         let schedules = self.db.schedules();
         // The three read at once.
         let (pace, last, recent) = try_join3(
-            self.db.paces().get(org, member),
+            self.db.paces().get(org, account),
             schedules.last_acted(org, member),
-            schedules.sent_since(org, member, now - DAY),
+            schedules.sent_since(org, account, now - DAY),
         )
         .await?;
         Ok(allowed_from(&pace, now, last, &recent))
     }
 
-    /// Records that LinkedIn limited `schedule`'s account at `now`, asking it to wait `wait`
-    /// (milliseconds; `None` when it did not say), its pace `pace` until then: the part back in
-    /// the queue, the pace that learned the limit (`Pace::limited`: paused, its gaps stretched,
-    /// a ceiling at 80% of what went out in the last 24 hours) kept, and the member's whole
-    /// queue re-timed from the end of the pause. Answers when the pause ends.
+    /// Records that LinkedIn limited `account`, as which `schedule` went out, at `now`, asking it
+    /// to wait `wait` (milliseconds; `None` when it did not say), its pace `pace` until then: the
+    /// part back in the queue, the pace that learned the limit (`Pace::limited`: paused, its gaps
+    /// stretched, a ceiling at 80% of what went out in the last 24 hours) kept, and the member's
+    /// whole queue re-timed from the end of the pause. Answers when the pause ends.
     async fn limited(
         &self,
         org: &str,
         schedule: &Schedule,
+        account: &str,
         pace: &Pace,
         wait: Option<i64>,
         now: i64,
@@ -477,22 +509,29 @@ impl Publisher<'_> {
         let member = schedule.member_id.as_str();
         // Back in the queue, to be re-timed with the rest: it was never made.
         schedules.unclaim(org, &schedule.id, now).await?;
-        // What went out in the 24 hours before (20 → at most 16 from now on), then the pace
-        // that learned it.
-        let recent = schedules.sent_since(org, member, now - DAY).await?;
+        // What went out as the account in the 24 hours before (20 → at most 16 from now on),
+        // then the pace that learned it.
+        let recent = schedules.sent_since(org, account, now - DAY).await?;
         let sent = u32::try_from(recent.len()).unwrap_or(u32::MAX);
         let learned = pace.limited(now, wait, sent);
-        self.retime(org, member, &learned, now).await?;
+        self.retime(org, member, account, &learned, now).await?;
         Ok(learned.paused_until.unwrap_or(now))
     }
 
-    /// Keeps `pace` as `member`'s in `org`, and re-times their queue by it at `now`
-    /// (`Pace::retime`: in order, from the end of its pause, its stretched gaps apart, under
-    /// its ceiling, none earlier than it was), in one batch.
-    async fn retime(&self, org: &str, member: &str, pace: &Pace, now: i64) -> worker::Result<()> {
+    /// Keeps `pace` as the pace of `org`'s account `account`, and re-times `member`'s queue,
+    /// sent as it, by that pace at `now` (`Pace::retime`: in order, from the end of its pause,
+    /// its stretched gaps apart, under its ceiling, none earlier than it was), in one batch.
+    async fn retime(
+        &self,
+        org: &str,
+        member: &str,
+        account: &str,
+        pace: &Pace,
+        now: i64,
+    ) -> worker::Result<()> {
         let schedules = self.db.schedules();
         let waiting = schedules.waiting(org, member).await?;
-        let recent = schedules.sent_since(org, member, now - DAY).await?;
+        let recent = schedules.sent_since(org, account, now - DAY).await?;
         // One draw for each part's gap, as the planning draws them.
         let mut randoms = Vec::with_capacity(waiting.len());
         for _ in &waiting {
@@ -506,7 +545,7 @@ impl Publisher<'_> {
         let moves: Vec<(String, i64)> = waiting.into_iter().map(|(id, _)| id).zip(times).collect();
         self.db
             .batch(vec![
-                self.db.paces().save(org, member, pace, now)?,
+                self.db.paces().save(org, account, pace, now)?,
                 schedules.move_all(org, &moves, now)?,
             ])
             .await
@@ -569,19 +608,20 @@ impl Publisher<'_> {
         })
     }
 
-    /// Records that Publora made `schedule` at `now`, as `urn` on LinkedIn (none for a
-    /// reaction): the member's engagement on its activity, in place of any reaction standing,
-    /// the schedule `done` as it, and a clean send counted in their `pace` (`Pace::sent`), in
-    /// one batch. When the member made the same by hand meanwhile (the reaction stands, the
-    /// post is reposted), nothing new is recorded, and the schedule is `cancelled`.
+    /// Records that Publora made `sent` at `now`: the member's engagement on its activity, in
+    /// place of any reaction standing, the schedule `done` as it, and a clean send counted in its
+    /// account's `pace` (`Pace::sent`), in one batch. When the member made the same by hand
+    /// meanwhile (the reaction stands, the post is reposted), nothing new is recorded, and the
+    /// schedule is `cancelled`.
     async fn record(
         &self,
         org: &str,
-        schedule: &Schedule,
-        urn: Option<&str>,
+        sent: &Sent<'_>,
         pace: &Pace,
         now: i64,
     ) -> worker::Result<()> {
+        let schedule = sent.schedule;
+        let urn = sent.urn;
         let engagements = self.db.engagements();
         let id = random::id().map_err(|error| worker::Error::RustError(error.to_string()))?;
         let made = Made {
@@ -614,11 +654,7 @@ impl Publisher<'_> {
         }
         // The schedule finished, and the clean send counted.
         statements.push(self.db.schedules().finish(org, &schedule.id, &id, now)?);
-        statements.push(
-            self.db
-                .paces()
-                .save(org, &schedule.member_id, &pace.sent(), now)?,
-        );
+        statements.push(self.db.paces().save(org, sent.account, &pace.sent(), now)?);
         self.db.batch(statements).await
     }
 }

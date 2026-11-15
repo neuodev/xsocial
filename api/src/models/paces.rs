@@ -1,7 +1,8 @@
-//! Each member's pace (migrations/0031_paces.sql): how their LinkedIn account paces itself to
+//! Each LinkedIn account's pace (migrations/0059_account_paces.sql): how it paces itself to
 //! LinkedIn's limits (`xsocial_core::limits::Pace`), read before every send and written after
-//! every limit and clean send by the publisher (src/publisher.rs). A member with no row has the
-//! base pace.
+//! every limit and clean send by the publisher (src/publisher.rs), whoever sends as it. An
+//! account is named as Publora names it ("linkedin-Tz9W5i6ZYG"); one with no row has the base
+//! pace.
 
 use serde::Deserialize;
 use worker::{D1PreparedStatement, D1Type};
@@ -44,43 +45,53 @@ impl Row {
 }
 
 impl Paces<'_> {
-    /// `member`'s pace in `org`; the base pace ([`Pace::default`]) before their first limit.
-    pub async fn get(&self, org: &str, member: &str) -> worker::Result<Pace> {
+    /// The pace of `org`'s account `account` ("linkedin-jane"); the base pace
+    /// ([`Pace::default`]) before its first limit.
+    pub async fn get(&self, org: &str, account: &str) -> worker::Result<Pace> {
         let row: Option<Row> = self
             .db
             .statement(
                 "SELECT stretch, ceiling, ceiling_set_at AS ceilingSetAt,
                         paused_until AS pausedUntil, strikes, clean
-                 FROM paces WHERE org_id = ?1 AND member_id = ?2",
-                &[D1Type::Text(org), D1Type::Text(member)],
+                 FROM paces WHERE org_id = ?1 AND account = ?2",
+                &[D1Type::Text(org), D1Type::Text(account)],
             )?
             .first(None)
             .await?;
         Ok(row.map_or_else(Pace::default, Row::pace))
     }
 
-    /// Keeps `pace` as `member`'s in `org` at `now`, in place of the one they had. A statement,
-    /// for the caller's batch: after a limit, with the queue it re-timed.
+    /// The pace of `org`'s account `account`, as [`Paces::get`]; the base pace for none (a member
+    /// who chose no identity, who sends nothing).
+    pub async fn get_or_base(&self, org: &str, account: Option<&str>) -> worker::Result<Pace> {
+        match account {
+            Some(account) => self.get(org, account).await,
+            None => Ok(Pace::default()),
+        }
+    }
+
+    /// Keeps `pace` as the pace of `org`'s account `account` at `now`, in place of the one it
+    /// had. A statement, for the caller's batch: after a limit, with the queue it re-timed.
     pub fn save(
         &self,
         org: &str,
-        member: &str,
+        account: &str,
         pace: &Pace,
         now: i64,
     ) -> worker::Result<D1PreparedStatement> {
         let optional = |value: Option<i64>| value.map_or(D1Type::Null, number);
         self.db.statement(
-            "INSERT INTO paces (org_id, member_id, stretch, ceiling, ceiling_set_at, paused_until,
+            "INSERT INTO paces (org_id, account, stretch, ceiling, ceiling_set_at, paused_until,
                                 strikes, clean, updated_at)
              VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9)
-             ON CONFLICT (org_id, member_id) DO UPDATE SET
+             ON CONFLICT (org_id, account) DO UPDATE SET
                  stretch = excluded.stretch, ceiling = excluded.ceiling,
                  ceiling_set_at = excluded.ceiling_set_at, paused_until = excluded.paused_until,
                  strikes = excluded.strikes, clean = excluded.clean,
                  updated_at = excluded.updated_at",
             &[
                 D1Type::Text(org),
-                D1Type::Text(member),
+                D1Type::Text(account),
                 number(i64::from(pace.stretch)),
                 optional(pace.ceiling.map(|ceiling| i64::from(ceiling.most))),
                 optional(pace.ceiling.map(|ceiling| ceiling.set_at)),
