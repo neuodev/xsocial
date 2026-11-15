@@ -2044,6 +2044,27 @@ const InvitedSchema = z.strictObject({
 
 export type Invited = z.infer<typeof InvitedSchema>;
 
+/**
+ * What the Browser screen's bar shows (src-tauri/src/browser/handle.rs, `Navigation`): the
+ * page's address (null before the first page has one), whether there is a page to go back and
+ * forward to, and whether one is loading. Answered by `showBrowser`, and told as it changes
+ * (`browser-changed`).
+ */
+export const BrowserNavigationSchema = z.strictObject({
+	address: z.string().nullable(),
+	back: z.boolean(),
+	forward: z.boolean(),
+	loading: z.boolean(),
+});
+
+export type BrowserNavigation = z.infer<typeof BrowserNavigationSchema>;
+
+/**
+ * Where the browser shows on the window: the Browser screen's panel, in CSS pixels from the
+ * window's top left corner (src-tauri/src/browser/view.rs, `PanelArea`).
+ */
+export type PanelArea = { x: number; y: number; width: number; height: number };
+
 // Calls a command and parses its answer. A command that fails rejects with its message. An
 // answer that does not fit its schema means the window and the native side are out of step (an
 // update reached one before the other): that rejects with a sentence the user can act on, and the
@@ -2589,6 +2610,28 @@ export const api = {
 	openLinkedin: (url: string) => call(z.null(), "open_linkedin", { url }),
 	// Any web page (http or https), for links in the agent's answers.
 	openLink: (url: string) => call(z.null(), "open_link", { url }),
+	/**
+	 * Shows the in-app browser over `area`, the Browser screen's panel, in the window's CSS pixels
+	 * (src-tauri/src/browser/), building it the first time; answers what its bar shows. Called
+	 * again each time the panel resizes.
+	 */
+	showBrowser: (area: PanelArea) => call(BrowserNavigationSchema, "show_browser", { area }),
+	/** Hides the browser, as the Browser screen leaves or an overlay opens over it. */
+	hideBrowser: () => call(z.null(), "hide_browser"),
+	/** The browser bar's back button. */
+	goBackInBrowser: () => call(z.null(), "go_back_in_browser"),
+	/** The browser bar's forward button. */
+	goForwardInBrowser: () => call(z.null(), "go_forward_in_browser"),
+	/** The browser bar's reload button. */
+	reloadBrowserPage: () => call(z.null(), "reload_browser_page"),
+	/**
+	 * Opens `typed` in the browser, as the address field's Enter: a web address as it is, a host
+	 * over https, words searched (src-tauri/src/browser/address.rs); refused for blank text or
+	 * another scheme's address.
+	 */
+	navigateBrowser: (typed: string) => call(z.null(), "navigate_browser", { typed }),
+	/** The page the browser shows, opened in the system's browser. */
+	openBrowserPageInSystemBrowser: () => call(z.null(), "open_browser_page_in_system_browser"),
 	// A page of the proposals in `status`, oldest first, from the proposal `from` on: the previous
 	// page's `next`, or null for the first page (hooks/pages.ts).
 	proposals: (status: ProposalStatus, from: string | null) =>

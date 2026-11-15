@@ -1,5 +1,5 @@
-//! The Browser page's profile: its own cookies and storage, apart from the app window's, and the
-//! address it reopens on, in a folder of the copy's data folder. Each channel and each dev
+//! The in-app browser's profile: its own cookies and storage, apart from the app window's, and
+//! the address it reopens on, in a folder of the copy's data folder. Each channel and each dev
 //! account copy has its own data folder (channel.rs, copies.rs), so each has its own profile:
 //!
 //! ```text
@@ -55,7 +55,7 @@ impl Profile {
     pub fn address_to_reopen(&self) -> String {
         let saved_address = fs::read_to_string(self.browser_folder.join(ADDRESS_FILE));
         match saved_address {
-            Ok(text) if address::is_reopenable(text.trim()) => text.trim().to_string(),
+            Ok(text) if address::is_web_address(text.trim()) => text.trim().to_string(),
             _ => address::FIRST_ADDRESS.to_string(),
         }
     }
@@ -63,7 +63,7 @@ impl Profile {
     /// Saves `loaded_address` as the address to reopen on, when it is a web page's; a blank page
     /// leaves the last one saved.
     pub fn save_address(&self, loaded_address: &str) -> Result<(), String> {
-        if !address::is_reopenable(loaded_address) {
+        if !address::is_web_address(loaded_address) {
             return Ok(());
         }
         fs::create_dir_all(&self.browser_folder).map_err(|error| error.to_string())?;
@@ -102,10 +102,8 @@ mod tests {
 
     /// An empty data folder of a copy, for one test: `name` keeps each test's apart.
     fn empty_copy_dir(name: &str) -> PathBuf {
-        let copy_dir = std::env::temp_dir().join(format!(
-            "xsocial-browser-{name}-{}",
-            std::process::id()
-        ));
+        let copy_dir =
+            std::env::temp_dir().join(format!("xsocial-browser-{name}-{}", std::process::id()));
         let _ = fs::remove_dir_all(&copy_dir);
         copy_dir
     }

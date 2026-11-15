@@ -23,14 +23,16 @@ let placed = 0;
 // which scrolls the screen (the window itself never scrolls), each null until it mounts;
 // `actions`, the bar's right end, where a screen puts what it does (Runs' Run now), through
 // `BarActions` (components/frame.tsx); `lead`, right after the path, where a screen puts a control
-// naming what it shows (the Agent screen's chat picker), through `BarLead`; `name`, which names
-// what is open on the screen as a step of the path (`useDetail`), and `unname`, which takes the
-// step at a place off.
+// naming what it shows (the Agent screen's chat picker), through `BarLead`; `center`, the bar's
+// middle, where a screen puts a control centred on the bar (the Browser screen's address field),
+// through `BarCenter`; `name`, which names what is open on the screen as a step of the path
+// (`useDetail`), and `unname`, which takes the step at a place off.
 export type Frame = {
 	panel: HTMLElement | null;
 	scroller: HTMLElement | null;
 	actions: HTMLElement | null;
 	lead: HTMLElement | null;
+	center: HTMLElement | null;
 	name: (detail: Detail) => void;
 	unname: (at: number) => void;
 };
@@ -40,6 +42,7 @@ export const FrameContext = createContext<Frame>({
 	scroller: null,
 	actions: null,
 	lead: null,
+	center: null,
 	name: () => undefined,
 	unname: () => undefined,
 });

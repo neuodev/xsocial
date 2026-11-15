@@ -1,4 +1,4 @@
-//! The Browser page's user agent on macOS: the one Safari sends on this Mac. (Windows keeps
+//! The in-app browser's user agent on macOS: the one Safari sends on this Mac. (Windows keeps
 //! WebView2's own, Edge's; Linux, WebKitGTK's.)
 //!
 //! WKWebView sends Safari's string without its end, the part naming Safari:

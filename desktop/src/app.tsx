@@ -25,6 +25,7 @@ import { CouldNotOpen, Opening, OrgFirst, SignInFirst } from "@/components/accou
 import { AgentScreen } from "@/components/agent/screen";
 import { SOURCE } from "@/components/agent/source";
 import { Analytics } from "@/components/analytics/analytics";
+import { BrowserPage } from "@/components/browser/page";
 import { Companies } from "@/components/companies/companies";
 import { Content } from "@/components/content/content";
 import { Activity } from "@/components/feed/feed";
@@ -327,6 +328,7 @@ function Screen({
 	onAccountRetry: () => Promise<void>;
 }) {
 	if (tab === "agent") return <AgentScreen view={agent} onChange={onChat} />;
+	if (tab === "browser") return <BrowserPage />;
 	if (tab === "content") return <Content page={pages.content} org={orgIdOf(account)} />;
 	if (tab === "work") return <Work page={pages.work} account={account} />;
 	if (tab === "settings") {
