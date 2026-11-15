@@ -8,14 +8,14 @@ import { describe, expect, it } from "vitest";
 
 import type { Advocate, Owner, Platform, PubloraAccount } from "@/api";
 import {
-	changedAdvocates,
-	choosableIds,
+	applyAdvocateChange,
+	buildRoster,
 	isLastPart,
 	isPendingAdvocate,
+	listChoosableIds,
+	makePendingAdvocate,
 	mayManage,
 	NO_FILTERS,
-	pendingAdvocate,
-	rosterOf,
 } from "@/components/settings/roster";
 
 const omarId = UserIdSchema.parse("omar");
@@ -78,12 +78,12 @@ const sara = account({ id: "sara" });
 const janeOnX = account({ id: "jane-x", platform: "twitter" });
 const janeAdvocate = advocate("v1", "jane");
 
-describe("rosterOf", () => {
+describe("buildRoster", () => {
 	const accounts = [jane, tom, sara, janeOnX];
 	const advocates = [janeAdvocate];
 
 	it("lists every LinkedIn account with its advocate", () => {
-		expect(rosterOf({ accounts, advocates, filters: NO_FILTERS })).toEqual([
+		expect(buildRoster({ accounts, advocates, filters: NO_FILTERS })).toEqual([
 			{ account: jane, advocate: janeAdvocate },
 			{ account: tom, advocate: null },
 			{ account: sara, advocate: null },
@@ -92,7 +92,7 @@ describe("rosterOf", () => {
 
 	it("narrows by chosen, key and owner", () => {
 		const shownIds = (filters: Partial<typeof NO_FILTERS>) =>
-			rosterOf({ accounts, advocates, filters: { ...NO_FILTERS, ...filters } }).map(
+			buildRoster({ accounts, advocates, filters: { ...NO_FILTERS, ...filters } }).map(
 				(row) => row.account.id,
 			);
 		expect(shownIds({ chosen: "chosen" })).toEqual(["jane"]);
@@ -104,8 +104,8 @@ describe("rosterOf", () => {
 	});
 });
 
-describe("mayManage and choosableIds", () => {
-	const rows = rosterOf({
+describe("mayManage and listChoosableIds", () => {
+	const rows = buildRoster({
 		accounts: [jane, tom, sara],
 		advocates: [janeAdvocate],
 		filters: NO_FILTERS,
@@ -119,8 +119,8 @@ describe("mayManage and choosableIds", () => {
 	});
 
 	it("chooses only the accounts shown that are no advocate yet and the user's to manage", () => {
-		expect(choosableIds({ rows, isAdmin: true, userId: omarId })).toEqual([tom.id, sara.id]);
-		expect(choosableIds({ rows, isAdmin: false, userId: omarId })).toEqual([tom.id]);
+		expect(listChoosableIds({ rows, isAdmin: true, userId: omarId })).toEqual([tom.id, sara.id]);
+		expect(listChoosableIds({ rows, isAdmin: false, userId: omarId })).toEqual([tom.id]);
 	});
 });
 
@@ -133,11 +133,11 @@ describe("isLastPart", () => {
 	});
 });
 
-describe("changedAdvocates", () => {
+describe("applyAdvocateChange", () => {
 	const tomAdvocate = advocate("v2", "tom");
 
 	it("adds those chosen, once per account", () => {
-		const chosen = changedAdvocates([janeAdvocate], {
+		const chosen = applyAdvocateChange([janeAdvocate], {
 			kind: "chosen",
 			advocates: [advocate("pending:jane", "jane"), tomAdvocate],
 		});
@@ -145,7 +145,7 @@ describe("changedAdvocates", () => {
 	});
 
 	it("changes one's parts, about and pause, as the app would", () => {
-		const [changed] = changedAdvocates([tomAdvocate], {
+		const [changed] = applyAdvocateChange([tomAdvocate], {
 			kind: "changed",
 			id: tomAdvocate.id,
 			change: { reposts: false, about: "  Head of Sales ", paused: true },
@@ -154,7 +154,7 @@ describe("changedAdvocates", () => {
 		expect(changed).toMatchObject({ reposts: false, about: "Head of Sales", pausedAt: 5 });
 
 		const pausedTom = { ...tomAdvocate, about: "Sales", pausedAt: 3 };
-		const [pausedAgain] = changedAdvocates([pausedTom], {
+		const [pausedAgain] = applyAdvocateChange([pausedTom], {
 			kind: "changed",
 			id: tomAdvocate.id,
 			change: { paused: true, about: " " },
@@ -165,14 +165,14 @@ describe("changedAdvocates", () => {
 
 	it("removes one", () => {
 		expect(
-			changedAdvocates([janeAdvocate, tomAdvocate], { kind: "removed", id: janeAdvocate.id }),
+			applyAdvocateChange([janeAdvocate, tomAdvocate], { kind: "removed", id: janeAdvocate.id }),
 		).toEqual([tomAdvocate]);
 	});
 });
 
-describe("pendingAdvocate", () => {
+describe("makePendingAdvocate", () => {
 	it("stands in for one just chosen, every part on", () => {
-		const pending = pendingAdvocate({ accountId: tom.id, by: omarId, at: 7 });
+		const pending = makePendingAdvocate({ accountId: tom.id, by: omarId, at: 7 });
 		expect(pending).toMatchObject({
 			accountId: tom.id,
 			reacts: true,

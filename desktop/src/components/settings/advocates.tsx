@@ -45,22 +45,22 @@ import {
 	type AdvocateListChange,
 	ANY_KEY,
 	ANY_OWNER,
+	applyAdvocateChange,
+	buildRoster,
 	CHOSEN_FILTERS,
 	type ChosenFilter,
-	changedAdvocates,
-	choosableIds,
 	isFiltered,
 	isLastPart,
 	isPaused,
 	isPendingAdvocate,
+	listChoosableIds,
+	makePendingAdvocate,
 	mayManage,
 	NO_FILTERS,
 	NO_OWNER,
 	ORG_OWNER,
-	pendingAdvocate,
 	type RosterFilters,
 	type RosterRow,
-	rosterOf,
 } from "@/components/settings/roster";
 import { type Loaded, useCommand } from "@/hooks/command";
 
@@ -104,7 +104,10 @@ function OrgAdvocates({ org, userId }: { org: Org; userId: UserId }) {
 	const [loadedAdvocates, reloadAdvocates] = useCommand(api.advocates);
 	const [keys] = useCommand(api.publoraKeys);
 	const [members] = useCommand(() => api.orgMembers(org.id), org.id);
-	const [advocates, showAdvocateChange] = useOptimistic(loadedAdvocates, withAdvocateChange);
+	const [advocates, showAdvocateChange] = useOptimistic(
+		loadedAdvocates,
+		applyAdvocateChangeToLoaded,
+	);
 	const viewer: Viewer = { isAdmin: org.role === "admin", userId };
 
 	const changeAdvocates: ChangeAdvocates = (shown, command) => {
@@ -114,7 +117,7 @@ function OrgAdvocates({ org, userId }: { org: Org; userId: UserId }) {
 			await reloadAdvocates();
 		});
 	};
-	const filterGroups = filterGroupsOf({ filters, onFilters: setFilters, keys, members });
+	const filterGroups = buildFilterGroups({ filters, onFilters: setFilters, keys, members });
 	return (
 		<Group
 			title="Advocates"
@@ -146,12 +149,12 @@ function OrgAdvocates({ org, userId }: { org: Org; userId: UserId }) {
 }
 
 /** The advocates loaded with `change` shown on them; still loading or failed, as they are. */
-function withAdvocateChange(
+function applyAdvocateChangeToLoaded(
 	advocates: Loaded<Advocate[]>,
 	change: AdvocateListChange,
 ): Loaded<Advocate[]> {
 	if (advocates.state !== "ready") return advocates;
-	return { state: "ready", data: changedAdvocates(advocates.data, change) };
+	return { state: "ready", data: applyAdvocateChange(advocates.data, change) };
 }
 
 // --- Filters --------------------------------------------------------------------------------
@@ -167,7 +170,7 @@ const CHOSEN_LABELS: Record<ChosenFilter, string> = {
  * The roster's filters, Linear's: whether an account is an advocate, a key reaching it, and whose
  * it is; the keys' and owners' only once they load.
  */
-function filterGroupsOf({
+function buildFilterGroups({
 	filters,
 	onFilters,
 	keys,
@@ -184,14 +187,14 @@ function filterGroupsOf({
 		options: CHOSEN_FILTERS.map((value) => ({ value, label: CHOSEN_LABELS[value], count: null })),
 		value: filters.chosen,
 		all: "all",
-		onChange: (value) => onFilters({ ...filters, chosen: chosenFilterOf(value) }),
+		onChange: (value) => onFilters({ ...filters, chosen: parseChosenFilter(value) }),
 	};
 	const keyGroup: FilterGroup = {
 		label: "Key",
 		icon: <KeyRound aria-hidden="true" />,
 		options: [
 			{ value: ANY_KEY, label: "Any key", count: null },
-			...loadedOrNone(keys).map((key) => ({ value: key.id, label: key.name, count: null })),
+			...listLoaded(keys).map((key) => ({ value: key.id, label: key.name, count: null })),
 		],
 		value: filters.key,
 		all: ANY_KEY,
@@ -204,7 +207,7 @@ function filterGroupsOf({
 			{ value: ANY_OWNER, label: "Anyone's", count: null },
 			{ value: ORG_OWNER, label: "The org's", count: null },
 			{ value: NO_OWNER, label: "Nobody's yet", count: null },
-			...loadedOrNone(members).map((member) => ({
+			...listLoaded(members).map((member) => ({
 				value: member.userId,
 				label: member.name,
 				count: null,
@@ -218,12 +221,12 @@ function filterGroupsOf({
 }
 
 /** The chosen filter a menu value names; every account for one the menu never gives. */
-function chosenFilterOf(value: string): ChosenFilter {
+function parseChosenFilter(value: string): ChosenFilter {
 	return CHOSEN_FILTERS.find((chosen) => chosen === value) ?? "all";
 }
 
 /** What was loaded, or none while it loads or if it could not be. */
-function loadedOrNone<T>(loaded: Loaded<T[]>): T[] {
+function listLoaded<T>(loaded: Loaded<T[]>): T[] {
 	if (loaded.state !== "ready") return [];
 	return loaded.data;
 }
@@ -249,20 +252,22 @@ function ChooseShown({
 	viewer: Viewer;
 	changeAdvocates: ChangeAdvocates;
 }) {
-	const rows = rosterOf({
-		accounts: loadedOrNone(accounts),
-		advocates: loadedOrNone(advocates),
+	const shownRows = buildRoster({
+		accounts: listLoaded(accounts),
+		advocates: listLoaded(advocates),
 		filters,
 	});
-	const accountIds = choosableIds({ rows, ...viewer });
+	const accountIds = listChoosableIds({ rows: shownRows, ...viewer });
 
 	/** Shows them chosen at once, then chooses them. */
 	function choose() {
-		const at = Date.now();
-		const pending = accountIds.map((accountId) =>
-			pendingAdvocate({ accountId, by: viewer.userId, at }),
+		const chosenAt = Date.now();
+		const pendingAdvocates = accountIds.map((accountId) =>
+			makePendingAdvocate({ accountId, by: viewer.userId, at: chosenAt }),
 		);
-		changeAdvocates({ kind: "chosen", advocates: pending }, () => api.addAdvocates(accountIds));
+		changeAdvocates({ kind: "chosen", advocates: pendingAdvocates }, () =>
+			api.addAdvocates(accountIds),
+		);
 	}
 
 	return (
@@ -272,13 +277,13 @@ function ChooseShown({
 			disabled={accountIds.length === 0}
 			onClick={choose}
 		>
-			{chooseLabel(accountIds.length)}
+			{labelChooseButton(accountIds.length)}
 		</Button>
 	);
 }
 
 /** The button's label by how many it chooses: "Choose 1", "Choose 14"; "Choose" for none. */
-function chooseLabel(count: number): string {
+function labelChooseButton(count: number): string {
 	if (count === 0) return "Choose";
 	return `Choose ${count}`;
 }
@@ -318,11 +323,11 @@ function Roster({
 			</Block>
 		);
 	}
-	const rows = rosterOf({ accounts: accounts.data, advocates: advocates.data, filters });
-	if (rows.length === 0) return <NoRows filtered={isFiltered(filters)} />;
+	const shownRows = buildRoster({ accounts: accounts.data, advocates: advocates.data, filters });
+	if (shownRows.length === 0) return <NoRows filtered={isFiltered(filters)} />;
 	return (
 		<ul className="flex flex-col">
-			{rows.map((row) => (
+			{shownRows.map((row) => (
 				<RosterItem
 					key={row.account.id}
 					row={row}
@@ -355,7 +360,7 @@ function NoRows({ filtered }: { filtered: boolean }) {
 }
 
 /** How a row reads: greyed while its advocate is paused. */
-const rosterRow = cva("flex min-h-12 items-center gap-3 py-2 text-body-md", {
+const rosterRowClass = cva("flex min-h-12 items-center gap-3 py-2 text-body-md", {
 	variants: { paused: { true: "opacity-60", false: "" } },
 });
 
@@ -376,26 +381,26 @@ function RosterItem({
 	changeAdvocates: ChangeAdvocates;
 }) {
 	const [editingAbout, setEditingAbout] = useState(false);
-	const manageable = mayManage({ ...viewer, account: row.account });
-	const name = accountName(row.account);
+	const isManageable = mayManage({ ...viewer, account: row.account });
+	const accountDisplayName = nameAccount(row.account);
 	return (
 		<li className="flex flex-col">
-			<div className={rosterRow({ paused: isPaused(row) })}>
+			<div className={rosterRowClass({ paused: isPaused(row) })}>
 				<ChosenBox
 					row={row}
-					name={name}
-					manageable={manageable}
+					accountDisplayName={accountDisplayName}
+					isManageable={isManageable}
 					viewer={viewer}
 					changeAdvocates={changeAdvocates}
 				/>
-				<Avatar label={name} url={row.account.pictureUrl} size="sm" />
+				<Avatar label={accountDisplayName} url={row.account.pictureUrl} size="sm" />
 				<span className="flex min-w-0 flex-1 items-baseline gap-2">
-					<bdi className="max-w-[50%] shrink-0 truncate text-ink">{name}</bdi>
-					<span className="truncate text-body-sm text-mute">{ownerName(row.account, members)}</span>
+					<bdi className="max-w-[50%] shrink-0 truncate text-ink">{accountDisplayName}</bdi>
+					<span className="truncate text-body-sm text-mute">{nameOwner(row.account, members)}</span>
 				</span>
 				<AdvocateControls
 					advocate={row.advocate}
-					manageable={manageable}
+					isManageable={isManageable}
 					changeAdvocates={changeAdvocates}
 					onEditAbout={() => setEditingAbout(true)}
 				/>
@@ -411,20 +416,20 @@ function RosterItem({
 }
 
 /** An account by the name Publora gave it, else its handle, else Publora's id. */
-function accountName(account: PubloraAccount): string {
+function nameAccount(account: PubloraAccount): string {
 	if (account.name !== null) return account.name;
 	if (account.username !== null) return account.username;
 	return account.platformId;
 }
 
 /** Whose the account is, by name: "The org", a member's name, "Nobody yet". */
-function ownerName(account: PubloraAccount, members: Loaded<Member[]>): string {
+function nameOwner(account: PubloraAccount, members: Loaded<Member[]>): string {
 	if (account.owner === null) return "Nobody yet";
 	if (account.owner.kind === "org") return "The org";
 	const memberId = account.owner.memberId;
-	const owner = loadedOrNone(members).find((member) => member.userId === memberId);
-	if (owner === undefined) return "A member";
-	return owner.name;
+	const ownerMember = listLoaded(members).find((member) => member.userId === memberId);
+	if (ownerMember === undefined) return "A member";
+	return ownerMember.name;
 }
 
 /**
@@ -434,26 +439,28 @@ function ownerName(account: PubloraAccount, members: Loaded<Member[]>): string {
  */
 function ChosenBox({
 	row,
-	name,
-	manageable,
+	accountDisplayName,
+	isManageable,
 	viewer,
 	changeAdvocates,
 }: {
 	row: RosterRow;
-	name: string;
-	manageable: boolean;
+	accountDisplayName: string;
+	isManageable: boolean;
 	viewer: Viewer;
 	changeAdvocates: ChangeAdvocates;
 }) {
 	const advocate = row.advocate;
-	const pending = advocate !== null && isPendingAdvocate(advocate);
+	const isPending = advocate !== null && isPendingAdvocate(advocate);
 
 	/** Chooses the account, or removes its advocate, shown at once. */
-	function toggle(checked: boolean) {
+	function toggleChosen(checked: boolean) {
 		if (checked) {
 			const accountId = row.account.id;
-			const chosen = pendingAdvocate({ accountId, by: viewer.userId, at: Date.now() });
-			changeAdvocates({ kind: "chosen", advocates: [chosen] }, () => api.addAdvocates([accountId]));
+			const chosenAdvocate = makePendingAdvocate({ accountId, by: viewer.userId, at: Date.now() });
+			changeAdvocates({ kind: "chosen", advocates: [chosenAdvocate] }, () =>
+				api.addAdvocates([accountId]),
+			);
 			return;
 		}
 		if (advocate === null) return;
@@ -463,9 +470,9 @@ function ChosenBox({
 	return (
 		<Checkbox
 			checked={advocate !== null}
-			disabled={!manageable || pending}
-			onChange={toggle}
-			label={`${name} is an advocate`}
+			disabled={!isManageable || isPending}
+			onChange={toggleChosen}
+			label={`${accountDisplayName} is an advocate`}
 		/>
 	);
 }
@@ -487,27 +494,28 @@ const PARTS: AdvocatePart[] = ["reacts", "comments", "reposts"];
  */
 function AdvocateControls({
 	advocate,
-	manageable,
+	isManageable,
 	changeAdvocates,
 	onEditAbout,
 }: {
 	advocate: Advocate | null;
-	manageable: boolean;
+	isManageable: boolean;
 	changeAdvocates: ChangeAdvocates;
 	onEditAbout: () => void;
 }) {
 	if (advocate === null || isPendingAdvocate(advocate)) return null;
 
-	/** Shows `change` on the advocate at once, then saves it. */
-	function change(advocateChange: AdvocateChange) {
+	/** Shows `advocateChange` on the advocate at once, then saves it. */
+	function saveAdvocateChange(advocateChange: AdvocateChange) {
 		if (advocate === null) return;
-		const id = advocate.id;
-		changeAdvocates({ kind: "changed", id, change: advocateChange, at: Date.now() }, () =>
-			api.updateAdvocate({ id, change: advocateChange }),
+		const advocateId = advocate.id;
+		changeAdvocates(
+			{ kind: "changed", id: advocateId, change: advocateChange, at: Date.now() },
+			() => api.updateAdvocate({ id: advocateId, change: advocateChange }),
 		);
 	}
 
-	const paused = advocate.pausedAt !== null;
+	const isAdvocatePaused = advocate.pausedAt !== null;
 	return (
 		<span className="flex shrink-0 items-center gap-1">
 			{PARTS.map((part) => (
@@ -515,24 +523,24 @@ function AdvocateControls({
 					key={part}
 					advocate={advocate}
 					part={part}
-					manageable={manageable}
-					onChange={change}
+					isManageable={isManageable}
+					onChange={saveAdvocateChange}
 				/>
 			))}
 			<span className="mx-1 h-4 w-px bg-hairline" />
 			<ModeButton
-				label={paused ? "Paused" : "Pause"}
+				label={isAdvocatePaused ? "Paused" : "Pause"}
 				hint="On leave: left out of new boosts until brought back."
 				icon={<Pause aria-hidden="true" />}
-				active={paused}
-				disabled={!manageable}
-				onClick={() => change({ paused: !paused })}
+				active={isAdvocatePaused}
+				disabled={!isManageable}
+				onClick={() => saveAdvocateChange({ paused: !isAdvocatePaused })}
 			/>
 			<IconButton
 				label="Who they are"
-				hint={aboutHint(advocate)}
+				hint={describeAbout(advocate)}
 				icon={<Pencil aria-hidden="true" />}
-				disabled={!manageable}
+				disabled={!isManageable}
 				onClick={onEditAbout}
 			/>
 		</span>
@@ -546,44 +554,50 @@ function AdvocateControls({
 function PartToggle({
 	advocate,
 	part,
-	manageable,
+	isManageable,
 	onChange,
 }: {
 	advocate: Advocate;
 	part: AdvocatePart;
-	manageable: boolean;
+	isManageable: boolean;
 	onChange: (change: AdvocateChange) => void;
 }) {
-	const look = PART_LOOKS[part];
-	const committed = advocate[part];
-	const last = isLastPart(advocate, part);
+	const partLook = PART_LOOKS[part];
+	const isCommitted = advocate[part];
+	const isOnlyPartOn = isLastPart(advocate, part);
 	return (
 		<ModeButton
-			label={look.name}
-			hint={partHint(committed, last)}
-			icon={look.icon}
-			active={committed}
-			disabled={!manageable || last}
-			onClick={() => onChange({ [part]: !committed })}
+			label={partLook.name}
+			hint={describePartToggle({ isCommitted, isOnlyPartOn })}
+			icon={partLook.icon}
+			active={isCommitted}
+			disabled={!isManageable || isOnlyPartOn}
+			onClick={() => onChange({ [part]: !isCommitted })}
 		/>
 	);
 }
 
 /** A part toggle's hint: what pressing it does, or why it can't be turned off. */
-function partHint(committed: boolean, last: boolean): string {
-	if (last) return "Their one part: an advocate commits to one at least.";
-	if (committed) return "On each of the org's posts. Press to opt them out.";
+function describePartToggle({
+	isCommitted,
+	isOnlyPartOn,
+}: {
+	isCommitted: boolean;
+	isOnlyPartOn: boolean;
+}): string {
+	if (isOnlyPartOn) return "Their one part: an advocate commits to one at least.";
+	if (isCommitted) return "On each of the org's posts. Press to opt them out.";
 	return "Opted out. Press to opt them in.";
 }
 
 /** What the form starts from: what is saved of them, or nothing. */
-function savedAbout(advocate: Advocate): string {
+function readSavedAbout(advocate: Advocate): string {
 	if (advocate.about === null) return "";
 	return advocate.about;
 }
 
 /** The pencil's hint: what is said of them, or that nothing is yet. */
-function aboutHint(advocate: Advocate): string {
+function describeAbout(advocate: Advocate): string {
 	if (advocate.about === null) return "Nothing yet: say who they are and how they write.";
 	return advocate.about;
 }
@@ -618,21 +632,21 @@ function AboutForm({
 	changeAdvocates: ChangeAdvocates;
 	onDone: () => void;
 }) {
-	const [about, setAbout] = useState(savedAbout(advocate));
-	const id = advocate.id;
+	const [about, setAbout] = useState(readSavedAbout(advocate));
+	const advocateId = advocate.id;
 
 	/** Closes the form and shows what was written at once, then saves it. */
-	function save(event: FormEvent) {
+	function saveAbout(event: FormEvent) {
 		event.preventDefault();
 		onDone();
-		const change: AdvocateChange = { about };
-		changeAdvocates({ kind: "changed", id, change, at: Date.now() }, () =>
-			api.updateAdvocate({ id, change }),
+		const aboutChange: AdvocateChange = { about };
+		changeAdvocates({ kind: "changed", id: advocateId, change: aboutChange, at: Date.now() }, () =>
+			api.updateAdvocate({ id: advocateId, change: aboutChange }),
 		);
 	}
 
 	return (
-		<form onSubmit={save} className="mb-2 ms-6 flex flex-col gap-2">
+		<form onSubmit={saveAbout} className="mb-2 ms-6 flex flex-col gap-2">
 			<textarea
 				aria-label="Who they are and how they write"
 				dir="auto"
