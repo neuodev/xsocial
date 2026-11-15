@@ -51,7 +51,7 @@ export function isPaused(row: RosterRow): boolean {
  *
  *   accounts [Jane, Tom, Jane on X], advocates [Jane's], chosen "unchosen" → [Tom]
  */
-export function rosterOf({
+export function buildRoster({
 	accounts,
 	advocates,
 	filters,
@@ -66,19 +66,19 @@ export function rosterOf({
 	return pipe(
 		accounts,
 		filter((account) => account.platform === "linkedin"),
-		filter((account) => keyMatches(account, filters.key)),
-		filter((account) => ownerMatches(account, filters.owner)),
+		filter((account) => isReachedByKey(account, filters.key)),
+		filter((account) => isOwnedBy(account, filters.owner)),
 		(linkedinAccounts) =>
 			linkedinAccounts.map((account) => ({
 				account,
 				advocate: advocateByAccountId.get(account.id) ?? null,
 			})),
-		filter((row) => chosenMatches(row, filters.chosen)),
+		filter((row) => isShownByChosenFilter(row, filters.chosen)),
 	);
 }
 
 /** Whether `key` reaches `account`; any account for `ANY_KEY`. */
-function keyMatches(account: PubloraAccount, key: string): boolean {
+function isReachedByKey(account: PubloraAccount, key: string): boolean {
 	if (key === ANY_KEY) return true;
 	return account.keyIds.some((keyId) => keyId === key);
 }
@@ -94,7 +94,7 @@ function keyMatches(account: PubloraAccount, key: string): boolean {
  * | u1           | member u1's      | yes     |
  * | u1           | member u2's      | no      |
  */
-function ownerMatches(account: PubloraAccount, owner: string): boolean {
+function isOwnedBy(account: PubloraAccount, owner: string): boolean {
 	if (owner === ANY_OWNER) return true;
 	if (account.owner === null) return owner === NO_OWNER;
 	if (account.owner.kind === "org") return owner === ORG_OWNER;
@@ -102,7 +102,7 @@ function ownerMatches(account: PubloraAccount, owner: string): boolean {
 }
 
 /** Whether a row is shown by the chosen filter: an advocate's for "chosen", the rest otherwise. */
-function chosenMatches(row: RosterRow, chosen: ChosenFilter): boolean {
+function isShownByChosenFilter(row: RosterRow, chosen: ChosenFilter): boolean {
 	if (chosen === "all") return true;
 	return (row.advocate !== null) === (chosen === "chosen");
 }
@@ -129,7 +129,7 @@ export function mayManage({
  *
  *   rows [Jane (advocate), Tom, Sara (another member's)], a member who owns Tom → [Tom]
  */
-export function choosableIds({
+export function listChoosableIds({
 	rows,
 	isAdmin,
 	userId,
@@ -175,7 +175,7 @@ const PENDING_PREFIX = "pending:";
  *   [Tom ♡💬↻] + changed { reposts: false } → [Tom ♡💬]
  *   [Jane, Tom] + removed Jane           → [Tom]
  */
-export function changedAdvocates(advocates: Advocate[], change: AdvocateListChange): Advocate[] {
+export function applyAdvocateChange(advocates: Advocate[], change: AdvocateListChange): Advocate[] {
 	if (change.kind === "removed") return advocates.filter((advocate) => advocate.id !== change.id);
 	if (change.kind === "chosen") {
 		const chosenAccountIds = new Set(advocates.map((advocate) => advocate.accountId));
@@ -186,7 +186,7 @@ export function changedAdvocates(advocates: Advocate[], change: AdvocateListChan
 	}
 	return advocates.map((advocate) => {
 		if (advocate.id !== change.id) return advocate;
-		return withChange(advocate, change.change, change.at);
+		return applyChangeToAdvocate(advocate, change.change, change.at);
 	});
 }
 
@@ -194,14 +194,14 @@ export function changedAdvocates(advocates: Advocate[], change: AdvocateListChan
  * `advocate` with `change` made at `at`: each part given replaces its own; `about` trimmed, blank
  * or null forgetting it; paused, the first moment kept; back, none.
  */
-function withChange(advocate: Advocate, change: AdvocateChange, at: number): Advocate {
+function applyChangeToAdvocate(advocate: Advocate, change: AdvocateChange, at: number): Advocate {
 	return {
 		...advocate,
 		reacts: change.reacts ?? advocate.reacts,
 		comments: change.comments ?? advocate.comments,
 		reposts: change.reposts ?? advocate.reposts,
-		about: aboutOf(advocate.about, change.about),
-		pausedAt: pausedAtOf(advocate.pausedAt, change.paused, at),
+		about: decideAbout(advocate.about, change.about),
+		pausedAt: decidePausedAt(advocate.pausedAt, change.paused, at),
 		updatedAt: at,
 	};
 }
@@ -211,7 +211,7 @@ function withChange(advocate: Advocate, change: AdvocateChange, at: number): Adv
  *
  *   "Sales", undefined → "Sales"; "Sales", "  " → null; null, " Head of Sales " → "Head of Sales"
  */
-function aboutOf(about: string | null, given: string | null | undefined): string | null {
+function decideAbout(about: string | null, given: string | null | undefined): string | null {
 	if (given === undefined) return about;
 	if (given === null) return null;
 	const trimmed = given.trim();
@@ -223,7 +223,7 @@ function aboutOf(about: string | null, given: string | null | undefined): string
  * When the advocate is paused after a change: as it was when not given; its first moment kept
  * when paused again, `at` when paused anew; none when brought back.
  */
-function pausedAtOf(
+function decidePausedAt(
 	pausedAt: number | null,
 	paused: boolean | undefined,
 	at: number,
@@ -237,7 +237,7 @@ function pausedAtOf(
  * The advocate of `accountId` just chosen by `by`, under a stand-in id ("pending:<account id>")
  * until its own comes back with the reload: every part on, active.
  */
-export function pendingAdvocate({
+export function makePendingAdvocate({
 	accountId,
 	by,
 	at,
