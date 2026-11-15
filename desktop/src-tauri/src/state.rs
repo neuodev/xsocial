@@ -71,6 +71,7 @@ use crate::remote::analytics::LeadDay;
 use crate::uploads::{self, FileToSend, Filed, SentFile, Text};
 // The entries of a pasted list of profiles, split as the API splits them (packages/core).
 use crate::models::advocates::{Advocate, AdvocateChange};
+use crate::models::boosts::BoostPart;
 use crate::models::images::Attached;
 use crate::models::keys::{AddedKey, KeyChange, PubloraKey};
 use crate::models::links::Link;
@@ -1882,6 +1883,28 @@ impl AppState {
         let removed = self.account.remote()?.remove_advocate(id).await?;
         (self.notify)(&[Topic::Advocates]);
         Ok(removed)
+    }
+
+    /// The boost of the publication `publication` (docs/advocacy.md, §4): its advocates' parts on
+    /// each of its LinkedIn posts, finished ones included.
+    pub async fn publication_boost(&self, publication: &str) -> Result<Vec<BoostPart>, Error> {
+        self.account.remote()?.publication_boost(publication).await
+    }
+
+    /// Takes the waiting boost part `id` off its post: one advocate's part, for this post only.
+    /// Its publication's boost then; the window is told.
+    pub async fn cancel_boost_part(&self, id: &str) -> Result<Vec<BoostPart>, Error> {
+        let boost = self.account.remote()?.cancel_boost_part(id).await?;
+        (self.notify)(&[Topic::Schedules]);
+        Ok(boost)
+    }
+
+    /// Tries the failed boost part `id` again, due now. Its publication's boost then; the window
+    /// is told.
+    pub async fn retry_boost_part(&self, id: &str) -> Result<Vec<BoostPart>, Error> {
+        let boost = self.account.remote()?.retry_boost_part(id).await?;
+        (self.notify)(&[Topic::Schedules]);
+        Ok(boost)
     }
 
     /// The LinkedIn accounts connected to the user's Publora account, to choose which one

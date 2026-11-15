@@ -8,8 +8,12 @@
 //! advocate's account, paced by it.
 //!
 //! ```text
-//! GET /v1/orgs/<org>/publications/<id>/boost   { "parts": [{ "advocateId": "…", "channel": "linkedin-jane", "part": "reaction", … }] }
+//! GET  /v1/orgs/<org>/publications/<id>/boost   { "parts": [{ "advocateId": "…", "channel": "linkedin-jane", "part": "reaction", … }] }
+//! POST /v1/orgs/<org>/boost-parts/<id>/cancel   one waiting part off its post; the boost
+//! POST /v1/orgs/<org>/boost-parts/<id>/retry    a failed part again, due now; the boost
 //! ```
+//!
+//! A publication is the org's, so any member of it cancels or retries its parts.
 //!
 //! Comments are written, approved and revised first (docs/advocacy.md, §5): not planned yet.
 
@@ -25,7 +29,9 @@ use xsocial_core::publications::Publication;
 use crate::Call;
 use crate::http::{self, Refusal};
 use crate::models::advocates::Advocate;
-use crate::models::schedules::{BoostPart, BoostShift, ChannelBoostParts, NewBoostPart};
+use crate::models::schedules::{
+    BoostPart, BoostPartRetry, BoostShift, ChannelBoostParts, NewBoostPart,
+};
 use crate::orgs;
 use crate::random;
 
@@ -60,17 +66,101 @@ struct DrawnPart {
 
 // --- Routes ---------------------------------------------------------------------------------
 
+/// Where a route on one publication's boost points: the org, and the publication's id.
+pub struct BoostAt<'a> {
+    pub org: &'a str,
+    pub publication: &'a str,
+}
+
 /// `GET /v1/orgs/<org>/publications/<id>/boost`: every part of the publication's boost, on each
 /// channel, finished ones included; none for a publication never boosted.
 pub async fn get_boost(
-    org: &str,
-    id: &str,
+    boost_at: &BoostAt<'_>,
     request: &mut Request,
     call: &Call<'_>,
 ) -> Result<Response, Refusal> {
-    orgs::enter(request, call, org).await?;
-    let parts = call.db.schedules().boost_parts(org, id).await?;
+    orgs::enter(request, call, boost_at.org).await?;
+    let parts = call
+        .db
+        .schedules()
+        .boost_parts(boost_at.org, boost_at.publication)
+        .await?;
     Ok(http::json(200, &Boost { parts })?)
+}
+
+/// Where a route on one boost part points: the org, and the part's id.
+pub struct BoostPartAt<'a> {
+    pub org: &'a str,
+    pub part: &'a str,
+}
+
+/// `POST /v1/orgs/<org>/boost-parts/<id>/cancel`: takes one advocate's waiting part off its
+/// post; the publication's boost, as it is then. A 409 for a part no longer waiting (sent, being
+/// sent, cancelled), a 404 for none of the org's.
+pub async fn cancel_boost_part(
+    boost_part_at: &BoostPartAt<'_>,
+    request: &mut Request,
+    call: &Call<'_>,
+) -> Result<Response, Refusal> {
+    let org = boost_part_at.org;
+    orgs::enter(request, call, org).await?;
+    let boost_part = find_boost_part(call, boost_part_at).await?;
+    let schedules = call.db.schedules();
+    if !schedules
+        .cancel_boost_part(org, &boost_part.id, call.now)
+        .await?
+    {
+        return Err(Refusal::new(
+            409,
+            "This part isn't waiting any more: it went out, is going out, or was cancelled.",
+        ));
+    }
+    let parts = schedules
+        .boost_parts(org, &boost_part.publication_id)
+        .await?;
+    Ok(http::json(200, &Boost { parts })?)
+}
+
+/// `POST /v1/orgs/<org>/boost-parts/<id>/retry`: schedules a failed part again, due now, the
+/// failed one kept as its record; the publication's boost, as it is then. A 409 for a part that
+/// didn't fail, or one already waiting on the post again; a 404 for none of the org's.
+pub async fn retry_boost_part(
+    boost_part_at: &BoostPartAt<'_>,
+    request: &mut Request,
+    call: &Call<'_>,
+) -> Result<Response, Refusal> {
+    let org = boost_part_at.org;
+    orgs::enter(request, call, org).await?;
+    let boost_part = find_boost_part(call, boost_part_at).await?;
+    let new_id = random::id()?;
+    let retry = BoostPartRetry {
+        failed_id: &boost_part.id,
+        new_id: &new_id,
+        now: call.now,
+    };
+    let schedules = call.db.schedules();
+    if !schedules.retry_boost_part(org, &retry).await? {
+        return Err(Refusal::new(
+            409,
+            "Only a failed part is tried again, and only once it isn't waiting on the post again.",
+        ));
+    }
+    let parts = schedules
+        .boost_parts(org, &boost_part.publication_id)
+        .await?;
+    Ok(http::json(200, &Boost { parts })?)
+}
+
+/// The boost part `boost_part_at` names, or a 404 for none of its org's.
+async fn find_boost_part(
+    call: &Call<'_>,
+    boost_part_at: &BoostPartAt<'_>,
+) -> Result<BoostPart, Refusal> {
+    call.db
+        .schedules()
+        .find_boost_part(boost_part_at.org, boost_part_at.part)
+        .await?
+        .ok_or_else(Refusal::not_found)
 }
 
 // --- Planning -------------------------------------------------------------------------------

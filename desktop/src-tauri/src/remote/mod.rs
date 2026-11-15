@@ -12,6 +12,7 @@ pub mod advocates;
 pub mod analytics;
 pub mod annotations;
 pub mod assets;
+pub mod boosts;
 pub mod channels;
 pub mod chats;
 pub mod collection;

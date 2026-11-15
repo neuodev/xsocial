@@ -166,6 +166,7 @@ impl Topic {
 /// | `publora/keys/k1`               | settings                  |
 /// | `publora/accounts/a1/owner`     | settings, channels, advocates |
 /// | `advocates`, `advocates/a1`     | advocates                 |
+/// | `boost-parts/b1/cancel`         | schedules                 |
 /// | `publications/p1`, `publications/p1/schedule` | publications, schedules (its boost) |
 /// | `repositories/r1`               | settings                  |
 /// | `me/strategy/draft`             | strategy                  |
@@ -255,6 +256,7 @@ pub fn topics_of(segments: &[&str]) -> Vec<Topic> {
         ("assets", _) => Topic::Assets,
         ("channels", _) => Topic::Channels,
         ("advocates", _) => Topic::Advocates,
+        ("boost-parts", _) => Topic::Schedules,
         ("chats" | "messages", _) => Topic::Chats,
         ("knowledge" | "files" | "links", _) => Topic::Knowledge,
         ("skills", _) => Topic::Skills,
@@ -357,6 +359,10 @@ mod tests {
             [Topic::Settings, Topic::Channels, Topic::Advocates]
         );
         assert_eq!(topics_of(&["advocates"]), [Topic::Advocates]);
+        assert_eq!(
+            topics_of(&["boost-parts", "b1", "cancel"]),
+            [Topic::Schedules]
+        );
         assert_eq!(
             topics_of(&["publications", "p1", "schedule"]),
             [Topic::Publications, Topic::Schedules]

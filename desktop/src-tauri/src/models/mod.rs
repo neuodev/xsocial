@@ -12,6 +12,7 @@
 pub mod activities;
 pub mod advocates;
 pub mod blocklist;
+pub mod boosts;
 pub mod chats;
 pub mod companies;
 pub mod engagements;

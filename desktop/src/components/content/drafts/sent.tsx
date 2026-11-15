@@ -2,6 +2,8 @@ import { FileText, Film, Image } from "lucide-react";
 
 import { api, type Medium, type Publication } from "@/api";
 import { AskAgent, postReference } from "@/components/content/ask";
+import { BoostSection } from "@/components/content/drafts/boost";
+import { loadedChannels } from "@/components/content/drafts/channels";
 import { titleOf } from "@/components/content/drafts/draft";
 import { SentProperties } from "@/components/content/drafts/properties";
 import { BarActions } from "@/components/frame";
@@ -10,8 +12,9 @@ import { useDetail } from "@/hooks/frame";
 
 // A post that went out (or is going out, or failed), on its page: what it said, read-only, as
 // Publora takes no change to it, with its properties beside it, how it did on each channel
-// first (properties.tsx, `SentProperties`). It opens from Published, or from any list showing a
-// post that has gone out since; its first line names it in the bar, "Published" going back.
+// first (properties.tsx, `SentProperties`), and under it its advocates' boost (boost.tsx). It
+// opens from Published, or from any list showing a post that has gone out since; its first line
+// names it in the bar, "Published" going back.
 //
 //   ┌──────────────────────────────────────────────────┬───────────────────────────┐
 //   │   Hiring is a team sport.                         │ Status    ● Published     │
@@ -41,6 +44,7 @@ export function Sent({ publication, onBack }: { publication: Publication; onBack
 							{publication.content}
 						</p>
 						<Media media={publication.media} />
+						<BoostSection publication={publication.id} channels={loadedChannels(channels)} />
 					</div>
 				</article>
 				<SentProperties publication={publication} channels={channels} />

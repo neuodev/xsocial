@@ -146,7 +146,9 @@ row or a popover will do.
   ```
 
   `j`/`k` move, `a` approves, `e` edits, `r` asks the agent, `x` selects; its one primary
-  action approves what is selected, else all to approve.
+  action approves what is selected, else all to approve. Built so far (drafts/boost.tsx): a row
+  per part, on the scheduled post's writer and the sent post's page; a waiting part taken off
+  this post (✕), a failed one tried again (↻), both through `boost-parts/<id>/cancel|retry`.
 - **Schedules:** the publication's parts beside the leads', "on Acme's post · as Sara (advocate)",
   filterable by target. **Content → Scheduled** rows show "5 to approve".
 

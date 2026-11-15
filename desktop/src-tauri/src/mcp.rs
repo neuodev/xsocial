@@ -12,6 +12,7 @@
 mod advocates;
 mod annotations;
 mod assets;
+mod boosts;
 mod companies;
 mod content;
 mod fields;
@@ -206,6 +207,7 @@ const BACK_UP_FIRST: &str = "Xsocial is moving this computer's data to the cloud
 /// | `tagging_router()` | the lead tags and company tags, and tagging (mcp/tagging.rs) |
 /// | `publora_router()` | the org's Publora keys and the accounts they reach (mcp/publora.rs) |
 /// | `advocates_router()` | the org's advocates, chosen from its accounts (mcp/advocates.rs) |
+/// | `boosts_router()`  | a publication's boost: its advocates' parts on its posts (mcp/boosts.rs) |
 /// | `page_router()`   | reading the page the user shared from Chrome (src/page.rs)  |
 /// | `chat_router()`    | chatting with the Xsocial agent (src/assistant.rs)          |
 ///
@@ -1142,6 +1144,7 @@ impl Server {
                 + Self::tagging_router()
                 + Self::publora_router()
                 + Self::advocates_router()
+                + Self::boosts_router()
                 + Self::page_router(),
             extension_router: Self::tool_router()
                 + Self::content_router()
@@ -1159,6 +1162,7 @@ impl Server {
                 + Self::tagging_router()
                 + Self::publora_router()
                 + Self::advocates_router()
+                + Self::boosts_router()
                 + Self::page_router()
                 + Self::chat_router(),
         }
@@ -3333,7 +3337,8 @@ mod tests {
             + Server::companies_router()
             + Server::tagging_router()
             + Server::publora_router()
-            + Server::advocates_router())
+            + Server::advocates_router()
+            + Server::boosts_router())
         .list_all()
         .into_iter()
         .map(|tool| tool.name.to_string())
@@ -3443,6 +3448,9 @@ mod tests {
             "add_advocates",
             "update_advocate",
             "remove_advocate",
+            "get_boost",
+            "cancel_boost_part",
+            "retry_boost_part",
             "list_issue_labels",
             "add_issue_label",
             "rename_issue_label",
@@ -3612,6 +3620,7 @@ mod tests {
             + Server::tagging_router()
             + Server::publora_router()
             + Server::advocates_router()
+            + Server::boosts_router()
             + Server::page_router()
             + Server::chat_router();
 
