@@ -7,11 +7,12 @@
 //! `schedule_activities`, `settle_activities`, `snooze_activities`, `cancel_schedules`,
 //! `retry_schedules`) are thin wrappers over them.
 //!
-//! Settling is one request to the API, which settles them all in one statement, however many,
-//! and answers a count ([`Many`]). The others act on each item in turn: one call takes at most
-//! [`AT_ONCE`]; past it, [`Bulk::remaining`] says how many more there are, for another call to
-//! take. Taken from the review, an activity already scheduled or snoozed is no longer among
-//! them, so the next call goes on where the last one stopped.
+//! Settling, snoozing and cancelling are one request to the API, which acts on them all in one
+//! statement, however many, and answer a count ([`Many`]). Scheduling and retrying act on each
+//! item in turn, each taking its slot of the paced queue: one call takes at most [`AT_ONCE`];
+//! past it, [`Bulk::remaining`] says how many more there are, for another call to take. Taken
+//! from the review, an activity already scheduled is no longer among them, so the next call
+//! goes on where the last one stopped.
 //!
 //! ```text
 //! schedule_activities { "activities": { "from": "review", "importance": "low" } }
@@ -20,7 +21,6 @@
 
 use std::collections::BTreeSet;
 
-use futures_util::future::join_all;
 use schemars::JsonSchema;
 use serde::{Deserialize, Serialize};
 
@@ -29,6 +29,7 @@ use crate::models::activities::{Importance, Shelf};
 use crate::models::proposals::{Proposal, Status as ProposalStatus};
 use crate::models::schedules::{Schedule, Status as ScheduleStatus};
 use crate::remote::Remote;
+use crate::remote::review::ActivitySelection;
 
 /// The most items one bulk call acts on. Scheduling one asks the API twice at most (to schedule
 /// it, then to settle it), about half a second each: 100 take under two minutes, well within
@@ -99,9 +100,10 @@ pub struct Skipped {
     pub reason: String,
 }
 
-/// What an action the API does on many at once, in one statement (settling), did: how many it
-/// acted on, and, of those named by id, those it passed over, with why. A count rather than
-/// the ids, as "settle all" may take thousands, too many for a chat's answer to hold.
+/// What an action the API does on many at once, in one statement (settling, snoozing,
+/// cancelling), did: how many it acted on, and, of those named by id, those it passed over,
+/// with why. A count rather than the ids, as "settle all" may take thousands, too many for a
+/// chat's answer to hold.
 ///
 /// ```json
 /// { "done": 2357, "skipped": [] }
@@ -112,8 +114,41 @@ pub struct Many {
     pub skipped: Vec<Skipped>,
 }
 
-/// Why an activity named by id was not settled.
-const NOT_SETTLED: &str = "It is not one of your activities waiting to be settled: unknown, another member's, or settled already.";
+/// Why an activity named by id was not settled or snoozed.
+const NOT_UNSETTLED: &str =
+    "It is not one of your unsettled activities: unknown, another member's, or settled already.";
+
+/// Why a schedule named by id was not cancelled.
+const NOT_WAITING: &str =
+    "It is not one of your schedules still waiting: unknown, being sent, or finished already.";
+
+impl Activities {
+    /// These activities as the API's bulk routes select them.
+    fn selection(&self) -> ActivitySelection<'_> {
+        match self {
+            Activities::Ids { activity_ids } => ActivitySelection::Ids(activity_ids),
+            Activities::Review { importance } => ActivitySelection::Waiting(*importance),
+        }
+    }
+
+    /// The ids named, `None` when taken from the review.
+    fn named(&self) -> Option<&[String]> {
+        match self {
+            Activities::Ids { activity_ids } => Some(activity_ids),
+            Activities::Review { .. } => None,
+        }
+    }
+}
+
+impl Schedules {
+    /// The ids named, `None` for all of them.
+    fn named(&self) -> Option<&[String]> {
+        match self {
+            Schedules::Ids { schedule_ids } => Some(schedule_ids),
+            Schedules::All => None,
+        }
+    }
+}
 
 impl Bulk {
     /// Records the outcome of acting on `id`: done, or skipped with the error's words.
@@ -177,57 +212,32 @@ impl AppState {
 
     /// Settles every one of `activities`: the user engaged with it, or chose not to, and it
     /// leaves their review. What is still scheduled for it goes out all the same. The API
-    /// settles them in one statement, however many: the review's (or a level of it) in one
-    /// request, named ids [`MAX_SETTLED_IDS`](crate::remote::review::MAX_SETTLED_IDS) a request.
+    /// settles them in one statement, however many (`Remote::settle_many`).
     pub async fn settle_activities(&self, activities: &Activities) -> Result<Many, Error> {
         let remote = self.account.remote()?;
-        let many = match activities {
-            Activities::Review { importance } => Many {
-                done: remote.settle_waiting(*importance).await?.len(),
-                skipped: Vec::new(),
-            },
-            Activities::Ids { activity_ids } => {
-                let settled = remote.settle_among(activity_ids).await?;
-                passed_over(activity_ids, &settled, NOT_SETTLED)
-            }
-        };
+        let settled = remote.settle_many(activities.selection()).await?;
         (self.notify)(&[Topic::Activities]);
-        Ok(many)
+        Ok(outcome(activities.named(), &settled, NOT_UNSETTLED))
     }
 
-    /// Snoozes each of `activities` out of the review until tomorrow, as `snooze_activity` does
-    /// one.
-    pub async fn snooze_activities(&self, activities: &Activities) -> Result<Bulk, Error> {
+    /// Snoozes every one of `activities` out of the review until tomorrow, as `snooze_activity`
+    /// does one, in one statement however many (`Remote::snooze_many`).
+    pub async fn snooze_activities(&self, activities: &Activities) -> Result<Many, Error> {
         let until = super::tomorrow()?;
         let remote = self.account.remote()?;
-        let (cards, mut bulk) = gather(&remote, activities, |_| true).await?;
-        let ids = cards.into_iter().map(|card| card.activity.id).collect();
-        let remote = &remote;
-        each_at_once(ids, &mut bulk, |id| async move {
-            remote.snooze(&id, until).await.map(|_| ())
-        })
-        .await;
+        let snoozed = remote.snooze_many(activities.selection(), until).await?;
         (self.notify)(&[Topic::Activities]);
-        Ok(bulk)
+        Ok(outcome(activities.named(), &snoozed, NOT_UNSETTLED))
     }
 
-    /// Cancels each of `schedules` still waiting: it will not go out. `All` takes every one in
-    /// the queue (scheduled, not yet being sent).
-    pub async fn cancel_schedules(&self, schedules: &Schedules) -> Result<Bulk, Error> {
+    /// Cancels every one of `schedules` still waiting: none of them goes out. `All` takes every
+    /// one in the queue (scheduled, not yet being sent). In one statement however many
+    /// (`Remote::cancel_many`).
+    pub async fn cancel_schedules(&self, schedules: &Schedules) -> Result<Many, Error> {
         let remote = self.account.remote()?;
-        let ids = match schedules {
-            Schedules::Ids { schedule_ids } => schedule_ids.clone(),
-            Schedules::All => ids_of(&all_in(&remote, ScheduleStatus::Scheduled).await?),
-        };
-        let mut bulk = Bulk::default();
-        let ids = capped(ids, &mut bulk);
-        let remote = &remote;
-        each_at_once(ids, &mut bulk, |id| async move {
-            remote.cancel_schedule(&id).await
-        })
-        .await;
+        let cancelled = remote.cancel_many(schedules.named()).await?;
         (self.notify)(&[Topic::Schedules]);
-        Ok(bulk)
+        Ok(outcome(schedules.named(), &cancelled, NOT_WAITING))
     }
 
     /// Sends each of `schedules` that failed again, due now, paced as everything is. `All`
@@ -321,26 +331,6 @@ async fn review(
 }
 
 /// Every one of the user's schedules in `status`, a page after another.
-/// How many of a bulk action's items are acted on at once, where their order doesn't matter
-/// (settling, snoozing, cancelling): 100 items wait 13 round trips, not 100 (about 5 seconds,
-/// not 40), without asking the API for 100 at once.
-const IN_PARALLEL: usize = 8;
-
-// Does `act` to each of `ids`, IN_PARALLEL at a time, recording how each went in `bulk`, in
-// their order.
-async fn each_at_once<F, Done>(ids: Vec<String>, bulk: &mut Bulk, act: F)
-where
-    F: Fn(String) -> Done,
-    Done: Future<Output = Result<(), Error>>,
-{
-    for group in ids.chunks(IN_PARALLEL) {
-        let outcomes = join_all(group.iter().map(|id| act(id.clone()))).await;
-        for (id, outcome) in group.iter().zip(outcomes) {
-            bulk.record(id.clone(), outcome);
-        }
-    }
-}
-
 async fn all_in(remote: &Remote, status: ScheduleStatus) -> Result<Vec<Schedule>, Error> {
     let mut schedules = Vec::new();
     let mut from: Option<String> = None;
@@ -359,6 +349,19 @@ fn ids_of(schedules: &[Schedule]) -> Vec<String> {
         .iter()
         .map(|schedule| schedule.id.clone())
         .collect()
+}
+
+/// How acting at once went, given the ids the API answered `done`: taken by what the user named
+/// (`asked` `None`), only how many; named by id, also those passed over, with `reason`
+/// ([`passed_over`]).
+fn outcome(asked: Option<&[String]>, done: &[String], reason: &str) -> Many {
+    match asked {
+        None => Many {
+            done: done.len(),
+            skipped: Vec::new(),
+        },
+        Some(asked) => passed_over(asked, done, reason),
+    }
 }
 
 /// How acting at once on the ids `asked` went, given those the API answered `done`: each id
@@ -576,8 +579,9 @@ mod tests {
 
     // Through the API on its real build, with two replies waiting for review, each with its pick
     // "Well said.": both scheduled in one call as suggested, and a second call finds none left
-    // to take; the queue cancelled in one call, nothing failed to retry; both settled in one
-    // request, counted; an id the org has none of skipped with why, snoozed or settled.
+    // to take; the queue cancelled in one request, counted, then none left; nothing failed to
+    // retry; both snoozed by importance, then settled by id; an id the org has none of skipped
+    // with why, snoozed or settled.
     #[tokio::test]
     async fn schedules_cancels_and_settles_the_review_at_once() {
         let (app, _) = crate::state::tests::cloud_with_proposals().await;
@@ -605,19 +609,49 @@ mod tests {
         );
 
         let cancelled = app.cancel_schedules(&Schedules::All).await.unwrap();
-        assert_eq!(cancelled.done.len(), 2, "{cancelled:?}");
+        assert_eq!(
+            cancelled,
+            Many {
+                done: 2,
+                skipped: Vec::new()
+            }
+        );
+        assert_eq!(
+            app.cancel_schedules(&Schedules::All).await.unwrap(),
+            Many::default()
+        );
         assert_eq!(
             app.retry_schedules(&Schedules::All).await.unwrap(),
             Bulk::default()
         );
 
+        // Both snoozed by importance, then settled by id, off the snoozed shelf.
         let medium = Activities::Review {
             importance: Some(Importance::Medium),
         };
-        let settled = app.settle_activities(&medium).await.unwrap();
-        assert_eq!(settled.done, 2, "{settled:?}");
-        let left = app.review(Shelf::Waiting, None, None, 20).await.unwrap();
-        assert!(left.activities.is_empty());
+        let snoozed = app.snooze_activities(&medium).await.unwrap();
+        assert_eq!(snoozed.done, 2, "{snoozed:?}");
+        let shelf = app.review(Shelf::Snoozed, None, None, 20).await.unwrap();
+        let ids = shelf
+            .activities
+            .iter()
+            .map(|card| card.activity.id.clone())
+            .collect();
+        let settled = app
+            .settle_activities(&Activities::Ids { activity_ids: ids })
+            .await
+            .unwrap();
+        assert_eq!(
+            settled,
+            Many {
+                done: 2,
+                skipped: Vec::new()
+            }
+        );
+        for shelf in [Shelf::Waiting, Shelf::Snoozed] {
+            let left = app.review(shelf, None, None, 20).await.unwrap();
+            assert!(left.activities.is_empty(), "{shelf:?}");
+        }
 
         let unknown = "00000000-0000-4000-8000-000000000000".to_string();
         let snoozed = app
