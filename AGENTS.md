@@ -83,6 +83,8 @@ turbo, which rebuilds its dependencies first: each is a `turbo.json` task and a 
   variable's or constant's what it holds (`publishingKey`); a field, parameter or tool input is one
   word when one says it, nesting what shares a word (`{ instructions: { md, html } }`); a map
   (`Record`, `Map`) is `<value>By<key>`, the value singular (`capByStage`; never `caps`).
+- A function takes three parameters at most (`self` aside), in every language: more become one
+  struct or object (`plan_boost(call, &BoostToPlan { … })`), in TypeScript two with a boolean too.
 - No magic numbers: one that means something (a threshold, a limit) is a named constant giving
   its unit (`if (gap > MAX_GAP_MONTHS)`); plain arithmetic needs none (`i + 1`).
 - Migrate as you go: much of the code predates these rules (and the TypeScript and React ones).
@@ -140,8 +142,6 @@ toolchain pinned in `rust-toolchain.toml`. Its people are new to Rust. When writ
   destructure only a tuple's items and a function's object parameter.
 - Logic over arrays and objects is remeda's (`pipe`, `filter`, `firstBy`, `times`…): never a loop,
   `reduce` or helper of our own that one of its utils already is.
-- More than three parameters, or two or more with a boolean or number among them, become one
-  object parameter: `saveDraft({ orgId, createdBy, id, draft })`.
 - A ternary only for a simple one-line expression; anything longer (nested, multi-line, JSX
   branches, an `await`) becomes a small function or component with early returns.
 
