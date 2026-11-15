@@ -30,6 +30,15 @@ struct Connections {
     connections: Vec<Connection>,
 }
 
+/// The most schedules one bulk cancel names by id (api/src/schedules.rs, `MAX_CANCELLED_IDS`).
+pub const MAX_CANCELLED_IDS: usize = 1000;
+
+/// What a bulk cancel answers: the ids it cancelled, in no particular order.
+#[derive(Deserialize)]
+struct CancelledIds {
+    ids: Vec<String>,
+}
+
 impl Remote {
     /// Schedules the engagement `engage` the member chose for the activity `id`, each part in
     /// the next slot of their paced queue; sent at once with `now` ("Post now").
@@ -82,6 +91,25 @@ impl Remote {
         let path = format!("/schedules/{}/cancel", segment(id));
         let _: Value = self.post(&path, json!({})).await?;
         Ok(())
+    }
+
+    /// Cancels at once the member's schedules still waiting: all of them with `None`, in one
+    /// request however many, else those `ids` names, [`MAX_CANCELLED_IDS`] a request. The ids
+    /// it cancelled, those being sent, finished or unknown left out.
+    pub async fn cancel_many(&self, ids: Option<&[String]>) -> Result<Vec<String>, Error> {
+        let picks: Vec<Value> = match ids {
+            None => vec![json!({ "from": "all" })],
+            Some(ids) => ids
+                .chunks(MAX_CANCELLED_IDS)
+                .map(|chunk| json!({ "from": "ids", "ids": chunk }))
+                .collect(),
+        };
+        let mut cancelled = Vec::new();
+        for body in picks {
+            let answer: CancelledIds = self.post("/schedules/cancel", body).await?;
+            cancelled.extend(answer.ids);
+        }
+        Ok(cancelled)
     }
 
     /// The LinkedIn accounts connected to the org's Publora account, to send as.

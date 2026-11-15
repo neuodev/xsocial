@@ -2561,12 +2561,12 @@ impl Server {
     }
 
     #[tool(
-        description = "Snoozes many lead activities at once out of the review until tomorrow, as snooze_activity does one: those waiting for review at one importance (or all of them), or those named by id. At most 100 per call: `remaining` says how many more there are, to call again for. Returns the ids `done` and those `skipped` with why. Only when the user asks."
+        description = "Snoozes many lead activities at once out of the review until tomorrow, as snooze_activity does one: those waiting for review at one importance (or all of them), or those named by id. All of them in one call, however many (thousands included): never call it again for the same ones. Returns how many were snoozed (`done`, a count) and, of those named by id, those `skipped` with why. Only when the user asks."
     )]
     async fn snooze_activities(
         &self,
         Parameters(args): Parameters<ActivitiesArgs>,
-    ) -> Result<Json<Bulk>, String> {
+    ) -> Result<Json<Many>, String> {
         self.state
             .snooze_activities(&args.activities)
             .await
@@ -2575,12 +2575,12 @@ impl Server {
     }
 
     #[tool(
-        description = "Cancels many schedules still waiting at once, as cancel_schedule does one: every one in the queue (`{ \"from\": \"all\" }`), or those named by id (list_schedules); none of them goes out. At most 100 per call: `remaining` says how many more there are, to call again for. Returns the ids `done` and those `skipped` with why (being sent, or finished). Only when the user asks."
+        description = "Cancels many schedules still waiting at once, as cancel_schedule does one: every one in the queue (`{ \"from\": \"all\" }`), or those named by id (list_schedules); none of them goes out. All of them in one call, however many: never call it again for the same ones. Returns how many were cancelled (`done`, a count) and, of those named by id, those `skipped` with why (being sent, or finished). Only when the user asks."
     )]
     async fn cancel_schedules(
         &self,
         Parameters(args): Parameters<SchedulesBulkArgs>,
-    ) -> Result<Json<Bulk>, String> {
+    ) -> Result<Json<Many>, String> {
         self.state
             .cancel_schedules(&args.schedules)
             .await

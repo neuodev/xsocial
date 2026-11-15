@@ -69,9 +69,11 @@ section! {
               all my low ones\", \"like every high one\", \"settle the rest\", \"cancel the
               queue\", \"retry what failed\"), do it in one call with schedule_activities,
               settle_activities, snooze_activities, cancel_schedules or retry_schedules, choosing
-              them by importance from the review or by id, never one call per item. Call again
-              while `remaining` is above 0. Then say how many were done, and which were skipped
-              and why.
+              them by importance from the review or by id, never one call per item.
+              settle_activities, snooze_activities and cancel_schedules take all of them in one
+              call, however many; schedule_activities and retry_schedules take 100 a call: call
+              them again while `remaining` is above 0. Then say how many were done, and which
+              were skipped and why.
             - To research a person (\"research Jane before I write to her\", \"what has this lead
               been posting?\"), use research_profile, which fetches their profile, recent posts
               and comments live through Apify, billed to the user: only when they ask, once per
