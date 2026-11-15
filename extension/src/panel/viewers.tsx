@@ -1,9 +1,8 @@
+import { BESIDE_THE_PANEL, Open, Outdated, Unreachable } from "@xsocial/panel";
 import { Avatar, ago, Notice, Skeleton } from "@xsocial/ui";
 import { Eye } from "lucide-react";
 
 import type { LeadViews, ProfileView } from "@/desktop";
-import { Outdated, Unreachable } from "@/panel/profile";
-import { IN_THIS_TAB, Open } from "@/panel/review/card";
 import { type Seen, tally, useViewed, whenViewed } from "@/panel/viewed";
 
 // The panel beside LinkedIn's "Who's viewed your profile" page: the leads among the viewers it
@@ -17,7 +16,7 @@ export function Viewers({ tabId }: { tabId: number }) {
 function Body({ seen, retry }: { seen: Seen; retry: () => void }) {
 	if (seen.state === "loading") return <Loading />;
 	if (seen.state === "failed") return <Unreachable error={seen.error} retry={retry} />;
-	if (seen.state === "outdated") return <Outdated versions={seen.versions} retry={retry} />;
+	if (seen.state === "outdated") return <Outdated advice={seen.advice} retry={retry} />;
 	if (seen.leads.length === 0) return <Empty viewers={seen.viewers} />;
 	return <Leads viewers={seen.viewers} leads={seen.leads} />;
 }
@@ -59,7 +58,7 @@ function Lead({ viewed }: { viewed: LeadViews }) {
 						<Headline headline={views.at(0)?.headline ?? lead.headline} />
 					</div>
 				</div>
-				<Open url={lead.linkedinUrl} label="Go to their profile" hint={IN_THIS_TAB} />
+				<Open url={lead.linkedinUrl} label="Go to their profile" hint={BESIDE_THE_PANEL} />
 			</div>
 			<Views views={views} />
 		</li>

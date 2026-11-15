@@ -1,6 +1,6 @@
 import type { Importance, ToReview } from "@xsocial/common";
 
-import type { Acts, Shelf } from "@/panel/review/load";
+import type { Acts, Shelf } from "@/review/load";
 
 // Where in To review an activity is: waiting in it (null), or on a shelf.
 type Place = Shelf | null;

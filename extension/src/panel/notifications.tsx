@@ -1,9 +1,17 @@
 import { type ActivityCard, postUrl } from "@xsocial/common";
+import {
+	Answered,
+	BESIDE_THE_PANEL,
+	Engaged,
+	Lead,
+	Open,
+	Outdated,
+	TO_POST,
+	Unreachable,
+} from "@xsocial/panel";
 import { Notice, Skeleton } from "@xsocial/ui";
 
 import { emptyWhy, type Shown, tally, useNotified } from "@/panel/notified";
-import { Outdated, Unreachable } from "@/panel/profile";
-import { Answered, Engaged, IN_THIS_TAB, Lead, Open, TO_POST } from "@/panel/review/card";
 
 // The panel beside LinkedIn's notifications page: the leads' posts and comments the user
 // commented on that the page's notifications answer, in the page's order, each with what was
@@ -17,7 +25,7 @@ export function Notifications({ tabId }: { tabId: number }) {
 function Body({ shown, retry }: { shown: Shown; retry: () => void }) {
 	if (shown.state === "loading") return <Loading />;
 	if (shown.state === "failed") return <Unreachable error={shown.error} retry={retry} />;
-	if (shown.state === "outdated") return <Outdated versions={shown.versions} retry={retry} />;
+	if (shown.state === "outdated") return <Outdated advice={shown.advice} retry={retry} />;
 	if (shown.cards.length === 0) return <Empty answers={shown.answers} />;
 	return <Cards answers={shown.answers} cards={shown.cards} />;
 }
@@ -44,7 +52,7 @@ function Activity({ card }: { card: ActivityCard }) {
 		<li className="flex flex-col gap-3 rounded-md border border-hairline bg-canvas-elevated p-4">
 			<div className="flex items-start gap-2">
 				<Lead activity={activity} />
-				<Open url={postUrl(activity)} label={TO_POST} hint={IN_THIS_TAB} />
+				<Open url={postUrl(activity)} label={TO_POST} hint={BESIDE_THE_PANEL} />
 			</div>
 			<Answered activity={activity} />
 			<Engaged engagements={card.engagements} responses={card.responses} />

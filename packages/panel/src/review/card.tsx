@@ -33,16 +33,18 @@ import {
 } from "lucide-react";
 import { type ReactNode, useOptimistic, useState } from "react";
 
-import { Compose, CopyButton } from "@/panel/review/compose";
-import type { Acts, Schedule as ScheduleIt, Shelf } from "@/panel/review/load";
-import { type Queue, type Queued, queuedStanding, withQueued } from "@/panel/review/queued";
-import { Responses } from "@/panel/review/responses";
+import { usePanelHost } from "@/host";
+import { Compose, CopyButton } from "@/review/compose";
+import type { Acts, Schedule as ScheduleIt, Shelf } from "@/review/load";
+import { type Queue, type Queued, queuedStanding, withQueued } from "@/review/queued";
+import { Responses } from "@/review/responses";
 
 const when = new Intl.DateTimeFormat(undefined, { dateStyle: "medium", timeStyle: "short" });
 
-// The words of the button that opens an activity's post (`Open`).
+// The words of the button that opens an activity's post (`Open`): beside the panel, the
+// extension's tab or the window's in-app browser.
 export const TO_POST = "Go to the post";
-export const IN_THIS_TAB = "Opens it in this tab, beside the panel.";
+export const BESIDE_THE_PANEL = "Opens it beside the panel.";
 
 /** What a card takes. */
 type CardProps = {
@@ -85,7 +87,7 @@ export function Card({ card, shelf, acts, schedule }: CardProps) {
 				<Lead activity={activity} />
 				<div className="flex shrink-0 items-center gap-0.5">
 					<Revise card={card} />
-					<Open url={postUrl(activity)} label={TO_POST} hint={IN_THIS_TAB} />
+					<Open url={postUrl(activity)} label={TO_POST} hint={BESIDE_THE_PANEL} />
 					<Actions shelf={shelf} until={activity.snoozedUntil} act={(name) => acts[name](card)} />
 				</div>
 			</div>
@@ -269,25 +271,19 @@ function Written({ activity }: { activity: Activity }) {
 	);
 }
 
-// Opens `url` in the tab beside the panel, so the panel stays open on it: here the post, its own
-// `/posts/…` page, or for a comment or a repost the post it is on, never the feed (`postUrl`);
-// a lead's profile beside the profile-views page (viewers.tsx).
+// Opens `url` beside the panel (the host's `open`: the extension's tab, the window's in-app
+// browser), so the panel stays open on it: here the post, its own `/posts/…` page, or for a
+// comment or a repost the post it is on, never the feed (`postUrl`); a lead's profile beside the
+// profile-views page (the extension's viewers.tsx).
 export function Open({ url, label, hint }: { url: string; label: string; hint: string }) {
-	async function open() {
-		const tab = (await chrome.tabs.query({ active: true, currentWindow: true })).at(0);
-		if (tab?.id === undefined) {
-			await chrome.tabs.create({ url });
-			return;
-		}
-		await chrome.tabs.update(tab.id, { url });
-	}
+	const host = usePanelHost();
 	return (
 		<IconButton
 			label={label}
 			hint={hint}
 			icon={<ArrowRight className="size-4" aria-hidden="true" />}
 			size="sm"
-			onClick={open}
+			onClick={() => host.open(url)}
 		/>
 	);
 }

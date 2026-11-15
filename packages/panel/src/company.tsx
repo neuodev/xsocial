@@ -1,11 +1,17 @@
-import { type Company, companyName, type LeadId, safe } from "@xsocial/common";
+import {
+	type Company,
+	type CompanyLeads,
+	companyName,
+	type Lead,
+	type LeadId,
+	safe,
+} from "@xsocial/common";
 import { Avatar, Button, IconButton, Skeleton, toast } from "@xsocial/ui";
 import { Plus, Unlink } from "lucide-react";
 import { startTransition, useCallback, useEffect, useOptimistic, useState } from "react";
 
-import type { CompanyLeads, Lead } from "@/desktop";
-import { type Blocked, blocked, desktop } from "@/panel/connection";
-import { Outdated, Unreachable } from "@/panel/profile";
+import { type Blocked, type PanelHost, usePanelHost } from "@/host";
+import { Outdated, Unreachable } from "@/standing";
 
 /**
  * How long the panel waits between asking again about a company still being looked up on
@@ -35,7 +41,7 @@ export function CompanyView({ page }: { page: string }) {
 	if (found.state === "loading") return <Loading />;
 	if (found.state === "failed") return <Unreachable error={found.error} retry={company.retry} />;
 	if (found.state === "outdated") {
-		return <Outdated versions={found.versions} retry={company.retry} />;
+		return <Outdated advice={found.advice} retry={company.retry} />;
 	}
 	if (found.state === "missing" || found.state === "following") {
 		return (
@@ -74,10 +80,10 @@ type Found =
 	| Blocked;
 
 /** The company at `page`, once the app has confirmed it works with this extension's version. */
-async function findAt(page: string): Promise<Found> {
-	const stop = await blocked();
+async function findAt(host: PanelHost, page: string): Promise<Found> {
+	const stop = await host.blocked();
 	if (stop) return stop;
-	const answer = await safe(desktop().findCompany(page));
+	const answer = await safe(host.client().findCompany(page));
 	if (answer.errored()) return { state: "failed", error: answer.error().message };
 	const company = answer.unwrap();
 	if (company === null) return { state: "missing" };
@@ -99,21 +105,22 @@ type Followed = {
  * looked up on LinkedIn, asks again every `RECHECK_MS`, at most `RECHECKS` times.
  */
 function useCompany(page: string): Followed {
+	const host = usePanelHost();
 	const [found, setFound] = useState<Found>({ state: "loading" });
 
 	/** Shows the skeleton, then where the company stands. */
 	const find = useCallback(async () => {
 		setFound({ state: "loading" });
-		setFound(await findAt(page));
-	}, [page]);
+		setFound(await findAt(host, page));
+	}, [host, page]);
 
 	/** Follows the company; refused, the card says why, with "Try again". */
 	const follow = useCallback(async () => {
 		setFound({ state: "following" });
-		const answer = await safe(desktop().followCompany(page));
+		const answer = await safe(host.client().followCompany(page));
 		if (answer.errored()) return setFound({ state: "failed", error: answer.error().message });
 		setFound({ state: "found", company: answer.unwrap().company });
-	}, [page]);
+	}, [host, page]);
 
 	useEffect(() => {
 		void find();
@@ -127,10 +134,10 @@ function useCompany(page: string): Followed {
 		const timer = setInterval(() => {
 			asked += 1;
 			if (asked > RECHECKS) return clearInterval(timer);
-			void findAt(page).then(setFound);
+			void findAt(host, page).then(setFound);
 		}, RECHECK_MS);
 		return () => clearInterval(timer);
-	}, [waiting, page]);
+	}, [host, waiting, page]);
 
 	return { found, follow, retry: find };
 }
@@ -192,18 +199,19 @@ function leadsText(count: number): string {
  * toasts, and the reload shows them back.
  */
 function Leads({ company }: { company: Company }) {
+	const host = usePanelHost();
 	const [pages, setPages] = useState<CompanyLeads | null>(null);
 	const [unlinked, hide] = useOptimistic<LeadId[], LeadId>([], (now, id) => [...now, id]);
 
 	/** The first page; with `from`, the page after it, appended. */
 	const load = useCallback(
 		async (from: LeadId | null) => {
-			const answer = await safe(desktop().companyLeads(company.id, from));
+			const answer = await safe(host.client().companyLeads(company.id, from));
 			if (answer.errored()) return toast(answer.error().message);
 			const page = answer.unwrap();
 			setPages((before) => appended(before, page, from));
 		},
-		[company.id],
+		[host, company.id],
 	);
 
 	useEffect(() => {
@@ -214,7 +222,7 @@ function Leads({ company }: { company: Company }) {
 	function unlink(lead: Lead) {
 		startTransition(async () => {
 			hide(lead.id);
-			const answer = await safe(desktop().unlinkLeads(company.id, [lead.id]));
+			const answer = await safe(host.client().unlinkLeads(company.id, [lead.id]));
 			if (answer.errored()) toast(answer.error().message);
 			await load(null);
 		});
@@ -264,16 +272,17 @@ function LeadRows({ shown, onUnlink }: { shown: Lead[]; onUnlink: (lead: Lead) =
 }
 
 /**
- * One lead: their picture, name and headline, opening their profile in the tab; unlinking them
- * on hover.
+ * One lead: their picture, name and headline, opening their profile beside the panel (the host's
+ * `open`); unlinking them on hover.
  */
 function LeadRow({ lead, onUnlink }: { lead: Lead; onUnlink: (lead: Lead) => void }) {
+	const host = usePanelHost();
 	const name = lead.name ?? lead.linkedinUrl;
 	return (
 		<li className="group flex h-10 items-center gap-2 rounded-sm px-2 hover:bg-hairline-soft/50">
 			<button
 				type="button"
-				onClick={() => void chrome.tabs.update({ url: lead.linkedinUrl })}
+				onClick={() => host.open(lead.linkedinUrl)}
 				className="flex min-w-0 flex-1 cursor-pointer items-center gap-2 text-start"
 			>
 				<Avatar label={name} url={lead.pictureUrl} size="sm" />

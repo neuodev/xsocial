@@ -9,14 +9,18 @@ import {
 	ChatViewSchema,
 	type Company,
 	type CompanyId,
+	type CompanyLeads,
+	CompanyLeadsSchema,
 	CompanyPageSchema,
 	CompanySchema,
 	type Engage,
 	type Followed,
 	FollowedSchema,
 	type Importance,
+	type Lead,
 	type LeadId,
 	LeadIdSchema,
+	LeadSchema,
 	type Message,
 	type MessageImage,
 	MessageImageSchema,
@@ -26,10 +30,10 @@ import {
 	type ReferableKind,
 	type ReferencePage,
 	ReferencePageSchema,
-	SubjectTagIdSchema,
+	type Seen,
 	type ToReview,
 	ToReviewSchema,
-	UserIdSchema,
+	unseen,
 } from "@xsocial/common";
 import type { AttachmentRef, FileToSend } from "@xsocial/ui";
 import { z } from "zod";
@@ -58,27 +62,9 @@ import type { Viewer } from "@/viewers";
 // extension the installed one.
 const HOST = channelFor(import.meta.env.MODE).host;
 
-// What the app knows about a lead; mirrors `Lead` in src-tauri/src/models/leads.rs.
-export const LeadSchema = z.strictObject({
-	id: LeadIdSchema,
-	// The member who owns it, by user id.
-	ownerId: UserIdSchema,
-	linkedinUrl: z.string(),
-	// Null until a scrape names them.
-	name: z.string().nullable(),
-	// Their LinkedIn profile picture; the link expires after a few weeks, so it may not load.
-	pictureUrl: z.string().nullable(),
-	// What they do and where they are, as the page they were added from showed it.
-	headline: z.string().nullable(),
-	location: z.string().nullable(),
-	createdAt: z.int(),
-	removedAt: z.int().nullable(),
-	// When its owner archived it: off the list, out of runs and the review; null while on it.
-	archivedAt: z.int().nullable(),
-	// The org's lead tags it has, by id, in no order.
-	tagIds: z.array(SubjectTagIdSchema),
-});
-export type Lead = z.infer<typeof LeadSchema>;
+// A lead, a profile to add and a company's leads are the very JSON the window reads, so their
+// schemas are shared (@xsocial/common); re-exported for the extension's modules.
+export { type CompanyLeads, type Lead, LeadSchema, type Seen, unseen };
 
 // The extension version the app bundles and the one this extension reported; mirrors
 // `Versions` in src-tauri/src/extension.rs. Only the bundled version works with the app:
@@ -216,16 +202,6 @@ const DeletedSchema = z.strictObject({ deleted: z.boolean() });
  */
 const FoundCompanySchema = z.strictObject({ company: CompanySchema.nullable() });
 
-/** list_company_leads' answer: a page of a company's leads, in the order they were linked. */
-const CompanyLeadsSchema = z.strictObject({
-	leads: z.array(LeadSchema),
-	/** How many work there, across every page. */
-	total: z.int(),
-	/** The lead the next page starts at; null after the last. */
-	next: LeadIdSchema.nullable(),
-});
-export type CompanyLeads = z.infer<typeof CompanyLeadsSchema>;
-
 /** list_lead_companies' answer: the companies a lead works at. */
 const CompanyListSchema = z.strictObject({ companies: z.array(CompanySchema) });
 
@@ -261,24 +237,6 @@ type Waiting = { resolve: (result: unknown) => void; reject: (error: Error) => v
 function explain(message: string): string {
 	if (message.includes("not found")) return "Open the Xsocial app once so Chrome can find it.";
 	return message;
-}
-
-// A profile to add, with what its page shows about the person, any of it unknown; mirrors
-// `Seen` in src-tauri/src/models/leads.rs. The app fills only what it does not know yet.
-//
-//   { profile: "https://www.linkedin.com/in/nada", name: "Nada Moussa",
-//     headline: "SR HR at Estarta Solutions", location: "Egypt", pictureUrl: null }
-export type Seen = {
-	profile: string;
-	name: string | null;
-	headline: string | null;
-	location: string | null;
-	pictureUrl: string | null;
-};
-
-// A profile to add with nothing known about the person but its address.
-export function unseen(profile: string): Seen {
-	return { profile, name: null, headline: null, location: null, pictureUrl: null };
 }
 
 export type Desktop = {

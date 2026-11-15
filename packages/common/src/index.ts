@@ -4,6 +4,7 @@ export * from "@/app/companies";
 export * from "@/app/edits";
 export * from "@/app/engagements";
 export * from "@/app/enums";
+export * from "@/app/leads";
 export * from "@/app/links";
 export * from "@/app/live";
 export * from "@/app/proposals";

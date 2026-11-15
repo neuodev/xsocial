@@ -1,8 +1,8 @@
 import type { Activity, Proposal } from "@xsocial/common";
+import { Answered, ChoiceItem, Lead } from "@xsocial/panel";
 import { Skeleton, useLoad } from "@xsocial/ui";
 
 import { desktop } from "@/panel/connection";
-import { Answered, ChoiceItem, Lead } from "@/panel/review/card";
 
 // Where writing a proposal stands, said once above its choices.
 const STATUS_LABELS: Record<Proposal["status"], string> = {

@@ -7,7 +7,6 @@ import { isWebPage } from "@/panel/agent/links";
 import { ProposalInChat } from "@/panel/agent/proposal";
 import { blocked, desktop } from "@/panel/connection";
 import { activeTab, type Tab, useActiveTab } from "@/panel/tab";
-import { updateAdvice } from "@/versions";
 
 // The mention that sends the page beside the panel with a message: "@" then "page" in the box
 // attaches it, as a chip with the page's title.
@@ -29,7 +28,7 @@ async function app(): Promise<Desktop> {
 	if (checked === connection) return connection;
 	const stop = await blocked();
 	if (stop?.state === "failed") throw new Error(stop.error);
-	if (stop?.state === "outdated") throw new Error(updateAdvice(stop.versions));
+	if (stop?.state === "outdated") throw new Error(stop.advice);
 	checked = connection;
 	return connection;
 }
