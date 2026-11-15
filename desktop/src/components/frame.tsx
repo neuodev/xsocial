@@ -43,6 +43,7 @@ export function Frame({
 	const [details, setDetails] = useState<Detail[]>([]);
 	const [actions, setActions] = useState<HTMLElement | null>(null);
 	const [lead, setLead] = useState<HTMLElement | null>(null);
+	const [center, setCenter] = useState<HTMLElement | null>(null);
 	// The same two functions for the frame's life, as the steps' effects depend on them.
 	const name = useCallback(
 		(detail: Detail) =>
@@ -62,7 +63,11 @@ export function Frame({
 			{...quoteSource({ title: `the ${trail.join(" › ")} screen`, kind: null, id: null })}
 			className="relative mt-2 me-2 flex min-h-0 min-w-0 flex-1 flex-col overflow-hidden rounded-md border border-hairline bg-canvas-elevated shadow-whisper"
 		>
-			<div className="flex h-11 shrink-0 items-center gap-4 border-hairline border-b ps-6 pe-3">
+			<div className="relative flex h-11 shrink-0 items-center gap-4 border-hairline border-b ps-6 pe-3">
+				<div
+					ref={setCenter}
+					className="pointer-events-none absolute inset-0 flex items-center justify-center empty:hidden"
+				/>
 				<nav aria-label="Where you are" className="flex min-w-0 items-center gap-1.5">
 					{path.map((step, at) => (
 						<Crumb
@@ -78,7 +83,7 @@ export function Frame({
 				<div ref={setActions} className="ms-auto flex shrink-0 items-center gap-3" />
 			</div>
 			<div key={screen} ref={setScroller} className="@container flex-1 overflow-y-auto">
-				<FrameContext.Provider value={{ panel, scroller, actions, lead, name, unname }}>
+				<FrameContext.Provider value={{ panel, scroller, actions, lead, center, name, unname }}>
 					{children}
 				</FrameContext.Provider>
 			</div>
@@ -110,6 +115,18 @@ export function BarLead({ children }: { children: ReactNode }) {
 		</>,
 		lead,
 	);
+}
+
+// A control centred on the bar, whatever the path and the actions beside it, while the screen
+// shows: the Browser screen's address field. It sits over the bar's whole width, taking clicks
+// only on itself, so the path and the actions under its empty sides stay pressable; the control
+// keeps its own width clear of them.
+//
+//   Browser          [ www.linkedin.com/feed/        ◌ ]          (←) (→) (↻)  (↗)
+export function BarCenter({ children }: { children: ReactNode }) {
+	const { center } = useFrame();
+	if (center === null) return null;
+	return createPortal(<div className="pointer-events-auto contents">{children}</div>, center);
 }
 
 // A step's key: the path up to it, "Work › Projects › Hiring", one step's alone.

@@ -20,6 +20,10 @@ const FIELD =
 // One line of text: an email, a name, a number.
 export const INPUT = `h-8 px-3 py-1.5 ${FIELD}`;
 
+// One line with a mark drawn over its end (32px kept for it): the browser's address field, its
+// spinner while a page loads.
+export const INPUT_WITH_END_MARK = `h-8 ps-3 pe-8 ${FIELD}`;
+
 // Several lines: a tag's description, a skill's text. As tall as its rows; the user may make it
 // taller.
 export const TEXTAREA = `px-3 py-1.5 resize-y ${FIELD}`;

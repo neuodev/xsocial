@@ -26,6 +26,7 @@ import {
 	Clock,
 	Compass,
 	FilePen,
+	Globe,
 	GraduationCap,
 	History,
 	Images,
@@ -89,6 +90,7 @@ const SCREENS = TABS;
 
 // Each screen's icon but Agent's, which is the agent's own mark (`TabIcon`).
 const TAB_ICONS: Record<Exclude<Tab, "agent">, LucideIcon> = {
+	browser: Globe,
 	leads: Users,
 	content: SquarePen,
 	work: ListChecks,
@@ -104,6 +106,7 @@ const TAB_ICONS: Record<Exclude<Tab, "agent">, LucideIcon> = {
 //
 //   ✕ Xsocial
 //   ▢ Agent
+//   ▢ Browser                 ← the web (LinkedIn first), browsed in the app
 //   ▢ Leads          12       ← its row opens the leads' list
 //   │ ▢ Activities    3       ← highlighted: open
 //   │ ▢ Schedules     1
@@ -572,7 +575,7 @@ function TabLink({
 }
 
 // A screen's icon, 14px as a page's: Agent's the agent's own mark (@xsocial/ui), the same pointer
-// as on its button, the others lucide's.
+// as on its button; the others lucide's.
 export function TabIcon({ tab }: { tab: Tab }) {
 	if (tab === "agent") return <AgentIcon className="size-3.5" />;
 	const Icon = TAB_ICONS[tab];

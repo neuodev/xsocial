@@ -4,13 +4,14 @@ import { SECTIONS as CONTENT_PAGES } from "@/components/content/sections";
 import { SECTIONS as WORK_PAGES } from "@/components/issues/sections";
 import { SECTIONS as SETTINGS_PAGES } from "@/components/settings/sections";
 
-// The sidebar's screens: the agent's, across everything; then the modules, each made of its
-// pages; then Settings.
-export const TABS = ["agent", "leads", "content", "work", "settings"] as const;
+// The sidebar's screens: the agent's, across everything; the browser, the web browsed in the app
+// (LinkedIn first); then the modules, each made of its pages; then Settings.
+export const TABS = ["agent", "browser", "leads", "content", "work", "settings"] as const;
 export type Tab = (typeof TABS)[number];
 
 export const TAB_LABELS: Record<Tab, string> = {
 	agent: "Agent",
+	browser: "Browser",
 	leads: "Leads",
 	content: "Content",
 	work: "Work",
@@ -22,6 +23,7 @@ export const TAB_LABELS: Record<Tab, string> = {
 // (Linear's All issues · Active · Backlog over a team's issues):
 //
 //   Agent
+//   Browser                 ← the web (LinkedIn first), browsed in the app
 //   Leads/                  ← its row opens the leads' list itself: "Leads"
 //   ├── Companies           ← the companies followed, each opening its page
 //   ├── Activities          ← tabs: To review · Writing · Feed

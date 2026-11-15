@@ -13,6 +13,7 @@ mod assistant;
 mod backup;
 mod bridge;
 mod brief;
+mod browser;
 mod budget;
 mod changes;
 mod channel;
@@ -492,6 +493,13 @@ pub fn run() {
             commands::open_message_file,
             commands::delete_chat,
             commands::search_references,
+            commands::browser::show_browser,
+            commands::browser::hide_browser,
+            commands::browser::go_back_in_browser,
+            commands::browser::go_forward_in_browser,
+            commands::browser::reload_browser_page,
+            commands::browser::navigate_browser,
+            commands::browser::open_browser_page_in_system_browser,
         ])
         .build(tauri::generate_context!())
         .expect("error while building tauri application");
@@ -747,6 +755,13 @@ fn setup(app: &mut App) -> Result<(), Box<dyn std::error::Error>> {
         let _ = chrome::register();
     }
     app.manage(state);
+    // The Browser page's browser (src/browser/), its cookies and last address in this copy's
+    // data folder, built the first time the page shows.
+    let browser_profile = browser::profile::Profile::of_copy(&dir);
+    app.manage(browser::handle::Browser::new(
+        app.handle().clone(),
+        browser_profile,
+    ));
     tray(app, slot, channel_dir)?;
     // "Xsocial Dev" in the title bar, so the dev window is never taken for the installed one's;
     // "Xsocial Dev · account 2" for another account's, never taken for the first.

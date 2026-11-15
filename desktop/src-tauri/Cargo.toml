@@ -110,13 +110,14 @@ dunce = "1.0.5"
 # given no IPC handler and no scripts, it adds none.
 wry = { version = "0.57.0", default-features = false, features = ["os-webview", "linux-body"] }
 
-# The browser on macOS (src/browser/view.rs, safari.rs): its own cookies and storage (a
-# WKWebsiteDataStore of its own, macOS 14+), and Safari's user agent, set on the WebKit
-# configuration every popup is made from. wry exposes neither, so they are set through Apple's
-# APIs directly: the crates wry itself calls them with, already in the lock, with the few
-# features used.
+# The browser on macOS (src/browser/webkit.rs, safari.rs): its own cookies and storage (a
+# WKWebsiteDataStore of its own, macOS 14+), Safari's user agent, set on the WebKit configuration
+# every popup is made from, and its place under the window's title bar (AppKit's views and
+# windows). wry exposes none of these, so they are set through Apple's APIs directly: the crates
+# wry itself calls them with, already in the lock, with the few features used.
 [target.'cfg(target_os = "macos")'.dependencies]
 objc2 = "0.6.5"
+objc2-app-kit = { version = "0.3.2", default-features = false, features = ["std", "objc2-core-foundation", "NSResponder", "NSView", "NSWindow"] }
 objc2-foundation = { version = "0.3.2", default-features = false, features = ["std", "NSBundle", "NSString", "NSUUID"] }
 objc2-web-kit = { version = "0.3.2", default-features = false, features = ["std", "WKWebViewConfiguration", "WKWebsiteDataStore"] }
 

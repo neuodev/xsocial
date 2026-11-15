@@ -13,6 +13,7 @@
 
 pub mod annotations;
 pub mod assets;
+pub mod browser;
 pub mod companies;
 pub mod content;
 pub mod github;

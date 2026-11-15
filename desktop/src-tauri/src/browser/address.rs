@@ -1,5 +1,6 @@
-//! What the Browser page's address field opens: what the user typed, as the address to load.
-//! Pure, so each case is a test.
+//! The in-app browser's addresses: where it first opens, what the Browser screen's address field
+//! opens for what the user typed, and which addresses are web pages', the only ones it reopens
+//! on and opens in the system browser. Pure, so each case is a test.
 
 /// Where the browser opens the first time, before it has an address of its own to reopen on.
 pub const FIRST_ADDRESS: &str = "https://www.linkedin.com/feed/";
@@ -77,7 +78,8 @@ fn is_web_page(parsed_address: &url::Url) -> bool {
 /// | `localhost:8080`      | `localhost`   | no       |
 /// | `example.com:443/a`   | `example.com` | no       |
 fn names_its_scheme(text: &str, scheme: &str) -> bool {
-    let after_scheme = &text[scheme.len()..];
+    // The parser lower-cases the scheme, so `text` is read past its length, not matched to it.
+    let after_scheme = text.get(scheme.len()..).unwrap_or_default();
     after_scheme.starts_with("://") || SCHEMES_WITHOUT_SLASHES.contains(&scheme)
 }
 
