@@ -10,7 +10,7 @@
 	},
 	"scripts": {
 		"build": "tsc && tsc-alias",
-		"dev": "concurrently --names tsc,alias \"tsc --watch --preserveWatchOutput --noCheck\" \"tsc-alias --watch\"",
+		"dev": "tsc --noCheck && tsc-alias && concurrently --names tsc,alias \"tsc --watch --preserveWatchOutput --noCheck\" \"tsc-alias --watch\"",
 		"typecheck": "tsc --noEmit",
 		"test": "vitest run"
 	},

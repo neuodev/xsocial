@@ -9,6 +9,11 @@
 		"rootDir": "./src",
 		"outDir": "./dist",
 		"declaration": true,
+		// What was built, kept beside it: `pnpm dev`'s watcher, starting after a first build that
+		// tsc-alias rewrote (package.json's `dev`), writes no file that is up to date, so none
+		// loses its rewrite to a write tsc-alias's watch missed.
+		"incremental": true,
+		"tsBuildInfoFile": "./dist/.tsbuildinfo",
 		// Imports are written without extensions and tsc emits them as written, which bundlers
 		// resolve but Node does not; tsc-alias (below) rewrites them in dist, as in common.
 		"paths": {
