@@ -94,10 +94,10 @@ chosen by the account; paces by account. Advocacy builds on it, adding nothing t
   advocate is one LinkedIn account: one pace, one queue, one gap. A lead's engagements always go
   out as its owner's identity, an advocate's as its account, each through a key reaching it.
   Daily limits stay per lead, and do not apply to publications.
-- **`schedules` is rebuilt** (D1 cannot alter a `NOT NULL`): its target a `proposal_id` or a
-  `publication_id` with its `channel`; its sender a `member_id` or an `advocate_id`; a `CHECK`
-  for exactly one of each; `schedules_open` per target, sender and part. `engagements` widens
-  the same way. Everything that lists, retries or cancels schedules keeps working on both.
+- **`schedules` is rebuilt** (0060; D1 cannot alter a `NOT NULL`): its target a `proposal_id`
+  or a `publication_id` with its `channel`; its sender a `member_id` or an `advocate_id`,
+  exactly one of each the model's (no `CHECK`); one open per target, sender and part.
+  `engagements` widens the same way (0061), rebuilt with `responses`, which cascade from it.
 - **Where it goes:** a publication's post is found by `get-post` on the publishing key, its channel's
   `postedId`. Not out yet, the part waits, re-checked every 5 minutes up to 2 hours past the
   publication's time, then fails "the post did not go out"; failed or gone, it is cancelled.

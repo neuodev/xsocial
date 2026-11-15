@@ -21,6 +21,7 @@ use xsocial_core::engagements::{
     post_id_of, same_comment, same_words,
 };
 use xsocial_core::leads::canonical_url;
+use xsocial_core::refs::filled;
 
 use crate::Call;
 use crate::http::{self, Refusal};
@@ -144,7 +145,7 @@ pub async fn record(
             "Only the publisher makes a schedule's.",
         ));
     }
-    let made = trimmed(body.made)?;
+    let made = trim_made_by_hand(body.made)?;
     let found = find_activity(call, org, activity).await?;
     if found.kind == Kind::Comment && !matches!(made, ByHand::Comment { .. }) {
         return Err(Refusal::bad_request(
@@ -194,7 +195,7 @@ pub async fn engaged(
 ) -> Result<Response, Refusal> {
     let entered = orgs::enter(request, call, org).await?;
     let body: Engaged = http::body(request).await?;
-    let made = trimmed(body.made)?;
+    let made = trim_made_by_hand(body.made)?;
     let member = Member {
         call,
         org,
@@ -294,7 +295,7 @@ pub async fn respond(
     call: &Call<'_>,
 ) -> Result<Response, Refusal> {
     let entered = orgs::enter(request, call, org).await?;
-    let notified = notified(http::body(request).await?)?;
+    let notified = trim_notification(http::body(request).await?)?;
     let urn = notified.comment_urn.as_str();
     let (Some(post_id), Some(comment_id)) = (post_id_of(urn), comment_id_of(urn)) else {
         return Err(Refusal::bad_request(format!("{urn} names no comment.")));
@@ -775,30 +776,36 @@ async fn find_activity(call: &Call<'_>, org: &str, id: &str) -> Result<Activity,
         .ok_or_else(Refusal::not_found)
 }
 
-/// What the user made, a comment's text trimmed: a 400 for an empty one.
-fn trimmed(made: ByHand) -> Result<ByHand, Refusal> {
-    let ByHand::Comment { text, urn } = made else {
-        return Ok(made);
-    };
-    let text = text.trim();
-    if text.is_empty() {
-        return Err(Refusal::bad_request("The comment is empty."));
+/// What the user made, a comment's text and a URN trimmed, a blank URN as none: a 400 for an
+/// empty comment.
+///
+///   comment " Well said! ", urn " " → comment "Well said!", no URN
+///   repost, urn " urn:li:share:7 "  → repost, urn "urn:li:share:7"
+fn trim_made_by_hand(made: ByHand) -> Result<ByHand, Refusal> {
+    match made {
+        ByHand::Comment { text, urn } => {
+            let text = text.trim();
+            if text.is_empty() {
+                return Err(Refusal::bad_request("The comment is empty."));
+            }
+            Ok(ByHand::Comment {
+                text: text.to_string(),
+                urn: filled(urn),
+            })
+        }
+        ByHand::Repost { urn } => Ok(ByHand::Repost { urn: filled(urn) }),
+        reaction_or_unreaction => Ok(reaction_or_unreaction),
     }
-    Ok(ByHand::Comment {
-        text: text.to_string(),
-        urn: urn
-            .map(|urn| urn.trim().to_string())
-            .filter(|urn| !urn.is_empty()),
-    })
 }
 
-/// A notification's texts trimmed, a comment text left empty read as none; a 400 for a URN that
-/// names no comment, nobody's name, or an empty reply.
+/// A notification's texts trimmed, a comment text or profile left empty read as none; a 400 for a
+/// URN that names no comment, nobody's name, or an empty reply.
 ///
 ///   comment_text "  "        → None
 ///   by.name " Jane Doe "     → "Jane Doe"
+///   by.url " "               → None
 ///   reply text "   "         → refused: the reply is empty
-fn notified(notified: Notified) -> Result<Notified, Refusal> {
+fn trim_notification(notified: Notified) -> Result<Notified, Refusal> {
     if comment_id_of(&notified.comment_urn).is_none() {
         return Err(Refusal::bad_request(format!(
             "{} names no comment.",
@@ -835,7 +842,7 @@ fn notified(notified: Notified) -> Result<Notified, Refusal> {
         response,
         by: Person {
             name: name.to_string(),
-            url: notified.by.url,
+            url: filled(notified.by.url),
         },
         ..notified
     })
@@ -870,10 +877,30 @@ mod tests {
         };
 
         assert_eq!(
-            trimmed(comment(" Well said! ", Some(" "))).unwrap(),
+            trim_made_by_hand(comment(" Well said! ", Some(" "))).unwrap(),
             comment("Well said!", None)
         );
-        assert_eq!(trimmed(comment("  ", None)).unwrap_err().status, 400);
-        assert_eq!(trimmed(ByHand::Unreaction).unwrap(), ByHand::Unreaction);
+        assert_eq!(
+            trim_made_by_hand(comment("  ", None)).unwrap_err().status,
+            400
+        );
+        assert_eq!(
+            trim_made_by_hand(ByHand::Unreaction).unwrap(),
+            ByHand::Unreaction
+        );
+    }
+
+    // What the table's CHECK on a URN held until 0061, the route's own now.
+    #[test]
+    fn keeps_a_reposts_urn_trimmed_and_a_blank_one_as_none() {
+        let repost = |urn: Option<&str>| ByHand::Repost {
+            urn: urn.map(str::to_string),
+        };
+
+        assert_eq!(
+            trim_made_by_hand(repost(Some(" urn:li:share:7 "))).unwrap(),
+            repost(Some("urn:li:share:7"))
+        );
+        assert_eq!(trim_made_by_hand(repost(Some("  "))).unwrap(), repost(None));
     }
 }
