@@ -11,6 +11,7 @@
 //!
 //! The content's commands (ideas, their groups, content tags) are in commands/content.rs.
 
+pub mod advocates;
 pub mod annotations;
 pub mod assets;
 pub mod browser;

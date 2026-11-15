@@ -70,6 +70,7 @@ use crate::models::leads::{Lead, Seen, canonical_url};
 use crate::remote::analytics::LeadDay;
 use crate::uploads::{self, FileToSend, Filed, SentFile, Text};
 // The entries of a pasted list of profiles, split as the API splits them (packages/core).
+use crate::models::advocates::{Advocate, AdvocateChange};
 use crate::models::images::Attached;
 use crate::models::keys::{AddedKey, KeyChange, PubloraKey};
 use crate::models::links::Link;
@@ -1831,7 +1832,8 @@ impl AppState {
     /// Makes `owner` whose the org's account `id` is: the org (its pages) or a member (their own
     /// profile), or nobody's for `None`. An admin sets any; a member only takes an account
     /// nobody has as their own, or lets theirs go. The account, with its owner; the window is
-    /// told, its channels too (an account's owner is its channel's).
+    /// told, its channels and advocates too (an account's owner is its channel's, and says whose
+    /// advocate it is).
     pub async fn set_publora_account_owner(
         &self,
         id: &str,
@@ -1842,8 +1844,44 @@ impl AppState {
             .remote()?
             .set_publora_account_owner(id, owner)
             .await?;
-        (self.notify)(&[Topic::Settings, Topic::Channels]);
+        (self.notify)(&[Topic::Settings, Topic::Channels, Topic::Advocates]);
         Ok(owned_account)
+    }
+
+    /// The org's advocates (docs/advocacy.md, §3), by their account's name, each with what they
+    /// commit to.
+    pub async fn advocates(&self) -> Result<Vec<Advocate>, Error> {
+        self.account.remote()?.advocates().await
+    }
+
+    /// Makes each of the org's LinkedIn accounts `account_ids` an advocate, every part on (an
+    /// admin any, a member only their own); those already one stay as they are. Their
+    /// advocates; the window is told.
+    pub async fn add_advocates(&self, account_ids: &[String]) -> Result<Vec<Advocate>, Error> {
+        let added_advocates = self.account.remote()?.add_advocates(account_ids).await?;
+        (self.notify)(&[Topic::Advocates]);
+        Ok(added_advocates)
+    }
+
+    /// Changes what the advocate `id` commits to, who they are, or pauses them, as `change`
+    /// says (an admin any, a member only their own); the advocate as it is then. The window is
+    /// told.
+    pub async fn update_advocate(
+        &self,
+        id: &str,
+        change: &AdvocateChange,
+    ) -> Result<Advocate, Error> {
+        let updated_advocate = self.account.remote()?.update_advocate(id, change).await?;
+        (self.notify)(&[Topic::Advocates]);
+        Ok(updated_advocate)
+    }
+
+    /// Removes the advocate `id` (an admin any, a member only their own); false when the org had
+    /// none such. The window is told.
+    pub async fn remove_advocate(&self, id: &str) -> Result<bool, Error> {
+        let removed = self.account.remote()?.remove_advocate(id).await?;
+        (self.notify)(&[Topic::Advocates]);
+        Ok(removed)
     }
 
     /// The LinkedIn accounts connected to the user's Publora account, to choose which one

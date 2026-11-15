@@ -127,10 +127,11 @@ chat: in its prompt and in those tools' descriptions, as for scheduling (docs/co
 Lists of rows, edited in place, every change optimistic, the keyboard first; no dialog where a
 row or a popover will do.
 
-- **Org → Advocates:** one list of the org's LinkedIn profiles, across every key, a row each:
-  a checkbox (click, shift-click, ⌘A: chosen ones are advocates), avatar, name, owner, three
-  part toggles as icon chips (♡ 💬 ↻), paused greyed. A filter bar (key, owner, part, chosen);
-  the peek on the right edits `about`.
+- **Settings → Advocates** (after Org): one list of the org's LinkedIn profiles, across every
+  key, a row each: a checkbox (ticked: an advocate), avatar, name, owner, three part toggles
+  (♡ 💬 ↻, the last one on locked), a pause (greyed while paused), a pencil opening `about`
+  under the row. Linear's filters (advocate or not, key, owner); its primary action chooses
+  every account shown that is none yet. Shift-click, ⌘A and a part filter: later.
 - **The composer:** the Boost property and its picker (search, checkbox rows, part chips).
 - **The publication's Boost** (a section below its preview, "Boost 9 / 14 approved"):
 

@@ -15,6 +15,7 @@ import { Unavailable } from "@/components/common/unavailable";
 import { PAGE_LABELS, type SettingsPage } from "@/components/navigation";
 import { Org } from "@/components/org/org";
 import { Advanced } from "@/components/settings/advanced";
+import { Advocates } from "@/components/settings/advocates";
 import { ClaudeCode } from "@/components/settings/agent";
 import { Appearance } from "@/components/settings/appearance";
 import { CollectComments, RunBudget } from "@/components/settings/budgets";
@@ -42,6 +43,7 @@ import { useSaved } from "@/hooks/optimistic/saved";
  *
  *   Account     the user's account: who is signed in, their password, their sessions
  *   Org         the org: its members, who its new leads go to, its invitations
+ *   Advocates   the org's people engaging on its posts, chosen from its LinkedIn accounts
  *   Collection  the Apify token, whether runs happen at the scheduled times, what they may spend
  *   Publishing  publishing through Publora, reacting and reposting on their own
  *   Publora     the org's Publora keys and the social accounts they reach, whose each is
@@ -82,6 +84,9 @@ export function Settings({
 			</Section>
 			<Section section="org" open={open}>
 				<Org account={account} status={status} onChanged={onChanged} />
+			</Section>
+			<Section section="advocates" open={open}>
+				<Advocates account={account} />
 			</Section>
 			<Section section="collection" open={open}>
 				<WithStatus status={status}>

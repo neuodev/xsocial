@@ -10,6 +10,7 @@
 //! wait for ever on its own thread.)
 
 pub mod activities;
+pub mod advocates;
 pub mod blocklist;
 pub mod chats;
 pub mod companies;

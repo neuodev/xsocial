@@ -3,6 +3,8 @@ import {
 	ActivityCardSchema,
 	type ActivityId,
 	ActivitySchema,
+	type AdvocateId,
+	AdvocateIdSchema,
 	type AssetId,
 	AssetIdSchema,
 	BriefSchema,
@@ -709,6 +711,43 @@ const PubloraAccountSchema = z.strictObject({
 });
 
 export type PubloraAccount = z.infer<typeof PubloraAccountSchema>;
+
+/**
+ * One of the org's advocates (`Advocate` in src-tauri/src/models/advocates.rs): an account of
+ * the org's people, chosen to engage on its posts, with what they commit to.
+ */
+export const AdvocateSchema = z.strictObject({
+	id: AdvocateIdSchema,
+	/** The account they engage as. */
+	accountId: PubloraAccountIdSchema,
+	/** What they commit to on each of the org's posts; one at least. */
+	reacts: z.boolean(),
+	comments: z.boolean(),
+	reposts: z.boolean(),
+	/** Who they are and how they write, for their comments; null when nobody said. */
+	about: z.string().nullable(),
+	/** When they were paused (on leave); null while active. */
+	pausedAt: z.number().nullable(),
+	createdBy: UserIdSchema,
+	updatedBy: UserIdSchema,
+	createdAt: z.number(),
+	updatedAt: z.number(),
+});
+
+export type Advocate = z.infer<typeof AdvocateSchema>;
+
+/** What an advocate commits to, each a part of their engagement on the org's posts. */
+export const ADVOCATE_PARTS = ["reacts", "comments", "reposts"] as const;
+export type AdvocatePart = (typeof ADVOCATE_PARTS)[number];
+
+/**
+ * A change to an advocate (`AdvocateChange` in src-tauri/src/models/advocates.rs), each part left
+ * out kept; `about: null` forgets it.
+ */
+export type AdvocateChange = Partial<Record<AdvocatePart, boolean>> & {
+	about?: string | null;
+	paused?: boolean;
+};
 
 const RefPageSchema = z.strictObject({
 	refs: z.array(RefSchema),
@@ -2249,6 +2288,16 @@ export const api = {
 	/** Makes `owner` whose the account is, or nobody's for null; the account. */
 	setPubloraAccountOwner: (owning: { id: PubloraAccountId; owner: Owner | null }) =>
 		call(PubloraAccountSchema, "set_publora_account_owner", owning),
+	/** The org's advocates, by their account's name. */
+	advocates: () => call(z.array(AdvocateSchema), "advocates"),
+	/** Makes each of the org's LinkedIn accounts an advocate, every part on; their advocates. */
+	addAdvocates: (accountIds: PubloraAccountId[]) =>
+		call(z.array(AdvocateSchema), "add_advocates", { accountIds }),
+	/** Changes what an advocate commits to, who they are, or pauses them; the advocate. */
+	updateAdvocate: (update: { id: AdvocateId; change: AdvocateChange }) =>
+		call(AdvocateSchema, "update_advocate", update),
+	/** Removes an advocate; false when the org had none such. */
+	removeAdvocate: (id: AdvocateId) => call(z.boolean(), "remove_advocate", { id }),
 	// A page of ideas in a board's order, for `usePages`.
 	ideas: async (filter: IdeaFilter, from: string | null) => {
 		const page = await call(IdeaPageSchema, "ideas", { filter, from });
