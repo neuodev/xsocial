@@ -142,7 +142,7 @@ struct Filled {
     secrets: Vec<&'static str>,
 }
 
-/// A row of a chunk, checked, on its way: its local key (its id; an activity tag's two; a
+/// A row of a chunk, prepared, on its way: its local key (its id; an activity tag's two; a
 /// file's name), the row as it lands, and what goes to R2: an activity's Apify item, or the
 /// bytes of an image, a saved page or a file.
 #[derive(Debug)]
@@ -771,29 +771,49 @@ fn accept(table: Table, rows: Vec<Value>) -> Result<(Vec<Ready>, Vec<Skipped>), 
     let mut skipped = Vec::new();
     for (index, row) in rows.into_iter().enumerate() {
         let outcome = match table {
-            Table::Leads => typed(row, Lead::checked, |row| row.id.clone()),
-            Table::Blocklist => typed(row, Blocked::checked, |row| row.id.clone()),
-            Table::Tags => typed(row, Tag::checked, |row| row.id.clone()),
-            Table::Notes => typed(row, Note::checked, |row| row.id.clone()),
-            Table::Runs => typed(row, Run::checked, |row| row.id.clone()),
-            Table::Scrapes => typed(row, Scrape::checked, |row| row.id.clone()),
-            Table::Usage => typed(row, Usage::checked, |row| row.id.clone()),
-            Table::Researches => typed(row, Research::checked, |row| row.id.clone()),
-            Table::Activities => typed(row, Activity::checked, |row| row.id.clone()),
-            Table::ActivityTags => typed(row, ActivityTag::checked, ActivityTag::key),
-            Table::Proposals => typed(row, Proposal::checked, |row| row.id.clone()),
-            Table::Choices => typed(row, Choice::checked, |row| row.id.clone()),
-            Table::Transcripts => typed(row, Transcript::checked, |row| row.proposal_id.clone()),
-            Table::Engagements => typed(row, Engagement::checked, |row| row.id.clone()),
-            Table::Schedules => typed(row, Schedule::checked, |row| row.id.clone()),
-            Table::Responses => typed(row, Responded::checked, |row| row.id.clone()),
-            Table::ProfileViews => typed(row, ProfileView::checked, |row| row.id.clone()),
-            Table::Refs => typed(row, Ref::checked, |row| row.id.clone()),
-            Table::Chats => typed(row, Chat::checked, |row| row.id.clone()),
-            Table::Messages => typed(row, Message::checked, |row| row.id.clone()),
-            Table::MessageImages => typed(row, MessageImage::checked, |row| row.id.clone()),
-            Table::Links => typed(row, Link::checked, |row| row.id.clone()),
-            Table::Files => typed(row, File::checked, |row| row.name.clone()),
+            Table::Leads => prepare_row(row, Lead::prepare_for_import, |row| row.id.clone()),
+            Table::Blocklist => prepare_row(row, Blocked::prepare_for_import, |row| row.id.clone()),
+            Table::Tags => prepare_row(row, Tag::prepare_for_import, |row| row.id.clone()),
+            Table::Notes => prepare_row(row, Note::prepare_for_import, |row| row.id.clone()),
+            Table::Runs => prepare_row(row, Run::prepare_for_import, |row| row.id.clone()),
+            Table::Scrapes => prepare_row(row, Scrape::prepare_for_import, |row| row.id.clone()),
+            Table::Usage => prepare_row(row, Usage::prepare_for_import, |row| row.id.clone()),
+            Table::Researches => {
+                prepare_row(row, Research::prepare_for_import, |row| row.id.clone())
+            }
+            Table::Activities => {
+                prepare_row(row, Activity::prepare_for_import, |row| row.id.clone())
+            }
+            Table::ActivityTags => {
+                prepare_row(row, ActivityTag::prepare_for_import, ActivityTag::key)
+            }
+            Table::Proposals => {
+                prepare_row(row, Proposal::prepare_for_import, |row| row.id.clone())
+            }
+            Table::Choices => prepare_row(row, Choice::prepare_for_import, |row| row.id.clone()),
+            Table::Transcripts => prepare_row(row, Transcript::prepare_for_import, |row| {
+                row.proposal_id.clone()
+            }),
+            Table::Engagements => {
+                prepare_row(row, Engagement::prepare_for_import, |row| row.id.clone())
+            }
+            Table::Schedules => {
+                prepare_row(row, Schedule::prepare_for_import, |row| row.id.clone())
+            }
+            Table::Responses => {
+                prepare_row(row, Responded::prepare_for_import, |row| row.id.clone())
+            }
+            Table::ProfileViews => {
+                prepare_row(row, ProfileView::prepare_for_import, |row| row.id.clone())
+            }
+            Table::Refs => prepare_row(row, Ref::prepare_for_import, |row| row.id.clone()),
+            Table::Chats => prepare_row(row, Chat::prepare_for_import, |row| row.id.clone()),
+            Table::Messages => prepare_row(row, Message::prepare_for_import, |row| row.id.clone()),
+            Table::MessageImages => {
+                prepare_row(row, MessageImage::prepare_for_import, |row| row.id.clone())
+            }
+            Table::Links => prepare_row(row, Link::prepare_for_import, |row| row.id.clone()),
+            Table::Files => prepare_row(row, File::prepare_for_import, |row| row.name.clone()),
         }
         .map_err(|error| {
             Refusal::bad_request(format!(
@@ -813,21 +833,22 @@ fn accept(table: Table, rows: Vec<Value>) -> Result<(Vec<Ready>, Vec<Skipped>), 
 /// why.
 type Outcome = Result<(String, Value), (String, String)>;
 
-/// `row` read as a `T` and checked by `check`, told by `key`; an error when it isn't a `T`.
-fn typed<T: DeserializeOwned + Serialize>(
+/// `row` read as a `T` and prepared by `prepare_for_import` (its type's: tidied, or refused with
+/// why), told by `key_of`; an error when it isn't a `T`.
+fn prepare_row<T: DeserializeOwned + Serialize>(
     row: Value,
-    check: fn(T) -> Result<T, String>,
-    key: fn(&T) -> String,
+    prepare_for_import: fn(T) -> Result<T, String>,
+    key_of: fn(&T) -> String,
 ) -> Result<Outcome, serde_json::Error> {
-    let read: T = serde_json::from_value(row)?;
-    let key = key(&read);
-    Ok(match check(read) {
-        Ok(checked) => Ok((key, serde_json::to_value(checked)?)),
-        Err(reason) => Err((key, reason)),
+    let typed_row: T = serde_json::from_value(row)?;
+    let row_key = key_of(&typed_row);
+    Ok(match prepare_for_import(typed_row) {
+        Ok(prepared_row) => Ok((row_key, serde_json::to_value(prepared_row)?)),
+        Err(reason) => Err((row_key, reason)),
     })
 }
 
-/// A checked row, ready, with what goes to R2 taken out of it: an activity's Apify item, with
+/// A prepared row, ready, with what goes to R2 taken out of it: an activity's Apify item, with
 /// what it shows read from the item (`media`), as collection.rs reads it; or the bytes of an
 /// image, a saved page or a file (its `data`, in base64), with a file's size as `bytes`. Not
 /// imported when those bytes are no base64, or over 10 MB.

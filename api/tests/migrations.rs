@@ -39,9 +39,15 @@ fn migrate(db: &Connection, pick: impl Fn(&str) -> bool) {
         .collect();
     files.sort();
 
+    // Each file in a transaction of its own, as D1 applies them: all of it lands, or none does.
     for file in files {
         let sql = fs::read_to_string(&file).expect("a migration is text");
-        db.execute_batch(&sql)
+        let transaction = db
+            .unchecked_transaction()
+            .expect("a migration's transaction begins");
+        transaction
+            .execute_batch(&sql)
+            .and_then(|()| transaction.commit())
             .unwrap_or_else(|error| panic!("{} fails: {error}", file.display()));
     }
 }
@@ -1135,19 +1141,88 @@ fn keeps_one_standing_reaction_and_one_repost_per_member() {
     assert!(add_engagement(&db, "g", "omar", "repost", None).is_ok());
 }
 
-#[test]
-fn keeps_an_engagements_content_in_step_with_its_part() {
-    let db = with_a_post_to_engage();
+/// Records advocate `advocate`'s `part` on `channel`'s post of publication `pub1`, as `id`,
+/// through a schedule: an engagement on a post, with no member nor activity.
+fn add_boost_engagement(
+    db: &Connection,
+    id: &str,
+    advocate: &str,
+    part: &str,
+) -> rusqlite::Result<usize> {
+    let reaction = (part == "reaction").then_some("like");
+    let urn = (part != "reaction").then_some("urn:li:share:9");
+    db.execute(
+        "INSERT INTO engagements (id, org_id, advocate_id, publication_id, channel, part,
+                                  reaction, linkedin_urn, source, made_at, created_at)
+         VALUES (?1, 'acme', ?2, 'pub1', 'linkedin-jane', ?3, ?4, ?5, 'schedule', 1, 1)",
+        params![id, advocate, part, reaction, urn],
+    )
+}
 
-    assert!(add_engagement(&db, "a", "jane", "reaction", None).is_err());
-    assert!(add_engagement(&db, "b", "jane", "reaction", Some("wow")).is_err());
-    assert!(add_engagement(&db, "c", "jane", "comment", None).is_err());
-    assert!(add_engagement(&db, "d", "jane", "comment", Some("Well said!")).is_ok());
-    assert!(
-        db.execute("UPDATE engagements SET undone_at = 2 WHERE id = 'd'", [])
-            .is_err(),
-        "only a reaction is taken back"
-    );
+#[test]
+fn keeps_one_standing_reaction_and_one_repost_per_advocate_on_a_post() {
+    let db = with_a_post_to_engage();
+    add_account(&db, "a1", "linkedin-tom").unwrap();
+    add_advocate(&db, "v1", "a1").unwrap();
+
+    add_boost_engagement(&db, "a", "v1", "reaction").unwrap();
+    assert!(add_boost_engagement(&db, "b", "v1", "reaction").is_err());
+    add_boost_engagement(&db, "c", "v1", "repost").unwrap();
+    assert!(add_boost_engagement(&db, "d", "v1", "repost").is_err());
+    // Jane's own on her lead's post beside them, as ever.
+    add_engagement(&db, "e", "jane", "reaction", Some("like")).unwrap();
+
+    db.execute("DELETE FROM advocates WHERE id = 'v1'", [])
+        .unwrap();
+    assert_eq!(count(&db, "engagements"), 1, "the advocate's go with them");
+}
+
+#[test]
+fn keeps_every_engagement_and_response_through_0061() {
+    let db = empty();
+    migrate(&db, |name| name < "0061");
+    add_user(&db, "jane", "jane@example.com").unwrap();
+    add_org(&db, "acme", "Acme").unwrap();
+    add_member(&db, "acme", "jane", "admin").unwrap();
+    add_lead(&db, "lead", "acme", JANE_DOE).unwrap();
+    add_run(&db, "run", "acme", None).unwrap();
+    add_scrape(&db, "scrape", "acme", "run", "lead").unwrap();
+    add_activity(&db, "a", "post", "1", None).unwrap();
+    add_proposal(&db, "p", "acme", "a").unwrap();
+    add_engagement(&db, "comment", "jane", "comment", Some("Well said!")).unwrap();
+    add_response(
+        &db,
+        "reply",
+        "reply",
+        "Omar K",
+        Some("urn:li:comment:(activity:1,2)"),
+    )
+    .unwrap();
+    add_response(&db, "liked", "reaction", "Sami R", None).unwrap();
+    add_schedule(&db, "sent", "comment", "done").unwrap();
+    db.execute(
+        "UPDATE schedules SET engagement_id = 'comment' WHERE id = 'sent'",
+        [],
+    )
+    .unwrap();
+
+    migrate(&db, |name| name >= "0061");
+
+    assert_eq!(count(&db, "engagements"), 1);
+    assert_eq!(count(&db, "responses"), 2, "none lost with the old table");
+    let sent_as: String = db
+        .query_row(
+            "SELECT engagement_id FROM schedules WHERE id = 'sent'",
+            [],
+            |row| row.get(0),
+        )
+        .unwrap();
+    assert_eq!(sent_as, "comment", "the schedule's key finds it again");
+    // The keys hold on the tables made anew: a response goes with its engagement.
+    db.execute("DELETE FROM schedules", []).unwrap();
+    db.execute("DELETE FROM activities WHERE id = 'a'", [])
+        .unwrap();
+    assert_eq!(count(&db, "responses"), 0);
 }
 
 fn add_response(
@@ -1194,11 +1269,6 @@ fn records_a_response_once_per_reply_and_per_person() {
         )
         .is_err()
     );
-    assert!(
-        add_response(&db, "f", "reply", "Jane Doe", None).is_err(),
-        "a reply without its URN"
-    );
-
     db.execute("DELETE FROM activities WHERE id = 'a'", [])
         .unwrap();
     for table in ["engagements", "responses"] {

@@ -1,7 +1,7 @@
 //! Moving a member's local database into an org (docs/cloud.md, §5): the tables the desktop
 //! sends, in the order it sends them ([`Table`]), each row as it sends it, in its own columns
 //! (the desktop's names, in camelCase), and the checks the API holds each row to before it lands
-//! ([`Lead::checked`], …). A row that cannot land as it is (a blocklisted link that is no
+//! ([`Lead::prepare_for_import`], …). A row that cannot land as it is (a blocklisted link that is no
 //! LinkedIn profile, a tag name too long) is not imported, with why; one that can, with a little
 //! tidying (a blank name as none, a run the app quit mid-way as failed), is tidied.
 //!
@@ -19,7 +19,7 @@ use serde::{Deserialize, Serialize};
 use serde_json::Value;
 
 use crate::activities::{Importance, Kind as ActivityKind};
-use crate::engagements::{Part, Reaction, Source as EngagementSource};
+use crate::engagements::{Content, Part, Reaction, Source as EngagementSource};
 use crate::leads::canonical_url;
 use crate::messages::{IMAGE_TYPES, Role, ToolStatus};
 use crate::priority::Tier;
@@ -185,7 +185,7 @@ pub struct Lead {
 impl Lead {
     /// As it lands: its profile as the API writes one (`canonical_url`), blank details as none.
     /// Not imported when its link is no LinkedIn profile.
-    pub fn checked(self) -> Result<Self, String> {
+    pub fn prepare_for_import(self) -> Result<Self, String> {
         Ok(Self {
             linkedin_url: profile(&self.linkedin_url)?,
             name: filled(self.name),
@@ -209,7 +209,7 @@ pub struct Blocked {
 impl Blocked {
     /// As it lands: its profile as the API writes one; not imported when it is no LinkedIn
     /// profile.
-    pub fn checked(self) -> Result<Self, String> {
+    pub fn prepare_for_import(self) -> Result<Self, String> {
         Ok(Self {
             linkedin_url: profile(&self.linkedin_url)?,
             ..self
@@ -232,7 +232,7 @@ pub struct Tag {
 impl Tag {
     /// As it lands: its name and description trimmed; not imported when they break a tag's
     /// rules (`tags::check`: a name of at most 40 characters, a description).
-    pub fn checked(self) -> Result<Self, String> {
+    pub fn prepare_for_import(self) -> Result<Self, String> {
         if let Some(problem) = crate::tags::check(&self.name, &self.description) {
             return Err(problem);
         }
@@ -256,7 +256,7 @@ pub struct Note {
 
 impl Note {
     /// As it lands: trimmed; not imported when blank.
-    pub fn checked(self) -> Result<Self, String> {
+    pub fn prepare_for_import(self) -> Result<Self, String> {
         let text = filled(Some(self.text)).ok_or("the note is blank")?;
         Ok(Self { text, ..self })
     }
@@ -279,7 +279,7 @@ pub struct Run {
 
 impl Run {
     /// As it lands: one still running, which the app quit mid-way, as failed then.
-    pub fn checked(self) -> Result<Self, String> {
+    pub fn prepare_for_import(self) -> Result<Self, String> {
         if self.status != RunStatus::Running {
             return Ok(self);
         }
@@ -313,7 +313,7 @@ pub struct Scrape {
 impl Scrape {
     /// As it lands: one still running, which the app quit mid-way, failed with why ([`QUIT`]);
     /// one failed with no reason, with one.
-    pub fn checked(self) -> Result<Self, String> {
+    pub fn prepare_for_import(self) -> Result<Self, String> {
         let error = filled(self.error);
         Ok(match self.status {
             ScrapeStatus::Running => Self {
@@ -348,7 +348,7 @@ pub struct Usage {
 
 impl Usage {
     /// As it lands, as it is.
-    pub fn checked(self) -> Result<Self, String> {
+    pub fn prepare_for_import(self) -> Result<Self, String> {
         Ok(self)
     }
 }
@@ -370,7 +370,7 @@ pub struct Research {
 impl Research {
     /// As it lands: its profile as the API writes one; not imported when it is no LinkedIn
     /// profile.
-    pub fn checked(self) -> Result<Self, String> {
+    pub fn prepare_for_import(self) -> Result<Self, String> {
         Ok(Self {
             profile_url: profile(&self.profile_url)?,
             ..self
@@ -417,7 +417,7 @@ pub struct Activity {
 
 impl Activity {
     /// As it lands: a blank summary as none. Not imported with no LinkedIn id or link.
-    pub fn checked(self) -> Result<Self, String> {
+    pub fn prepare_for_import(self) -> Result<Self, String> {
         if self.external_id.is_empty() || self.url.is_empty() {
             return Err("the activity has no LinkedIn id or link".to_string());
         }
@@ -443,7 +443,7 @@ impl ActivityTag {
     }
 
     /// As it lands, as it is.
-    pub fn checked(self) -> Result<Self, String> {
+    pub fn prepare_for_import(self) -> Result<Self, String> {
         Ok(self)
     }
 }
@@ -467,7 +467,7 @@ pub struct Proposal {
 impl Proposal {
     /// As it lands: one failed with no reason, with one; a suggestion missing a part (or a
     /// reply's) as none.
-    pub fn checked(self) -> Result<Self, String> {
+    pub fn prepare_for_import(self) -> Result<Self, String> {
         let error = match self.status {
             ProposalStatus::Failed => filled(self.error).or_else(|| Some(NO_REASON.to_string())),
             ProposalStatus::Writing | ProposalStatus::Written => None,
@@ -501,7 +501,7 @@ pub struct Choice {
 
 impl Choice {
     /// As it lands; not imported when longer than LinkedIn takes ([`MAX_CHARS`]).
-    pub fn checked(self) -> Result<Self, String> {
+    pub fn prepare_for_import(self) -> Result<Self, String> {
         if self.text.chars().count() > MAX_CHARS {
             return Err(format!(
                 "the choice is longer than LinkedIn's {MAX_CHARS} characters"
@@ -523,7 +523,7 @@ pub struct Transcript {
 
 impl Transcript {
     /// As it lands, as it is.
-    pub fn checked(self) -> Result<Self, String> {
+    pub fn prepare_for_import(self) -> Result<Self, String> {
         Ok(self)
     }
 }
@@ -545,10 +545,31 @@ pub struct Engagement {
 }
 
 impl Engagement {
-    /// As it lands: a blank URN as none.
-    pub fn checked(self) -> Result<Self, String> {
+    /// As it lands: a blank URN as none, a comment's text trimmed. Not imported when its content
+    /// is not its part's (a reaction with no kind, a comment with no text: `Content`), a reaction
+    /// alone is taken back, or a schedule's repost or comment has no URN (Publora always answers
+    /// one).
+    pub fn prepare_for_import(self) -> Result<Self, String> {
+        let trimmed_urn = filled(self.linkedin_urn);
+        let trimmed_text = filled(self.text);
+        if Content::from_columns(self.part, self.reaction, trimmed_text.clone()).is_none() {
+            return Err(format!(
+                "the {} doesn't hold what one does",
+                self.part.as_str()
+            ));
+        }
+        if self.undone_at.is_some() && self.part != Part::Reaction {
+            return Err("only a reaction is taken back".to_string());
+        }
+        let is_app_post_without_urn = self.source == EngagementSource::Schedule
+            && self.part != Part::Reaction
+            && trimmed_urn.is_none();
+        if is_app_post_without_urn {
+            return Err("a repost or comment the app sent has no URN".to_string());
+        }
         Ok(Self {
-            linkedin_urn: filled(self.linkedin_urn),
+            linkedin_urn: trimmed_urn,
+            text: trimmed_text,
             ..self
         })
     }
@@ -575,7 +596,7 @@ impl Schedule {
     /// As it lands: one being sent when the app quit, failed with why ([`CUT_SHORT`]); one
     /// failed with no reason, with one. Not imported when its comment is longer than LinkedIn
     /// takes.
-    pub fn checked(self) -> Result<Self, String> {
+    pub fn prepare_for_import(self) -> Result<Self, String> {
         if self
             .text
             .as_ref()
@@ -619,20 +640,32 @@ pub struct Response {
 }
 
 impl Response {
-    /// As it lands: a blank profile or URN as none. Not imported when it is neither a reaction
-    /// nor a reply with its URN, or no one's.
-    pub fn checked(self) -> Result<Self, String> {
-        let linkedin_urn = filled(self.linkedin_urn);
-        let whole = match self.part.as_str() {
-            "reaction" => true,
-            "reply" => linkedin_urn.is_some() && self.text.is_some(),
+    /// As it lands: a blank profile or URN as none, its texts trimmed. Not imported when it is
+    /// neither a reaction (with no text, URN) nor a reply (its text and URN, no reaction), or no
+    /// one's.
+    ///
+    /// | part     | reaction | text      | URN | imported |
+    /// | -------- | -------- | --------- | --- | -------- |
+    /// | reaction | any      | none      | any | yes      |
+    /// | reply    | none     | "Thanks!" | yes | yes      |
+    /// | reply    | none     | "  "      | yes | no       |
+    /// | reply    | like     | "Thanks!" | yes | no       |
+    pub fn prepare_for_import(self) -> Result<Self, String> {
+        let trimmed_urn = filled(self.linkedin_urn);
+        let trimmed_text = filled(self.text);
+        let trimmed_name = self.by_name.trim().to_string();
+        let is_whole_response = match self.part.as_str() {
+            "reaction" => trimmed_text.is_none(),
+            "reply" => trimmed_urn.is_some() && trimmed_text.is_some() && self.reaction.is_none(),
             _ => false,
         };
-        if !whole || self.by_name.trim().is_empty() {
+        if !is_whole_response || trimmed_name.is_empty() {
             return Err("the response is neither a whole reaction nor a whole reply".to_string());
         }
         Ok(Self {
-            linkedin_urn,
+            linkedin_urn: trimmed_urn,
+            text: trimmed_text,
+            by_name: trimmed_name,
             by_url: filled(self.by_url),
             ..self
         })
@@ -653,7 +686,7 @@ pub struct ProfileView {
 
 impl ProfileView {
     /// As it lands: a blank headline as none.
-    pub fn checked(self) -> Result<Self, String> {
+    pub fn prepare_for_import(self) -> Result<Self, String> {
         Ok(Self {
             headline: filled(self.headline),
             ..self
@@ -690,7 +723,7 @@ pub struct Ref {
 impl Ref {
     /// As it lands: blank details as none. Not imported when it names no post the API keeps
     /// (`refs::is_post_urn`).
-    pub fn checked(self) -> Result<Self, String> {
+    pub fn prepare_for_import(self) -> Result<Self, String> {
         if !is_post_urn(&self.urn) {
             return Err(format!("{} names no post", self.urn));
         }
@@ -726,7 +759,7 @@ pub struct Chat {
 
 impl Chat {
     /// As it lands: a blank title or session as none.
-    pub fn checked(self) -> Result<Self, String> {
+    pub fn prepare_for_import(self) -> Result<Self, String> {
         Ok(Self {
             title: filled(self.title),
             session_id: filled(self.session_id),
@@ -761,7 +794,7 @@ impl Message {
     /// tool "list_leads", running, no input → failed, input {}
     /// user "Hi", page title "Jane" and no address → no page
     /// ```
-    pub fn checked(self) -> Result<Self, String> {
+    pub fn prepare_for_import(self) -> Result<Self, String> {
         if self.text.trim().is_empty() {
             return Err("the message is empty".to_string());
         }
@@ -803,7 +836,7 @@ pub struct MessageImage {
 
 impl MessageImage {
     /// As it lands; not imported when Claude reads no image of its type, or it has no bytes.
-    pub fn checked(self) -> Result<Self, String> {
+    pub fn prepare_for_import(self) -> Result<Self, String> {
         if !IMAGE_TYPES.contains(&self.media_type.as_str()) {
             return Err(format!("Claude reads no image of type {}", self.media_type));
         }
@@ -833,7 +866,7 @@ pub struct Link {
 impl Link {
     /// As it lands: a blank title as none, its file "<id>.md" or "<id>.pdf". Not imported when
     /// its address is no web page's or its saved page is gone.
-    pub fn checked(self) -> Result<Self, String> {
+    pub fn prepare_for_import(self) -> Result<Self, String> {
         let url = self.url.trim().to_string();
         if !(url.starts_with("https://") || url.starts_with("http://")) {
             return Err(format!("{url} is no web page's address"));
@@ -875,7 +908,7 @@ impl File {
     /// ```text
     /// "cv.pdf" → kept; ".env", "notes/cv.md" → not imported
     /// ```
-    pub fn checked(self) -> Result<Self, String> {
+    pub fn prepare_for_import(self) -> Result<Self, String> {
         if !is_plain_name(&self.name) {
             return Err(format!("{} is no plain file name", self.name));
         }
@@ -955,18 +988,21 @@ mod tests {
             removed_at: None,
         };
 
-        let checked = lead.clone().checked().unwrap();
-        assert_eq!(checked.linkedin_url, "https://www.linkedin.com/in/jane-doe");
+        let prepared_lead = lead.clone().prepare_for_import().unwrap();
         assert_eq!(
-            (checked.name, checked.headline.as_deref()),
+            prepared_lead.linkedin_url,
+            "https://www.linkedin.com/in/jane-doe"
+        );
+        assert_eq!(
+            (prepared_lead.name, prepared_lead.headline.as_deref()),
             (None, Some("CTO"))
         );
-        let elsewhere = Lead {
+        let lead_elsewhere = Lead {
             linkedin_url: "https://example.com/jane".to_string(),
             ..lead
         };
         assert_eq!(
-            elsewhere.checked().unwrap_err(),
+            lead_elsewhere.prepare_for_import().unwrap_err(),
             "not a LinkedIn profile: https://example.com/jane"
         );
     }
@@ -982,9 +1018,15 @@ mod tests {
             updated_at: 1,
         };
 
-        assert_eq!(tag(" Job post ").checked().unwrap().name, "Job post");
-        assert_eq!(tag(" Job post ").checked().unwrap().description, "Hiring.");
-        assert!(tag(&"a".repeat(41)).checked().is_err());
+        assert_eq!(
+            tag(" Job post ").prepare_for_import().unwrap().name,
+            "Job post"
+        );
+        assert_eq!(
+            tag(" Job post ").prepare_for_import().unwrap().description,
+            "Hiring."
+        );
+        assert!(tag(&"a".repeat(41)).prepare_for_import().is_err());
     }
 
     #[test]
@@ -1004,22 +1046,25 @@ mod tests {
             started_at: 5,
             finished_at: None,
         };
-        let checked = scrape.clone().checked().unwrap();
+        let prepared_scrape = scrape.clone().prepare_for_import().unwrap();
         assert_eq!(
             (
-                checked.status,
-                checked.error.as_deref(),
-                checked.finished_at
+                prepared_scrape.status,
+                prepared_scrape.error.as_deref(),
+                prepared_scrape.finished_at
             ),
             (ScrapeStatus::Failed, Some(QUIT), Some(5))
         );
-        let failed = Scrape {
+        let failed_scrape = Scrape {
             status: ScrapeStatus::Failed,
             error: Some(" ".to_string()),
             finished_at: Some(6),
             ..scrape
         };
-        assert_eq!(failed.checked().unwrap().error.as_deref(), Some(NO_REASON));
+        assert_eq!(
+            failed_scrape.prepare_for_import().unwrap().error.as_deref(),
+            Some(NO_REASON)
+        );
 
         let schedule = Schedule {
             id: "x".to_string(),
@@ -1034,9 +1079,9 @@ mod tests {
             created_at: 1,
             updated_at: 1,
         };
-        let checked = schedule.checked().unwrap();
+        let prepared_schedule = schedule.prepare_for_import().unwrap();
         assert_eq!(
-            (checked.status, checked.error.as_deref()),
+            (prepared_schedule.status, prepared_schedule.error.as_deref()),
             (ScheduleStatus::Failed, Some(CUT_SHORT))
         );
     }
@@ -1056,10 +1101,16 @@ mod tests {
             updated_at: 1,
         };
 
-        let checked = proposal.checked().unwrap();
-        assert_eq!(checked.error, None, "only a failed proposal says why");
+        let prepared_proposal = proposal.prepare_for_import().unwrap();
         assert_eq!(
-            (checked.suggested_reaction, checked.suggested_action),
+            prepared_proposal.error, None,
+            "only a failed proposal says why"
+        );
+        assert_eq!(
+            (
+                prepared_proposal.suggested_reaction,
+                prepared_proposal.suggested_action
+            ),
             (None, None)
         );
     }
@@ -1077,6 +1128,104 @@ mod tests {
         );
     }
 
+    /// Jane's comment "Well said!", made by hand, as an import gives it.
+    fn jane_comment() -> Engagement {
+        Engagement {
+            id: "e".to_string(),
+            activity_id: "a".to_string(),
+            part: Part::Comment,
+            reaction: None,
+            text: Some(" Well said! ".to_string()),
+            linkedin_urn: Some(" ".to_string()),
+            source: EngagementSource::Manual,
+            made_at: 1,
+            undone_at: None,
+            created_at: 1,
+        }
+    }
+
+    // What the table's CHECKs held until 0061, the import's own now.
+    #[test]
+    fn imports_an_engagement_only_whole() {
+        let prepared_comment = jane_comment().prepare_for_import().unwrap();
+        assert_eq!(prepared_comment.text.as_deref(), Some("Well said!"));
+        assert_eq!(prepared_comment.linkedin_urn, None, "a blank URN as none");
+
+        let comment_without_text = Engagement {
+            text: Some("  ".to_string()),
+            ..jane_comment()
+        };
+        assert!(comment_without_text.prepare_for_import().is_err());
+        let reaction_without_kind = Engagement {
+            part: Part::Reaction,
+            text: None,
+            ..jane_comment()
+        };
+        assert!(reaction_without_kind.prepare_for_import().is_err());
+        let taken_back_comment = Engagement {
+            undone_at: Some(2),
+            ..jane_comment()
+        };
+        assert!(
+            taken_back_comment.prepare_for_import().is_err(),
+            "only a reaction is taken back"
+        );
+        let app_comment_without_urn = Engagement {
+            source: EngagementSource::Schedule,
+            ..jane_comment()
+        };
+        assert!(app_comment_without_urn.prepare_for_import().is_err());
+        let taken_back_like = Engagement {
+            part: Part::Reaction,
+            reaction: Some(Reaction::Like),
+            text: None,
+            undone_at: Some(2),
+            ..jane_comment()
+        };
+        assert!(taken_back_like.prepare_for_import().is_ok());
+    }
+
+    #[test]
+    fn imports_a_response_only_whole() {
+        let reply = Response {
+            id: "r".to_string(),
+            engagement_id: "e".to_string(),
+            part: "reply".to_string(),
+            reaction: None,
+            text: Some(" Thanks! ".to_string()),
+            linkedin_urn: Some("urn:li:comment:(activity:1,2)".to_string()),
+            by_name: " Omar ".to_string(),
+            by_url: Some(" ".to_string()),
+            made_at: 1,
+            created_at: 1,
+        };
+        let prepared_reply = reply.clone().prepare_for_import().unwrap();
+        assert_eq!(
+            (
+                prepared_reply.text.as_deref(),
+                prepared_reply.by_name.as_str()
+            ),
+            (Some("Thanks!"), "Omar")
+        );
+        assert_eq!(prepared_reply.by_url, None, "a blank profile as none");
+
+        let reply_without_text = Response {
+            text: Some("  ".to_string()),
+            ..reply.clone()
+        };
+        assert!(reply_without_text.prepare_for_import().is_err());
+        let reply_with_reaction = Response {
+            reaction: Some(Reaction::Like),
+            ..reply.clone()
+        };
+        assert!(reply_with_reaction.prepare_for_import().is_err());
+        let reply_without_name = Response {
+            by_name: " ".to_string(),
+            ..reply
+        };
+        assert!(reply_without_name.prepare_for_import().is_err());
+    }
+
     #[test]
     fn leaves_out_a_ref_to_no_post_and_a_half_response() {
         let response = Response {
@@ -1091,9 +1240,12 @@ mod tests {
             made_at: 1,
             created_at: 1,
         };
-        assert!(response.checked().is_err(), "a reply with no URN");
+        assert!(
+            response.prepare_for_import().is_err(),
+            "a reply with no URN"
+        );
         assert_eq!(
-            Activity::checked(Activity {
+            Activity::prepare_for_import(Activity {
                 id: "a".to_string(),
                 lead_id: "l".to_string(),
                 scrape_id: "s".to_string(),
@@ -1148,9 +1300,9 @@ mod tests {
         };
 
         let tool = message(Role::Tool, Some(ToolStatus::Running))
-            .checked()
+            .prepare_for_import()
             .unwrap();
-        let said = message(Role::User, None).checked().unwrap();
+        let said = message(Role::User, None).prepare_for_import().unwrap();
 
         assert_eq!(tool.tool_status, Some(ToolStatus::Failed));
         assert_eq!(tool.tool_input, Some(json!({})));
@@ -1165,7 +1317,10 @@ mod tests {
             text: "  ".to_string(),
             ..message(Role::User, None)
         };
-        assert_eq!(empty.checked().unwrap_err(), "the message is empty");
+        assert_eq!(
+            empty.prepare_for_import().unwrap_err(),
+            "the message is empty"
+        );
     }
 
     #[test]
@@ -1180,22 +1335,25 @@ mod tests {
             data: Some("JVBE".to_string()),
         };
 
-        let checked = link.clone().checked().unwrap();
+        let prepared_link = link.clone().prepare_for_import().unwrap();
 
-        assert_eq!(checked.url, "https://janedoe.com/about");
-        assert_eq!((checked.file.as_str(), checked.title), ("l.pdf", None));
+        assert_eq!(prepared_link.url, "https://janedoe.com/about");
+        assert_eq!(
+            (prepared_link.file.as_str(), prepared_link.title),
+            ("l.pdf", None)
+        );
         let gone = Link { data: None, ..link };
         assert_eq!(
-            gone.checked().unwrap_err(),
+            gone.prepare_for_import().unwrap_err(),
             "its saved page is gone from the disk"
         );
         let file = |name: &str| File {
             name: name.to_string(),
             data: "IyBDVg==".to_string(),
         };
-        assert!(file("cv notes.md").checked().is_ok());
-        assert!(file(".env").checked().is_err());
-        assert!(file("notes/cv.md").checked().is_err());
+        assert!(file("cv notes.md").prepare_for_import().is_ok());
+        assert!(file(".env").prepare_for_import().is_err());
+        assert!(file("notes/cv.md").prepare_for_import().is_err());
         let drawing = MessageImage {
             id: "i".to_string(),
             message_id: "m".to_string(),
@@ -1203,6 +1361,6 @@ mod tests {
             media_type: "image/svg+xml".to_string(),
             data: "PHN2Zz4=".to_string(),
         };
-        assert!(drawing.checked().is_err());
+        assert!(drawing.prepare_for_import().is_err());
     }
 }
