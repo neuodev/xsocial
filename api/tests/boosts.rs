@@ -127,8 +127,8 @@ fn plans_moves_and_cancels_a_publications_boost(test: &Test) {
     let boost_path = format!("{publications}/{id}/boost");
     assert_eq!(
         test.by(&jane).get(&boost_path).body,
-        json!({ "parts": [] }),
-        "a draft plans nothing"
+        json!({ "boosted": true, "skips": [], "parts": [] }),
+        "a draft is boosted by default, and plans nothing"
     );
 
     let at = now() + DAY;
@@ -404,6 +404,11 @@ fn cancels_and_retries_one_boost_part(test: &Test) {
         "{statuses:?}"
     );
     assert_eq!(
+        cancelled.body["skips"],
+        json!([{ "advocateId": jane_advocate, "part": "repost" }]),
+        "taken off, it is left out, rescheduled or not"
+    );
+    assert_eq!(
         test.by(&jane)
             .post(&part_path(&repost, "cancel"), json!({}))
             .status,
@@ -438,6 +443,114 @@ fn cancels_and_retries_one_boost_part(test: &Test) {
     );
 }
 
+/// The boost's parts still waiting, as `(advocate, channel, part)`, sorted.
+fn waiting_parts_of(boost: &Value) -> Vec<(String, String, String)> {
+    parts_of(boost)
+        .into_iter()
+        .filter(|(_, _, _, status)| status == "scheduled")
+        .map(|(advocate, channel, part, _)| (advocate, channel, part))
+        .collect()
+}
+
+/// Chosen on the draft, a boost leaving Jane's repost out plans without it; taken back once
+/// scheduled, the repost is planned; Tom's like left out then is cancelled; turned off, every
+/// part is, and scheduling again plans none. A skip naming no advocate of the org's is refused,
+/// and a publication that isn't is not found.
+fn chooses_a_publications_boost_before_and_after_scheduling(test: &Test) {
+    let (jane, org, advocates) = acme_with_advocates(test, "sk_pub_agency_boost_choices");
+    let (jane_advocate, tom_advocate) = (
+        text(&advocates["linkedin-jane"]),
+        text(&advocates["linkedin-tom"]),
+    );
+    let publications = format!("/v1/orgs/{org}/publications");
+    let drafted = test.by(&jane).post(
+        &publications,
+        json!({ "content": "We shipped the routing change.",
+                "channels": ["linkedin-jane", "linkedin-tom"] }),
+    );
+    let id = text(&drafted.body["id"]);
+    let boost_path = format!("{publications}/{id}/boost");
+    let part = |advocate: &str, channel: &str, part: &str| {
+        (advocate.to_string(), channel.to_string(), part.to_string())
+    };
+
+    // On the draft: Jane's repost left out.
+    let no_jane_repost = json!({ "advocateId": jane_advocate, "part": "repost" });
+    let chosen = test.by(&jane).put(
+        &boost_path,
+        json!({ "boosted": true, "skips": [no_jane_repost] }),
+    );
+    assert_eq!(chosen.status, StatusCode::OK, "{chosen:?}");
+    assert_eq!(
+        chosen.body,
+        json!({ "boosted": true, "skips": [no_jane_repost], "parts": [] })
+    );
+    let scheduled = test.by(&jane).post(
+        &format!("{publications}/{id}/schedule"),
+        json!({ "at": now() + DAY }),
+    );
+    assert_eq!(scheduled.status, StatusCode::OK, "{scheduled:?}");
+    let mut likes_alone = vec![
+        part(&jane_advocate, "linkedin-tom", "reaction"),
+        part(&tom_advocate, "linkedin-jane", "reaction"),
+    ];
+    likes_alone.sort();
+    assert_eq!(
+        waiting_parts_of(&test.by(&jane).get(&boost_path).body),
+        likes_alone
+    );
+
+    // Taken back once scheduled: Jane's repost planned, the likes kept.
+    let taken_back = test
+        .by(&jane)
+        .put(&boost_path, json!({ "boosted": true, "skips": [] }));
+    assert_eq!(taken_back.status, StatusCode::OK, "{taken_back:?}");
+    let mut with_repost = likes_alone.clone();
+    with_repost.push(part(&jane_advocate, "linkedin-tom", "repost"));
+    with_repost.sort();
+    assert_eq!(waiting_parts_of(&taken_back.body), with_repost);
+
+    // Tom's like left out: cancelled.
+    let no_tom_like = test.by(&jane).put(
+        &boost_path,
+        json!({ "boosted": true,
+                "skips": [{ "advocateId": tom_advocate, "part": "reaction" }] }),
+    );
+    let mut jane_alone = vec![
+        part(&jane_advocate, "linkedin-tom", "reaction"),
+        part(&jane_advocate, "linkedin-tom", "repost"),
+    ];
+    jane_alone.sort();
+    assert_eq!(waiting_parts_of(&no_tom_like.body), jane_alone);
+
+    // Turned off: nothing waits, nor after scheduling again.
+    let off = test
+        .by(&jane)
+        .put(&boost_path, json!({ "boosted": false, "skips": [] }));
+    assert_eq!(off.body["boosted"], false, "{off:?}");
+    assert_eq!(waiting_parts_of(&off.body), []);
+    test.by(&jane)
+        .post(&format!("{publications}/{id}/unschedule"), json!({}));
+    test.by(&jane).post(
+        &format!("{publications}/{id}/schedule"),
+        json!({ "at": now() + DAY }),
+    );
+    assert_eq!(waiting_parts_of(&test.by(&jane).get(&boost_path).body), []);
+
+    // A skip of no advocate of the org's; a publication that isn't.
+    let stranger = test.by(&jane).put(
+        &boost_path,
+        json!({ "boosted": true,
+                "skips": [{ "advocateId": "no-such-advocate", "part": "repost" }] }),
+    );
+    assert_eq!(stranger.status, StatusCode::BAD_REQUEST, "{stranger:?}");
+    let missing = test.by(&jane).put(
+        &format!("{publications}/no-such-publication/boost"),
+        json!({ "boosted": true, "skips": [] }),
+    );
+    assert_eq!(missing.status, StatusCode::NOT_FOUND, "{missing:?}");
+}
+
 fn main() {
     support::people::run(
         37,
@@ -446,6 +559,7 @@ fn main() {
             sends_an_advocates_part_on_the_post_as_their_account,
             waits_for_a_post_not_out_yet,
             cancels_and_retries_one_boost_part,
+            chooses_a_publications_boost_before_and_after_scheduling,
         ],
     );
 }

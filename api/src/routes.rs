@@ -228,6 +228,7 @@
 //! POST   /v1/orgs/<org>/publications/<id>/publish     send it now
 //! POST   /v1/orgs/<org>/publications/<id>/unschedule  back to a draft
 //! GET    /v1/orgs/<org>/publications/<id>/boost  its advocates' parts, on each LinkedIn post
+//! PUT    /v1/orgs/<org>/publications/<id>/boost  boost it or not, leaving out which parts
 //! POST   /v1/orgs/<org>/boost-parts/<id>/cancel  take one waiting part off its post
 //! POST   /v1/orgs/<org>/boost-parts/<id>/retry   send a failed part again, now
 //! GET    /v1/orgs/<org>/publications/<id>/metrics     how it did on each channel
@@ -955,6 +956,10 @@ pub enum Route<'a> {
         publication: &'a str,
     },
     PublicationBoost {
+        org: &'a str,
+        publication: &'a str,
+    },
+    SetPublicationBoost {
         org: &'a str,
         publication: &'a str,
     },
@@ -1709,9 +1714,10 @@ pub fn route<'a>(method: &Method, path: &'a str) -> Routed<'a> {
             Method::Post,
             Route::UnschedulePublication { org, publication },
         )]),
-        ["v1", "orgs", org, "publications", publication, "boost"] => {
-            to(&[(Method::Get, Route::PublicationBoost { org, publication })])
-        }
+        ["v1", "orgs", org, "publications", publication, "boost"] => to(&[
+            (Method::Get, Route::PublicationBoost { org, publication }),
+            (Method::Put, Route::SetPublicationBoost { org, publication }),
+        ]),
         ["v1", "orgs", org, "boost-parts", part, "cancel"] => {
             to(&[(Method::Post, Route::CancelBoostPart { org, part })])
         }
@@ -2802,6 +2808,14 @@ mod tests {
                 Method::Get,
                 "/v1/orgs/o/publications/p/boost",
                 Route::PublicationBoost {
+                    org: "o",
+                    publication: "p",
+                },
+            ),
+            (
+                Method::Put,
+                "/v1/orgs/o/publications/p/boost",
+                Route::SetPublicationBoost {
                     org: "o",
                     publication: "p",
                 },

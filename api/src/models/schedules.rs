@@ -1444,6 +1444,31 @@ impl Schedules<'_> {
             .await?;
         changes(&result)
     }
+
+    /// Cancels at `now` each waiting part of `org`'s publication `publication`'s boost that the
+    /// publication now leaves out (`boost_skips`: "Sara: no repost on this one"); how many.
+    pub async fn cancel_skipped_boost_parts(
+        &self,
+        org: &str,
+        publication: &str,
+        now: i64,
+    ) -> worker::Result<usize> {
+        let result = self
+            .db
+            .statement(
+                "UPDATE schedules SET status = 'cancelled', updated_at = ?3
+                 WHERE org_id = ?1 AND publication_id = ?2 AND status = 'scheduled'
+                   AND EXISTS (SELECT 1 FROM boost_skips AS skips
+                               WHERE skips.org_id = schedules.org_id
+                                 AND skips.publication_id = schedules.publication_id
+                                 AND skips.advocate_id = schedules.advocate_id
+                                 AND skips.part = schedules.part)",
+                &[D1Type::Text(org), D1Type::Text(publication), ms(now)],
+            )?
+            .run()
+            .await?;
+        changes(&result)
+    }
 }
 
 /// Statuses as one JSON array, which json_each reads as rows: one value, however many statuses.

@@ -13,6 +13,7 @@ pub mod advocates;
 pub mod annotations;
 pub mod assets;
 pub mod blacklist;
+pub mod boosts;
 pub mod chats;
 pub mod companies;
 pub mod content;
@@ -230,6 +231,12 @@ impl Db {
     /// The org's advocates, chosen from its accounts.
     pub fn advocates(&self) -> advocates::Advocates<'_> {
         advocates::Advocates { db: self }
+    }
+
+    /// What members chose of each publication's boost: boosted or not, and the parts it leaves
+    /// out.
+    pub fn boosts(&self) -> boosts::Boosts<'_> {
+        boosts::Boosts { db: self }
     }
 
     pub fn issue_pulls(&self) -> issues::pulls::IssuePulls<'_> {

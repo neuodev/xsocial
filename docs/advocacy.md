@@ -54,7 +54,10 @@ chosen by the account; paces by account. Advocacy builds on it, adding nothing t
 - **Per publication:** the composer's properties gain **Boost** ("14 advocates · 14 likes ·
   11 comments · 9 reposts"); its picker removes an advocate or one part for this post only, or
   turns the boost off. One advocate is never on twice: their account's key and platform are
-  unique.
+  unique. Kept by 0062 (`boosts`: boosted or not; `boost_skips`: the parts left out), written
+  whole by `PUT …/publications/<id>/boost`, before scheduling or after: once scheduled, a part
+  left out is cancelled, one taken back planned, and off cancels them all; out already, it only
+  cancels. A part taken off its post (✕) is left out from then on, rescheduled or not.
 - **Its parts are schedules** (0060: `publication_id` and `channel` for a target, `advocate_id`
   for a sender), one waiting per advocate, part and post; a reaction is a like. A comment is
   written and approved before it is one (§5), in a table of its own then. A part's life:
