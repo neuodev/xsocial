@@ -47,22 +47,24 @@ pub fn address_to_open(typed: &str) -> Option<String> {
     Some(format!("{SEARCH_ADDRESS}{encoded_query}"))
 }
 
-/// Whether a loaded address is worth reopening the browser on: a web page's, never a blank
-/// page's (`about:blank`) or a local file's.
+/// Whether an address is a web page's (http or https, with a host): the only kind the browser
+/// reopens on and opens in the system browser, never a blank page (`about:blank`) or a file.
 ///
-/// | address                          | reopened on |
-/// | -------------------------------- | ----------- |
-/// | `https://www.linkedin.com/feed/` | yes         |
-/// | `about:blank`                    | no          |
-/// | `file:///etc/hosts`              | no          |
-pub fn is_reopenable(address: &str) -> bool {
+/// | address                          | web |
+/// | -------------------------------- | --- |
+/// | `https://www.linkedin.com/feed/` | yes |
+/// | `about:blank`                    | no  |
+/// | `file:///etc/hosts`              | no  |
+pub fn is_web_address(address: &str) -> bool {
     url::Url::parse(address).is_ok_and(|parsed_address| is_web_page(&parsed_address))
 }
 
 /// Whether a parsed address is a web page's: http or https, with a host.
 fn is_web_page(parsed_address: &url::Url) -> bool {
     matches!(parsed_address.scheme(), "http" | "https")
-        && parsed_address.host_str().is_some_and(|host| !host.is_empty())
+        && parsed_address
+            .host_str()
+            .is_some_and(|host| !host.is_empty())
 }
 
 /// Whether `text` names `scheme` itself, as `https://…`, `about:blank` or `javascript:…` do,
@@ -156,10 +158,10 @@ mod tests {
     }
 
     #[test]
-    fn reopens_only_on_web_pages() {
-        assert!(is_reopenable(FIRST_ADDRESS));
-        assert!(!is_reopenable("about:blank"));
-        assert!(!is_reopenable("file:///etc/hosts"));
-        assert!(!is_reopenable(""));
+    fn tells_web_addresses_from_the_rest() {
+        assert!(is_web_address(FIRST_ADDRESS));
+        assert!(!is_web_address("about:blank"));
+        assert!(!is_web_address("file:///etc/hosts"));
+        assert!(!is_web_address(""));
     }
 }

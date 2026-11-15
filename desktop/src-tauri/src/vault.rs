@@ -1,7 +1,8 @@
 //! Where this device keeps its session with the API (docs/cloud.md, §3): the token the API gave
 //! it at sign-in, and the org it last worked in, never in the database or the window. In a file
 //! in the copy's data folder only the user can read ([`SessionFile`]): each copy (prod, dev) its
-//! own, as each has its own data folder.
+//! own, as each has its own data folder; and in the dev build, each checkout of the repo (each
+//! git worktree) its own, so signing in or out in one worktree's `pnpm dev` leaves the others'.
 //!
 //! Not the macOS Keychain: the app is signed ad hoc (tauri.conf.json, not with an Apple
 //! Developer ID), so each update is a new binary to the Keychain, which let into the session only
@@ -18,6 +19,7 @@ use std::path::{Path, PathBuf};
 
 use serde::{Deserialize, Serialize};
 
+use crate::channel::{self, Channel};
 use crate::state::Error;
 
 /// What the device keeps: the session's token, and the org it works in (`None` before it picks
@@ -42,14 +44,49 @@ pub trait Vault: Send + Sync {
     fn clear(&self) -> Result<(), Error>;
 }
 
-/// The session file's name, in the copy's data folder.
-const SESSION_FILE: &str = "session.json";
+/// The installed app's session file, in its data folder.
+const INSTALLED_SESSION_FILE: &str = "session.json";
 
 /// This copy's vault: its session file in `dir`, its data folder
 /// (`~/Library/Application Support/net.neuodev.xsocial/session.json` for the installed app on a
-/// Mac).
+/// Mac), named for the checkout it was built from in the dev build ([`session_file_name`]).
 pub fn of_this_copy(dir: &Path) -> Box<dyn Vault> {
-    Box::new(SessionFile::at(dir.join(SESSION_FILE)))
+    let file_name = session_file_name(channel::CURRENT, Path::new(BUILT_FROM));
+    Box::new(SessionFile::at(dir.join(file_name)))
+}
+
+/// The checkout of the repo this build was compiled from: the folder two above this crate's
+/// (`desktop/src-tauri`), fixed at compile time: `/Users/jane/code/xsocial`, or a worktree of it,
+/// `/Users/jane/worktrees/xsocial/round-thistle/xsocial`.
+const BUILT_FROM: &str = concat!(env!("CARGO_MANIFEST_DIR"), "/../..");
+
+/// The session file's name in the copy's data folder: the installed app's `session.json`; in the
+/// dev build, one per checkout of the repo the build came from (each git worktree's), so each
+/// worktree's `pnpm dev` signs in on its own, though all share the dev data folder. The
+/// checkout's path, its folders joined by `-`, names it:
+///
+/// | channel | built from                                   | session file                                 |
+/// | ------- | -------------------------------------------- | -------------------------------------------- |
+/// | prod    | any                                          | `session.json`                               |
+/// | dev     | `/Users/jane/code/xsocial`                   | `session-Users-jane-code-xsocial.json`       |
+/// | dev     | `/Users/jane/worktrees/xsocial/round-thistle/xsocial` | `session-Users-jane-worktrees-xsocial-round-thistle-xsocial.json` |
+/// | dev     | `C:\Users\jane\code\xsocial`                 | `session-C-Users-jane-code-xsocial.json`     |
+///
+/// `..` in the path (`BUILT_FROM` ends in `/../..`) is resolved first, so the name is the
+/// checkout's own; a path that can't be resolved (the checkout moved since the build) is named
+/// as it was built.
+fn session_file_name(channel: Channel, built_from: &Path) -> String {
+    if channel == Channel::Prod {
+        return INSTALLED_SESSION_FILE.to_string();
+    }
+    let checkout = dunce::canonicalize(built_from).unwrap_or_else(|_| built_from.to_path_buf());
+    let checkout_name = checkout
+        .to_string_lossy()
+        .split(|character: char| !character.is_ascii_alphanumeric())
+        .filter(|part| !part.is_empty())
+        .collect::<Vec<_>>()
+        .join("-");
+    format!("session-{checkout_name}.json")
 }
 
 /// A file holding [`Saved`] as its JSON text, which only the user can read or write: 0600 on
@@ -218,6 +255,34 @@ mod tests {
 
         let mode = fs::metadata(&path).unwrap().permissions().mode();
         assert_eq!(mode & 0o777, 0o600);
+    }
+
+    #[test]
+    fn names_the_dev_session_file_after_its_checkout() {
+        let main_checkout = Path::new("/Users/jane/code/xsocial");
+        let worktree = Path::new("/Users/jane/worktrees/xsocial/round-thistle/xsocial");
+        assert_eq!(session_file_name(Channel::Prod, worktree), "session.json");
+        assert_eq!(
+            session_file_name(Channel::Dev, main_checkout),
+            "session-Users-jane-code-xsocial.json"
+        );
+        assert_eq!(
+            session_file_name(Channel::Dev, worktree),
+            "session-Users-jane-worktrees-xsocial-round-thistle-xsocial.json"
+        );
+        assert_eq!(
+            session_file_name(Channel::Dev, Path::new(r"C:\Users\jane\code\xsocial")),
+            "session-C-Users-jane-code-xsocial.json"
+        );
+    }
+
+    // This build's own checkout: `..` resolved, so the name is the repo's folder, not the crate's.
+    #[test]
+    fn names_this_builds_session_file_after_the_repos_folder() {
+        let repo = dunce::canonicalize(BUILT_FROM).unwrap();
+        assert!(repo.join("desktop").join("src-tauri").is_dir());
+        let file_name = session_file_name(Channel::Dev, Path::new(BUILT_FROM));
+        assert!(!file_name.contains("src-tauri"), "{file_name}");
     }
 
     #[test]

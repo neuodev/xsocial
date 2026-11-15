@@ -16,6 +16,7 @@
 //! | updates itself to each GitHub release  | yes                                | never                                   |
 //! | the API it talks to                    | https://api.xsocial.ahmedghait.com | http://127.0.0.1:8797 (`pnpm api dev`)  |
 //! | offers a mocked Publora in Settings    | no                                 | yes (the local API allows it)           |
+//! | session file (vault.rs)                | session.json                       | one per checkout (worktree) built from  |
 //!
 //! The build decides: a debug build (`pnpm dev`, which runs `tauri dev`) is dev, a
 //! release build (`pnpm desktop bundle`) is prod. Tauri's own copy of the name and identifier
