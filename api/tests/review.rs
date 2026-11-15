@@ -280,6 +280,55 @@ fn settles_many_activities_at_once(test: &Test) {
     }
 }
 
+/// One request snoozes many of one's activities at once, as it settles them: those waiting of one
+/// importance, or some by id, an unknown one passed over; again on one snoozed moves it. A
+/// moment past is refused.
+fn snoozes_many_activities_at_once(test: &Test) {
+    let (jane, org, _) = jane_collected(test);
+    test.by(&jane)
+        .write_all(&org, |link| link.ends_with("p1").then_some("low"));
+    let (post, comment) = (
+        test.by(&jane).activity_id(&org, "p1"),
+        test.by(&jane).activity_id(&org, "c1"),
+    );
+    let path = format!("/v1/orgs/{org}/activities/snooze");
+    let snooze = |body: Value| {
+        let answer = test.by(&jane).post(&path, body);
+        assert_eq!(answer.status, StatusCode::OK, "{answer:?}");
+        answer.body["ids"]
+            .as_array()
+            .expect("the ids snoozed")
+            .len()
+    };
+    let waiting = format!("/v1/orgs/{org}/review");
+    let snoozed = format!("/v1/orgs/{org}/review?shelf=snoozed");
+    let (later, latest) = (4_102_444_800_000_i64, 4_102_444_900_000_i64);
+
+    let low = json!({ "from": "review", "importance": "low", "until": later });
+    assert_eq!(snooze(low), 1);
+    assert_eq!(test.by(&jane).ids(&waiting), ["c1"]);
+    assert_eq!(test.by(&jane).ids(&snoozed), ["p1"]);
+
+    // By id: both, the snoozed p1 moved on; an unknown id passed over.
+    let by_id = json!({ "from": "ids", "ids": [post, comment, "nope"], "until": latest });
+    assert_eq!(snooze(by_id), 2);
+    assert!(test.by(&jane).ids(&waiting).is_empty());
+    let shelf = test.by(&jane).get(&snoozed);
+    let untils: Vec<&Value> = shelf.body["activities"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .map(|activity| &activity["snoozedUntil"])
+        .collect();
+    assert_eq!(untils, [&json!(latest), &json!(latest)]);
+
+    let past = json!({ "from": "review", "until": 1_000 });
+    assert_eq!(
+        test.by(&jane).post(&path, past).status,
+        StatusCode::BAD_REQUEST
+    );
+}
+
 /// Archived, an activity leaves the review (snoozed or not) for the archived shelf, staying in
 /// the feed; unarchived, it waits again; deleted, it is in no list, and none of it can be undone.
 fn archives_unarchives_and_deletes_an_activity(test: &Test) {
@@ -668,6 +717,7 @@ fn main() {
             lists_ones_review_most_important_first,
             snoozes_wakes_and_settles_an_activity,
             settles_many_activities_at_once,
+            snoozes_many_activities_at_once,
             archives_unarchives_and_deletes_an_activity,
             archiving_a_lead_takes_it_out_of_runs_and_the_review,
             shows_the_orgs_feed_to_every_member,

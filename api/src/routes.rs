@@ -102,6 +102,7 @@
 //! GET    /v1/orgs/<org>/activities/<id>       one activity
 //! POST   /v1/orgs/<org>/activities/<id>/settle  settle it                     (its lead's owner)
 //! POST   /v1/orgs/<org>/activities/settle       settle one's own at once (by importance or id)
+//! POST   /v1/orgs/<org>/activities/snooze       snooze one's own at once (by importance or id)
 //! POST   /v1/orgs/<org>/activities/<id>/snooze  snooze it                     (its lead's owner)
 //! POST   /v1/orgs/<org>/activities/<id>/wake    wake it                       (its lead's owner)
 //! POST   /v1/orgs/<org>/activities/<id>/archive    archive it                 (its lead's owner)
@@ -128,6 +129,7 @@
 //! GET    /v1/orgs/<org>/schedules/count       how many of one's own, by status (?status=)
 //! POST   /v1/orgs/<org>/schedules/<id>/retry  send a failed one again           (its member)
 //! POST   /v1/orgs/<org>/schedules/<id>/cancel cancel one still waiting          (its member)
+//! POST   /v1/orgs/<org>/schedules/cancel      cancel one's waiting ones at once (all, or by id)
 //! GET    /v1/orgs/<org>/publora/connections   the LinkedIn accounts to send as
 //!
 //! GET    /v1/orgs/<org>/channels              its channels, read from Publora
@@ -598,6 +600,7 @@ pub enum Route<'a> {
         activity: &'a str,
     },
     SettleMany(&'a str),
+    SnoozeMany(&'a str),
     Snooze {
         org: &'a str,
         activity: &'a str,
@@ -662,6 +665,7 @@ pub enum Route<'a> {
         org: &'a str,
         schedule: &'a str,
     },
+    CancelSchedules(&'a str),
     PubloraConnections(&'a str),
 
     Channels(&'a str),
@@ -1356,6 +1360,9 @@ pub fn route<'a>(method: &Method, path: &'a str) -> Routed<'a> {
         ["v1", "orgs", org, "activities", "settle"] => {
             to(&[(Method::Post, Route::SettleMany(org))])
         }
+        ["v1", "orgs", org, "activities", "snooze"] => {
+            to(&[(Method::Post, Route::SnoozeMany(org))])
+        }
         ["v1", "orgs", org, "activities", activity, "importance"] => {
             to(&[(Method::Put, Route::SetImportance { org, activity })])
         }
@@ -1416,6 +1423,9 @@ pub fn route<'a>(method: &Method, path: &'a str) -> Routed<'a> {
         ["v1", "orgs", org, "schedules"] => to(&[(Method::Get, Route::Schedules(org))]),
         ["v1", "orgs", org, "schedules", "count"] => {
             to(&[(Method::Get, Route::ScheduleCount(org))])
+        }
+        ["v1", "orgs", org, "schedules", "cancel"] => {
+            to(&[(Method::Post, Route::CancelSchedules(org))])
         }
         ["v1", "orgs", org, "schedules", schedule, "retry"] => {
             to(&[(Method::Post, Route::RetrySchedule { org, schedule })])
@@ -2505,6 +2515,11 @@ mod tests {
             ),
             (
                 Method::Post,
+                "/v1/orgs/o/activities/snooze",
+                Route::SnoozeMany("o"),
+            ),
+            (
+                Method::Post,
                 "/v1/orgs/o/activities/a/snooze",
                 Route::Snooze {
                     org: "o",
@@ -3104,6 +3119,11 @@ mod tests {
                     org: "o",
                     schedule: "s",
                 },
+            ),
+            (
+                Method::Post,
+                "/v1/orgs/o/schedules/cancel",
+                Route::CancelSchedules("o"),
             ),
             (
                 Method::Post,

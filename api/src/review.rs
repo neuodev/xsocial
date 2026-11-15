@@ -12,6 +12,7 @@
 //! POST /v1/orgs/<org>/activities/<id>/snooze             { "until": 1792000000000 }
 //! POST /v1/orgs/<org>/activities/<id>/settle
 //! POST /v1/orgs/<org>/activities/settle                  { "from": "review", "importance": "low" }
+//! POST /v1/orgs/<org>/activities/snooze                  { "from": "ids", "ids": […], "until": … }
 //! POST /v1/orgs/<org>/activities/<id>/archive            (on the shelf `archived`)
 //! POST /v1/orgs/<org>/activities/<id>/unarchive
 //! POST /v1/orgs/<org>/activities/<id>/remove             (deletes it)
@@ -41,7 +42,7 @@ use crate::Call;
 use crate::collection::{bundle_key, item_key};
 use crate::http::{self, Refusal};
 use crate::models;
-use crate::models::activities::{Activity, Among, FeedAsked, Settling, Shelf};
+use crate::models::activities::{Activity, ActivitySelection, BulkUpdate, FeedAsked, Shelf};
 use crate::models::engagements::Engagement;
 use crate::models::proposals::Proposal;
 use crate::models::responses::Response as ResponseMade;
@@ -59,9 +60,9 @@ struct Snooze {
     until: i64,
 }
 
-/// The most activities one bulk settle names by id: 1,000 ids are some 40 KB of JSON, one bound
-/// value well within D1's limits. Settling the review by importance has no limit.
-const MAX_SETTLED_IDS: usize = 1000;
+/// The most activities one bulk settle or snooze names by id: 1,000 ids are some 40 KB of JSON,
+/// one bound value well within D1's limits. Selecting the review by importance has no limit.
+const MAX_SELECTED_IDS: usize = 1000;
 
 /// `POST /v1/orgs/<org>/activities/settle`: which of the user's activities to settle at once.
 ///
@@ -72,16 +73,48 @@ const MAX_SETTLED_IDS: usize = 1000;
 /// ```
 #[derive(Deserialize)]
 #[serde(tag = "from", rename_all = "kebab-case", deny_unknown_fields)]
-enum SettleAsked {
+enum SelectionAsked {
     /// Those waiting in their review, of one importance, or all of them when none is given.
     Review { importance: Option<Importance> },
     /// These, by id, on any shelf.
     Ids { ids: Vec<String> },
 }
 
-/// What a bulk settle answers: the ids it settled, in no particular order.
+/// `POST /v1/orgs/<org>/activities/snooze`: which of the user's activities to snooze at once, as
+/// [`SelectionAsked`], and until when, in milliseconds: a moment to come.
+///
+/// ```json
+/// { "from": "review", "importance": "low", "until": 1792000000000 }
+/// { "from": "ids", "ids": ["a1", "a2"], "until": 1792000000000 }
+/// ```
+#[derive(Deserialize)]
+#[serde(tag = "from", rename_all = "kebab-case", deny_unknown_fields)]
+enum SnoozeAsked {
+    Review {
+        importance: Option<Importance>,
+        until: i64,
+    },
+    Ids {
+        ids: Vec<String>,
+        until: i64,
+    },
+}
+
+impl SnoozeAsked {
+    /// Which activities it selects, and until when.
+    fn split(self) -> (SelectionAsked, i64) {
+        match self {
+            SnoozeAsked::Review { importance, until } => {
+                (SelectionAsked::Review { importance }, until)
+            }
+            SnoozeAsked::Ids { ids, until } => (SelectionAsked::Ids { ids }, until),
+        }
+    }
+}
+
+/// What a bulk update answers: the ids it updated, in no particular order.
 #[derive(Serialize)]
-struct SettledIds {
+struct UpdatedIds {
     ids: Vec<String>,
 }
 
@@ -289,9 +322,9 @@ pub async fn settle(
 }
 
 /// `POST /v1/orgs/<org>/activities/settle`: settles at once the user's activities the body names
-/// ([`SettleAsked`]), in one statement however many they are, and answers the ids it settled.
+/// ([`SelectionAsked`]), in one statement however many they are, and answers the ids it settled.
 /// Only those of leads the user owns: an id of another member's, or unknown, or settled
-/// already, is passed over, not refused. A 400 for more than [`MAX_SETTLED_IDS`] ids. Settling
+/// already, is passed over, not refused. A 400 for more than [`MAX_SELECTED_IDS`] ids. Settling
 /// none changes nothing, so no desktop is told.
 ///
 ///   { "from": "review", "importance": "low" } → 200 { "ids": ["a1", "a2", …] }
@@ -301,35 +334,71 @@ pub async fn settle_many(
     call: &Call<'_>,
 ) -> Result<Response, Refusal> {
     let entered = orgs::enter(request, call, org).await?;
-    let body: SettleAsked = http::body(request).await?;
-    // The ids as the JSON array the query reads, set only when ids were asked: declared out
-    // here, as `Among::Ids` borrows it past the match.
-    let ids_json;
-    let among = match body {
-        SettleAsked::Review { importance } => Among::Waiting(importance),
-        SettleAsked::Ids { ids } => {
-            if ids.len() > MAX_SETTLED_IDS {
+    let asked: SelectionAsked = http::body(request).await?;
+    let mut ids_json = String::new();
+    let update = BulkUpdate {
+        org,
+        owner: &entered.user,
+        selection: selection(asked, &mut ids_json)?,
+        now: call.now,
+    };
+    let settled = call.db.activities().settle_many(&update).await?;
+    answer_ids(settled)
+}
+
+/// `POST /v1/orgs/<org>/activities/snooze`: snoozes at once the user's activities the body names
+/// until its `until` ([`SnoozeAsked`]), as settling many does them; each is back in the review
+/// then, on its own. A 400 for a moment past.
+///
+///   { "from": "review", "until": 1792000000000 } → 200 { "ids": ["a1", "a2", …] }
+pub async fn snooze_many(
+    org: &str,
+    request: &mut Request,
+    call: &Call<'_>,
+) -> Result<Response, Refusal> {
+    let entered = orgs::enter(request, call, org).await?;
+    let body: SnoozeAsked = http::body(request).await?;
+    let (asked, until) = body.split();
+    if until <= call.now {
+        return Err(Refusal::bad_request("Snooze them until a moment to come."));
+    }
+    let mut ids_json = String::new();
+    let update = BulkUpdate {
+        org,
+        owner: &entered.user,
+        selection: selection(asked, &mut ids_json)?,
+        now: call.now,
+    };
+    let snoozed = call.db.activities().snooze_many(&update, until).await?;
+    answer_ids(snoozed)
+}
+
+/// The activities `asked` selects, as the bulk query reads them. The ids' JSON array is written
+/// into `ids_json`, which the caller keeps, as `ActivitySelection::Ids` borrows it. A 400 for
+/// more than [`MAX_SELECTED_IDS`] ids.
+fn selection(
+    asked: SelectionAsked,
+    ids_json: &mut String,
+) -> Result<ActivitySelection<'_>, Refusal> {
+    match asked {
+        SelectionAsked::Review { importance } => Ok(ActivitySelection::Waiting(importance)),
+        SelectionAsked::Ids { ids } => {
+            if ids.len() > MAX_SELECTED_IDS {
                 return Err(Refusal::bad_request(format!(
-                    "Settle at most {MAX_SETTLED_IDS} activities by id at once."
+                    "Name at most {MAX_SELECTED_IDS} activities by id at once."
                 )));
             }
-            ids_json = serde_json::to_string(&ids)
-                .map_err(|error| Refusal::internal(format!("the ids to settle: {error}")))?;
-            Among::Ids(&ids_json)
+            *ids_json = serde_json::to_string(&ids)
+                .map_err(|error| Refusal::internal(format!("the ids selected: {error}")))?;
+            Ok(ActivitySelection::Ids(ids_json))
         }
-    };
-    let settled = call
-        .db
-        .activities()
-        .settle_many(&Settling {
-            org,
-            owner: &entered.user,
-            among,
-            at: call.now,
-        })
-        .await?;
-    let nothing = settled.is_empty();
-    http::unchanged_if(nothing, http::json(200, &SettledIds { ids: settled })?)
+    }
+}
+
+/// The answer to a bulk update: the ids it updated. None changes nothing, so no desktop is told.
+fn answer_ids(ids: Vec<String>) -> Result<Response, Refusal> {
+    let nothing = ids.is_empty();
+    http::unchanged_if(nothing, http::json(200, &UpdatedIds { ids })?)
 }
 
 /// `POST /v1/orgs/<org>/activities/<id>/snooze`: out of the lead's owner's review until a moment

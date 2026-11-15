@@ -124,6 +124,16 @@ pub struct NewSchedule<'a> {
     pub now: i64,
 }
 
+/// One bulk cancel of a member's schedules ([`Schedules::cancel_many`]): `member`'s schedules
+/// still waiting in `org`, all of them with `ids` `None`, else those it names (a JSON array,
+/// `["s1","s2"]`), cancelled at `now`.
+pub struct BulkCancel<'a> {
+    pub org: &'a str,
+    pub member: &'a str,
+    pub ids: Option<&'a str>,
+    pub now: i64,
+}
+
 /// A page of schedules, and the schedule the next page starts at; `None` after the last.
 #[derive(Debug)]
 pub struct Page {
@@ -368,6 +378,35 @@ impl Schedules<'_> {
             .run()
             .await?;
         Ok(changes(&result)? == 1)
+    }
+
+    /// Cancels at once `cancel.member`'s schedules still waiting in `cancel.org`, all of them or
+    /// those `cancel.ids` names, in one statement however many they are; returns
+    /// their ids, in no particular order. One being sent or finished, another member's, or
+    /// unknown, is passed over: 300 waiting, all cancelled → their 300 ids; asked again → none.
+    pub async fn cancel_many(&self, cancel: &BulkCancel<'_>) -> worker::Result<Vec<String>> {
+        #[derive(Deserialize)]
+        struct Id {
+            id: String,
+        }
+        let ids: Vec<Id> = self
+            .db
+            .statement(
+                "UPDATE schedules SET status = 'cancelled', updated_at = ?3
+                 WHERE org_id = ?1 AND member_id = ?2 AND status = 'scheduled'
+                   AND (?4 IS NULL OR id IN (SELECT value FROM json_each(?4)))
+                 RETURNING id",
+                &[
+                    D1Type::Text(cancel.org),
+                    D1Type::Text(cancel.member),
+                    ms(cancel.now),
+                    optional(cancel.ids),
+                ],
+            )?
+            .all()
+            .await?
+            .results()?;
+        Ok(ids.into_iter().map(|id| id.id).collect())
     }
 
     /// Schedules again, as `again`, due `at`, what `member`'s failed schedule `failed` in `org`

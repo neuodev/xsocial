@@ -309,6 +309,70 @@ fn cancels_what_waits_and_what_was_made_by_hand(test: &Test) {
     );
 }
 
+/// One request cancels many of one's schedules still waiting: some by id, an unknown one passed
+/// over, then all the rest; another member's request leaves them be. Asked again, it cancels
+/// none; more than 1,000 ids are refused.
+fn cancels_many_schedules_at_once(test: &Test) {
+    let (jane, org, _) = jane_collected(test);
+    test.by(&jane).write_all(&org, |_| None);
+    let post = test.by(&jane).activity_id(&org, "p1");
+    let scheduled = test.by(&jane).schedule(
+        &org,
+        &post,
+        json!({ "reaction": "like", "repost": true, "comment": "Nice!" }),
+    );
+    let id = |at: usize| text(&scheduled.body["schedules"][at]["id"]);
+    let (reaction, repost, comment) = (id(0), id(1), id(2));
+    let omar = test.person("omar");
+    let code = test.by(&jane).invite(&org, &test.email("omar"), "member");
+    assert_eq!(test.by(&omar).join(&code).status, StatusCode::OK);
+    let cancel = |by: &As, body: Value| {
+        let answer = by.post(&format!("/v1/orgs/{org}/schedules/cancel"), body);
+        assert_eq!(answer.status, StatusCode::OK, "{answer:?}");
+        let mut ids: Vec<String> = answer.body["ids"]
+            .as_array()
+            .expect("the ids cancelled")
+            .iter()
+            .map(text)
+            .collect();
+        ids.sort();
+        ids
+    };
+
+    let by_id = cancel(
+        &test.by(&jane),
+        json!({ "from": "ids", "ids": [reaction, "nope"] }),
+    );
+    assert_eq!(by_id, [reaction.as_str()]);
+    assert!(cancel(&test.by(&omar), json!({ "from": "all" })).is_empty());
+    let mut rest = vec![repost, comment];
+    rest.sort();
+    assert_eq!(cancel(&test.by(&jane), json!({ "from": "all" })), rest);
+    assert_eq!(
+        test.by(&jane).parts(&org, &post),
+        parts(&[
+            ("reaction", "cancelled"),
+            ("repost", "cancelled"),
+            ("comment", "cancelled")
+        ])
+    );
+    assert!(cancel(&test.by(&jane), json!({ "from": "all" })).is_empty());
+
+    let too_many: Vec<String> = (0..1001).map(|n| n.to_string()).collect();
+    for refused in [
+        json!({ "from": "ids", "ids": too_many }),
+        json!({ "from": "everything" }),
+    ] {
+        assert_eq!(
+            test.by(&jane)
+                .post(&format!("/v1/orgs/{org}/schedules/cancel"), refused.clone())
+                .status,
+            StatusCode::BAD_REQUEST,
+            "{refused}"
+        );
+    }
+}
+
 /// As the writer answers a post, the app schedules on its own what Claude suggests, of what the
 /// owner turned on: the reaction, and the repost; never a comment, and nothing for a reply or
 /// while scheduling is off.
@@ -371,6 +435,7 @@ fn main() {
             refuses_what_cannot_be_sent,
             keeps_each_members_schedules_their_own,
             cancels_what_waits_and_what_was_made_by_hand,
+            cancels_many_schedules_at_once,
             plans_reactions_and_reposts_on_its_own,
         ],
     );

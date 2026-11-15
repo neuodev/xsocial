@@ -175,35 +175,38 @@ impl Shelf {
     }
 }
 
-/// What one bulk settle takes ([`Activities::settle_many`]): `owner`'s activities in `org`, those
-/// `among` names, settled at `at`.
-pub struct Settling<'a> {
+/// One bulk update of a member's activities (settling, snoozing: [`Activities::settle_many`],
+/// [`Activities::snooze_many`]): `owner`'s unsettled activities in `org` that `selection`
+/// names, as they stand at `now`.
+pub struct BulkUpdate<'a> {
     pub org: &'a str,
     pub owner: &'a str,
-    pub among: Among<'a>,
-    pub at: i64,
+    pub selection: ActivitySelection<'a>,
+    pub now: i64,
 }
 
-/// Which of a member's activities a bulk settle takes.
-pub enum Among<'a> {
-    /// Those waiting in their review at `at` (not snoozed, nor archived), of one importance
+/// Which of a member's unsettled activities a bulk update takes.
+pub enum ActivitySelection<'a> {
+    /// Those waiting in their review at `now` (not snoozed, nor archived), of one importance
     /// (the unranked ones with medium), or all of them with `None`: what the review lists.
     Waiting(Option<Importance>),
-    /// These, by id, a JSON array (`["a1","a2"]`), on any shelf, as settling one does; an id
+    /// These, by id, a JSON array (`["a1","a2"]`), on any shelf, as acting on one does; an id
     /// not of the member's unsettled activities is passed over.
     Ids(&'a str),
 }
 
-impl Among<'_> {
-    /// The condition on `activities` (joined to `leads` and `proposals`) picking these, the moment
-    /// being `?3` and what they name `?4`.
+impl ActivitySelection<'_> {
+    /// The condition on `activities` (joined to `leads` and `proposals`) selecting these, the
+    /// moment being `?3` and what they name `?4`.
     fn condition(&self) -> String {
         match self {
-            Among::Waiting(_) => format!(
+            ActivitySelection::Waiting(_) => format!(
                 "{UNSETTLED} AND {} AND (?4 IS NULL OR {IMPORTANCE} = ?4)",
                 Shelf::Waiting.condition("?3")
             ),
-            Among::Ids(_) => "activities.settled_at IS NULL
+            // The moment means nothing here, but stays in the condition, as D1 refuses a value
+            // bound to no placeholder.
+            ActivitySelection::Ids(_) => "activities.settled_at IS NULL AND ?3 IS ?3
                  AND activities.id IN (SELECT value FROM json_each(?4))"
                 .to_string(),
         }
@@ -212,8 +215,8 @@ impl Among<'_> {
     /// What `?4` holds: the importance kept (null for all), or the ids.
     fn value(&self) -> D1Type<'_> {
         match self {
-            Among::Waiting(importance) => optional(importance.map(Importance::as_str)),
-            Among::Ids(ids) => D1Type::Text(ids),
+            ActivitySelection::Waiting(importance) => optional(importance.map(Importance::as_str)),
+            ActivitySelection::Ids(ids) => D1Type::Text(ids),
         }
     }
 }
@@ -986,30 +989,53 @@ impl Activities<'_> {
         .await
     }
 
-    /// Settles at once every activity `settling` names, of the leads its member owns, in one
-    /// statement however many they are, and returns their ids, in no particular order. One
-    /// settled already keeps its time and is not among them: 2,357 waiting, settled with
-    /// `Among::Waiting(None)` → their 2,357 ids; asked again → none.
-    pub async fn settle_many(&self, settling: &Settling<'_>) -> worker::Result<Vec<String>> {
+    /// Settles at `update.now` every activity `update` selects, in one statement however many
+    /// they are, and returns their ids, in no particular order. One settled already keeps its
+    /// time and is not among them: 2,357 waiting, settled with `ActivitySelection::Waiting(None)`
+    /// → their 2,357 ids; asked again → none.
+    pub async fn settle_many(&self, update: &BulkUpdate<'_>) -> worker::Result<Vec<String>> {
+        self.set_many(update, "settled_at", ms(update.now)).await
+    }
+
+    /// Snoozes until `until` every activity `update` selects, in one statement however many they
+    /// are, out of the review until then; one snoozed already moves to `until`. Returns their
+    /// ids, in no particular order.
+    pub async fn snooze_many(
+        &self,
+        update: &BulkUpdate<'_>,
+        until: i64,
+    ) -> worker::Result<Vec<String>> {
+        self.set_many(update, "snoozed_until", ms(until)).await
+    }
+
+    /// Sets `column` to `value` on every activity `update` selects, in one statement, and returns
+    /// their ids. `column` is one of this module's, never the caller's text.
+    async fn set_many(
+        &self,
+        update: &BulkUpdate<'_>,
+        column: &str,
+        value: D1Type<'_>,
+    ) -> worker::Result<Vec<String>> {
         // The outer `activities` is the table updated; the inner, in the subquery, the one
         // joined to its lead and proposal to pick the rows.
         let sql = format!(
-            "UPDATE activities SET settled_at = ?3
+            "UPDATE activities SET {column} = ?5
              WHERE id IN (
                  SELECT activities.id FROM activities
                  JOIN leads ON leads.id = activities.lead_id
                  LEFT JOIN proposals ON proposals.activity_id = activities.id
                  WHERE activities.org_id = ?1 AND leads.owner_id = ?2 AND {})
              RETURNING id",
-            settling.among.condition()
+            update.selection.condition()
         );
         self.ids(
             &sql,
             &[
-                D1Type::Text(settling.org),
-                D1Type::Text(settling.owner),
-                ms(settling.at),
-                settling.among.value(),
+                D1Type::Text(update.org),
+                D1Type::Text(update.owner),
+                ms(update.now),
+                update.selection.value(),
+                value,
             ],
         )
         .await
