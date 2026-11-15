@@ -53,19 +53,23 @@ struct OpenBrowser {
     view: BrowserView,
     /// Whether a page is loading: from its load starting to its load finishing.
     loading: bool,
+    /// The page's title, as last told; none before the first page told one.
+    title: Option<String>,
     /// The address last saved to reopen on, so each page's is written once.
     saved_address: Option<String>,
 }
 
-/// What the Browser screen's bar shows: the page's address, whether there is a page to go
-/// back and forward to, and whether one is loading.
+/// What the Browser screen's bar and panel show: the page's address and title, whether there is
+/// a page to go back and forward to, and whether one is loading.
 ///
-/// `{ "address": "https://www.linkedin.com/feed/", "back": true, "forward": false,
-/// "loading": false }`
+/// `{ "address": "https://www.linkedin.com/in/jane/", "title": "Jane Doe | LinkedIn",
+/// "back": true, "forward": false, "loading": false }`
 #[derive(Debug, Clone, PartialEq, Eq, Serialize)]
 pub struct Navigation {
     /// The page's address; null before the first page has one.
     pub address: Option<String>,
+    /// The page's title, which names the person on a LinkedIn profile; null before one is told.
+    pub title: Option<String>,
     pub back: bool,
     pub forward: bool,
     pub loading: bool,
@@ -209,6 +213,7 @@ impl Browser {
         Ok(OpenBrowser {
             view,
             loading: true,
+            title: None,
             saved_address: Some(reopened_address),
         })
     }
@@ -224,7 +229,7 @@ impl Browser {
             match page_event {
                 PageEvent::Started => open_browser.loading = true,
                 PageEvent::Finished => open_browser.loading = false,
-                PageEvent::TitleChanged => {}
+                PageEvent::TitleChanged(title) => open_browser.title = Some(title),
             }
             let navigation = navigation_of(open_browser);
             self.save_address(open_browser, &navigation);
@@ -263,6 +268,7 @@ fn navigation_of(open_browser: &OpenBrowser) -> Navigation {
     let webview = &open_browser.view.webview;
     Navigation {
         address: webview.url().ok().filter(|address| !address.is_empty()),
+        title: open_browser.title.clone(),
         back: webview.can_go_back().unwrap_or(false),
         forward: webview.can_go_forward().unwrap_or(false),
         loading: open_browser.loading,

@@ -1,27 +1,39 @@
 import { IconButton, INPUT_WITH_END_MARK, Spinner } from "@xsocial/ui";
-import { ArrowLeft, ArrowRight, ExternalLink, RotateCw } from "lucide-react";
+import {
+	ArrowLeft,
+	ArrowRight,
+	ExternalLink,
+	PanelRightClose,
+	PanelRightOpen,
+	RotateCw,
+} from "lucide-react";
 import { type FormEvent, useLayoutEffect, useRef, useState } from "react";
 
 import { api, type BrowserNavigation, toastFailure } from "@/api";
+import { TOGGLE_KEYS } from "@/components/browser/panel";
 import { BarActions, BarCenter } from "@/components/frame";
 
 /**
  * What the Browser screen puts in the panel's top bar (frame.tsx), so the site gets every row under
  * it: centred on the bar, the address field, to type an address or a search in, the turning ring
- * inside its end while a page loads; at the bar's end, back, forward, reload and the page opened
- * in the system's browser. Each works through the window's commands, never through the page;
- * before the browser has opened (`navigation` null), they are disabled.
+ * inside its end while a page loads; at the bar's end, back, forward, reload, the page opened
+ * in the system's browser, and the Xsocial panel shown or hidden (⌘I). Each works through the
+ * window's commands, never through the page; before the browser has opened (`navigation` null),
+ * all but the panel's are disabled.
  *
- *   Browser          [ www.linkedin.com/login/       ◌ ]          (←) (→) (↻)  (↗)
+ *   Browser          [ www.linkedin.com/login/       ◌ ]       (←) (→) (↻)  (↗) (◫)
  *
  * A navigation shows at once as a load (`onNavigate`), until the page's own load tells the truth.
  */
 export function BrowserBar({
 	navigation,
 	onNavigate,
+	panel,
 }: {
 	navigation: BrowserNavigation | null;
 	onNavigate: (command: Promise<unknown>) => void;
+	/** Whether the Xsocial panel shows, and showing or hiding it (panel.tsx, `usePanelOpen`). */
+	panel: { open: boolean; toggle: () => void };
 }) {
 	return (
 		<>
@@ -37,8 +49,29 @@ export function BrowserBar({
 					disabled={navigation === null}
 					onClick={() => void toastFailure(api.openBrowserPageInSystemBrowser())}
 				/>
+				<PanelToggle open={panel.open} onToggle={panel.toggle} />
 			</BarActions>
 		</>
+	);
+}
+
+/** The Xsocial panel's toggle: what pressing it does, named, and its icon. */
+function toggleOf(open: boolean) {
+	if (open) return { label: "Hide the Xsocial panel", Icon: PanelRightClose };
+	return { label: "Show the Xsocial panel", Icon: PanelRightOpen };
+}
+
+/** Shows or hides the Xsocial panel beside the browser, its tooltip naming ⌘I. */
+function PanelToggle({ open, onToggle }: { open: boolean; onToggle: () => void }) {
+	const toggle = toggleOf(open);
+	return (
+		<IconButton
+			label={toggle.label}
+			icon={<toggle.Icon aria-hidden="true" />}
+			keys={TOGGLE_KEYS}
+			aria-pressed={open}
+			onClick={onToggle}
+		/>
 	);
 }
 

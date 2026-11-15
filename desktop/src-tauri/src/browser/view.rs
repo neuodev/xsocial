@@ -49,14 +49,14 @@ pub fn place_over(webview: &WebView, area: PanelArea) -> wry::Result<()> {
     })
 }
 
-/// What a page does that the Browser screen's bar shows: it started loading, it finished, or
-/// its title changed, as a LinkedIn page's does when it moves to another without loading one
-/// (`history.pushState`).
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+/// What a page does that the Browser screen's bar and panel show: it started loading, it
+/// finished, or its title changed (to the one given), as a LinkedIn page's does when it moves to
+/// another without loading one (`history.pushState`): "Jane Doe | LinkedIn".
+#[derive(Debug, Clone, PartialEq, Eq)]
 pub enum PageEvent {
     Started,
     Finished,
-    TitleChanged,
+    TitleChanged(String),
 }
 
 /// The browser's view, and what must live as long as it.
@@ -94,7 +94,7 @@ pub fn build_browser_view(
         .with_on_page_load_handler(move |load_event, _loaded_address| {
             on_load(page_event_of(load_event))
         })
-        .with_document_title_changed_handler(move |_title| on_title(PageEvent::TitleChanged))
+        .with_document_title_changed_handler(move |title| on_title(PageEvent::TitleChanged(title)))
         .build_as_child(window)
         .map_err(|error| format!("The browser couldn't open: {error}"))?;
     Ok(BrowserView {

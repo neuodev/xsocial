@@ -1,4 +1,8 @@
 {
+	// `pnpm dev` emits without checking (package.json's `dev`, `--noCheck`): @xsocial/ui's watcher
+	// writes its declarations with `@/…` imports a moment before tsc-alias rewrites them, and a
+	// checking watcher here read them as its own `@/…`, typed them `any`, and stayed on those
+	// errors. `pnpm panel typecheck` and `build` check it in full.
 	"compilerOptions": {
 		// Run by the desktop window's webview and Chrome, both evergreen.
 		"target": "es2022",
