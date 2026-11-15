@@ -31,14 +31,16 @@ chosen by the account; paces by account. Advocacy builds on it, adding nothing t
 ## 3. Advocates
 
 - **`advocates`** (org, `account_id`, unique; `reacts`, `comments`, `reposts`, at least one
-  on; `about`; `paused_at`; `created_by`, times). A member advocate is an account a member owns;
-  an account no key reaches anymore keeps its advocate, whose parts wait (docs/publora.md, §3).
+  on, kept by the API; `about`; `paused_at`; `created_by`, `updated_by`, times: who set the
+  commitments, and when). A member advocate is an account a member owns; an account no key
+  reaches anymore keeps its advocate, whose parts wait (docs/publora.md, §3).
 - **Choosing:** from the full list of the org's LinkedIn profiles, across every key: a subset
-  or all at once (`POST …/advocates` with a list), filterable by key and owner. An account a
-  later sync finds shows unchosen until chosen.
+  or all at once (`POST …/advocates` with `accountIds`; one chosen again is kept as it was),
+  filterable by key and owner. An account a later sync finds shows unchosen until chosen.
 - **Commitments:** all three parts on by default; turning one off is the opt-out ("likes and
-  comments, never reposts"). A member sets their own advocate's; admins set anyone's, on that
-  person's word. **Paused** (on leave) keeps the advocate out of new boosts.
+  comments, never reposts"). Admins choose, change and remove anyone, on that person's word; a
+  member only the advocate of their own account. **Paused** (on leave) keeps the advocate out
+  of new boosts, from the moment first paused.
 - **Voice:** a member advocate is written for by their own strategy on the org's
   (docs/strategy.md, §5). Anyone else by `about`: who they are and how they write ("Head of
   Sales, 12 years in logistics; short, warm, no emoji"), read by the brief's new task.

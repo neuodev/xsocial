@@ -49,6 +49,8 @@ pub enum Topic {
     Assets,
     /// The org's channels on Publora.
     Channels,
+    /// The org's advocates, chosen from its accounts, and what each commits to.
+    Advocates,
     /// The member's chats with the agent and their messages.
     Chats,
     /// What the agent knows of the member: their files and links.
@@ -90,6 +92,7 @@ text_enum!(Topic {
     Refs => "refs",
     Assets => "assets",
     Channels => "channels",
+    Advocates => "advocates",
     Chats => "chats",
     Knowledge => "knowledge",
     Skills => "skills",
@@ -103,7 +106,7 @@ text_enum!(Topic {
 });
 
 /// Every topic, to read one back from its text.
-pub const TOPICS: [Topic; 27] = [
+pub const TOPICS: [Topic; 28] = [
     Topic::Leads,
     Topic::Companies,
     Topic::Tags,
@@ -121,6 +124,7 @@ pub const TOPICS: [Topic; 27] = [
     Topic::Refs,
     Topic::Assets,
     Topic::Channels,
+    Topic::Advocates,
     Topic::Chats,
     Topic::Knowledge,
     Topic::Skills,
@@ -160,7 +164,8 @@ impl Topic {
 /// | `review/a1/settle`              | activities                |
 /// | `me/settings`, `secrets/apify`  | settings                  |
 /// | `publora/keys/k1`               | settings                  |
-/// | `publora/accounts/a1/owner`     | settings, channels        |
+/// | `publora/accounts/a1/owner`     | settings, channels, advocates |
+/// | `advocates`, `advocates/a1`     | advocates                 |
 /// | `repositories/r1`               | settings                  |
 /// | `me/strategy/draft`             | strategy                  |
 /// | `chats/c1/messages`, `messages/m1/tool` | chats             |
@@ -206,9 +211,10 @@ pub fn topics_of(segments: &[&str]) -> Vec<Topic> {
     if let ["repositories", _, "pulls", _, "annotations", ..] = segments {
         return vec![Topic::Annotations];
     }
-    // An account's owner is the composer's channel's too: both lists show it.
+    // An account's owner is the composer's channel's too, and says whose advocate it is: all
+    // three lists show it.
     if let ["publora", "accounts", _, "owner"] = segments {
-        return vec![Topic::Settings, Topic::Channels];
+        return vec![Topic::Settings, Topic::Channels, Topic::Advocates];
     }
     let (first, second) = match segments {
         ["me", second, ..] => ("me", *second),
@@ -239,6 +245,7 @@ pub fn topics_of(segments: &[&str]) -> Vec<Topic> {
         ("refs", _) => Topic::Refs,
         ("assets", _) => Topic::Assets,
         ("channels", _) => Topic::Channels,
+        ("advocates", _) => Topic::Advocates,
         ("chats" | "messages", _) => Topic::Chats,
         ("knowledge" | "files" | "links", _) => Topic::Knowledge,
         ("skills", _) => Topic::Skills,
@@ -338,8 +345,10 @@ mod tests {
         assert_eq!(topics_of(&["publora", "keys", "k1"]), [Topic::Settings]);
         assert_eq!(
             topics_of(&["publora", "accounts", "a1", "owner"]),
-            [Topic::Settings, Topic::Channels]
+            [Topic::Settings, Topic::Channels, Topic::Advocates]
         );
+        assert_eq!(topics_of(&["advocates"]), [Topic::Advocates]);
+        assert_eq!(topics_of(&["advocates", "a1"]), [Topic::Advocates]);
         assert_eq!(topics_of(&["me", "strategy", "draft"]), [Topic::Strategy]);
         assert_eq!(topics_of(&["strategy", "draft"]), [Topic::Strategy]);
         assert_eq!(topics_of(&["chats", "c1", "messages"]), [Topic::Chats]);

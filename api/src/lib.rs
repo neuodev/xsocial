@@ -14,6 +14,7 @@ use crate::models::Db;
 use crate::routes::{Route, Routed, View};
 
 mod accounts;
+mod advocates;
 mod analytics;
 mod annotations;
 mod assets;
@@ -397,6 +398,14 @@ async fn answer(
         Route::PubloraAccounts(org) => socials::list_accounts(org, request, call).await,
         Route::SetPubloraAccountOwner { org, account } => {
             socials::set_account_owner(org, account, request, call).await
+        }
+        Route::Advocates(org) => advocates::list_advocates(org, request, call).await,
+        Route::AddAdvocates(org) => advocates::add_advocates(org, request, call).await,
+        Route::UpdateAdvocate { org, advocate } => {
+            advocates::update_advocate(org, advocate, request, call).await
+        }
+        Route::RemoveAdvocate { org, advocate } => {
+            advocates::remove_advocate(org, advocate, request, call).await
         }
 
         Route::Channels(org) => channels::list_channels(org, request, call).await,

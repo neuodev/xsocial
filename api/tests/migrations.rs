@@ -3906,3 +3906,40 @@ fn makes_each_members_linkedin_connection_their_own_account_through_0056() {
     assert_eq!(owner_of("linkedin-acme"), None, "still the org's");
     assert_eq!(count(&db, "channel_owners"), 2);
 }
+
+// --- advocates -----------------------------------------------------------------------------
+
+/// Makes Acme's account `account` an advocate, `id`, chosen by Jane, committing to every part.
+fn add_advocate(db: &Connection, id: &str, account: &str) -> rusqlite::Result<usize> {
+    db.execute(
+        "INSERT INTO advocates (id, org_id, account_id, created_by, updated_by, created_at,
+                                updated_at)
+         VALUES (?1, 'acme', ?2, 'jane', 'jane', 1, 1)",
+        params![id, account],
+    )
+}
+
+#[test]
+fn keeps_an_account_an_advocate_once_committing_to_every_part_until_it_goes() {
+    let db = with_jane_at_acme();
+    add_account(&db, "a1", "linkedin-jane").unwrap();
+
+    add_advocate(&db, "v1", "a1").unwrap();
+    assert!(add_advocate(&db, "v2", "a1").is_err(), "once per account");
+    assert!(
+        add_advocate(&db, "v3", "a9").is_err(),
+        "an account of the org's"
+    );
+    let parts: (i64, i64, i64) = db
+        .query_row(
+            "SELECT reacts, comments, reposts FROM advocates WHERE id = 'v1'",
+            [],
+            |row| Ok((row.get(0)?, row.get(1)?, row.get(2)?)),
+        )
+        .unwrap();
+    assert_eq!(parts, (1, 1, 1), "every part, unless they opt out");
+
+    db.execute("DELETE FROM publora_accounts WHERE id = 'a1'", [])
+        .unwrap();
+    assert_eq!(count(&db, "advocates"), 0, "goes with its account");
+}
