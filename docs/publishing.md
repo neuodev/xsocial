@@ -109,6 +109,9 @@ descriptions drop "the publishing key".
 
 Each builds, passes its checks and is reviewed alone; a, the API; b, the desktop.
 
+**Where it stands (2026-11-16):** stage 1 (this plan) done; 2–6 not started. Today the single
+publishing key still publishes, and "Publishes" still shows in Settings → Publora.
+
 1. **This plan**, with docs/content.md and docs/publora.md updated.
 2. **Ours:** `publications`, `publication_accounts`, `publication_assets`, `publication_groups`;
    the migration (§6.1); drafting and editing in D1; the lists and calendar from ours.

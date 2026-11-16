@@ -167,6 +167,16 @@ row or a popover will do.
 Each builds, passes its checks and is reviewed alone; one too large splits: a, the API; b, the
 desktop.
 
+**Where it stands (2026-11-16):** 1–6 done; 7 done but the Schedules screen widened and
+`boost-by-default`; 8a done (comments' table, routes, planning, sending refused while one
+waits). **Left:** 8b, the writer behind "Write comments" (Claude Code with the brief's
+`advocate-comment`, distinct comments, lint; tools `write_boost_comments`, `revise_boost_comment`,
+`approve_boost_comments`); 8c, the window's Boost comments section under the post, Schedule held
+with "N comments to approve", and the Boost property's summary counting only posts an advocate
+engages on (never their own: Jane on her own post shows "Own post"); pausing an advocate
+cancelling their waiting parts, unpausing replanning them; 9. **Until 8b–8c ship**, a LinkedIn
+draft whose advocates comment can't be scheduled: leave its comments out (💬 in the property).
+
 1. **This plan**, with docs/publora.md.
 2. **Keys and accounts:** docs/publora.md's stages 2–4, first.
 3. **Lead reassignment:** a lead given to another member takes its waiting engagements off
