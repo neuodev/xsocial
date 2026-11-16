@@ -256,10 +256,11 @@ pub async fn remove(
     if !deleted && !forgotten {
         return Err(Refusal::not_found());
     }
-    // Gone, its boost's waiting parts have no post to engage on, and what was chosen of it
-    // nothing to plan.
+    // Gone, its boost's waiting parts have no post to engage on, and what was chosen and
+    // written of it nothing to plan.
     boosts::cancel_boost(call, org, id).await?;
-    call.db.boosts().remove(org, id).await?;
+    call.db.boost_choices().remove(org, id).await?;
+    call.db.boost_comments().remove_all(org, id).await?;
     Ok(http::done()?)
 }
 
@@ -305,7 +306,8 @@ pub async fn remove_medium(
 /// at a time (`{ "at": 1772373600000 }`), or reschedules one waiting for its time; Publora sends
 /// it then. The publication, whole. A 400 for a time past, under a minute ahead or over a year
 /// (core's `when_problem`), for one that went out, and for one that breaks a limit on any of its
-/// platforms (core's `unsendable`), saying which; a 404 for none of that id.
+/// platforms (core's `unsendable`), saying which; a 409 while a comment of its boost waits to be
+/// written or approved (boosts/comments.rs); a 404 for none of that id.
 pub async fn schedule(
     org: &str,
     id: &str,
@@ -325,6 +327,7 @@ pub async fn schedule(
     // its boost planned for when it goes out (moved with it, rescheduled).
     let posts = posts_of(call, org).await?;
     let publication_before_sending = find_sendable(call, org, &posts, id).await?;
+    boosts::comments::refuse_unapproved_comments(call, org, &publication_before_sending).await?;
     posts.send(id, Sending::At(time)).await?;
     let scheduled_publication = whole(call, org, &posts, id).await?;
     let boost_to_plan = BoostToPlan {
@@ -339,7 +342,8 @@ pub async fn schedule(
 
 /// `POST /v1/orgs/<org>/publications/<id>/publish`: sends a publication still being written now,
 /// at Publora's time. The publication, whole, as Publora has it then (going out, or out). A 400
-/// for one that went out, or breaks a limit on any of its platforms; a 404 for none of that id.
+/// for one that went out, or breaks a limit on any of its platforms; a 409 while a comment of its
+/// boost waits to be written or approved; a 404 for none of that id.
 pub async fn publish(
     org: &str,
     id: &str,
@@ -349,6 +353,7 @@ pub async fn publish(
     orgs::enter(request, call, org).await?;
     let posts = posts_of(call, org).await?;
     let publication_before_sending = find_sendable(call, org, &posts, id).await?;
+    boosts::comments::refuse_unapproved_comments(call, org, &publication_before_sending).await?;
     posts.send(id, Sending::Now).await?;
     // Its boost planned from now, moved here when it was scheduled for later.
     let published_publication = whole(call, org, &posts, id).await?;

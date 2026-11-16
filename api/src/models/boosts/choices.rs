@@ -7,10 +7,10 @@ use serde::{Deserialize, Serialize};
 use worker::{D1PreparedStatement, D1Type};
 use xsocial_core::engagements::Part;
 
-use super::{Db, json, ms};
+use crate::models::{Db, json, ms};
 
-pub struct Boosts<'a> {
-    pub(super) db: &'a Db,
+pub struct BoostChoices<'a> {
+    pub(in crate::models) db: &'a Db,
 }
 
 /// An advocate's part a publication leaves out. In JSON: `{ "advocateId": "…", "part":
@@ -54,7 +54,7 @@ struct BoostedRow {
     boosted: i64,
 }
 
-impl Boosts<'_> {
+impl BoostChoices<'_> {
     /// What members chose of `org`'s publication `publication`'s boost; nothing chosen (`boosted`
     /// `None`, no skips) for one nobody chose for.
     pub async fn find_choice(&self, org: &str, publication: &str) -> worker::Result<BoostChoice> {

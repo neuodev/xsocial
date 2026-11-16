@@ -235,8 +235,14 @@ impl Db {
 
     /// What members chose of each publication's boost: boosted or not, and the parts it leaves
     /// out.
-    pub fn boosts(&self) -> boosts::Boosts<'_> {
-        boosts::Boosts { db: self }
+    pub fn boost_choices(&self) -> boosts::choices::BoostChoices<'_> {
+        boosts::choices::BoostChoices { db: self }
+    }
+
+    /// Each advocate's comment on each of a publication's posts, written and approved on the
+    /// draft.
+    pub fn boost_comments(&self) -> boosts::comments::BoostComments<'_> {
+        boosts::comments::BoostComments { db: self }
     }
 
     pub fn issue_pulls(&self) -> issues::pulls::IssuePulls<'_> {

@@ -63,10 +63,10 @@ chosen by the account; paces by account. Advocacy builds on it, adding nothing t
   written and approved before it is one (§5), in a table of its own then. A part's life:
 
   ```
-  reaction, repost ───────────────────────────────> scheduled ──> (the schedule's own)
-  comment: writing ──> to-approve ──> approved ───> scheduled
-                           │  ▲
-                           └──┘ edited, revised (back to to-approve if the agent wrote it)
+  reaction, repost ─────────────────── (scheduling) ──> scheduled ──> (the schedule's own)
+  comment, on the draft: written ──> approved ──> (scheduling) ──> scheduled
+                            │  ▲
+                            └──┘ edited, revised (back to approve if the agent wrote it)
   ```
 
 - **Following the publication:** rescheduled, its parts' schedules are re-timed; back to
@@ -75,21 +75,24 @@ chosen by the account; paces by account. Advocacy builds on it, adding nothing t
 
 ## 5. The comments: written, approved, revised
 
-- **Written by the writer**, on the desktop of whoever scheduled the publication, leasing the
-  boost as proposals are leased (docs/cloud.md, §4): one Claude Code run writes every
-  advocate's comment at once, so no two say the same thing, each in its advocate's voice, from
-  the brief's new task `advocate-comment` (the org's strategy, the advocate's voice; never a
-  pitch, never praising "our" post as a stranger would). Each is checked as proposals' are
-  (`lint`, the self-checks) and must differ from the others (core: no shared opening, no
-  sentence alike).
-- **Approved by a member** in the boost (§8): one, a selection, or all. Reactions and reposts
-  need no approval: the advocate committed to them.
-- **Edited by hand** in place, approved as it is; or **revised by the agent**: "Ask the agent"
-  on a comment opens the chat on it ("shorter, mention the Q3 numbers"), the agent rewriting it
-  by `revise_boost_comment`, as a diff, back to approve. "Rewrite all" runs the writer again
-  on those not yet approved.
-- **Late approval:** a comment approved after its window (§6) goes out at once, paced; past
-  `MAX_LATE_HOURS` (24) after the post went out, it lapses, shown as such.
+- **Written on the draft, before it goes out,** when a member presses "Write comments" (the
+  Boost comments, §8): one Claude Code run on their desktop writes a comment for each advocate
+  committing to one, on each LinkedIn channel but their own, so no two say the same thing, each
+  in its advocate's voice, from the brief's new task `advocate-comment` (the org's strategy, the
+  advocate's voice; never a pitch, never praising "our" post as a stranger would). Each is
+  checked as proposals' are (`lint`, the self-checks) and must differ from the others (core: no
+  shared opening, no sentence alike).
+- **`boost_comments`** (0063: publication, channel, advocate, unique together; `text`,
+  `post_text` it was written for, `approved_at`, `approved_by`, times): the post's text changed
+  since, a comment shows "The post changed" with "Rewrite". Kept with the draft's skips (0062).
+- **Approved by a member** on the draft: one, or all. Reactions and reposts need no approval:
+  the advocate committed to them. **Edited by hand** in place, approved as it is; or **revised
+  by the agent**: "Ask the agent" on a comment opens the chat on it ("shorter, mention the Q3
+  numbers"), the agent rewriting it by `revise_boost_comment`, back to approve. "Rewrite" runs
+  the writer again on those not approved.
+- **Sending waits for them:** Schedule and Publish now are refused (409, the window's disabled
+  with why) while a comment the boost plans is missing or not approved; leaving it out (§4)
+  settles it too. Scheduled, each approved comment is a part, due 15–120 minutes after the post.
 
 ## 6. Sending: the publisher widened
 
@@ -101,8 +104,8 @@ chosen by the account; paces by account. Advocacy builds on it, adding nothing t
   or a `publication_id` with its `channel`; its sender a `member_id` or an `advocate_id`,
   exactly one of each the model's (no `CHECK`); one open per target, sender and part.
   `engagements` widens the same way (0061), rebuilt with `responses`, which cascade from it.
-- **Where it goes:** a publication's post is found by `get-post` on the publishing key, its channel's
-  `postedId`. Not out yet, the part waits, re-checked every 5 minutes up to 2 hours past the
+- **Where it goes:** a publication's post is found by `get-post` on the post group holding its
+  channel, through that group's key (docs/publishing.md, §5): the channel's `postedId`. Not out yet, the part waits, re-checked every 5 minutes up to 2 hours past the
   publication's time, then fails "the post did not go out"; failed or gone, it is cancelled.
 - **When (core's `boosting`, pure):** each part's moment is drawn at random in its window from
   the moment the post goes out, then the account's pace moves it on as for any part
@@ -138,18 +141,22 @@ row or a popover will do.
   under the row. Linear's filters (advocate or not, key, owner); its primary action chooses
   every account shown that is none yet. Shift-click, ⌘A and a part filter: later.
 - **The composer:** the Boost property and its picker (search, checkbox rows, part chips).
-- **The publication's Boost** (a section below its preview, "Boost 9 / 14 approved"):
+  Built (drafts/advocates.tsx), last in its properties once saved with a LinkedIn channel: a
+  switch, the summary, and a row per advocate not paused (a checkbox, a toggle per part). Search:
+  later.
+- **The draft's Boost comments** (a section under the post's text, while it is a draft or
+  scheduled): "Write comments", then a card per advocate and LinkedIn post, its comment editable
+  in place; the Schedule button disabled, saying "2 comments to approve", until none is left.
 
   ```
-  Boost · 14 advocates                       [✓ Approve 5 comments]
-  (SA) Sara Ali      ♡ ↻ 💬  "Proud of what the team shipped…"   To approve
-  (MK) Mo Kamal      ♡ 💬    "The routing change cut…"           Approved · 09:41
-  (JD) Jane Doe      ♡ ↻     —                                   Sent ↗
-  (TR) Tom Reed      ♡       —                                   Failed · Retry ↻
+  Boost comments · 2 of 3 approved          [↻ Rewrite]  [✓ Approve all]
+  (SA) Sara Ali  on Acme       "Proud of what the team shipped…"     ✓ Approved
+  (MK) Mo Kamal  on Acme       "The routing change cut…"             [✓] [Ask the agent]
+  (TR) Tom Reed  on Omar       ⚠ The post changed                    [↻ Rewrite]
   ```
 
-  `j`/`k` move, `a` approves, `e` edits, `r` asks the agent, `x` selects; its one primary
-  action approves what is selected, else all to approve. Built so far (drafts/boost.tsx): a row
+  `j`/`k` move, `a` approves, `e` edits, `r` asks the agent.
+- **The publication's Boost**, once scheduled or out: built (drafts/boost.tsx), a row
   per part, on the scheduled post's writer and the sent post's page; a waiting part taken off
   this post (✕), a failed one tried again (↻), both through `boost-parts/<id>/cancel|retry`.
 - **Schedules:** the publication's parts beside the leads', "on Acme's post · as Sara (advocate)",
@@ -172,8 +179,10 @@ desktop.
    and advocate senders, with their first user; core's `boosting`; planned on scheduling,
    reactions and reposts scheduled and sent; the composer's property, the publication's Boost
    section, the Schedules screen widened; following reschedules and cancels.
-8. **Comments:** the brief's `advocate-comment`, the writer's lease, approving, editing,
-   revising with the agent, the tools.
+8. **Comments, on the draft:** 8a, the API (0063, routes, planning approved comments, sending
+   refused while one waits); 8b, the desktop (the brief's `advocate-comment`, the writer run on
+   "Write comments", `revise_boost_comment`, `approve_boost_comments`, the tools); 8c, the
+   window (the Boost comments section, Schedule held until approved).
 9. **Results:** what each advocate did on the publication, and what boosted posts gained
    against the others in Insights (docs/content.md, §4.7).
 
@@ -181,8 +190,7 @@ desktop.
 
 1. **Widening "engagement" and "schedule"** to publications (§1), or a word of their own; this
    plan widens them, to keep one engine and one Schedules screen.
-2. **Only the publishing key publishes:** a publication's channels must share one Publora
-   (docs/publora.md, §10).
+2. **Publishing through any key:** settled, docs/publishing.md (one post group per key).
 3. **Members' own posts** (a CEO's, a CTO's) are boosted as the org's are: settled.
 4. **Consent:** a comment goes out in a real person's name. An advocate's commitments record
    who set them and when; should a non-member also approve their own comments (a link)?

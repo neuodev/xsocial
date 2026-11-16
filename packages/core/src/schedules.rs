@@ -6,8 +6,8 @@
 use schemars::JsonSchema;
 use serde::{Deserialize, Serialize};
 
-use crate::engagements::{Content, Part, Reaction};
-use crate::proposals::{Action, Kind, MAX_CHARS, Suggestion};
+use crate::engagements::{Content, MAX_COMMENT_CHARS, Part, Reaction};
+use crate::proposals::{Action, Kind, Suggestion};
 use crate::text_enum;
 
 /// Where a schedule stands.
@@ -72,7 +72,7 @@ impl Engage {
         let comment = match self.comment.as_deref().map(str::trim) {
             Some("") => return Err("the comment is empty: write one, or send none"),
             // As LinkedIn takes them, in characters, not bytes.
-            Some(text) if text.chars().count() > MAX_CHARS => {
+            Some(text) if text.chars().count() > MAX_COMMENT_CHARS => {
                 return Err("the comment is over the 1,250 characters LinkedIn takes: shorten it");
             }
             Some(text) => Some(Content::Comment {
@@ -221,12 +221,12 @@ mod tests {
             comment: Some(text),
         };
         assert!(
-            comment_of("é".repeat(MAX_CHARS))
+            comment_of("é".repeat(MAX_COMMENT_CHARS))
                 .contents(Kind::Comment)
                 .is_ok()
         );
         assert!(
-            comment_of("é".repeat(MAX_CHARS + 1))
+            comment_of("é".repeat(MAX_COMMENT_CHARS + 1))
                 .contents(Kind::Comment)
                 .is_err()
         );

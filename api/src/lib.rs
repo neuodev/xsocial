@@ -556,6 +556,21 @@ async fn answer(
         Route::SetPublicationBoost { org, publication } => {
             boosts::set_boost(&boosts::BoostAt { org, publication }, request, call).await
         }
+        Route::PublicationBoostComments { org, publication } => {
+            let boost_at = boosts::BoostAt { org, publication };
+            boosts::comments::get_boost_comments(&boost_at, request, call).await
+        }
+        Route::SavePublicationBoostComments { org, publication } => {
+            let boost_at = boosts::BoostAt { org, publication };
+            boosts::comments::save_boost_comments(&boost_at, request, call).await
+        }
+        Route::EditBoostComment { org, comment } => {
+            let boost_comment_at = boosts::comments::BoostCommentAt { org, comment };
+            boosts::comments::edit_boost_comment(&boost_comment_at, request, call).await
+        }
+        Route::ApproveBoostComments(org) => {
+            boosts::comments::approve_boost_comments(org, request, call).await
+        }
         Route::CancelBoostPart { org, part } => {
             boosts::cancel_boost_part(&boosts::BoostPartAt { org, part }, request, call).await
         }

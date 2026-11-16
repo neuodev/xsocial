@@ -1375,7 +1375,7 @@ mod tests {
     use super::*;
     use crate::models::activities::Target;
     use crate::models::engagements::Reaction;
-    use xsocial_core::proposals::MAX_CHARS;
+    use xsocial_core::engagements::MAX_COMMENT_CHARS;
 
     fn activity(kind: ActivityKind, text: Option<&str>) -> Activity {
         Activity {
@@ -2134,7 +2134,7 @@ mod tests {
     #[test]
     fn counts_the_length_itself() {
         let checks = checks(&[], false);
-        let long = "a".repeat(MAX_CHARS + 1);
+        let long = "a".repeat(MAX_COMMENT_CHARS + 1);
         let choices = vec![
             choice("Hi", &checks),
             choice("Hey", &checks),

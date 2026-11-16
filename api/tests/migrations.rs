@@ -4151,3 +4151,40 @@ fn keeps_one_boost_choice_a_publication_and_each_skip_once_until_the_advocate_go
         "the choice stays the publication's"
     );
 }
+
+/// Writes advocate `advocate`'s comment `id` on `channel`'s post of publication `pub1`.
+fn add_boost_comment(
+    db: &Connection,
+    id: &str,
+    advocate: &str,
+    channel: &str,
+) -> rusqlite::Result<usize> {
+    db.execute(
+        "INSERT INTO boost_comments (id, org_id, publication_id, channel, advocate_id, text,
+                                     post_text, created_at, updated_at)
+         VALUES (?1, 'acme', 'pub1', ?3, ?2, 'Proud of the team.', 'We shipped it.', 1, 1)",
+        params![id, advocate, channel],
+    )
+}
+
+#[test]
+fn keeps_one_comment_an_advocate_on_a_post_until_the_advocate_goes() {
+    let db = with_jane_at_acme();
+    add_account(&db, "a1", "linkedin-tom").unwrap();
+    add_advocate(&db, "v1", "a1").unwrap();
+
+    add_boost_comment(&db, "c1", "v1", "linkedin-acme").unwrap();
+    assert!(
+        add_boost_comment(&db, "c2", "v1", "linkedin-acme").is_err(),
+        "one comment an advocate on a post"
+    );
+    add_boost_comment(&db, "c3", "v1", "linkedin-jane").unwrap();
+    assert!(
+        add_boost_comment(&db, "c4", "v9", "linkedin-acme").is_err(),
+        "an advocate that is"
+    );
+
+    db.execute("DELETE FROM advocates WHERE id = 'v1'", [])
+        .unwrap();
+    assert_eq!(count(&db, "boost_comments"), 0, "goes with its advocate");
+}
