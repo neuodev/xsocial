@@ -13,9 +13,13 @@
 //! to the cloud (backup.rs): what waits is written once it may be, which wakes the writer
 //! (state.rs). A proposal being written when the device is held is finished first, and the
 //! backup waits for it ([`Writer::is_writing`]).
+//!
+//! A proposal the user cancels while it is being written stops at once ([`Writer::stop`]):
+//! Claude is killed, nothing is answered, and the writer goes on to the next.
 
-use std::sync::Arc;
+use std::future::Future;
 use std::sync::atomic::{AtomicBool, Ordering};
+use std::sync::{Arc, Mutex, MutexGuard};
 use std::time::Duration;
 
 use tokio::sync::Notify;
@@ -42,6 +46,8 @@ pub struct Writer {
     presence: Presence,
     /// Whether a proposal is being written now.
     writing: AtomicBool,
+    /// The proposal being written, to stop when it is cancelled.
+    underway: Underway,
     /// Told after each proposal is written or fails, so the window shows it.
     changed: Box<dyn Fn() + Send + Sync>,
 }
@@ -63,6 +69,7 @@ impl Writer {
             wake: Notify::new(),
             presence,
             writing: AtomicBool::new(false),
+            underway: Underway::default(),
             changed: Box::new(changed),
         });
         let running = writer.clone();
@@ -86,9 +93,15 @@ impl Writer {
         self.writing.load(Ordering::SeqCst)
     }
 
+    /// Stops writing the proposal under way when `cancelled` names it.
+    pub fn stop(&self, cancelled: &[String]) {
+        self.underway.stop(cancelled);
+    }
+
     // Writes the waiting proposals, oldest first, until none is left. A proposal that cannot be
     // written is failed with the reason, on the API, for the user to retry or decline, so it is
-    // not tried again and again. Stops early if the API cannot be reached, until the next look.
+    // not tried again and again; one cancelled is let go. Stops early if the API cannot be
+    // reached, until the next look.
     async fn write_waiting(&self) {
         loop {
             // Marked writing before looking whether it may: the backup holds the device, then
@@ -106,12 +119,90 @@ impl Writer {
                 self.writing.store(false, Ordering::SeqCst);
                 return;
             };
-            let written = engagement::write(&remote, &self.knowledge, &self.skills, &leased).await;
+            let write = engagement::write(&remote, &self.knowledge, &self.skills, &leased);
+            let written = self.underway.run(&leased.proposal.id, write).await;
             self.writing.store(false, Ordering::SeqCst);
             (self.changed)();
-            if written.is_err() {
+            if matches!(written, Some(Err(_))) {
                 return;
             }
         }
+    }
+}
+
+/// The proposal being written, if any, and what stops it: a signal of its own, so a stop that
+/// comes as one ends never stops the next.
+#[derive(Default)]
+struct Underway {
+    writing: Mutex<Option<Stoppable>>,
+}
+
+/// A proposal being written, by id, and the signal that stops it.
+struct Stoppable {
+    id: String,
+    stop: Arc<Notify>,
+}
+
+impl Underway {
+    /// Runs `write`, the writing of proposal `id`, until it ends (`Some` of what it returned) or
+    /// [`Self::stop`] names `id` (`None`). Stopping drops `write`, which kills Claude
+    /// (agent.rs, `kill_on_drop`).
+    async fn run<T>(&self, id: &str, write: impl Future<Output = T>) -> Option<T> {
+        let stop = Arc::new(Notify::new());
+        *self.lock() = Some(Stoppable {
+            id: id.to_string(),
+            stop: stop.clone(),
+        });
+        let written = tokio::select! {
+            written = write => Some(written),
+            () = stop.notified() => None,
+        };
+        *self.lock() = None;
+        written
+    }
+
+    /// Stops the proposal being written when `cancelled` names it; nothing otherwise.
+    fn stop(&self, cancelled: &[String]) {
+        if let Some(writing) = self.lock().as_ref()
+            && cancelled.contains(&writing.id)
+        {
+            writing.stop.notify_one();
+        }
+    }
+
+    /// The proposal being written, its lock taken back from a panic that poisoned it: a value
+    /// replaced whole, never left half-changed.
+    fn lock(&self) -> MutexGuard<'_, Option<Stoppable>> {
+        self.writing
+            .lock()
+            .unwrap_or_else(|poisoned| poisoned.into_inner())
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use std::future::pending;
+
+    use super::*;
+
+    #[tokio::test]
+    async fn stops_only_the_proposal_cancelled() {
+        let underway = Underway::default();
+
+        // Written to the end when nothing stops it.
+        assert_eq!(underway.run("p1", async { 1 }).await, Some(1));
+
+        // Another proposal's cancel leaves it; its own stops it, however long it would take.
+        let stopped = async {
+            tokio::task::yield_now().await;
+            underway.stop(&["p9".to_string()]);
+            underway.stop(&["p2".to_string(), "p3".to_string()]);
+        };
+        let (written, ()) = tokio::join!(underway.run("p2", pending::<i32>()), stopped);
+        assert_eq!(written, None);
+
+        // A stop between proposals stops neither the last nor the next.
+        underway.stop(&["p2".to_string()]);
+        assert_eq!(underway.run("p3", async { 3 }).await, Some(3));
     }
 }

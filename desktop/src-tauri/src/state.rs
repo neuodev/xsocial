@@ -115,6 +115,9 @@ pub type Notify = Arc<dyn Fn(&[Topic]) + Send + Sync>;
 /// Wakes a background worker, to look for work sooner than it would.
 pub type Nudge = Arc<dyn Fn() + Send + Sync>;
 
+/// Stops the proposal writer's work on one of these proposals, by id, should it be under way.
+pub type StopWriting = Arc<dyn Fn(&[String]) + Send + Sync>;
+
 /// Turns the operating system's login item on or off (`lib.rs` passes the autostart plugin's).
 pub type LoginItem = Arc<dyn Fn(bool) -> Result<(), String> + Send + Sync>;
 
@@ -200,11 +203,13 @@ pub struct BackupView {
 }
 
 /// Wakes the background workers when an action gives them something to do sooner than they
-/// would look.
+/// would look, or stops what it took away.
 #[derive(Clone)]
 pub struct Wake {
     /// The proposal writer (src/writer.rs), after a proposal is sent back to be written.
     pub writer: Nudge,
+    /// The proposal writer again, after proposals are cancelled: it stops the one under way.
+    pub stop_writing: StopWriting,
     /// The differ (differ/run.rs), after a diff is started.
     pub differ: Nudge,
 }
@@ -215,6 +220,7 @@ impl Wake {
     pub fn none() -> Self {
         Self {
             writer: Arc::new(|| {}),
+            stop_writing: Arc::new(|_| {}),
             differ: Arc::new(|| {}),
         }
     }

@@ -684,8 +684,10 @@ fn setup(app: &mut App) -> Result<(), Box<dyn std::error::Error>> {
                 .unwrap_or_else(|poisoned| poisoned.into_inner()) = progress;
         },
     );
+    let stopping = writer.clone();
     let wake = Wake {
         writer: Arc::new(move || writer.wake()),
+        stop_writing: Arc::new(move |cancelled| stopping.stop(cancelled)),
         differ: Arc::new(move || differ.wake()),
     };
 
