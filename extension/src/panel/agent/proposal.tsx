@@ -9,6 +9,7 @@ const STATUS_LABELS: Record<Proposal["status"], string> = {
 	writing: "Being written",
 	written: "Written",
 	failed: "Failed",
+	cancelled: "Cancelled",
 };
 
 // A proposal inside a chat with the agent, as the To review card shows its parts rather than a

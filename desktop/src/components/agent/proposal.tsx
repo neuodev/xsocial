@@ -11,6 +11,7 @@ const STATUS_LABELS: Record<Proposal["status"], string> = {
 	writing: "Being written",
 	written: "Written",
 	failed: "Failed",
+	cancelled: "Cancelled",
 };
 
 // A proposal inside a chat, as the real card rather than a description of it, to read: the lead's

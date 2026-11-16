@@ -24,7 +24,7 @@ text_enum!(Kind {
     Reply => "reply",
 });
 
-/// Where writing a proposal stands. Nothing the user does changes it: what they send is a
+/// Where writing a proposal stands. The user only retries or cancels it: what they send is a
 /// schedule, what was done an engagement.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum Status {
@@ -34,12 +34,15 @@ pub enum Status {
     Written,
     /// Writing it failed; `error` says why, and retrying writes it again.
     Failed,
+    /// The user stopped it before it was written; retrying writes it.
+    Cancelled,
 }
 
 text_enum!(Status {
     Writing => "writing",
     Written => "written",
     Failed => "failed",
+    Cancelled => "cancelled",
 });
 
 /// What Claude suggests doing with a lead's post beyond reacting to it, which every post gets.
