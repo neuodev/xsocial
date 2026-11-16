@@ -22,9 +22,9 @@ export type EngagementPart = (typeof ENGAGEMENT_PARTS)[number];
 export const IMPORTANCES = ["high", "medium", "low"] as const;
 export type Importance = (typeof IMPORTANCES)[number];
 
-// Where writing a proposal stands: being written, written, or failed to be written. Nothing the
-// user does changes it. Mirrors `Status` in src-tauri/src/models/proposals/kinds.rs.
-export const PROPOSAL_STATUSES = ["writing", "written", "failed"] as const;
+// Where writing a proposal stands: being written, written, failed to be written, or cancelled by
+// the user. Mirrors `Status` in packages/core/src/proposals.rs.
+export const PROPOSAL_STATUSES = ["writing", "written", "failed", "cancelled"] as const;
 export type ProposalStatus = (typeof PROPOSAL_STATUSES)[number];
 
 // Where the app learned of an engagement: it made it through Publora (`schedule`), or the user

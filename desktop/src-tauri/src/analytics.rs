@@ -64,21 +64,24 @@ enum Outcome {
 
 /// An activity's outcome, the furthest it got: what was done on LinkedIn first (a comment is the
 /// bigger step than a reaction or repost), then what waits to go out, then whether the user
-/// settled it, and last where writing its proposal stands.
+/// settled it, and last where writing its proposal stands. A cancelled proposal answers nothing.
 ///
-/// | proposal | commented | engaged | scheduled | settled | outcome     |
-/// | -------- | --------- | ------- | --------- | ------- | ----------- |
-/// | none     | any       | any     | any       | any     | unproposed  |
+/// | proposal        | commented | engaged | scheduled | settled | outcome     |
+/// | --------------- | --------- | ------- | --------- | ------- | ----------- |
+/// | none, cancelled | any       | any     | any       | any     | unproposed  |
 /// | any      | yes       | any     | any       | any     | commented   |
-/// | any      | no        | yes     | any       | any     | engaged     |
-/// | any      | no        | no      | yes       | any     | scheduled   |
-/// | any      | no        | no      | no        | yes     | skipped     |
-/// | written  | no        | no      | no        | no      | to review   |
-/// | writing  | no        | no      | no        | no      | writing     |
-/// | failed   | no        | no      | no        | no      | failed      |
+/// | any             | no        | yes     | any       | any     | engaged     |
+/// | any             | no        | no      | yes       | any     | scheduled   |
+/// | any             | no        | no      | no        | yes     | skipped     |
+/// | written         | no        | no      | no        | no      | to review   |
+/// | writing         | no        | no      | no        | no      | writing     |
+/// | failed          | no        | no      | no        | no      | failed      |
 fn outcome(activity: &Collected) -> Outcome {
-    let Some(status) = activity.proposal else {
-        return Outcome::Unproposed;
+    let writing = match activity.proposal {
+        None | Some(Status::Cancelled) => return Outcome::Unproposed,
+        Some(Status::Written) => Outcome::ToReview,
+        Some(Status::Writing) => Outcome::Writing,
+        Some(Status::Failed) => Outcome::Failed,
     };
     if activity.commented {
         return Outcome::Commented;
@@ -92,11 +95,7 @@ fn outcome(activity: &Collected) -> Outcome {
     if activity.settled {
         return Outcome::Skipped;
     }
-    match status {
-        Status::Written => Outcome::ToReview,
-        Status::Writing => Outcome::Writing,
-        Status::Failed => Outcome::Failed,
-    }
+    writing
 }
 
 impl Day {
@@ -210,6 +209,10 @@ mod tests {
             activity(at(12, 13), Some(Status::Writing)),
             activity(at(12, 13), Some(Status::Failed)),
             activity(at(12, 13), None),
+            Collected {
+                commented: true,
+                ..activity(at(12, 13), Some(Status::Cancelled))
+            },
         ];
 
         let counted = days(&collected, date(12), date(12), &zone());
@@ -218,7 +221,7 @@ mod tests {
             counted,
             [Day {
                 date: "2026-10-12".to_string(),
-                collected: 8,
+                collected: 9,
                 proposed: 7,
                 commented: 1,
                 engaged: 1,

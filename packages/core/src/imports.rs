@@ -470,7 +470,7 @@ impl Proposal {
     pub fn prepare_for_import(self) -> Result<Self, String> {
         let error = match self.status {
             ProposalStatus::Failed => filled(self.error).or_else(|| Some(NO_REASON.to_string())),
-            ProposalStatus::Writing | ProposalStatus::Written => None,
+            ProposalStatus::Writing | ProposalStatus::Written | ProposalStatus::Cancelled => None,
         };
         let reason = filled(self.suggestion_reason);
         let whole = self.kind == ProposalKind::Comment
