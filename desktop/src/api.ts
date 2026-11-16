@@ -2217,6 +2217,15 @@ const InvitedSchema = z.strictObject({
 export type Invited = z.infer<typeof InvitedSchema>;
 
 /**
+ * What an action on many at once did (state/bulk.rs, `Many`): how many it acted on, and, of
+ * those named by id, those passed over, with why.
+ */
+const ManySchema = z.strictObject({
+	done: z.int(),
+	skipped: z.array(z.strictObject({ id: z.string(), reason: z.string() })),
+});
+
+/**
  * What the Browser screen's bar and panel show (src-tauri/src/browser/handle.rs, `Navigation`):
  * the page's address and title (each null before the first page has one), whether there is a
  * page to go back and forward to, and whether one is loading. Answered by `showBrowser`, and
@@ -2916,7 +2925,11 @@ export const api = {
 	retrySchedule: (id: ScheduleId) => call(z.null(), "retry_schedule", { id }),
 	// Cancels a schedule still waiting.
 	cancelSchedule: (id: ScheduleId) => call(z.null(), "cancel_schedule", { id }),
+	// Writes a failed or cancelled proposal again; false when it was neither.
 	retryProposal: (id: ProposalId) => call(z.boolean(), "retry_proposal", { id }),
+	// Cancels a proposal waiting to be written or being written, which stops Claude on it.
+	cancelProposal: (id: ProposalId) =>
+		call(ManySchema, "cancel_proposals", { proposals: { from: "ids", proposalIds: [id] } }),
 	leadNotes: (leadId: LeadId) => call(z.array(NoteSchema), "lead_notes", { leadId }),
 	addNote: (note: { leadId: LeadId; text: string }) => call(NoteSchema, "add_note", note),
 	updateNote: (note: { id: NoteId; text: string }) => call(NoteSchema, "update_note", note),

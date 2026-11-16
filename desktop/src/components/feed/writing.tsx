@@ -15,12 +15,12 @@ import { type Pages, usePages } from "@/hooks/pages";
  * activity moves to To review. Both load a page at a time as the list scrolls (hooks/pages.ts):
  * the failed ones only once every one being written is loaded, so they stay at the end.
  *
- * Settling a failed one takes it off at once, and Retry shows its skeleton at once, each held
- * until both lists load again (hooks/optimistic/item.ts): retried, it moves up among those being
- * written.
+ * Cancelling one being written, or settling a failed one, takes it off at once, and Retry shows
+ * its skeleton at once, each held until both lists load again (hooks/optimistic/item.ts):
+ * retried, it moves up among those being written.
  */
 export function Writing() {
-	const [writing, moreWriting, reloadWriting] = useProposals("writing");
+	const [loadedWriting, moreWriting, reloadWriting] = useProposals("writing");
 	const [loadedFailed, moreFailed, reloadFailed] = useProposals("failed");
 
 	/** Loads both lists again, settling once both have: a retried one moves from one to the other. */
@@ -28,8 +28,9 @@ export function Writing() {
 		await Promise.all([reloadWriting(), reloadFailed()]);
 	}
 
-	/** What leaves the failed ones (settled, retried) leaves them at once. */
-	const [failed, itemOf] = useLeaving(loadedFailed, idOf, reloadBoth);
+	/** What leaves either list (cancelled, settled, retried) leaves it at once. */
+	const [writing, writingItemOf] = useLeaving(loadedWriting, idOf, reloadBoth);
+	const [failed, failedItemOf] = useLeaving(loadedFailed, idOf, reloadBoth);
 
 	if (writing.state === "loading" || failed.state === "loading") return <WritingSkeleton />;
 	if (writing.state === "failed" || failed.state === "failed") {
@@ -46,11 +47,16 @@ export function Writing() {
 	}
 	return (
 		<div className="flex flex-col gap-4">
-			<Cards cards={writing.data.items} />
+			<Cards cards={writing.data.items} itemOf={writingItemOf} />
 			<More next={writing.data.next} onMore={moreWriting}>
 				<WritingSkeleton />
 			</More>
-			<Failed writing={writing.data} failed={failed.data} onMore={moreFailed} itemOf={itemOf} />
+			<Failed
+				writing={writing.data}
+				failed={failed.data}
+				onMore={moreFailed}
+				itemOf={failedItemOf}
+			/>
 		</div>
 	);
 }
@@ -92,9 +98,7 @@ function Failed({
 	if (writing.next !== null) return null;
 	return (
 		<>
-			{failed.items.map((card) => (
-				<FailedCard key={idOf(card)} card={card} item={itemOf(idOf(card))} />
-			))}
+			<Cards cards={failed.items} itemOf={itemOf} />
 			<More next={failed.next} onMore={onMore}>
 				<WritingSkeleton />
 			</More>
@@ -102,18 +106,29 @@ function Failed({
 	);
 }
 
-/** A failed one, its Retry and Settled acting on it in the list (`item`, hooks/optimistic/item.ts). */
-function FailedCard({ card, item }: { card: ProposalCard; item: Item }) {
+/** Cards of one list, each one's actions acting on it there (hooks/optimistic/item.ts). */
+function Cards({
+	cards,
+	itemOf,
+}: {
+	/** The list's cards, as shown. */
+	cards: ProposalCard[];
+	/** What a card's actions do to it in the list. */
+	itemOf: (proposalId: string) => Item;
+}) {
+	return cards.map((card) => <Card key={idOf(card)} card={card} item={itemOf(idOf(card))} />);
+}
+
+/**
+ * A proposal, its actions acting on it in its list (`item`): Cancel while it is being written,
+ * Retry and Settled once it failed.
+ */
+function Card({ card, item }: { card: ProposalCard; item: Item }) {
 	return (
 		<ItemContext value={item}>
 			<Proposal card={card} />
 		</ItemContext>
 	);
-}
-
-/** Those being written, each with the skeleton of what is on its way. */
-function Cards({ cards }: { cards: ProposalCard[] }) {
-	return cards.map((card) => <Proposal key={idOf(card)} card={card} />);
 }
 
 /** A card's id in its list: its proposal's. */
