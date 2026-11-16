@@ -316,6 +316,7 @@ async fn answer(
         Route::RetryProposal { org, proposal } => {
             proposals::retry(org, proposal, request, call).await
         }
+        Route::CancelProposals(org) => proposals::cancel_many(org, request, call).await,
         Route::ReviseProposal { org, proposal } => {
             proposals::revise(org, proposal, request, call).await
         }

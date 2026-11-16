@@ -12,7 +12,7 @@ use reqwest::StatusCode;
 use serde_json::{Value, json};
 
 use support::collected::{activity, jane_collected, written};
-use support::people::{Test, text};
+use support::people::{As, Test, text};
 
 /// A scrape's results open a proposal for each new post and comment, for the lead's owner's
 /// writer; a reaction gets none, and an activity found again opens nothing more.
@@ -249,6 +249,69 @@ fn fails_and_retries_a_proposal(test: &Test) {
     assert_ne!(again["lease"], leased["lease"]);
 }
 
+/// One request cancels many of one's proposals not written yet: one being written by id, an
+/// unknown one passed over, then all the rest; another member's request leaves them be. The
+/// writer's late answer is refused, asked again it cancels none, a cancelled one is retried, and
+/// more than 1,000 ids are refused.
+fn cancels_many_proposals_at_once(test: &Test) {
+    let (jane, org, _) = jane_collected(test);
+    let leased = test.by(&jane).lease_kind(&org, "comment");
+    let post = text(&leased["proposal"]["id"]);
+    let omar = test.person("omar");
+    let code = test.by(&jane).invite(&org, &test.email("omar"), "member");
+    assert_eq!(test.by(&omar).join(&code).status, StatusCode::OK);
+    let cancel = |by: &As, body: Value| {
+        let answer = by.post(&format!("/v1/orgs/{org}/proposals/cancel"), body);
+        assert_eq!(answer.status, StatusCode::OK, "{answer:?}");
+        answer.body["ids"]
+            .as_array()
+            .expect("the ids cancelled")
+            .iter()
+            .map(text)
+            .collect::<Vec<String>>()
+    };
+
+    let by_id = cancel(
+        &test.by(&jane),
+        json!({ "from": "ids", "ids": [post, "nope"] }),
+    );
+    assert_eq!(by_id, [post.as_str()]);
+    let shown = test
+        .by(&jane)
+        .get(&format!("/v1/orgs/{org}/proposals/{post}"));
+    assert_eq!(shown.body["status"], "cancelled");
+    let late = test.by(&jane).answer(&org, &leased, written(&leased));
+    assert_eq!(late.status, StatusCode::CONFLICT, "{late:?}");
+    assert!(cancel(&test.by(&omar), json!({ "from": "all" })).is_empty());
+    assert_eq!(
+        cancel(&test.by(&jane), json!({ "from": "all" })).len(),
+        1,
+        "the reply"
+    );
+    assert_eq!(test.by(&jane).lease(&org), None, "none waits");
+    assert!(cancel(&test.by(&jane), json!({ "from": "all" })).is_empty());
+
+    let retried = test
+        .by(&jane)
+        .post(&format!("/v1/orgs/{org}/proposals/{post}/retry"), json!({}));
+    assert_eq!(retried.status, StatusCode::OK, "{retried:?}");
+    assert_eq!(retried.body["status"], "writing");
+
+    let too_many: Vec<String> = (0..1001).map(|n| n.to_string()).collect();
+    for refused in [
+        json!({ "from": "ids", "ids": too_many }),
+        json!({ "from": "everything" }),
+    ] {
+        assert_eq!(
+            test.by(&jane)
+                .post(&format!("/v1/orgs/{org}/proposals/cancel"), refused.clone())
+                .status,
+            StatusCode::BAD_REQUEST,
+            "{refused}"
+        );
+    }
+}
+
 /// The owner revises a written proposal's choices and changes its suggestion, as Claude does
 /// with them in a chat: a suggestion not to comment drops the comments, and a revision gives
 /// them back.
@@ -440,6 +503,7 @@ fn main() {
             writes_a_reply_and_a_post_without_comments,
             refuses_an_answer_of_the_wrong_shape,
             fails_and_retries_a_proposal,
+            cancels_many_proposals_at_once,
             revises_a_written_proposal,
             keeps_a_proposal_to_its_leads_owner,
             keeps_the_strategies_a_proposal_was_written_to,

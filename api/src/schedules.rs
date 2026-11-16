@@ -68,11 +68,12 @@ struct Connections {
     connections: Vec<Connection>,
 }
 
-/// The most schedules one bulk cancel names by id: 1,000 ids are some 40 KB of JSON, one bound
-/// value well within D1's limits. Cancelling all of them has no limit.
+/// The most schedules or proposals one bulk cancel names by id: 1,000 ids are some 40 KB of
+/// JSON, one bound value well within D1's limits. Cancelling all of them has no limit.
 const MAX_CANCELLED_IDS: usize = 1000;
 
-/// `POST /v1/orgs/<org>/schedules/cancel`: which of the user's schedules still waiting to cancel.
+/// `POST /v1/orgs/<org>/schedules/cancel` and `…/proposals/cancel` (proposals.rs): which of the
+/// user's still waiting to cancel.
 ///
 /// ```json
 /// { "from": "all" }
@@ -80,17 +81,41 @@ const MAX_CANCELLED_IDS: usize = 1000;
 /// ```
 #[derive(Deserialize)]
 #[serde(tag = "from", rename_all = "kebab-case", deny_unknown_fields)]
-enum CancelAsked {
-    /// Every one in their queue.
+pub enum CancelAsked {
+    /// Every one waiting.
     All,
     /// These, by id.
     Ids { ids: Vec<String> },
+}
+
+impl CancelAsked {
+    /// The ids as the JSON array a bulk cancel reads (`BulkCancel::ids`); `None` for all of
+    /// them. A 400 for more than [`MAX_CANCELLED_IDS`], naming `things`: "Name at most 1000
+    /// schedules by id at once."
+    pub fn ids_json(self, things: &str) -> Result<Option<String>, Refusal> {
+        match self {
+            CancelAsked::All => Ok(None),
+            CancelAsked::Ids { ids } if ids.len() > MAX_CANCELLED_IDS => Err(Refusal::bad_request(
+                format!("Name at most {MAX_CANCELLED_IDS} {things} by id at once."),
+            )),
+            CancelAsked::Ids { ids } => serde_json::to_string(&ids)
+                .map(Some)
+                .map_err(|error| Refusal::internal(format!("the ids to cancel: {error}"))),
+        }
+    }
 }
 
 /// What a bulk cancel answers: the ids it cancelled, in no particular order.
 #[derive(Serialize)]
 struct CancelledIds {
     ids: Vec<String>,
+}
+
+/// The answer to a bulk cancel: the ids it cancelled. None changes nothing, so no desktop is
+/// told.
+pub fn answer_cancelled(ids: Vec<String>) -> Result<Response, Refusal> {
+    let nothing = ids.is_empty();
+    http::unchanged_if(nothing, http::json(200, &CancelledIds { ids })?)
 }
 
 /// `POST /v1/orgs/<org>/activities/<id>/schedules`: schedules the engagement the user chose for
@@ -403,19 +428,7 @@ pub async fn cancel_many(
 ) -> Result<Response, Refusal> {
     let entered = orgs::enter(request, call, org).await?;
     let body: CancelAsked = http::body(request).await?;
-    // The ids as the JSON array the query reads; `None` for all of them.
-    let ids_json = match body {
-        CancelAsked::All => None,
-        CancelAsked::Ids { ids } if ids.len() > MAX_CANCELLED_IDS => {
-            return Err(Refusal::bad_request(format!(
-                "Name at most {MAX_CANCELLED_IDS} schedules by id at once."
-            )));
-        }
-        CancelAsked::Ids { ids } => Some(
-            serde_json::to_string(&ids)
-                .map_err(|error| Refusal::internal(format!("the ids to cancel: {error}")))?,
-        ),
-    };
+    let ids_json = body.ids_json("schedules")?;
     let cancelled = call
         .db
         .schedules()
@@ -426,8 +439,7 @@ pub async fn cancel_many(
             now: call.now,
         })
         .await?;
-    let nothing = cancelled.is_empty();
-    http::unchanged_if(nothing, http::json(200, &CancelledIds { ids: cancelled })?)
+    answer_cancelled(cancelled)
 }
 
 /// `GET /v1/orgs/<org>/publora/connections`: the LinkedIn accounts connected to the org's

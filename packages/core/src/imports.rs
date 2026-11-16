@@ -500,8 +500,15 @@ pub struct Choice {
 }
 
 impl Choice {
-    /// As it lands; not imported when longer than LinkedIn takes ([`MAX_COMMENT_CHARS`]).
+    /// As it lands; not imported outside positions 1 to 3, with no text, or when longer than
+    /// LinkedIn takes ([`MAX_COMMENT_CHARS`]).
     pub fn prepare_for_import(self) -> Result<Self, String> {
+        if !(1..=3).contains(&self.position) {
+            return Err(format!("position {} is not 1, 2 or 3", self.position));
+        }
+        if self.text.trim().is_empty() {
+            return Err("the choice has no text".to_string());
+        }
         if self.text.chars().count() > MAX_COMMENT_CHARS {
             return Err(format!(
                 "the choice is longer than LinkedIn's {MAX_COMMENT_CHARS} characters"
@@ -1027,6 +1034,33 @@ mod tests {
             "Hiring."
         );
         assert!(tag(&"a".repeat(41)).prepare_for_import().is_err());
+    }
+
+    #[test]
+    fn leaves_out_a_choice_that_breaks_a_choices_rules() {
+        let choice = |position: i64, text: &str| Choice {
+            id: "c".to_string(),
+            proposal_id: "p".to_string(),
+            position,
+            text: text.to_string(),
+            reason: "Asks.".to_string(),
+            pick: true,
+        };
+
+        assert!(choice(3, "Congrats!").prepare_for_import().is_ok());
+        assert_eq!(
+            choice(4, "Congrats!").prepare_for_import().unwrap_err(),
+            "position 4 is not 1, 2 or 3"
+        );
+        assert_eq!(
+            choice(1, "  ").prepare_for_import().unwrap_err(),
+            "the choice has no text"
+        );
+        assert!(
+            choice(1, &"é".repeat(MAX_COMMENT_CHARS + 1))
+                .prepare_for_import()
+                .is_err()
+        );
     }
 
     #[test]
