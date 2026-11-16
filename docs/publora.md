@@ -18,7 +18,7 @@ their **identity**, the account they engage as.
 
 ```
 org Acme
-├─ key "Acme" (publishes) ──┬─ Acme (page)   owner: org
+├─ key "Acme" ──────────────┬─ Acme (page)   owner: org
 │                           └─ Sara Ali      owner: Sara ← Sara's identity
 ├─ key "Agency" ────────────┬─ Sara Ali      (the same account, reached twice)
 │                           ├─ Mo Kamal      owner: Mo   ← Mo's identity
@@ -36,15 +36,15 @@ one account through two keys to test it.
 
 - **`publora_keys`**: `id`, `org_id`, `name` ("Agency", unique per org whatever its case),
   `sealed`, `hint` and `place` as every secret (src/cipher.rs, bound to
-  `<org>:publora-key:<id>`), `publishes`, `created_by`, times; `status` (`working`, `refused`)
+  `<org>:publora-key:<id>`), `created_by`, times; `status` (`working`, `refused`)
   and `synced_at` come with accounts. No `CHECK` (AGENTS.md): the API enforces every value.
 - **The org's, all of them:** admins bring, rename, replace and remove them; every member sees
   each one's name, hint, status and accounts; no one ever sees a key again once saved.
 - **Not unique:** a key brought twice is two rows; its accounts are still one each. Bringing it
   answers which of the org's keys it is the same as (each opened to compare), and keeps it.
-- **Publishing:** one key `publishes` (a partial unique index): the publications live in its
-  Publora (docs/content.md), its webhook registered as today. The org's first key publishes;
-  admins move it to another.
+- **Publishing:** no key is the org's publishing key. A publication goes out through a key
+  reaching each of its accounts, one post group per key (docs/publishing.md); every key's
+  webhook is registered. (`publishes`, built first, goes in its stage 5.)
 - **Refused:** a 401 from Publora marks the key `refused`, shown in red; its accounts stay
   reached through any other key. Saving it again (a new value) sets it `working`.
 - **Removed:** its rows in `key_accounts` go; an account no key reaches anymore stays, `unreached`.
@@ -80,8 +80,7 @@ Leads → activities → proposals → schedules, as today, with the sender read
   owns is refused (409, "This account is another member's"). No key's change forgets it.
 - **A lead's engagements go out as its owner's identity.** Until they have one that a working
   key reaches, their schedules wait, as today without a connection.
-- **Which key sends:** any `working` key reaching the account, the publishing key first, then
-  the oldest. When Publora refuses the key (401), it is marked `refused` and the part is tried
+- **Which key sends:** any `working` key reaching the account, the oldest first. When Publora refuses the key (401), it is marked `refused` and the part is tried
   at once on the next key reaching the account; when it refuses the account (to reconnect), the
   part fails, saying so. No key reaching it, or every one refused: the part waits.
 - **Paced by account,** not member (0059: `paces` keyed by the account's Publora id, each part
@@ -115,7 +114,7 @@ Nothing a member set is lost, and nothing goes out differently until a second ke
 ```
 GET    /v1/orgs/<org>/publora/keys                 every key: name, hint, status, accounts
 POST   /v1/orgs/<org>/publora/keys                 { name, key }                       (admins)
-PUT    /v1/orgs/<org>/publora/keys/<id>            { name?, key?, publishes? }         (admins)
+PUT    /v1/orgs/<org>/publora/keys/<id>            { name?, key? }                     (admins)
 DELETE /v1/orgs/<org>/publora/keys/<id>                                                (admins)
 POST   /v1/orgs/<org>/publora/keys/<id>/sync       read its accounts now
 GET    /v1/orgs/<org>/publora/accounts             the accounts, synced as §3; ?platform=&key=
@@ -123,10 +122,9 @@ PUT    /v1/orgs/<org>/publora/accounts/<id>/owner  { owner: { kind: "org" } | { 
 PUT    /v1/orgs/<org>/me/settings                  { publoraPlatform: "linkedin-…" }: the identity
 ```
 
-`/channels` stays for the composer, still read live from the publishing key's Publora (and the
-mock with no key) until the desktop moves to accounts in stage 3. `PUT` and `DELETE
-/secrets/publora-key` stay for desktops from before keys: the publishing key's value, replaced
-or brought as the first, and removed. MCP (mcp/publora.rs): `list_publora_keys`,
+`/channels` answers the composer the signed-in member's own accounts, through any key
+(docs/publishing.md, §2). `PUT` and `DELETE /secrets/publora-key` stay for desktops from before
+keys: the oldest key's value, replaced or brought as the first, and removed. MCP (mcp/publora.rs): `list_publora_keys`,
 `add_publora_key`, `update_publora_key`, `remove_publora_key`, `sync_publora_key`,
 `list_publora_accounts`, `set_publora_account_owner`; `set_publora_platform` sets the identity
 among them (its name kept for the agents using it). A key's value goes in, never out: tools
@@ -138,7 +136,7 @@ answer hints.
 
 ```
 Keys                                                         (+)
-(◆) Acme       sk_pub_4b…5m   3 accounts   ● Working   [Publishes]
+(◆) Acme       sk_pub_4b…5m   3 accounts   ● Working
 (◆) Agency     sk_pub_9q…2c   3 accounts   ● Working
 (◆) Agency 2   sk_pub_9q…2c   3 accounts   ● Refused  ↻
 
@@ -150,7 +148,7 @@ Accounts                          [Platform ▾] [Owner ▾] [Key ▾]
 ```
 
 - `+` (admins) opens a popover: name and key, saying which key it is the same as. A row's menu:
-  Rename, Replace key, Refresh, Publishes, Remove; `⌘↵` saves, `Esc` closes.
+  Rename, Replace key, Refresh, Remove; `⌘↵` saves, `Esc` closes.
 - An account's owner is a picker in its row (admins: anyone; a member: Me or nobody); ✓ marks
   an identity; its keys show on hover. `unreached` rows sit greyed at the end.
 - **Settings → Publishing → Your LinkedIn account** is a picker over the org's LinkedIn
@@ -170,8 +168,8 @@ Accounts                          [Platform ▾] [Owner ▾] [Key ▾]
 
 ## 10. Open questions
 
-1. **Publications on more than one key:** one publishing key keeps a post group in one Publora;
-   publishing on another key's accounts would need a key per publication. Later.
+1. **Publications on more than one key:** settled, docs/publishing.md: a publication is ours,
+   sent as one post group per key its accounts need; no publishing key.
 2. **A key reaching accounts no one in the org should send as** (an agency's other clients):
    they show as nobody's and are never used unless someone owns them or makes them advocates.
    Should a key instead list only accounts chosen at adding it?

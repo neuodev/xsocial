@@ -31,12 +31,11 @@ others do on one is its metrics, never "engagements", which are the user's own o
 
 ## 2. One source of truth
 
-- **Publora keeps the publications:** the channels, every publication (draft, scheduled,
-  published, failed) with its text, media, channels and time, and their metrics. The API reads
-  them from Publora when asked and changes them through it, never copying them into D1, so
-  nothing needs keeping in step; one made in Publora's app or through its MCP shows like any other.
-- **D1 keeps only what Publora has no place for:** ideas, refs, the asset library, and what we
-  know of a post, by its Publora id (`publication_sources`): its maker, idea, refs and tags.
+- **The publications are ours** (docs/publishing.md): text, media, accounts and time in D1, a
+  draft nowhere else; sent, one Publora post group per key its accounts need, whose statuses,
+  posts and metrics Publora keeps and we read. One made in Publora's app is adopted as ours.
+- **D1 keeps** ideas, refs, the asset library, and each publication with its maker, idea, refs
+  and tags.
 - **The API holds the Publora key** (docs/cloud.md, §1): all else reaches Publora through our
   routes. **The desktop** reads files for the library, fetches pages for refs (as for knowledge
   links) and runs the agent. **All of it is the org's:** any member sees and edits it.
@@ -79,7 +78,7 @@ paged by cursor. What is Publora's has routes and tools too, but no tables.
 - Tables: `ideas` (org, `created_by`, `body`, `group_id`, `position`), `idea_groups`,
   `idea_refs`, `idea_assets`. **Content tags** (`content_tags`) are shared by ideas, refs,
   assets and publications, apart from the activity tags, whose priority means nothing here.
-- Drafting from an idea makes a Publora draft of its text and assets, remembering the idea.
+- Drafting from an idea makes a draft of its text and assets, remembering the idea.
 
 ### 4.2 Refs
 
@@ -117,11 +116,11 @@ Publora keeps media only inside a publication, so the library is ours.
 
 ### 4.4 Channels
 
-- Read from Publora each time (`GET /v1/orgs/<org>/channels`): Publora id, platform, name,
-  picture, `reconnect_required`; connecting stays on app.publora.com, one on a platform we don't
-  publish to is left out. Only its **owner** is stored (`channel_owners`): the org (its page,
-  "we") or a member (their account, "I": employee advocacy), whose strategy is written in on it.
-  Admins set any; a member takes a free one as theirs or lets theirs go.
+- The member's own accounts, through any key (`GET /v1/orgs/<org>/channels`; docs/publishing.md,
+  §2): id, platform, name, picture, `reconnect_required`; connecting stays on app.publora.com, one
+  on a platform we don't publish to is left out. Its **owner** (`channel_owners`): the org (its
+  page, "we") or a member (their account, "I"), whose strategy is written in on it. Admins set
+  any; a member takes a free one as theirs or lets theirs go.
 - `core::publications` holds each platform's rules, checked against Publora's docs then; the
   composer shows each one's room left and the broken ones as you type (`room`, `problems`), the
   tools return them, and the API refuses to schedule past them:
@@ -135,23 +134,22 @@ Publora keeps media only inside a publication, so the library is ours.
 
 ### 4.5 Publications
 
-- A publication is a Publora post group, its status Publora's, in our kebab-case: `draft`,
+- A publication is ours, its status from its post groups (docs/publishing.md, §3): `draft`,
   `scheduled`, `published`, `partially-published` (failed ones say why), `failed`.
-- Drafting creates it in Publora with no time, so Publora holds it from the first word; editing
-  is `update-post`. LinkedIn's first comment goes in `firstComments`, a platform's own settings
-  (a YouTube title) in `platformSettings`.
+- A draft is ours alone; sending makes a post group per key. LinkedIn's first comment goes in
+  `firstComments`, a platform's own settings (a YouTube title) in `platformSettings`.
 - One text for its channels (Publora has no text per platform): to word X apart from
   LinkedIn, draft one publication per channel.
-- Ours (0022): `publication_sources` (org, Publora id, `created_by`, `idea_id`), its `_refs`,
-  `_tags`, `_assets` (each medium's library file), dropped with it; the mock's: `mock_publications`.
+- Ours: `publications` (was `publication_sources`, 0022), its `_accounts`, `_assets`, `_groups`,
+  `_refs`, `_tags`, dropped with it; the mock's: `mock_publications`, per key.
 
 ### 4.6 Scheduling, publishing and metrics
 
 - **Sending:** schedule at a time the user picks or the agent suggests from the best times
   (§4.7), publish now, reschedule, back to draft, delete. Publora sends; nothing of ours holds a
   publication waiting, unlike engagements, which our publisher paces (`api/src/publisher.rs`).
-- **The calendar** reads Publora for the week or month shown (`list-posts`, `fromDate`–`toDate`)
-  in the member's time zone, each publication on its channels' avatars; dragging reschedules.
+- **The calendar** reads ours for the week or month shown, in the member's time zone, each
+  publication on its channels' avatars; dragging reschedules.
 - **Published** lists what went out, latest first, with its link per channel (from platform and
   post id: Publora leaves `permalink` empty) and its metrics, read when shown: lifetime figures,
   nothing stored (§8, question 7). LinkedIn channels show their totals too.
