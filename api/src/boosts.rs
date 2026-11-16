@@ -7,7 +7,7 @@
 //! parts are schedules (models/schedules.rs, `BoostPart`), sent by the publisher as each
 //! advocate's account, paced by it.
 //!
-//! What members chose of it, before scheduling or after (models/boosts.rs), plans it: turned
+//! What members chose of it, before scheduling or after (models/boosts/choices.rs), plans it: turned
 //! off, nothing; else all but the parts it leaves out ("Sara: no repost on this one"). A part
 //! taken off the post is one it leaves out from then on, rescheduled or not.
 //!
@@ -22,7 +22,10 @@
 //! A publication is the org's, so any member of it chooses its boost, cancels or retries its
 //! parts.
 //!
-//! Comments are written, approved and revised first (docs/advocacy.md, §5): not planned yet.
+//! Comments are written and approved on the draft first (comments.rs; docs/advocacy.md, §5):
+//! planned once approved, sending refused while one the boost plans waits.
+
+pub mod comments;
 
 use std::collections::HashMap;
 
@@ -30,13 +33,14 @@ use serde::{Deserialize, Serialize};
 use worker::{Request, Response};
 use xsocial_core::boosting;
 use xsocial_core::channels::Platform;
-use xsocial_core::engagements::{Content, Reaction};
+use xsocial_core::engagements::{Content, Part, Reaction};
 use xsocial_core::publications::{Publication, Status};
 
 use crate::Call;
 use crate::http::{self, Refusal};
 use crate::models::advocates::Advocate;
-use crate::models::boosts::{BoostChoiceToSave, Skip, SkipToAdd};
+use crate::models::boosts::choices::{BoostChoice, BoostChoiceToSave, Skip, SkipToAdd};
+use crate::models::boosts::comments::BoostComment;
 use crate::models::schedules::{
     BoostPart, BoostPartRetry, BoostShift, ChannelBoostParts, NewBoostPart,
 };
@@ -142,7 +146,7 @@ pub async fn set_boost(
         by: &entered.user,
         now: call.now,
     };
-    call.db.boosts().save_choice(org, &choice).await?;
+    call.db.boost_choices().save_choice(org, &choice).await?;
     let choice_to_apply = ChoiceToApply {
         org,
         publication: &publication,
@@ -191,7 +195,11 @@ pub async fn cancel_boost_part(
         by: &entered.user,
         now: call.now,
     };
-    call.db.boosts().add_skip(org, &skip_to_add)?.run().await?;
+    call.db
+        .boost_choices()
+        .add_skip(org, &skip_to_add)?
+        .run()
+        .await?;
     let boost_at = BoostAt {
         org,
         publication: &boost_part.publication_id,
@@ -246,7 +254,7 @@ async fn find_boost_part(
 async fn read_boost(call: &Call<'_>, boost_at: &BoostAt<'_>) -> Result<Boost, Refusal> {
     let (choice, parts) = futures_util::future::try_join(
         call.db
-            .boosts()
+            .boost_choices()
             .find_choice(boost_at.org, boost_at.publication),
         call.db
             .schedules()
@@ -332,42 +340,16 @@ pub async fn plan_boost(call: &Call<'_>, boost_to_plan: &BoostToPlan<'_>) -> Res
         statements.push(schedules.shift_boost(org, &boost_shift)?);
     }
 
-    // The advocates, each one's account by Publora's id (to leave them off their own post), and
-    // what members chose of this boost.
-    let (advocates, accounts, choice) = futures_util::future::try_join3(
-        call.db.advocates().list(org),
-        call.db.socials().list(org),
-        call.db.boosts().find_choice(org, &publication.id),
-    )
-    .await?;
-    let boosted = choice.boosted.unwrap_or(BOOSTED_BY_DEFAULT);
-    let platform_id_by_account_id: HashMap<&str, &str> = accounts
-        .iter()
-        .map(|account| (account.id.as_str(), account.platform_id.as_str()))
-        .collect();
-    let is_skipped = |part_to_plan: &PartToPlan<'_>| {
-        choice.skips.iter().any(|skip| {
-            skip.advocate_id == part_to_plan.advocate_id && skip.part == part_to_plan.content.part()
+    // What the boost is planned from and the comments written on the draft, read at once; then
+    // each part it plans, a comment only once its text is approved.
+    let (boost_inputs, comments) =
+        futures_util::future::try_join(read_boost_inputs(call, org, &publication.id), async {
+            Ok::<_, Refusal>(call.db.boost_comments().list(org, &publication.id).await?)
         })
-    };
-    let linkedin_channels = publication
-        .channels
-        .iter()
-        .filter(|channel| Platform::of(channel) == Some(Platform::Linkedin))
-        // None at all when a member turned the boost off.
-        .filter(|_| boosted);
-    let parts_to_plan: Vec<PartToPlan<'_>> = linkedin_channels
-        .flat_map(|channel| {
-            advocates
-                .iter()
-                .filter(|advocate| advocate.paused_at.is_none())
-                .filter(|advocate| {
-                    platform_id_by_account_id.get(advocate.account_id.as_str())
-                        != Some(&channel.as_str())
-                })
-                .flat_map(move |advocate| committed_parts(advocate, channel))
-        })
-        .filter(|part_to_plan| !is_skipped(part_to_plan))
+        .await?;
+    let parts_to_plan: Vec<PartToPlan<'_>> = list_planned_slots(publication, &boost_inputs)
+        .into_iter()
+        .filter_map(|slot| make_part_to_plan(slot, &comments))
         .collect();
 
     // An id and a time drawn within its window for each part, then one statement per channel.
@@ -419,23 +401,131 @@ pub async fn cancel_boost(call: &Call<'_>, org: &str, publication: &str) -> Resu
     Ok(())
 }
 
-/// The parts `advocate` commits to on `channel`'s post, but comments (written and approved
-/// first: docs/advocacy.md, §5): a like for a reaction, and a repost.
+/// What a publication's boost is planned from: the org's advocates, each account's Publora id
+/// by our id (to leave an advocate off their own post), and what members chose of it.
+pub struct BoostInputs {
+    advocates: Vec<Advocate>,
+    platform_id_by_account_id: HashMap<String, String>,
+    choice: BoostChoice,
+}
+
+/// One part a boost plans: an advocate's reaction, repost or comment on one channel's post.
+pub struct PlannedSlot<'a> {
+    pub advocate_id: &'a str,
+    pub channel: &'a str,
+    pub part: Part,
+}
+
+/// Reads what `org`'s publication `publication`'s boost is planned from, at once.
+pub async fn read_boost_inputs(
+    call: &Call<'_>,
+    org: &str,
+    publication: &str,
+) -> Result<BoostInputs, Refusal> {
+    let (advocates, accounts, choice) = futures_util::future::try_join3(
+        call.db.advocates().list(org),
+        call.db.socials().list(org),
+        call.db.boost_choices().find_choice(org, publication),
+    )
+    .await?;
+    let platform_id_by_account_id = accounts
+        .into_iter()
+        .map(|account| (account.id, account.platform_id))
+        .collect();
+    Ok(BoostInputs {
+        advocates,
+        platform_id_by_account_id,
+        choice,
+    })
+}
+
+/// Every part `publication`'s boost plans, by `boost_inputs`: unless a member turned it off,
+/// on each LinkedIn channel, each advocate not paused but the channel's own account, each part
+/// they commit to (a reaction, a repost, a comment) but those the publication leaves out.
 ///
-///   reacts, comments, reposts → [like, repost]; comments only → []
-fn committed_parts<'a>(advocate: &'a Advocate, channel: &'a str) -> Vec<PartToPlan<'a>> {
-    let like = Content::Reaction {
-        reaction: Reaction::Like,
+///   Sara (reacts, reposts) and Tom (reacts) on Acme's and Tom's posts, Sara's repost left out
+///   → Sara's reaction on Acme, Tom's reaction on Acme, Sara's reaction on Tom
+pub fn list_planned_slots<'a>(
+    publication: &'a Publication,
+    boost_inputs: &'a BoostInputs,
+) -> Vec<PlannedSlot<'a>> {
+    let choice = &boost_inputs.choice;
+    if !choice.boosted.unwrap_or(BOOSTED_BY_DEFAULT) {
+        return Vec::new();
+    }
+    let is_own_post = |advocate: &Advocate, channel: &str| {
+        boost_inputs
+            .platform_id_by_account_id
+            .get(&advocate.account_id)
+            .is_some_and(|platform_id| platform_id == channel)
     };
-    let commitment_and_content_pairs =
-        [(advocate.reacts, like), (advocate.reposts, Content::Repost)];
-    commitment_and_content_pairs
+    let is_skipped = |slot: &PlannedSlot<'_>| {
+        choice
+            .skips
+            .iter()
+            .any(|skip| skip.advocate_id == slot.advocate_id && skip.part == slot.part)
+    };
+    publication
+        .channels
+        .iter()
+        .filter(|channel| Platform::of(channel) == Some(Platform::Linkedin))
+        .flat_map(|channel| {
+            boost_inputs
+                .advocates
+                .iter()
+                .filter(|advocate| advocate.paused_at.is_none())
+                .filter(move |advocate| !is_own_post(advocate, channel))
+                .flat_map(move |advocate| list_committed_slots(advocate, channel))
+        })
+        .filter(|slot| !is_skipped(slot))
+        .collect()
+}
+
+/// The parts `advocate` commits to on `channel`'s post, in the order they go out.
+///
+///   reacts, comments, reposts → [reaction, repost, comment]; comments only → [comment]
+fn list_committed_slots<'a>(advocate: &'a Advocate, channel: &'a str) -> Vec<PlannedSlot<'a>> {
+    let commitment_and_part_pairs = [
+        (advocate.reacts, Part::Reaction),
+        (advocate.reposts, Part::Repost),
+        (advocate.comments, Part::Comment),
+    ];
+    commitment_and_part_pairs
         .into_iter()
         .filter(|(committed, _)| *committed)
-        .map(|(_, content)| PartToPlan {
+        .map(|(_, part)| PlannedSlot {
             advocate_id: &advocate.id,
             channel,
-            content,
+            part,
         })
         .collect()
+}
+
+/// The part `slot` sends: a like for a reaction, a repost, or its comment's approved text;
+/// none for a comment not written or not approved yet (sending waits for it: comments.rs).
+fn make_part_to_plan<'a>(
+    slot: PlannedSlot<'a>,
+    comments: &[BoostComment],
+) -> Option<PartToPlan<'a>> {
+    let content = match slot.part {
+        Part::Reaction => Content::Reaction {
+            reaction: Reaction::Like,
+        },
+        Part::Repost => Content::Repost,
+        Part::Comment => {
+            let approved_comment = comments.iter().find(|comment| {
+                comment.advocate_id == slot.advocate_id
+                    && comment.channel == slot.channel
+                    && comment.approved_at.is_some()
+            })?;
+            Content::Comment {
+                text: approved_comment.text.clone(),
+            }
+        }
+    };
+    Some(PartToPlan {
+        advocate_id: slot.advocate_id,
+        channel: slot.channel,
+        content,
+    })
 }

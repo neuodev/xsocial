@@ -19,11 +19,11 @@ use serde::{Deserialize, Serialize};
 use serde_json::Value;
 
 use crate::activities::{Importance, Kind as ActivityKind};
-use crate::engagements::{Content, Part, Reaction, Source as EngagementSource};
+use crate::engagements::{Content, MAX_COMMENT_CHARS, Part, Reaction, Source as EngagementSource};
 use crate::leads::canonical_url;
 use crate::messages::{IMAGE_TYPES, Role, ToolStatus};
 use crate::priority::Tier;
-use crate::proposals::{Action, Kind as ProposalKind, MAX_CHARS, Status as ProposalStatus};
+use crate::proposals::{Action, Kind as ProposalKind, Status as ProposalStatus};
 use crate::refs::{filled, is_post_urn};
 use crate::runs::{Status as RunStatus, Trigger};
 use crate::schedules::Status as ScheduleStatus;
@@ -500,11 +500,11 @@ pub struct Choice {
 }
 
 impl Choice {
-    /// As it lands; not imported when longer than LinkedIn takes ([`MAX_CHARS`]).
+    /// As it lands; not imported when longer than LinkedIn takes ([`MAX_COMMENT_CHARS`]).
     pub fn prepare_for_import(self) -> Result<Self, String> {
-        if self.text.chars().count() > MAX_CHARS {
+        if self.text.chars().count() > MAX_COMMENT_CHARS {
             return Err(format!(
-                "the choice is longer than LinkedIn's {MAX_CHARS} characters"
+                "the choice is longer than LinkedIn's {MAX_COMMENT_CHARS} characters"
             ));
         }
         Ok(self)
@@ -600,10 +600,10 @@ impl Schedule {
         if self
             .text
             .as_ref()
-            .is_some_and(|text| text.chars().count() > MAX_CHARS)
+            .is_some_and(|text| text.chars().count() > MAX_COMMENT_CHARS)
         {
             return Err(format!(
-                "the comment is longer than LinkedIn's {MAX_CHARS} characters"
+                "the comment is longer than LinkedIn's {MAX_COMMENT_CHARS} characters"
             ));
         }
         let (status, error) = match self.status {

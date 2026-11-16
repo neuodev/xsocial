@@ -167,7 +167,7 @@ impl Topic {
 /// | `publora/accounts/a1/owner`     | settings, channels, advocates |
 /// | `advocates`, `advocates/a1`     | advocates                 |
 /// | `boost-parts/b1/cancel`         | schedules                 |
-/// | `publications/p1`, `publications/p1/schedule`, `publications/p1/boost` | publications, schedules (its boost) |
+/// | `publications/p1`, `publications/p1/schedule`, `publications/p1/boost/comments`, `boost-comments/c1` | publications, schedules (its boost) |
 /// | `repositories/r1`               | settings                  |
 /// | `me/strategy/draft`             | strategy                  |
 /// | `chats/c1/messages`, `messages/m1/tool` | chats             |
@@ -213,15 +213,17 @@ pub fn topics_of(segments: &[&str]) -> Vec<Topic> {
     if let ["repositories", _, "pulls", _, "annotations", ..] = segments {
         return vec![Topic::Annotations];
     }
-    // A publication sent, taken back or deleted, or its boost chosen, plans or cancels its
-    // boost's parts: schedules. A delete is the publication's own path, as its edits are: those
-    // change no boost, but a reload of the schedules costs little.
+    // A publication sent, taken back or deleted, or its boost chosen or its comments written or
+    // approved, plans or cancels its boost's parts: schedules. A delete is the publication's own
+    // path, as its edits are: those change no boost, but a reload of the schedules costs little.
     if let [
         "publications",
         _,
         "schedule" | "publish" | "unschedule" | "boost",
+        ..,
     ]
-    | ["publications", _] = segments
+    | ["publications", _]
+    | ["boost-comments", ..] = segments
     {
         return vec![Topic::Publications, Topic::Schedules];
     }
@@ -377,6 +379,14 @@ mod tests {
         );
         assert_eq!(
             topics_of(&["publications", "p1", "boost"]),
+            [Topic::Publications, Topic::Schedules]
+        );
+        assert_eq!(
+            topics_of(&["publications", "p1", "boost", "comments"]),
+            [Topic::Publications, Topic::Schedules]
+        );
+        assert_eq!(
+            topics_of(&["boost-comments", "approve"]),
             [Topic::Publications, Topic::Schedules]
         );
         assert_eq!(

@@ -229,6 +229,10 @@
 //! POST   /v1/orgs/<org>/publications/<id>/unschedule  back to a draft
 //! GET    /v1/orgs/<org>/publications/<id>/boost  its advocates' parts, on each LinkedIn post
 //! PUT    /v1/orgs/<org>/publications/<id>/boost  boost it or not, leaving out which parts
+//! GET    /v1/orgs/<org>/publications/<id>/boost/comments  the comments its boost needs
+//! PUT    /v1/orgs/<org>/publications/<id>/boost/comments  keep the writer's comments
+//! PUT    /v1/orgs/<org>/boost-comments/<id>      a comment edited (approved) or revised
+//! POST   /v1/orgs/<org>/boost-comments/approve   approve comments at once
 //! POST   /v1/orgs/<org>/boost-parts/<id>/cancel  take one waiting part off its post
 //! POST   /v1/orgs/<org>/boost-parts/<id>/retry   send a failed part again, now
 //! GET    /v1/orgs/<org>/publications/<id>/metrics     how it did on each channel
@@ -963,6 +967,19 @@ pub enum Route<'a> {
         org: &'a str,
         publication: &'a str,
     },
+    PublicationBoostComments {
+        org: &'a str,
+        publication: &'a str,
+    },
+    SavePublicationBoostComments {
+        org: &'a str,
+        publication: &'a str,
+    },
+    EditBoostComment {
+        org: &'a str,
+        comment: &'a str,
+    },
+    ApproveBoostComments(&'a str),
     CancelBoostPart {
         org: &'a str,
         part: &'a str,
@@ -1718,6 +1735,31 @@ pub fn route<'a>(method: &Method, path: &'a str) -> Routed<'a> {
             (Method::Get, Route::PublicationBoost { org, publication }),
             (Method::Put, Route::SetPublicationBoost { org, publication }),
         ]),
+        [
+            "v1",
+            "orgs",
+            org,
+            "publications",
+            publication,
+            "boost",
+            "comments",
+        ] => to(&[
+            (
+                Method::Get,
+                Route::PublicationBoostComments { org, publication },
+            ),
+            (
+                Method::Put,
+                Route::SavePublicationBoostComments { org, publication },
+            ),
+        ]),
+        // Before a comment's own path, which "approve" would read as an id.
+        ["v1", "orgs", org, "boost-comments", "approve"] => {
+            to(&[(Method::Post, Route::ApproveBoostComments(org))])
+        }
+        ["v1", "orgs", org, "boost-comments", comment] => {
+            to(&[(Method::Put, Route::EditBoostComment { org, comment })])
+        }
         ["v1", "orgs", org, "boost-parts", part, "cancel"] => {
             to(&[(Method::Post, Route::CancelBoostPart { org, part })])
         }
@@ -2819,6 +2861,35 @@ mod tests {
                     org: "o",
                     publication: "p",
                 },
+            ),
+            (
+                Method::Get,
+                "/v1/orgs/o/publications/p/boost/comments",
+                Route::PublicationBoostComments {
+                    org: "o",
+                    publication: "p",
+                },
+            ),
+            (
+                Method::Put,
+                "/v1/orgs/o/publications/p/boost/comments",
+                Route::SavePublicationBoostComments {
+                    org: "o",
+                    publication: "p",
+                },
+            ),
+            (
+                Method::Put,
+                "/v1/orgs/o/boost-comments/c",
+                Route::EditBoostComment {
+                    org: "o",
+                    comment: "c",
+                },
+            ),
+            (
+                Method::Post,
+                "/v1/orgs/o/boost-comments/approve",
+                Route::ApproveBoostComments("o"),
             ),
             (
                 Method::Post,

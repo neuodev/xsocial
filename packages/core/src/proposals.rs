@@ -7,7 +7,7 @@
 use schemars::JsonSchema;
 use serde::{Deserialize, Serialize};
 
-use crate::engagements::Reaction;
+use crate::engagements::{MAX_COMMENT_CHARS, Reaction};
 use crate::text_enum;
 
 /// What the proposal answers, and so how it engages with it.
@@ -58,10 +58,6 @@ text_enum!(Action {
     Repost => "repost",
     Comment => "comment",
 });
-
-/// The longest comment LinkedIn takes (Publora's limit too), in characters. The writer's rules
-/// ask for far less (under 400); this is the line held without trusting Claude's own check.
-pub const MAX_CHARS: usize = 1_250;
 
 /// The longest summary of a post, in characters: two short Arabic sentences take about 150, so
 /// this only stops one that is not a summary any more.
@@ -162,9 +158,9 @@ pub fn choices(texts: Vec<(String, String)>, pick: usize) -> Result<Vec<Written>
             if text.is_empty() {
                 return Err(format!("choice {position} has no text"));
             }
-            if length > MAX_CHARS {
+            if length > MAX_COMMENT_CHARS {
                 return Err(format!(
-                    "choice {position} is {length} characters, over {MAX_CHARS}"
+                    "choice {position} is {length} characters, over {MAX_COMMENT_CHARS}"
                 ));
             }
             Ok(Written {
@@ -312,7 +308,7 @@ mod tests {
 
     #[test]
     fn refuses_choices_of_the_wrong_shape() {
-        let long = "é".repeat(MAX_CHARS + 1);
+        let long = "é".repeat(MAX_COMMENT_CHARS + 1);
         let cases = [
             (texts(&["a", "b"]), 1, "2 choices instead of 3"),
             (texts(&["a", "b", "c", "d"]), 1, "4 choices instead of 3"),
@@ -329,7 +325,7 @@ mod tests {
             assert_eq!(choices(texts, pick).unwrap_err(), error);
         }
         // Characters, not bytes: 1,250 two-byte letters fit.
-        let fits = "é".repeat(MAX_CHARS);
+        let fits = "é".repeat(MAX_COMMENT_CHARS);
         assert!(choices(texts(&["a", "b", &fits]), 1).is_ok());
     }
 
