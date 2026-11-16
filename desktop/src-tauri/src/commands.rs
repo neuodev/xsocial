@@ -66,6 +66,7 @@ use crate::models::schedules::Status as ScheduleStatus;
 use crate::models::settings::{Effort, ImportanceLevels, Model};
 use crate::models::tags::Tag;
 use crate::profile::Profile;
+use crate::state::bulk::{Many, Proposals};
 use crate::state::references::ReferencePage;
 use crate::state::{
     ActivityCard, Added, Analytics, AppState, BackupView, CardPage, ChatView, CheckPage, Engage,
@@ -113,9 +114,19 @@ pub async fn proposal(state: State<'_, Arc<AppState>>, id: String) -> Result<Opt
     state.proposal_card(&id).await
 }
 
+/// Writes a failed or cancelled proposal again; false when it was neither.
 #[tauri::command]
 pub async fn retry_proposal(state: State<'_, Arc<AppState>>, id: String) -> Result<bool> {
     state.retry_proposal(&id).await
+}
+
+/// Cancels proposals not written yet, by id or all of them: how many, and those passed over.
+#[tauri::command]
+pub async fn cancel_proposals(
+    state: State<'_, Arc<AppState>>,
+    proposals: Proposals,
+) -> Result<Many> {
+    state.cancel_proposals(&proposals).await
 }
 
 #[tauri::command]

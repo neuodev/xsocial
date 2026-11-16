@@ -496,6 +496,7 @@ pub fn run() {
             commands::retry_schedule,
             commands::cancel_schedule,
             commands::retry_proposal,
+            commands::cancel_proposals,
             commands::lead_notes,
             commands::add_note,
             commands::remove_note,

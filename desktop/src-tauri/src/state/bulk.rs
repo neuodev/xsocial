@@ -1,11 +1,11 @@
-//! Actions on many activities or schedules at once, for the agent, so "schedule all my low ones"
-//! or "cancel everything in the queue" is one tool call rather than a call per item, which a
-//! chat's answer has no time for (agent.rs, `TIMEOUT`). Each takes what it acts on by id, or by
-//! what the user named ([`Activities`], [`Schedules`]), acts on each in turn through the same
-//! routes the window's single actions use, and says what it did and what it passed over, and
-//! why ([`Bulk`]). The actions live once, here, on `AppState`; the MCP tools (mcp.rs,
-//! `schedule_activities`, `settle_activities`, `snooze_activities`, `cancel_schedules`,
-//! `retry_schedules`) are thin wrappers over them.
+//! Actions on many activities, schedules or proposals at once, for the agent, so "schedule all
+//! my low ones" or "cancel everything in the queue" is one tool call rather than a call per item,
+//! which a chat's answer has no time for (agent.rs, `TIMEOUT`). Each takes what it acts on by id,
+//! or by what the user named ([`Activities`], [`Schedules`], [`Proposals`]), acts on each in turn
+//! through the same routes the window's single actions use, and says what it did and what it
+//! passed over, and why ([`Bulk`]). The actions live once, here, on `AppState`; the MCP tools
+//! (mcp.rs, `schedule_activities`, `settle_activities`, `snooze_activities`, `cancel_schedules`,
+//! `retry_schedules`, `cancel_proposals`) are thin wrappers over them.
 //!
 //! Settling, snoozing and cancelling are one request to the API, which acts on them all in one
 //! statement, however many, and answer a count ([`Many`]). Scheduling and retrying act on each
@@ -82,6 +82,25 @@ pub enum Schedules {
     All,
 }
 
+/// Which of the user's proposals a bulk action takes. In JSON:
+///
+/// ```json
+/// { "from": "ids", "proposalIds": ["p1", "p2"] }
+/// { "from": "all" }
+/// ```
+#[derive(Debug, Clone, Deserialize, JsonSchema)]
+#[serde(
+    tag = "from",
+    rename_all = "kebab-case",
+    rename_all_fields = "camelCase"
+)]
+pub enum Proposals {
+    /// These proposals, by their ids from list_proposals or review, in this order.
+    Ids { proposal_ids: Vec<String> },
+    /// Every one waiting to be written or being written.
+    All,
+}
+
 /// What a bulk action did: the ids it acted on, in order; those it passed over, with why; and
 /// how many more it would have taken past [`AT_ONCE`], for another call (0 when it took all).
 #[derive(Debug, Default, PartialEq, Serialize, JsonSchema)]
@@ -122,6 +141,10 @@ const NOT_UNSETTLED: &str =
 const NOT_WAITING: &str =
     "It is not one of your schedules still waiting: unknown, being sent, or finished already.";
 
+/// Why a proposal named by id was not cancelled.
+const NOT_WRITING: &str = "It is not one of your proposals waiting to be written: unknown, \
+                           written, failed, or cancelled already.";
+
 impl Activities {
     /// These activities as the API's bulk routes select them.
     fn selection(&self) -> ActivitySelection<'_> {
@@ -146,6 +169,16 @@ impl Schedules {
         match self {
             Schedules::Ids { schedule_ids } => Some(schedule_ids),
             Schedules::All => None,
+        }
+    }
+}
+
+impl Proposals {
+    /// The ids named, `None` for all of them.
+    fn named(&self) -> Option<&[String]> {
+        match self {
+            Proposals::Ids { proposal_ids } => Some(proposal_ids),
+            Proposals::All => None,
         }
     }
 }
@@ -238,6 +271,16 @@ impl AppState {
         let cancelled = remote.cancel_many(schedules.named()).await?;
         (self.notify)(&[Topic::Schedules]);
         Ok(outcome(schedules.named(), &cancelled, NOT_WAITING))
+    }
+
+    /// Cancels every one of `proposals` waiting to be written or being written: none of them is
+    /// written, unless retried. `All` takes every one of the user's. In one statement however
+    /// many (`Remote::cancel_proposals`).
+    pub async fn cancel_proposals(&self, proposals: &Proposals) -> Result<Many, Error> {
+        let remote = self.account.remote()?;
+        let cancelled = remote.cancel_proposals(proposals.named()).await?;
+        (self.notify)(&[Topic::Proposals]);
+        Ok(outcome(proposals.named(), &cancelled, NOT_WRITING))
     }
 
     /// Sends each of `schedules` that failed again, due now, paced as everything is. `All`
@@ -575,6 +618,57 @@ mod tests {
             serde_json::from_value::<Schedules>(serde_json::json!({ "from": "all" })),
             Ok(Schedules::All)
         ));
+        assert!(matches!(
+            serde_json::from_value::<Proposals>(
+                serde_json::json!({ "from": "ids", "proposalIds": ["p1"] })
+            ),
+            Ok(Proposals::Ids { proposal_ids }) if proposal_ids == ["p1"]
+        ));
+    }
+
+    // Through the API on its real build, with two replies being written: one cancelled by id,
+    // an unknown id skipped with why, then the other with all of them; none left to cancel or
+    // to write, until the first, retried, waits again.
+    #[tokio::test]
+    async fn cancels_proposals_not_written_yet() {
+        let (app, ids) = crate::state::tests::cloud_being_written().await;
+        let remote = app.account.remote().unwrap();
+        let first = ids[0].clone();
+        let unknown = "00000000-0000-4000-8000-000000000000".to_string();
+
+        let by_id = app
+            .cancel_proposals(&Proposals::Ids {
+                proposal_ids: vec![first.clone(), unknown.clone()],
+            })
+            .await
+            .unwrap();
+        let rest = app.cancel_proposals(&Proposals::All).await.unwrap();
+
+        assert_eq!(
+            by_id,
+            Many {
+                done: 1,
+                skipped: vec![Skipped {
+                    id: unknown,
+                    reason: NOT_WRITING.to_string()
+                }]
+            }
+        );
+        assert_eq!(
+            rest,
+            Many {
+                done: 1,
+                skipped: Vec::new()
+            }
+        );
+        assert_eq!(
+            app.cancel_proposals(&Proposals::All).await.unwrap(),
+            Many::default()
+        );
+        assert!(remote.lease_proposal().await.unwrap().is_none());
+        assert!(app.retry_proposal(&first).await.unwrap());
+        let leased = remote.lease_proposal().await.unwrap().unwrap();
+        assert_eq!(leased.proposal.id, first);
     }
 
     // Through the API on its real build, with two replies waiting for review, each with its pick
