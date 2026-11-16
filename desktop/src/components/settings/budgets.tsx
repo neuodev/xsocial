@@ -3,15 +3,16 @@ import { type FormEvent, useState } from "react";
 
 import { api } from "@/api";
 import { Row } from "@/components/settings/card";
+import { CountField } from "@/components/settings/count";
 import { monthlyCeiling, quietChecks } from "@/cost";
 import { count, dollars } from "@/format";
 import { useSaved } from "@/hooks/optimistic/saved";
 
 /**
  * What runs may spend on Apify, and what they collect: one budget per run, in US dollars, which
- * every run, scheduled or started by hand, gets in full; and whether comments are collected at
- * all (off until turned on: most leads rarely comment). Each a row of the Collection page's
- * groups (settings.tsx).
+ * every run, scheduled or started by hand, gets in full; how many of each lead's latest posts a
+ * run collects; and whether comments are collected at all (off until turned on: most leads
+ * rarely comment). Each a row of the Collection page's groups (settings.tsx).
  */
 
 /** Cents in a dollar: 250 cents → 250 / 100 = $2.50. */
@@ -25,6 +26,12 @@ const MAX_BUDGET_DOLLARS = 50;
 
 /** What the field's arrows step the budget by, in dollars: one cent. */
 const BUDGET_STEP_DOLLARS = 0.01;
+
+/** The fewest posts per lead the field offers: the native side refuses fewer. */
+const MIN_POSTS_PER_LEAD = 1;
+
+/** The most posts per lead the field offers: the native side refuses more. */
+const MAX_POSTS_PER_LEAD = 30;
 
 /**
  * The run budget in dollars, editable, with Save; under its name, what one run can check and the
@@ -112,6 +119,39 @@ export function toCents(typed: string): number | null {
 	const amount = Number.parseFloat(typed);
 	if (Number.isNaN(amount) || amount < 0) return null;
 	return Math.round(amount * CENTS_PER_DOLLAR);
+}
+
+/**
+ * The most posts a run collects of each lead, its latest, from the next run on; a number saved
+ * shows at once (saved.ts).
+ *
+ *   Posts per lead                                              [ 2 ] (Save)
+ *   Each run collects at most this many of a lead's latest posts. …
+ */
+export function PostsPerLead({
+	posts: saved,
+	onChanged,
+}: {
+	/** The most posts per lead, as the app has it saved: 2 by default. */
+	posts: number;
+	/** Loads the status again, settling once it has. */
+	onChanged: () => Promise<void>;
+}) {
+	const [posts, change] = useSaved({ saved, save: api.setPostsPerLead, reload: onChanged });
+	return (
+		<Row
+			label="Posts per lead"
+			help="Each run collects at most this many of a lead's latest posts, leaving older ones out. Fewer stretch the budget to more leads."
+		>
+			<CountField
+				label="Posts per lead"
+				value={posts}
+				min={MIN_POSTS_PER_LEAD}
+				max={MAX_POSTS_PER_LEAD}
+				onSave={change}
+			/>
+		</Row>
+	);
 }
 
 /**

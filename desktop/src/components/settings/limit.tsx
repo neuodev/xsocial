@@ -1,8 +1,8 @@
-import { Button, INPUT, Switch } from "@xsocial/ui";
-import { type FormEvent, useState } from "react";
+import { Switch } from "@xsocial/ui";
 
 import { api, type Status } from "@/api";
 import { Row } from "@/components/settings/card";
+import { CountField } from "@/components/settings/count";
 import { useSaved } from "@/hooks/optimistic/saved";
 
 /** What a lead gets a day when the limit is first turned on, in posts and comments. */
@@ -13,9 +13,6 @@ const MIN_LIMIT = 1;
 
 /** The largest limit the field offers, in posts and comments a day. */
 const MAX_LIMIT = 50;
-
-/** The base the typed limit is read in: decimal, "08" → 8. */
-const DECIMAL = 10;
 
 /**
  * The most activities of one person engaged with a day through the queue, so a lead with many
@@ -64,49 +61,18 @@ export function DailyLimit({
 	);
 }
 
-/**
- * The limit's number while it is on. Keyed by the limit shown, so a change saved elsewhere (by
- * Claude, say), or one refused, resets the draft.
- */
+/** The limit's number and Save, while it is on. */
 function LimitField({ limit, onSave }: { limit: number | null; onSave: (limit: number) => void }) {
 	if (limit === null) return null;
-	return <LimitForm key={limit} limit={limit} onSave={onSave} />;
-}
-
-/**
- * The limit's field and Save. The draft is kept as typed text, so clearing the field to retype
- * does not snap back.
- */
-function LimitForm({ limit, onSave }: { limit: number; onSave: (limit: number) => void }) {
-	const [draft, setDraft] = useState(String(limit));
-
-	/** The number typed, and whether it differs from the limit: "5" over 3 → 5, changed. */
-	const typed = Number.parseInt(draft, DECIMAL);
-	const changed = !Number.isNaN(typed) && typed !== limit;
-
-	/** Saves the number typed. */
-	function save(event: FormEvent) {
-		event.preventDefault();
-		onSave(typed);
-	}
-
 	return (
 		<Row label="Posts and comments per person a day">
-			<form className="flex items-center gap-3" onSubmit={save}>
-				<input
-					aria-label="Posts and comments per person a day"
-					type="number"
-					inputMode="numeric"
-					min={MIN_LIMIT}
-					max={MAX_LIMIT}
-					value={draft}
-					onChange={(event) => setDraft(event.target.value)}
-					className={`${INPUT} w-24 text-end tabular-nums`}
-				/>
-				<Button variant="ghost" type="submit" disabled={!changed}>
-					Save
-				</Button>
-			</form>
+			<CountField
+				label="Posts and comments per person a day"
+				value={limit}
+				min={MIN_LIMIT}
+				max={MAX_LIMIT}
+				onSave={onSave}
+			/>
 		</Row>
 	);
 }

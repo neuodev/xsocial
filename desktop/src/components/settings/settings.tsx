@@ -18,7 +18,7 @@ import { Advanced } from "@/components/settings/advanced";
 import { Advocates } from "@/components/settings/advocates";
 import { ClaudeCode } from "@/components/settings/agent";
 import { Appearance } from "@/components/settings/appearance";
-import { CollectComments, RunBudget } from "@/components/settings/budgets";
+import { CollectComments, PostsPerLead, RunBudget } from "@/components/settings/budgets";
 import { Block, Column, Group, Row } from "@/components/settings/card";
 import { ChromeExtension } from "@/components/settings/extension";
 import { Github } from "@/components/settings/github";
@@ -166,7 +166,8 @@ function WithStatus({
 
 /**
  * The Collection page: Apify (its token and what one run may spend) and Runs (whether they
- * happen at the scheduled times, and whether they collect comments).
+ * happen at the scheduled times, how many posts they collect per lead, and whether they collect
+ * comments).
  *
  *   Apify
  *   Each run checks your leads one by one, the most active and important first, …
@@ -179,6 +180,7 @@ function WithStatus({
  *   Runs
  *   ┌──────────────────────────────────────────────────────────────┐
  *   │ Run at the scheduled times                               [ ●] │
+ *   │ Posts per lead                                   [ 2 ] (Save) │
  *   │ Collect comments                                         [● ] │
  *   └──────────────────────────────────────────────────────────────┘
  */
@@ -198,6 +200,7 @@ function Collection({ status, onChanged }: { status: Status; onChanged: () => Pr
 			</Group>
 			<Group title="Runs">
 				<AutomaticRuns status={status} onChanged={onChanged} />
+				<PostsPerLead posts={status.postsPerLead} onChanged={onChanged} />
 				<CollectComments enabled={status.collectComments} onChanged={onChanged} />
 			</Group>
 		</>

@@ -2744,6 +2744,7 @@ export const api = {
 	// What one run may spend, in US cents, 100 for $1.00, between 10 and 5000; a toast says why
 	// otherwise.
 	setRunBudget: (cents: number) => call(z.null(), "set_run_budget", { cents }),
+	setPostsPerLead: (posts: number) => call(z.null(), "set_posts_per_lead", { posts }),
 	setPubloraKey: (key: string) => call(z.null(), "set_publora_key", { key }),
 	// Asks Publora, so it fails (with a toast) while the key is missing or wrong.
 	publoraConnections: () => call(z.array(LinkedinSchema), "publora_connections"),
