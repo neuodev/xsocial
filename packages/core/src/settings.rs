@@ -1,8 +1,8 @@
 //! What the settings' values are, and the rules they are checked by, the same on the desktop
 //! (its models/settings.rs) and the API, which keeps them split between the org, its members
 //! and their secrets (docs/cloud.md): the engine's model and effort, what each level of
-//! importance means, the run budget, the daily limit, the Apify token, and how a secret is
-//! hinted at.
+//! importance means, the run budget, the posts per lead, the daily limit, the Apify token, and
+//! how a secret is hinted at.
 
 use schemars::JsonSchema;
 use serde::{Deserialize, Serialize};
@@ -136,6 +136,31 @@ pub fn check_run_budget(cents: u32) -> Option<String> {
 // Cents as dollars, for a message: 10 → "$0.10", 5000 → "$50.00".
 fn dollars(cents: u32) -> String {
     format!("${}.{:02}", cents / 100, cents % 100)
+}
+
+/// The most posts a run collects of one lead until the user sets another number: their latest 2.
+pub const DEFAULT_POSTS_PER_LEAD: u32 = 2;
+
+/// The most posts per lead the user may set: 30, the most a check ever asks Apify for.
+pub const MAX_POSTS_PER_LEAD: u32 = 30;
+
+/// Why `posts` cannot be the most posts a run collects of one lead, or `None` when it can.
+///
+/// | posts | result         |
+/// | ----- | -------------- |
+/// | 2     | `None`         |
+/// | 0     | at least 1     |
+/// | 31    | at most 30     |
+pub fn check_posts_per_lead(posts: u32) -> Option<String> {
+    if posts == 0 {
+        return Some("a run collects at least 1 post per lead".to_string());
+    }
+    if posts > MAX_POSTS_PER_LEAD {
+        return Some(format!(
+            "a run collects at most {MAX_POSTS_PER_LEAD} posts per lead"
+        ));
+    }
+    None
 }
 
 /// Why `limit` cannot be the most proposals per lead a day, or `None` when it can.
@@ -319,6 +344,21 @@ mod tests {
         assert_eq!(
             check_run_budget(5_001).as_deref(),
             Some("the run budget is at most $50.00 a run")
+        );
+    }
+
+    #[test]
+    fn refuses_posts_per_lead_out_of_bounds() {
+        assert_eq!(check_posts_per_lead(1), None);
+        assert_eq!(check_posts_per_lead(DEFAULT_POSTS_PER_LEAD), None);
+        assert_eq!(check_posts_per_lead(30), None);
+        assert_eq!(
+            check_posts_per_lead(0).as_deref(),
+            Some("a run collects at least 1 post per lead")
+        );
+        assert_eq!(
+            check_posts_per_lead(31).as_deref(),
+            Some("a run collects at most 30 posts per lead")
         );
     }
 
