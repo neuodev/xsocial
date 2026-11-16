@@ -89,7 +89,8 @@ use xsocial_core::publora::Connection as Linkedin;
 pub const INSTRUCTIONS: &str = "Xsocial monitors LinkedIn leads. The user keeps a list of leads \
 (LinkedIn profiles); twice a day, at the times in get_status's schedule, unless the user turned \
 the automatic runs off (set_auto_run), the app collects each \
-lead's posts, and their comments if turned on (set_collect_comments), through Apify, checking \
+lead's latest posts, as many as set_posts_per_lead says, and their comments if turned on \
+(set_collect_comments), through Apify, checking \
 each lead on its own since its last check (a new lead: its latest post of the last 60 days, none making it dormant), the most \
 active and important leads first, until the run's budget in US dollars is spent (set_run_budget; \
 get_usage charts what each run spent against it, get_coverage how much of each tier it reached), \
@@ -472,6 +473,13 @@ pub struct RunBudgetArgs {
     /// What one run may spend on Apify, in US cents: 100 for $1.00. From 10 ($0.10) to 5000
     /// ($50.00).
     pub cents: u32,
+}
+
+#[derive(Debug, Deserialize, JsonSchema)]
+#[serde(rename_all = "camelCase", deny_unknown_fields)]
+pub struct PostsPerLeadArgs {
+    /// The most posts a run collects of one lead, its latest: 1 to 30.
+    pub posts: u32,
 }
 
 #[derive(Debug, Deserialize, JsonSchema)]
@@ -2163,6 +2171,20 @@ impl Server {
     }
 
     #[tool(
+        description = "Sets the most posts one run collects of each lead, its latest, from 1 to 30; older ones since its last check are left out. Each post costs about $0.002 on Apify, so fewer stretch the run budget to more leads. get_status's `postsPerLead` is the current one. Only when the user asks."
+    )]
+    async fn set_posts_per_lead(
+        &self,
+        Parameters(args): Parameters<PostsPerLeadArgs>,
+    ) -> Result<Json<Done>, String> {
+        self.state
+            .set_posts_per_lead(args.posts)
+            .await
+            .map_err(message)?;
+        Ok(done("Saved."))
+    }
+
+    #[tool(
         description = "Sets the most proposals of one lead (person) that go out on LinkedIn a day through the queue, or removes the limit with null. A proposal counts on each day one of its parts (reaction, repost, comment) is due or made; the rest wait for the next day with room, e.g. 10 queued for one lead with a limit of 3 go out over 4 days. Sending now (schedule_engagement with `now`) is not held to it. get_status's `dailyLimit` is the current one. Only when the user asks."
     )]
     async fn set_daily_limit(
@@ -3500,6 +3522,7 @@ mod tests {
             "set_auto_run",
             "get_proposal_transcript",
             "set_run_budget",
+            "set_posts_per_lead",
             "set_priority_tags",
             "set_daily_limit",
             "download_chrome_extension",

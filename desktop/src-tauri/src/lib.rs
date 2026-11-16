@@ -426,6 +426,7 @@ pub fn run() {
             commands::set_auto_run,
             commands::proposal_transcript,
             commands::set_run_budget,
+            commands::set_posts_per_lead,
             commands::set_daily_limit,
             commands::knowledge,
             commands::set_instructions,

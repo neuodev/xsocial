@@ -1,8 +1,8 @@
 //! The org's settings and the member's own, on the API (api/src/settings.rs), split as the org's
-//! data is (docs/cloud.md, §2): the org's (its runs' budget, comments, automatic runs, what each
-//! level of importance means), set by its admins, with its secrets only as hints; and each
-//! member's (their instructions, model, limits, scheduling, Publora account, time zone, and the
-//! paths of their folders the AI engine reads).
+//! data is (docs/cloud.md, §2): the org's (its runs' budget, posts per lead, comments, automatic
+//! runs, what each level of importance means), set by its admins, with its secrets only as hints;
+//! and each member's (their instructions, model, limits, scheduling, Publora account, time zone,
+//! and the paths of their folders the AI engine reads).
 
 use serde::Deserialize;
 use serde_json::{Value, json};
@@ -19,6 +19,8 @@ use crate::state::Error;
 pub struct OrgSettings {
     /// What one run may spend on Apify, in US cents.
     pub run_budget_cents: u32,
+    /// The most posts a run collects of one lead, its latest.
+    pub posts_per_lead: u32,
     /// Whether runs collect the leads' comments as well as their posts.
     pub collect_comments: bool,
     /// When the automatic runs were last turned on (0 for always); `None` while they are off.

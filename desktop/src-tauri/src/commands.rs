@@ -853,6 +853,12 @@ pub async fn set_run_budget(state: State<'_, Arc<AppState>>, cents: u32) -> Resu
     state.set_run_budget(cents).await
 }
 
+/// Sets the most posts a run collects of one lead, its latest: 1 to 30.
+#[tauri::command]
+pub async fn set_posts_per_lead(state: State<'_, Arc<AppState>>, posts: u32) -> Result<()> {
+    state.set_posts_per_lead(posts).await
+}
+
 /// Everything the AI engine knows about the user, for Settings.
 #[tauri::command]
 pub async fn knowledge(state: State<'_, Arc<AppState>>) -> Result<knowledge::View> {

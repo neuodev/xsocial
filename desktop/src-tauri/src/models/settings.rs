@@ -64,10 +64,11 @@ fn importance_key(level: Importance) -> Setting {
 
 // What the settings' values are and the rules they are checked by, shared with the API
 // (packages/core): the Claude model the AI engine answers with and how much it thinks, what each
-// level of importance means, the run budget's and the daily limit's bounds, and a secret's hint.
+// level of importance means, the run budget's, the posts per lead's and the daily limit's bounds,
+// and a secret's hint.
 pub use xsocial_core::settings::{
     DEFAULT_RUN_BUDGET_CENTS, Effort, ImportanceLevels, Model, check_apify_token,
-    check_daily_limit, check_run_budget,
+    check_daily_limit, check_posts_per_lead, check_run_budget,
 };
 
 /// The model and the thinking level every run of the AI engine uses: the proposals it writes

@@ -30,6 +30,7 @@ const LABELS = new Map([
 	["get_costs", "Read what your leads cost"],
 	["set_collect_comments", "Changed collecting comments"],
 	["set_run_budget", "Changed the budget per run"],
+	["set_posts_per_lead", "Changed the posts per lead"],
 	["set_priority_tags", "Ranked the tags"],
 	["list_proposals", "Read the suggestions"],
 	["get_proposal", "Opened a suggestion"],
