@@ -6,7 +6,7 @@
 //! - reactions: https://apify.com/harvestapi/linkedin-profile-reactions
 //!
 //! A run asks an actor about one lead at a time ([`input`]), each actor run capped in items
-//! ([`max_items`]) and in dollars ([`Price::most`]), so what checking a lead can cost is known
+//! ([`Plan::new`]) and in dollars ([`Price::most`]), so what checking a lead can cost is known
 //! before it starts. Each actor bills per event, each its own way ([`price`]): a lead who posted
 //! nothing new still costs $0.00105 to the posts actor, nothing to the comments actor.
 
@@ -216,7 +216,7 @@ pub fn actor(source: Source) -> &'static str {
 /// | latest          | 1     | 1                   |
 /// | up to a day     | 15    | 10                  |
 /// | wide            | 30    | 25                  |
-pub fn max_items(source: Source, ask: Ask) -> u32 {
+fn max_items(source: Source, ask: Ask) -> u32 {
     let Ask::Since(window) = ask else {
         return 1;
     };
@@ -228,10 +228,43 @@ pub fn max_items(source: Source, ask: Ask) -> u32 {
     }
 }
 
-/// The actor's input for one lead's `profile`, capped at [`max_items`], `now` in milliseconds.
-/// The posts actor takes the exact start ([`Ask::since`]); the comments actor only knows "24h",
-/// "week" and "month", so it gets the narrowest that covers the window, and [`read`] drops the
-/// rest.
+/// One scrape of a lead: a source, what to ask of it, at most how many items, and at most what
+/// it can cost.
+#[derive(Debug, Clone, Copy, PartialEq)]
+pub struct Plan {
+    pub source: Source,
+    pub ask: Ask,
+    pub max_items: u32,
+    pub most: f64,
+}
+
+impl Plan {
+    /// A scrape of `source` for `ask`, at most [`max_items`] items, and at most `posts` of the
+    /// lead's latest posts.
+    ///
+    /// | source   | ask         | posts | max items |
+    /// | -------- | ----------- | ----- | --------- |
+    /// | posts    | latest      | 2     | 1         |
+    /// | posts    | up to a day | 2     | 2         |
+    /// | posts    | wide        | 30    | 30        |
+    /// | comments | up to a day | 2     | 10        |
+    pub fn new(source: Source, ask: Ask, posts: u32) -> Self {
+        let max_items = match source {
+            Source::Posts => max_items(source, ask).min(posts),
+            Source::Comments | Source::Reactions => max_items(source, ask),
+        };
+        Self {
+            source,
+            ask,
+            max_items,
+            most: price(source).most(max_items),
+        }
+    }
+}
+
+/// The actor's input for one lead's `profile`, as `plan` asks, `now` in milliseconds. The posts
+/// actor takes the exact start ([`Ask::since`]); the comments actor only knows "24h", "week" and
+/// "month", so it gets the narrowest that covers the window, and [`read`] drops the rest.
 ///
 /// | source    | ask                 | date filter                                     |
 /// | --------- | ------------------- | ----------------------------------------------- |
@@ -241,18 +274,17 @@ pub fn max_items(source: Source, ask: Ask) -> u32 {
 /// | comments  | since, up to a week | `postedLimit`: "week"                           |
 /// | comments  | since, longer       | `postedLimit`: "month"                          |
 /// | comments  | latest              | `postedLimit`: "month", `maxItems`: 1           |
-pub fn input(source: Source, profile: &str, ask: Ask, now: i64) -> Value {
-    let max = max_items(source, ask);
-    match (source, ask) {
-        (Source::Posts, _) => json!({
+pub fn input(profile: &str, plan: &Plan, now: i64) -> Value {
+    match plan.source {
+        Source::Posts => json!({
             "targetUrls": [profile],
-            "maxPosts": max,
-            "postedLimitDate": iso(ask.since(now)),
+            "maxPosts": plan.max_items,
+            "postedLimitDate": iso(plan.ask.since(now)),
         }),
-        (Source::Comments | Source::Reactions, _) => json!({
+        Source::Comments | Source::Reactions => json!({
             "profiles": [profile],
-            "maxItems": max,
-            "postedLimit": posted_limit(ask, now),
+            "maxItems": plan.max_items,
+            "postedLimit": posted_limit(plan.ask, now),
         }),
     }
 }
@@ -889,15 +921,15 @@ mod tests {
                 wide,
             })
         };
+        // Each source's input, at the most posts per lead that may be set: 30.
+        let asked = |source, ask| input(LEAD, &Plan::new(source, ask, 30), now);
         assert_eq!(
-            input(
+            asked(
                 Source::Posts,
-                LEAD,
                 Ask::Since(Window {
                     since: POSTED,
                     wide: true
-                }),
-                now
+                })
             ),
             json!({
                 "targetUrls": [LEAD],
@@ -905,13 +937,14 @@ mod tests {
                 "postedLimitDate": "2025-07-09T21:53:51.291Z",
             })
         );
+        assert_eq!(asked(Source::Posts, since(0, false))["maxPosts"], json!(15));
         assert_eq!(
-            input(Source::Posts, LEAD, since(0, false), now)["maxPosts"],
-            json!(15)
+            input(LEAD, &Plan::new(Source::Posts, since(0, false), 2), now)["maxPosts"],
+            json!(2)
         );
         // A fresh lead: its latest post of the last 60 days, 20 days before POSTED here.
         assert_eq!(
-            input(Source::Posts, LEAD, Ask::Latest, now),
+            asked(Source::Posts, Ask::Latest),
             json!({
                 "targetUrls": [LEAD],
                 "maxPosts": 1,
@@ -919,15 +952,15 @@ mod tests {
             })
         );
         assert_eq!(
-            input(Source::Comments, LEAD, since(0, false), now),
+            asked(Source::Comments, since(0, false)),
             json!({ "profiles": [LEAD], "maxItems": 10, "postedLimit": "24h" })
         );
         assert_eq!(
-            input(Source::Reactions, LEAD, since(5, true), now),
+            asked(Source::Reactions, since(5, true)),
             json!({ "profiles": [LEAD], "maxItems": 25, "postedLimit": "week" })
         );
         assert_eq!(
-            input(Source::Comments, LEAD, since(10, true), now)["postedLimit"],
+            asked(Source::Comments, since(10, true))["postedLimit"],
             json!("month")
         );
         assert_eq!(

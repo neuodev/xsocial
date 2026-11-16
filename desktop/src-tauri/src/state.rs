@@ -84,7 +84,8 @@ use crate::models::runs::{Run, Status as RunStatus};
 use crate::models::schedules::{Schedule, Status as ScheduleStatus};
 use crate::models::scrapes::Scrape;
 use crate::models::settings::{
-    Effort, ImportanceLevels, Model, check_apify_token, check_daily_limit, check_run_budget,
+    Effort, ImportanceLevels, Model, check_apify_token, check_daily_limit, check_posts_per_lead,
+    check_run_budget,
 };
 use crate::models::socials::{AccountFilter, PubloraAccount};
 use crate::models::tags::{self, Tag};
@@ -340,6 +341,8 @@ pub struct Status {
     pub collect_comments: bool,
     /// What one run may spend on Apify, in US cents: 100 for $1.00.
     pub run_budget_cents: u32,
+    /// The most posts a run collects of one lead, its latest: 2 by default.
+    pub posts_per_lead: u32,
     /// The member the org's new leads go to, by their user id; null for whoever adds them.
     pub default_owner_id: Option<String>,
     /// The saved Publora API key with its middle hidden; null when none is saved, in which case
@@ -1389,6 +1392,7 @@ impl AppState {
             model: engine.model,
             effort: engine.effort,
             run_budget_cents: org.run_budget_cents,
+            posts_per_lead: org.posts_per_lead,
             default_owner_id: org.default_owner_id,
             publora_key_hint: org.secrets.publora_key,
             github_token_hint: org.secrets.github_token,
@@ -1728,6 +1732,16 @@ impl AppState {
             return Err(Error(problem));
         }
         self.change_org_settings(json!({ "runBudgetCents": cents }))
+            .await
+    }
+
+    /// Sets the most posts a run collects of one lead, its latest, from the next run on. Refused,
+    /// with why, below 1 or above 30.
+    pub async fn set_posts_per_lead(&self, posts: u32) -> Result<(), Error> {
+        if let Some(problem) = check_posts_per_lead(posts) {
+            return Err(Error(problem));
+        }
+        self.change_org_settings(json!({ "postsPerLead": posts }))
             .await
     }
 
@@ -3814,6 +3828,19 @@ pub mod tests {
 
         app.set_run_budget(350).await.unwrap();
         assert_eq!(app.status(1).await.unwrap().run_budget_cents, 350);
+        assert_eq!(*refreshes.lock().unwrap(), 1);
+    }
+
+    #[tokio::test]
+    async fn checks_the_posts_per_lead_before_saving_them() {
+        let (app, refreshes) = cloud_app().await;
+
+        assert!(app.set_posts_per_lead(0).await.is_err());
+        assert!(app.set_posts_per_lead(31).await.is_err());
+        assert_eq!(app.status(1).await.unwrap().posts_per_lead, 2);
+
+        app.set_posts_per_lead(5).await.unwrap();
+        assert_eq!(app.status(1).await.unwrap().posts_per_lead, 5);
         assert_eq!(*refreshes.lock().unwrap(), 1);
     }
 

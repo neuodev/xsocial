@@ -451,6 +451,8 @@ const StatusSchema = z.strictObject({
 	effort: z.enum(EFFORTS),
 	// What one run may spend on Apify, in US cents: 100 for $1.00.
 	runBudgetCents: z.int(),
+	// The most posts a run collects of one lead, its latest: 1 to 30.
+	postsPerLead: z.int().min(1).max(30),
 	// The member the org's new leads go to, by user id; null for whoever adds them.
 	defaultOwnerId: UserIdSchema.nullable(),
 	// The saved Publora API key with its middle hidden; null when none is saved. The key itself

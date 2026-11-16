@@ -54,7 +54,7 @@ use crate::models::scrapes::Source;
 use crate::priority::{self, Candidate, Tier, Tiers};
 use crate::remote::Remote;
 use crate::remote::collection::{MAX_ACTIVITIES, Reported, Results, Seen};
-use crate::sources::{self, Ask, Read};
+use crate::sources::{self, Ask, Plan, Read};
 use crate::state::Error;
 use crate::unfinished::Unfinished;
 
@@ -299,7 +299,7 @@ impl Monitor {
             else {
                 continue;
             };
-            let plans = plan(&candidate, &inputs.sources, started);
+            let plans = plan(&candidate, &inputs.per_lead, started);
             let most: f64 = plans.iter().map(|plan| plan.most).sum();
             // Waits for a free place, then for checks under way to settle while the budget
             // cannot afford this one: what they hold is their most, and they usually cost far
@@ -406,7 +406,10 @@ async fn inputs(remote: &Remote) -> Result<Inputs, NotStarted> {
     Ok(Inputs {
         token,
         leads,
-        sources,
+        per_lead: PerLead {
+            sources,
+            posts: settings.posts_per_lead,
+        },
         budget_usd: f64::from(settings.run_budget_cents) / 100.0,
     })
 }
@@ -416,9 +419,16 @@ struct Inputs {
     token: String,
     /// The leads on the list, to find each one the order names.
     leads: Vec<Lead>,
-    sources: Vec<Source>,
+    per_lead: PerLead,
     /// What this run may spend, in US dollars.
     budget_usd: f64,
+}
+
+/// What a run collects of each lead: its sources, and at most how many of its latest posts.
+#[derive(Debug, PartialEq)]
+struct PerLead {
+    sources: Vec<Source>,
+    posts: u32,
 }
 
 /// What a run may still spend of its budget, in US dollars: what its checks cost so far, and
@@ -455,43 +465,25 @@ impl Purse {
     }
 }
 
-/// One scrape of a check: a source, what to ask of it, at most how many items, and at most what
-/// it can cost.
-#[derive(Debug, Clone, Copy, PartialEq)]
-struct Plan {
-    source: Source,
-    ask: Ask,
-    max_items: u32,
-    most: f64,
-}
-
 /// What to ask about a lead at `now`: a fresh one, its latest post of the last 60 days alone
-/// (sources::Ask::Latest; its comments wait
-/// until it is known); any other, each source since its last check (sources::window). The
-/// comments look back as far as the posts: a lead's check is one moment for both.
+/// (sources::Ask::Latest; its comments wait until it is known); any other, each source since its
+/// last check (sources::window), at most `per_lead`'s posts. The comments look back as far as the
+/// posts: a lead's check is one moment for both.
 ///
-/// | tier  | sources          | plans                                            |
-/// | ----- | ---------------- | ------------------------------------------------ |
-/// | fresh | posts, comments  | posts: latest (1 item)                            |
-/// | other | posts            | posts: since the last check (15 or 30 items)     |
-/// | other | posts, comments  | posts and comments: since the last check         |
-fn plan(candidate: &Candidate, sources: &[Source], now: i64) -> Vec<Plan> {
-    let with = |source: Source, ask: Ask| {
-        let max_items = sources::max_items(source, ask);
-        Plan {
-            source,
-            ask,
-            max_items,
-            most: sources::price(source).most(max_items),
-        }
-    };
+/// | tier  | sources          | plans                                                    |
+/// | ----- | ---------------- | -------------------------------------------------------- |
+/// | fresh | posts, comments  | posts: latest (1 item)                                   |
+/// | other | posts            | posts: since the last check (2 posts per lead: 2 items)  |
+/// | other | posts, comments  | posts and comments: since the last check                 |
+fn plan(candidate: &Candidate, per_lead: &PerLead, now: i64) -> Vec<Plan> {
     if priority::tier(candidate, now) == Tier::Fresh {
-        return vec![with(Source::Posts, Ask::Latest)];
+        return vec![Plan::new(Source::Posts, Ask::Latest, per_lead.posts)];
     }
     let window = sources::window(candidate.checked_at, candidate.posted_at, now);
-    sources
+    per_lead
+        .sources
         .iter()
-        .map(|source| with(*source, Ask::Since(window)))
+        .map(|source| Plan::new(*source, Ask::Since(window), per_lead.posts))
         .collect()
 }
 
@@ -544,7 +536,7 @@ impl Check {
             }
             Err(_) => return 0.0,
         };
-        let input = sources::input(plan.source, &self.lead.linkedin_url, plan.ask, self.now);
+        let input = sources::input(&self.lead.linkedin_url, plan, self.now);
         let finished = self
             .apify
             .run(
@@ -825,7 +817,7 @@ mod tests {
             ..Candidate::default()
         };
 
-        let plans = plan(&fresh, &[Source::Posts, Source::Comments], NOW);
+        let plans = plan(&fresh, &both(2), NOW);
 
         assert_eq!(
             plans,
@@ -851,19 +843,36 @@ mod tests {
             wide: false,
         };
 
-        let plans = plan(&known, &[Source::Posts, Source::Comments], NOW);
+        let asked = |posts: u32| -> Vec<(Source, Ask, u32)> {
+            plan(&known, &both(posts), NOW)
+                .iter()
+                .map(|plan| (plan.source, plan.ask, plan.max_items))
+                .collect()
+        };
 
-        let asked: Vec<(Source, Ask, u32)> = plans
-            .iter()
-            .map(|plan| (plan.source, plan.ask, plan.max_items))
-            .collect();
         assert_eq!(
-            asked,
+            asked(30),
             [
                 (Source::Posts, Ask::Since(window), 15),
                 (Source::Comments, Ask::Since(window), 10),
             ]
         );
+        assert_eq!(
+            asked(2),
+            [
+                (Source::Posts, Ask::Since(window), 2),
+                (Source::Comments, Ask::Since(window), 10),
+            ],
+            "posts per lead caps the posts alone"
+        );
+    }
+
+    // A run collecting posts and comments, at most `posts` of each lead's posts.
+    fn both(posts: u32) -> PerLead {
+        PerLead {
+            sources: vec![Source::Posts, Source::Comments],
+            posts,
+        }
     }
 
     #[test]
@@ -927,7 +936,7 @@ mod tests {
 
     // The org's settings say what a run collects and spends.
     #[tokio::test]
-    async fn collects_comments_only_once_turned_on() {
+    async fn collects_what_the_orgs_settings_say() {
         let test = Test::new();
         let jane = test.admin("jane").await;
         let remote = jane.remote().unwrap();
@@ -946,14 +955,20 @@ mod tests {
 
         let before = inputs(&remote).await.unwrap();
         remote
-            .change_org_settings(json!({ "collectComments": true }))
+            .change_org_settings(json!({ "collectComments": true, "postsPerLead": 5 }))
             .await
             .unwrap();
         let after = inputs(&remote).await.unwrap();
 
-        assert_eq!(before.sources, [Source::Posts]);
+        assert_eq!(
+            before.per_lead,
+            PerLead {
+                sources: vec![Source::Posts],
+                posts: 2,
+            }
+        );
         assert!((before.budget_usd - 3.5).abs() < 1e-9);
-        assert_eq!(after.sources, [Source::Posts, Source::Comments]);
+        assert_eq!(after.per_lead, both(5));
     }
 
     #[tokio::test]
