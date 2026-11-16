@@ -11,6 +11,9 @@
 //!                                 tagIds, transcript}
 //! POST /proposals/<id>/fail      {lease, error, transcript}
 //! ```
+//!
+//! The member may cancel one before it is written (`POST /proposals/cancel`): its writer's
+//! answer is refused then too.
 
 use serde::{Deserialize, Serialize};
 use serde_json::{Value, json};
@@ -150,10 +153,17 @@ impl Remote {
         Ok(count.count)
     }
 
-    /// Writes the failed proposal `id` again; false when it had not failed.
+    /// Writes the failed or cancelled proposal `id` again; false when it was neither.
     pub async fn retry_proposal(&self, id: &str) -> Result<bool, Error> {
         let path = format!("/proposals/{}/retry", segment(id));
         Ok(self.attempt::<Proposal>(&path, json!({})).await?.is_ok())
+    }
+
+    /// Cancels at once the member's proposals waiting to be written or being written
+    /// (`cancel_in_bulk`); those written, failed, cancelled already or unknown left out. Their
+    /// writer's answer is refused after.
+    pub async fn cancel_proposals(&self, ids: Option<&[String]>) -> Result<Vec<String>, Error> {
+        self.cancel_in_bulk("/proposals/cancel", ids).await
     }
 
     /// Replaces the written proposal `id`'s choices with `choices`, the pick marked among them.

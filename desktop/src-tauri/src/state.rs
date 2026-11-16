@@ -2657,7 +2657,7 @@ impl AppState {
         Ok(())
     }
 
-    /// Tries writing a failed proposal again. False when it had not failed.
+    /// Tries writing a failed or cancelled proposal again. False when it was neither.
     pub async fn retry_proposal(&self, id: &str) -> Result<bool, Error> {
         let retried = self.account.remote()?.retry_proposal(id).await?;
         (self.wake.writer)();

@@ -71,7 +71,7 @@ use crate::page::{self, Page, Within};
 use crate::profile::Profile;
 use crate::research::{Plan, Researched, Within as Period};
 use crate::search;
-use crate::state::bulk::{Activities, Bulk, Many, Schedules};
+use crate::state::bulk::{Activities, Bulk, Many, Proposals, Schedules};
 use crate::state::references::ReferencePage;
 use crate::state::{
     ActivityCard, Added, Analytics, AppState, BlockedAdded, CardPage, ChatView, CheckPage, Engage,
@@ -100,7 +100,8 @@ find it again. Use get_status first to see where things stand \
 milliseconds since the Unix epoch. A check is billed to the user's Apify account (about $0.001 a \
 lead with nothing new, $0.002 a post), so only call run_now when the user asks for fresh data. \
 For each new post \
-or comment, the app has Claude Code write a proposal (list_proposals): only what you propose, for \
+or comment, the app has Claude Code write a proposal (list_proposals; cancel_proposals stops \
+those not written yet): only what you propose, for \
 a post the reaction it suggests and at most one thing more, a repost or one of three comments; \
 for a comment, three replies. The user reviews each activity (review): the post or comment, \
 your proposal, what is scheduled for it and what was done on LinkedIn, then settles it \
@@ -366,6 +367,14 @@ pub struct SchedulesBulkArgs {
 
 #[derive(Debug, Deserialize, JsonSchema)]
 #[serde(rename_all = "camelCase", deny_unknown_fields)]
+pub struct ProposalsBulkArgs {
+    /// Which proposals: `{ "from": "all" }` for every one waiting to be written or being
+    /// written, or `{ "from": "ids", "proposalIds": ["…"] }`.
+    pub proposals: Proposals,
+}
+
+#[derive(Debug, Deserialize, JsonSchema)]
+#[serde(rename_all = "camelCase", deny_unknown_fields)]
 pub struct ScheduleArgs {
     /// The schedule's id, from list_schedules or review.
     pub schedule_id: String,
@@ -619,7 +628,8 @@ pub struct UsageArgs {
 #[derive(Debug, Deserialize, JsonSchema)]
 #[serde(rename_all = "camelCase", deny_unknown_fields)]
 pub struct ProposalsArgs {
-    /// "writing" (Claude is on it), "written", or "failed" (writing it failed).
+    /// "writing" (Claude is on it), "written", "failed" (writing it failed), or "cancelled" (the
+    /// user stopped it).
     pub status: ProposalStatus,
     /// Where the page starts: the `next` of the previous page. The oldest first when left out.
     pub cursor: Option<String>,
@@ -2199,7 +2209,7 @@ impl Server {
     }
 
     #[tool(
-        description = "Engagement proposals in one status ('writing', 'written' or 'failed', when writing it failed; a failed one whose activity the user settled is left out), oldest first, each with the activity it answers, a page at a time: pass a page's `next` as `cursor` for the next one; `next` is null after the last. For a lead's post: `suggestion` (what you suggested: a reaction, then none more, a repost or a comment) and three comment choices, one marked as its pick, when you suggest commenting. For a lead's comment: three replies. A proposal holds only what you proposed; what the user does is in review, list_schedules and list_engagements."
+        description = "Engagement proposals in one status ('writing', 'written', 'failed', when writing it failed, or 'cancelled', when the user stopped it; a failed one whose activity the user settled is left out), oldest first, each with the activity it answers, a page at a time: pass a page's `next` as `cursor` for the next one; `next` is null after the last. For a lead's post: `suggestion` (what you suggested: a reaction, then none more, a repost or a comment) and three comment choices, one marked as its pick, when you suggest commenting. For a lead's comment: three replies. A proposal holds only what you proposed; what the user does is in review, list_schedules and list_engagements."
     )]
     async fn list_proposals(
         &self,
@@ -2623,6 +2633,20 @@ impl Server {
     }
 
     #[tool(
+        description = "Cancels many proposals not written yet at once: every one waiting to be written or being written (`{ \"from\": \"all\" }`), or those named by id (list_proposals with 'writing'); none of them is written. All of them in one call, however many: never call it again for the same ones. Returns how many were cancelled (`done`, a count) and, of those named by id, those `skipped` with why (written, failed, or cancelled already). retry_proposal writes a cancelled one again. Only when the user asks."
+    )]
+    async fn cancel_proposals(
+        &self,
+        Parameters(args): Parameters<ProposalsBulkArgs>,
+    ) -> Result<Json<Many>, String> {
+        self.state
+            .cancel_proposals(&args.proposals)
+            .await
+            .map(Json)
+            .map_err(message)
+    }
+
+    #[tool(
         description = "Sends many failed schedules again at once, as retry_schedule does one, each due now and paced as everything is: every failure worth retrying (`{ \"from\": \"all\" }`: the latest failure of each part not waiting to go out again), or those named by id (list_schedules with 'failed'). At most 100 per call: `remaining` says how many more there are, to call again for. Returns the ids `done` and those `skipped` with why. Only when the user asks."
     )]
     async fn retry_schedules(
@@ -2717,7 +2741,7 @@ impl Server {
     }
 
     #[tool(
-        description = "Writes a proposal that failed to be written again. A schedule that failed to go out is retried with retry_schedule instead."
+        description = "Writes a proposal that failed to be written, or was cancelled, again. A schedule that failed to go out is retried with retry_schedule instead."
     )]
     async fn retry_proposal(
         &self,
@@ -3616,6 +3640,7 @@ mod tests {
             "snooze_activities",
             "cancel_schedules",
             "retry_schedules",
+            "cancel_proposals",
         ] {
             assert!(names.iter().any(|name| name == expected), "{expected}");
         }

@@ -30,7 +30,8 @@ struct Connections {
     connections: Vec<Connection>,
 }
 
-/// The most schedules one bulk cancel names by id (api/src/schedules.rs, `MAX_CANCELLED_IDS`).
+/// The most schedules or proposals one bulk cancel names by id (api/src/schedules.rs,
+/// `MAX_CANCELLED_IDS`).
 pub const MAX_CANCELLED_IDS: usize = 1000;
 
 /// What a bulk cancel answers: the ids it cancelled, in no particular order.
@@ -93,10 +94,20 @@ impl Remote {
         Ok(())
     }
 
-    /// Cancels at once the member's schedules still waiting: all of them with `None`, in one
-    /// request however many, else those `ids` names, [`MAX_CANCELLED_IDS`] a request. The ids
-    /// it cancelled, those being sent, finished or unknown left out.
+    /// Cancels at once the member's schedules still waiting ([`Self::cancel_in_bulk`]); those
+    /// being sent, finished or unknown left out.
     pub async fn cancel_many(&self, ids: Option<&[String]>) -> Result<Vec<String>, Error> {
+        self.cancel_in_bulk("/schedules/cancel", ids).await
+    }
+
+    /// Cancels at once, through the bulk cancel `route` ("/schedules/cancel"), the member's
+    /// still waiting: all of them with `None`, in one request however many, else those `ids`
+    /// names, [`MAX_CANCELLED_IDS`] a request. The ids it cancelled.
+    pub(super) async fn cancel_in_bulk(
+        &self,
+        route: &str,
+        ids: Option<&[String]>,
+    ) -> Result<Vec<String>, Error> {
         let picks: Vec<Value> = match ids {
             None => vec![json!({ "from": "all" })],
             Some(ids) => ids
@@ -106,7 +117,7 @@ impl Remote {
         };
         let mut cancelled = Vec::new();
         for body in picks {
-            let answer: CancelledIds = self.post("/schedules/cancel", body).await?;
+            let answer: CancelledIds = self.post(route, body).await?;
             cancelled.extend(answer.ids);
         }
         Ok(cancelled)
