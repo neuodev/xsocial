@@ -274,11 +274,12 @@ impl AppState {
     }
 
     /// Cancels every one of `proposals` waiting to be written or being written: none of them is
-    /// written, unless retried. `All` takes every one of the user's. In one statement however
-    /// many (`Remote::cancel_proposals`).
+    /// written, unless retried, and this desktop's writer stops the one under way. `All` takes
+    /// every one of the user's. In one statement however many (`Remote::cancel_proposals`).
     pub async fn cancel_proposals(&self, proposals: &Proposals) -> Result<Many, Error> {
         let remote = self.account.remote()?;
         let cancelled = remote.cancel_proposals(proposals.named()).await?;
+        (self.wake.stop_writing)(&cancelled);
         (self.notify)(&[Topic::Proposals]);
         Ok(outcome(proposals.named(), &cancelled, NOT_WRITING))
     }

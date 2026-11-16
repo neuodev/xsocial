@@ -2633,7 +2633,7 @@ impl Server {
     }
 
     #[tool(
-        description = "Cancels many proposals not written yet at once: every one waiting to be written or being written (`{ \"from\": \"all\" }`), or those named by id (list_proposals with 'writing'); none of them is written. All of them in one call, however many: never call it again for the same ones. Returns how many were cancelled (`done`, a count) and, of those named by id, those `skipped` with why (written, failed, or cancelled already). retry_proposal writes a cancelled one again. Only when the user asks."
+        description = "Cancels many proposals not written yet at once: every one waiting to be written or being written (`{ \"from\": \"all\" }`), or those named by id (list_proposals with 'writing'); none of them is written, and one being written stops. All of them in one call, however many: never call it again for the same ones. Returns how many were cancelled (`done`, a count) and, of those named by id, those `skipped` with why (written, failed, or cancelled already). retry_proposal writes a cancelled one again. Only when the user asks."
     )]
     async fn cancel_proposals(
         &self,
