@@ -6,6 +6,7 @@ import { startTransition, useOptimistic } from "react";
 import {
 	type Advocate,
 	api,
+	type Boost,
 	type BoostPart,
 	type Channel,
 	type PubloraAccount,
@@ -45,7 +46,7 @@ export function BoostSection({
 	/** The org's channels, to name each post's account. */
 	channels: Channel[];
 }) {
-	const [loadedParts, reloadParts] = useCommand(
+	const [loadedBoost, reloadBoost] = useCommand(
 		() => api.publicationBoost(publication),
 		publication,
 		{ quiet: true },
@@ -54,33 +55,34 @@ export function BoostSection({
 	const [accounts] = useCommand(() => api.publoraAccounts({ platform: "linkedin" }), "linkedin", {
 		quiet: true,
 	});
-	const [parts, showBoostChange] = useOptimistic(loadedParts, applyBoostChangeToLoaded);
+	const [boost, showBoostChange] = useOptimistic(loadedBoost, applyBoostChangeToLoaded);
 
 	/** Shows `change` at once, runs `command` (a refusal a toast), then holds until the reload. */
 	function changeBoost(change: BoostChange, command: () => Promise<unknown>) {
 		startTransition(async () => {
 			showBoostChange(change);
 			await toastFailure(command());
-			await reloadParts();
+			await reloadBoost();
 		});
 	}
 
-	if (parts.state === "loading") {
+	if (boost.state === "loading") {
 		return <Skeleton className="h-16 w-full" label="Loading the boost" />;
 	}
-	if (parts.state === "failed" || parts.data.length === 0) return null;
+	if (boost.state === "failed" || boost.data.parts.length === 0) return null;
 	const partNames: PartNames = {
 		advocates: listLoaded(advocates),
 		accounts: listLoaded(accounts),
 		channels,
 	};
+	const parts = boost.data.parts;
 	return (
 		<section aria-label="Boost" className="flex flex-col gap-2">
 			<h2 className="text-label-sm text-ink">
-				Boost <span className="text-faint">· {plural(parts.data.length, "part", "parts")}</span>
+				Boost <span className="text-faint">· {plural(parts.length, "part", "parts")}</span>
 			</h2>
 			<ul className="flex flex-col">
-				{parts.data.map((part) => (
+				{parts.map((part) => (
 					<BoostRow key={part.id} part={part} partNames={partNames} changeBoost={changeBoost} />
 				))}
 			</ul>
@@ -92,17 +94,14 @@ export function BoostSection({
  * the org's channels. */
 type PartNames = { advocates: Advocate[]; accounts: PubloraAccount[]; channels: Channel[] };
 
-/** The parts loaded with `change` shown on them; still loading or failed, as they are. */
-function applyBoostChangeToLoaded(
-	parts: Loaded<BoostPart[]>,
-	change: BoostChange,
-): Loaded<BoostPart[]> {
-	if (parts.state !== "ready") return parts;
-	return { state: "ready", data: applyBoostChange(parts.data, change) };
+/** The boost loaded with `change` shown on it; still loading or failed, as it is. */
+export function applyBoostChangeToLoaded(boost: Loaded<Boost>, change: BoostChange): Loaded<Boost> {
+	if (boost.state !== "ready") return boost;
+	return { state: "ready", data: applyBoostChange(boost.data, change) };
 }
 
 /** What was loaded, or none while it loads or if it could not be. */
-function listLoaded<T>(loaded: Loaded<T[]>): T[] {
+export function listLoaded<T>(loaded: Loaded<T[]>): T[] {
 	if (loaded.state !== "ready") return [];
 	return loaded.data;
 }
@@ -150,7 +149,7 @@ function BoostRow({
 }
 
 /** The advocate's picture, from their account; none without one. */
-function findAccountPicture(account: PubloraAccount | null): string | null {
+export function findAccountPicture(account: PubloraAccount | null): string | null {
 	if (account === null) return null;
 	return account.pictureUrl;
 }
@@ -171,7 +170,7 @@ function PartAction({
 		return (
 			<IconButton
 				label="Take off this post"
-				hint="This advocate's part won't go out on this post; their others stay."
+				hint="This advocate's part won't go out on this post, even rescheduled; their others stay."
 				size="sm"
 				icon={<X aria-hidden="true" />}
 				onClick={() =>

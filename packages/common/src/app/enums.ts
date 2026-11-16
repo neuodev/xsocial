@@ -11,6 +11,11 @@ export type Kind = (typeof KINDS)[number];
 export const REACTIONS = ["like", "celebrate", "support", "love", "insightful", "funny"] as const;
 export type Reaction = (typeof REACTIONS)[number];
 
+// The parts of an engagement on a post: a reaction, a repost, a comment, in the order they go out
+// when approved together. Mirrors `Part` in packages/core/src/engagements.rs.
+export const ENGAGEMENT_PARTS = ["reaction", "repost", "comment"] as const;
+export type EngagementPart = (typeof ENGAGEMENT_PARTS)[number];
+
 // How much an activity matters to the user, as Claude ranked it from what the user said each
 // level means, from the most to the least. Mirrors `Importance` in
 // src-tauri/src/models/activities.rs.
