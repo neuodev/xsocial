@@ -1,7 +1,7 @@
 import type { AssetId } from "@xsocial/common";
-import { type Embed, IconButton, Picker, Skeleton } from "@xsocial/ui";
+import { Button, type Embed, IconButton, Picker, Skeleton } from "@xsocial/ui";
 import { Paperclip, X } from "lucide-react";
-import { useRef, useState } from "react";
+import { useState } from "react";
 
 import { type Asset, api, assetUrl, type Medium } from "@/api";
 import type { Draft } from "@/components/content/drafts/saving";
@@ -18,7 +18,7 @@ import { useCommand } from "@/hooks/command";
 //
 //   [▣]  team.png   Image                                             [×]
 //   [▤]  deck.pdf   PDF · Processing…
-//   📎 Add files
+//   (📎 Add files)
 export function Files({ draft }: { draft: Draft }) {
 	return (
 		<section aria-label="Files" className="flex flex-col gap-1.5">
@@ -192,47 +192,44 @@ function Tile({ name, mime, picture }: { name: string; mime: string; picture: st
 	);
 }
 
-// "Add files": opens the library's picker under it, whose picks go in the draft.
+// "Add files", DESIGN.md's ghost button (📎 before its label): opens the library's picker under
+// it, whose picks go in the draft.
 function AddFiles({ onPick }: { onPick: (embeds: Embed[]) => void }) {
-	const button = useRef<HTMLButtonElement>(null);
-	const [open, setOpen] = useState(false);
+	/** The button the picker opened under, while it is open; none while closed. */
+	const [pickerAnchor, setPickerAnchor] = useState<HTMLElement | null>(null);
 	return (
 		<>
-			<button
-				ref={button}
-				type="button"
-				onClick={() => setOpen(true)}
-				className="flex h-8 w-fit cursor-pointer items-center gap-2 rounded-sm px-2 text-body-md text-mute transition-colors hover:bg-hairline-soft hover:text-ink"
+			<Button
+				variant="ghost"
+				icon={<Paperclip />}
+				onClick={(event) => setPickerAnchor(event.currentTarget)}
+				className="ms-2 self-start"
 			>
-				<Paperclip aria-hidden="true" className="size-4" />
 				Add files
-			</button>
+			</Button>
 			<Picking
-				open={open}
-				anchor={button.current}
+				anchor={pickerAnchor}
 				onPick={(embeds) => {
-					setOpen(false);
+					setPickerAnchor(null);
 					onPick(embeds);
 				}}
-				onClose={() => setOpen(false)}
+				onClose={() => setPickerAnchor(null)}
 			/>
 		</>
 	);
 }
 
-// The library's picker, while open, under the button that opened it.
+// The library's picker, while open (`anchor`, the button it opened under), under that button.
 function Picking({
-	open,
 	anchor,
 	onPick,
 	onClose,
 }: {
-	open: boolean;
 	anchor: HTMLElement | null;
 	onPick: (embeds: Embed[]) => void;
 	onClose: () => void;
 }) {
-	if (!open || anchor === null) return null;
+	if (anchor === null) return null;
 	return (
 		<Picker
 			library={library}
