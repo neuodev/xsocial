@@ -257,6 +257,7 @@ const LABELS = new Map([
 	["update_advocate", "Changed an advocate"],
 	["remove_advocate", "Removed an advocate"],
 	["get_boost", "Read a post's boost"],
+	["set_boost", "Chose a post's boost"],
 	["cancel_boost_part", "Took a part off a boost"],
 	["retry_boost_part", "Retried a boost part"],
 	["search_pull_requests", "Searched the pull requests"],

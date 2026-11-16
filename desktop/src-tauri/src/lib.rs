@@ -253,6 +253,7 @@ pub fn run() {
             commands::advocates::update_advocate,
             commands::advocates::remove_advocate,
             commands::boosts::publication_boost,
+            commands::boosts::set_publication_boost,
             commands::boosts::cancel_boost_part,
             commands::boosts::retry_boost_part,
             commands::content::ideas,

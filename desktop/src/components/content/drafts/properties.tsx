@@ -2,6 +2,7 @@ import { TextEditor, Tooltip } from "@xsocial/ui";
 import type { ReactNode } from "react";
 
 import type { Channel, ContentTag, Publication, PublicationStatus } from "@/api";
+import { BoostProperty } from "@/components/content/drafts/advocates";
 import { ChannelPicker, loadedChannels } from "@/components/content/drafts/channels";
 import { Files } from "@/components/content/drafts/files";
 import { type Live, sharedOf } from "@/components/content/drafts/live";
@@ -30,6 +31,9 @@ import type { Loaded } from "@/hooks/command";
 //
 //   Tags
 //   (Hiring) 🏷
+//
+//   Boost                                  (   ●)   ← once made, on LinkedIn (advocates.tsx)
+//   2 advocates · 2 likes · 1 repost
 //
 // The column's line runs the page's height; what is in it stays at the top as a long post or its
 // previews scroll by.
@@ -85,6 +89,11 @@ export function Properties({
 						<TagMenu has={hasOf(draft, tags)} tags={tags} onTag={draft.tag} size="sm" />
 					</div>
 				</Section>
+				<BoostProperty
+					publication={draft.saved}
+					channels={loadedChannels(channels)}
+					picked={written.channels}
+				/>
 			</div>
 		</aside>
 	);

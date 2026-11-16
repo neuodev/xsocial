@@ -20,6 +20,7 @@ import {
 	CompanySchema,
 	type ContentTagId,
 	ContentTagSchema,
+	ENGAGEMENT_PARTS,
 	type Engage,
 	EngagementSchema,
 	FindingSchema,
@@ -770,6 +771,36 @@ export const BoostPartSchema = z.discriminatedUnion("part", [
 ]);
 
 export type BoostPart = z.infer<typeof BoostPartSchema>;
+
+/** An advocate's part a publication leaves out (`Skip` in src-tauri/src/models/boosts.rs). */
+export const BoostSkipSchema = z.strictObject({
+	advocateId: AdvocateIdSchema,
+	part: z.enum(ENGAGEMENT_PARTS),
+});
+
+export type BoostSkip = z.infer<typeof BoostSkipSchema>;
+
+/**
+ * What is chosen of a publication's boost, whole: boosted or not, and the advocates' parts it
+ * leaves out (`BoostChoice` in src-tauri/src/models/boosts.rs).
+ */
+export const BoostChoiceSchema = z.strictObject({
+	boosted: z.boolean(),
+	skips: z.array(BoostSkipSchema),
+});
+
+export type BoostChoice = z.infer<typeof BoostChoiceSchema>;
+
+/**
+ * A publication's boost (`Boost` in src-tauri/src/models/boosts.rs): its choice, and its parts
+ * planned on each LinkedIn post, finished ones too; none before it is scheduled.
+ */
+export const BoostSchema = z.strictObject({
+	...BoostChoiceSchema.shape,
+	parts: z.array(BoostPartSchema),
+});
+
+export type Boost = z.infer<typeof BoostSchema>;
 
 /** What an advocate commits to, each a part of their engagement on the org's posts. */
 export const ADVOCATE_PARTS = ["reacts", "comments", "reposts"] as const;
@@ -2333,13 +2364,16 @@ export const api = {
 		call(AdvocateSchema, "update_advocate", update),
 	/** Removes an advocate; false when the org had none such. */
 	removeAdvocate: (id: AdvocateId) => call(z.boolean(), "remove_advocate", { id }),
-	/** A publication's boost: its advocates' parts on each LinkedIn post, finished ones too. */
+	/** A publication's boost: its choice, and its advocates' parts on each LinkedIn post. */
 	publicationBoost: (publication: string) =>
-		call(z.array(BoostPartSchema), "publication_boost", { publication }),
-	/** Takes a waiting boost part off its post; the publication's boost then. */
-	cancelBoostPart: (id: BoostPartId) => call(z.array(BoostPartSchema), "cancel_boost_part", { id }),
+		call(BoostSchema, "publication_boost", { publication }),
+	/** Chooses a publication's boost, whole; its boost then, planned or cancelled by it. */
+	setPublicationBoost: ({ publication, choice }: { publication: string; choice: BoostChoice }) =>
+		call(BoostSchema, "set_publication_boost", { publication, choice }),
+	/** Takes a waiting boost part off its post, left out from then on; the boost then. */
+	cancelBoostPart: (id: BoostPartId) => call(BoostSchema, "cancel_boost_part", { id }),
 	/** Tries a failed boost part again, due now; the publication's boost then. */
-	retryBoostPart: (id: BoostPartId) => call(z.array(BoostPartSchema), "retry_boost_part", { id }),
+	retryBoostPart: (id: BoostPartId) => call(BoostSchema, "retry_boost_part", { id }),
 	// A page of ideas in a board's order, for `usePages`.
 	ideas: async (filter: IdeaFilter, from: string | null) => {
 		const page = await call(IdeaPageSchema, "ideas", { filter, from });

@@ -3449,6 +3449,7 @@ mod tests {
             "update_advocate",
             "remove_advocate",
             "get_boost",
+            "set_boost",
             "cancel_boost_part",
             "retry_boost_part",
             "list_issue_labels",
