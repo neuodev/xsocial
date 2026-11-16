@@ -1,12 +1,15 @@
 //! An org's settings, its secrets, and each member's settings in it: one row each, made on the
-//! first change, every setting its default until then. See migrations/0008_settings.sql. The
-//! actions (src/settings.rs) read a row, change it in Rust, and write it whole: the rules are
-//! packages/core's (`settings`), and nothing here decides a value.
+//! first change, every setting its default until then. See migrations/0008_settings.sql (the
+//! org's made anew in 0064_posts_per_lead.sql). The actions (src/settings.rs) read a row, change
+//! it in Rust, and write it whole: the rules are packages/core's (`settings`), and nothing here
+//! decides a value.
 
 use chrono_tz::Tz;
 use serde::{Deserialize, Serialize};
 use worker::{D1PreparedStatement, D1Type};
-use xsocial_core::settings::{DEFAULT_RUN_BUDGET_CENTS, Effort, ImportanceLevels, Model};
+use xsocial_core::settings::{
+    DEFAULT_POSTS_PER_LEAD, DEFAULT_RUN_BUDGET_CENTS, Effort, ImportanceLevels, Model,
+};
 
 use super::{Db, ms, optional};
 
@@ -20,6 +23,8 @@ pub struct Settings<'a> {
 pub struct OrgSettings {
     /// What one run may spend on Apify, in US cents.
     pub run_budget_cents: u32,
+    /// The most posts a run collects of one lead, its latest.
+    pub posts_per_lead: u32,
     /// Whether runs collect the leads' comments as well as their posts. Off by default: most
     /// leads rarely comment, and comments cost as much per item as posts.
     pub collect_comments: bool,
@@ -35,11 +40,12 @@ pub struct OrgSettings {
 }
 
 impl Default for OrgSettings {
-    /// A new org's: a $1.00 run budget, posts alone, the automatic runs on, no level described,
-    /// and each new lead its adder's.
+    /// A new org's: a $1.00 run budget, each lead's latest 2 posts and no comments, the automatic
+    /// runs on, no level described, and each new lead its adder's.
     fn default() -> Self {
         Self {
             run_budget_cents: DEFAULT_RUN_BUDGET_CENTS,
+            posts_per_lead: DEFAULT_POSTS_PER_LEAD,
             collect_comments: false,
             auto_run_since: Some(0),
             importance: ImportanceLevels::default(),
@@ -132,6 +138,7 @@ pub struct Sealed {
 #[serde(rename_all = "camelCase")]
 struct OrgRow {
     run_budget_cents: u32,
+    posts_per_lead: u32,
     collect_comments: i64,
     auto_run_since: Option<i64>,
     importance_high: Option<String>,
@@ -182,8 +189,8 @@ impl Settings<'_> {
         let row: Option<OrgRow> = self
             .db
             .statement(
-                "SELECT run_budget_cents AS runBudgetCents, collect_comments AS collectComments,
-                        auto_run_since AS autoRunSince, importance_high AS importanceHigh,
+                "SELECT run_budget_cents AS runBudgetCents, posts_per_lead AS postsPerLead,
+                        collect_comments AS collectComments, auto_run_since AS autoRunSince, importance_high AS importanceHigh,
                         importance_medium AS importanceMedium, importance_low AS importanceLow,
                         default_owner_id AS defaultOwnerId, mock_publora AS mockPublora
                  FROM org_settings WHERE org_id = ?1",
@@ -193,6 +200,7 @@ impl Settings<'_> {
             .await?;
         Ok(row.map_or_else(OrgSettings::default, |row| OrgSettings {
             run_budget_cents: row.run_budget_cents,
+            posts_per_lead: row.posts_per_lead,
             collect_comments: row.collect_comments == 1,
             auto_run_since: row.auto_run_since,
             importance: ImportanceLevels {
@@ -221,13 +229,14 @@ impl Settings<'_> {
         let since = settings.auto_run_since.map_or(D1Type::Null, ms);
         let importance = &settings.importance;
         self.db.statement(
-            "INSERT INTO org_settings (org_id, run_budget_cents, collect_comments,
-                                           auto_run_since, importance_high, importance_medium,
-                                           importance_low, default_owner_id, mock_publora,
-                                           updated_at)
-                 VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9, ?10)
+            "INSERT INTO org_settings (org_id, run_budget_cents, posts_per_lead,
+                                           collect_comments, auto_run_since, importance_high,
+                                           importance_medium, importance_low, default_owner_id,
+                                           mock_publora, updated_at)
+                 VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9, ?10, ?11)
                  ON CONFLICT (org_id) DO UPDATE SET
                      run_budget_cents = excluded.run_budget_cents,
+                     posts_per_lead = excluded.posts_per_lead,
                      collect_comments = excluded.collect_comments,
                      auto_run_since = excluded.auto_run_since,
                      importance_high = excluded.importance_high,
@@ -239,6 +248,7 @@ impl Settings<'_> {
             &[
                 D1Type::Text(org),
                 D1Type::Integer(settings.run_budget_cents as i32),
+                D1Type::Integer(settings.posts_per_lead as i32),
                 flag(settings.collect_comments),
                 since,
                 optional(importance.high.as_deref()),

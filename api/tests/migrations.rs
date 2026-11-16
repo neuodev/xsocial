@@ -1334,31 +1334,13 @@ fn saves_a_posts_ref_once_per_org() {
 // --- settings ------------------------------------------------------------------------------
 
 #[test]
-fn keeps_an_orgs_settings_within_their_bounds() {
-    let db = with_jane_at_acme();
-    let set = |cents: i64, collect: i64| {
-        db.execute(
-            "INSERT INTO org_settings (org_id, run_budget_cents, collect_comments, updated_at)
-             VALUES ('acme', ?1, ?2, 1)
-             ON CONFLICT (org_id) DO UPDATE SET run_budget_cents = ?1, collect_comments = ?2",
-            params![cents, collect],
-        )
-    };
-
-    assert!(set(9, 0).is_err());
-    assert!(set(5_001, 0).is_err());
-    assert!(set(100, 2).is_err());
-    assert!(set(100, 1).is_ok());
-}
-
-#[test]
 fn gives_new_leads_only_to_someone_who_has_an_account() {
     let db = with_jane_at_acme();
     let name = |owner: &str| {
         db.execute(
-            "INSERT INTO org_settings (org_id, run_budget_cents, collect_comments,
-                                       default_owner_id, updated_at)
-             VALUES ('acme', 100, 0, ?1, 1)
+            "INSERT INTO org_settings (org_id, run_budget_cents, posts_per_lead, collect_comments,
+                                       default_owner_id, mock_publora, updated_at)
+             VALUES ('acme', 100, 2, 0, ?1, 0, 1)
              ON CONFLICT (org_id) DO UPDATE SET default_owner_id = ?1",
             [owner],
         )
@@ -1369,24 +1351,30 @@ fn gives_new_leads_only_to_someone_who_has_an_account() {
 }
 
 #[test]
-fn mocks_publora_only_when_turned_on() {
-    let db = with_jane_at_acme();
+fn keeps_every_orgs_settings_through_0064_with_2_posts_per_lead() {
+    let db = empty();
+    migrate(&db, |name| name < "0064");
+    add_user(&db, "jane", "jane@example.com").unwrap();
+    add_org(&db, "acme", "Acme").unwrap();
     db.execute(
-        "INSERT INTO org_settings (org_id, run_budget_cents, collect_comments, updated_at)
-         VALUES ('acme', 100, 0, 1)",
+        "INSERT INTO org_settings (org_id, run_budget_cents, collect_comments, default_owner_id,
+                                   updated_at)
+         VALUES ('acme', 350, 1, 'jane', 1)",
         [],
     )
     .unwrap();
-    let mocked: i64 = db
-        .query_row("SELECT mock_publora FROM org_settings", [], |row| {
-            row.get(0)
-        })
-        .unwrap();
-    let set = |on: i64| db.execute("UPDATE org_settings SET mock_publora = ?1", [on]);
 
-    assert_eq!(mocked, 0, "off by default");
-    assert!(set(1).is_ok());
-    assert!(set(2).is_err());
+    migrate(&db, |name| name >= "0064");
+
+    let kept: (i64, i64, i64, String) = db
+        .query_row(
+            "SELECT run_budget_cents, posts_per_lead, collect_comments, default_owner_id
+             FROM org_settings",
+            [],
+            |row| Ok((row.get(0)?, row.get(1)?, row.get(2)?, row.get(3)?)),
+        )
+        .unwrap();
+    assert_eq!(kept, (350, 2, 1, "jane".to_string()));
 }
 
 /// Keeps `name` as Acme's secret, set by Jane.

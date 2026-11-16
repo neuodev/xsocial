@@ -380,8 +380,7 @@ pub async fn settings(
             collect_comments: local.collect_comments,
             auto_run_since: local.auto_run_since,
             importance: local.importance.clone().trimmed(),
-            default_owner_id: None,
-            mock_publora: false,
+            ..OrgSettings::default()
         };
         settings.set_org(org, &org_settings, call.now).await?;
     }

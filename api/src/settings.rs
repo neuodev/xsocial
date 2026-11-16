@@ -33,7 +33,7 @@ use xsocial_core::github::check_github_token;
 use xsocial_core::limits::PaceNow;
 use xsocial_core::settings::{
     Effort, ImportanceLevels, Model, check_apify_token, check_daily_limit, check_folders,
-    check_run_budget, hint,
+    check_posts_per_lead, check_run_budget, hint,
 };
 use xsocial_core::strategy::check::check_member_strategy;
 use xsocial_core::strategy::member::MemberStrategy;
@@ -60,6 +60,8 @@ const MAX_SECRET: usize = 500;
 struct OrgChange {
     #[serde(default)]
     run_budget_cents: Option<u32>,
+    #[serde(default)]
+    posts_per_lead: Option<u32>,
     #[serde(default)]
     collect_comments: Option<bool>,
     /// Turns the automatic runs on, as of now, or off.
@@ -165,8 +167,8 @@ pub async fn org(org: &str, request: &mut Request, call: &Call<'_>) -> Result<Re
 }
 
 /// `PUT /v1/orgs/<org>/settings`: changes the org's settings, for its admins. A 400 for a run
-/// budget out of $0.10 to $50.00, a level of importance over 1,000 characters, or a default
-/// owner who is no member of the org.
+/// budget out of $0.10 to $50.00, posts per lead out of 1 to 30, a level of importance over 1,000
+/// characters, or a default owner who is no member of the org.
 pub async fn set_org(
     org: &str,
     request: &mut Request,
@@ -181,6 +183,12 @@ pub async fn set_org(
             return Err(Refusal::bad_request(sentence(&problem)));
         }
         settings.run_budget_cents = cents;
+    }
+    if let Some(posts) = change.posts_per_lead {
+        if let Some(problem) = check_posts_per_lead(posts) {
+            return Err(Refusal::bad_request(sentence(&problem)));
+        }
+        settings.posts_per_lead = posts;
     }
     if let Some(collect) = change.collect_comments {
         settings.collect_comments = collect;
