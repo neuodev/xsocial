@@ -33,24 +33,33 @@ export function Column({ title, children }: { title: string; children: ReactNode
 
 /**
  * A group of settings: its heading and, when it needs one, a line of help, then its rows in a
- * raised card, each row's rule inset to the text.
+ * raised card, each row's rule inset to the text. A list's group may carry a control on its
+ * heading's line, such as its filter, which takes no row of its own.
+ *
+ *   Accounts                                                     (≡)
  */
 export function Group({
 	title,
 	help,
+	action,
 	children,
 }: {
 	/** The group's heading over its card: "Engine". */
 	title: string;
 	/** A line under the heading, when the group needs one. */
 	help?: string;
+	/** A control at the end of the heading's line: a list's filter button. */
+	action?: ReactNode;
 	/** Its rows and blocks, parted by rules inset to the text. */
 	children: ReactNode;
 }) {
 	return (
 		<section className="flex flex-col gap-4">
 			<div className="flex flex-col gap-1 px-4">
-				<h2 className="text-section text-ink">{title}</h2>
+				<div className="flex items-center justify-between gap-2">
+					<h2 className="text-section text-ink">{title}</h2>
+					{action}
+				</div>
 				<Help help={help} />
 			</div>
 			<div className="rounded-md bg-raised px-4 shadow-ring">

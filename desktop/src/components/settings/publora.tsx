@@ -1,7 +1,18 @@
 import type { UserId } from "@xsocial/common";
-import { Avatar, Button, IconButton, INPUT, LinkedinIcon, Menu, Skeleton } from "@xsocial/ui";
+import {
+	Avatar,
+	Button,
+	FilterBar,
+	type FilterGroup,
+	FilterMenu,
+	IconButton,
+	INPUT,
+	LinkedinIcon,
+	Menu,
+	Skeleton,
+} from "@xsocial/ui";
 import { cva } from "class-variance-authority";
-import { Megaphone, Pencil, RefreshCw, Trash2, TriangleAlert } from "lucide-react";
+import { Layers, Megaphone, Pencil, RefreshCw, Trash2, TriangleAlert } from "lucide-react";
 import { type FormEvent, startTransition, useOptimistic, useState } from "react";
 import { z } from "zod";
 
@@ -36,7 +47,7 @@ import { toast } from "@/toasts";
 /** Where accounts are connected, reconnected and removed: Publora's own app. */
 const PUBLORA = "https://app.publora.com";
 
-/** The platform menu's value for every platform at once. */
+/** The platform filter's value for every platform at once. */
 const ALL_PLATFORMS = "all";
 
 /**
@@ -54,7 +65,7 @@ const ALL_PLATFORMS = "all";
  *   │ sk_pub_9q2c…x9Zq                                               │
  *   │ Add a key   [Name] [sk_pub_…] (Add key)                        │
  *   └──────────────────────────────────────────────────────────────┘
- *   Accounts                                          (All platforms ▾)
+ *   Accounts                                                      (≡)   ← the platform filter
  *   ┌──────────────────────────────────────────────────────────────┐
  *   │ (JD) Jane Doe   in LinkedIn · Acme, Agency          (Jane Doe ▾)│
  *   │ (TR) Tom Reed   in LinkedIn · Agency  ⚠ Reconnect   (Nobody ▾)  │
@@ -89,10 +100,7 @@ type ChangeKeys = (
 function OrgPublora({ org, userId }: { org: Org; userId: UserId }) {
 	const [platform, setPlatform] = useState<Platform | null>(null);
 	const [loadedKeys, reloadKeys] = useCommand(api.publoraKeys);
-	const [accounts, reloadAccounts] = useCommand(
-		() => api.publoraAccounts(accountFilterOf(platform)),
-		platform ?? ALL_PLATFORMS,
-	);
+	const [accounts, reloadAccounts] = useCommand(() => api.publoraAccounts({}));
 	const [members] = useCommand(() => api.orgMembers(org.id), org.id);
 	const [keys, showKeyChange] = useOptimistic(loadedKeys, withKeyChange);
 	const isAdmin = org.role === "admin";
@@ -110,6 +118,7 @@ function OrgPublora({ org, userId }: { org: Org; userId: UserId }) {
 			await reloadBoth();
 		});
 	};
+	const platformFilter = buildPlatformFilter({ accounts, platform, onPlatform: setPlatform });
 	return (
 		<>
 			<Group
@@ -122,20 +131,18 @@ function OrgPublora({ org, userId }: { org: Org; userId: UserId }) {
 			<Group
 				title="Accounts"
 				help="Every account the org's keys reach, once each however many keys reach it. Whose each is decides whose voice the agent writes in on it: a member takes a free one as theirs, an admin gives any."
+				action={<FilterMenu groups={[platformFilter]} />}
 			>
-				<Row label="Platform" help="Which accounts the list shows.">
-					<PlatformMenu platform={platform} onPick={setPlatform} />
-				</Row>
-				<AccountList accounts={accounts} keys={keys} members={members} onChanged={reloadAccounts} />
+				<FilterBar groups={[platformFilter]} />
+				<AccountList
+					accounts={filterAccountsByPlatform(accounts, platform)}
+					keys={keys}
+					members={members}
+					onChanged={reloadAccounts}
+				/>
 			</Group>
 		</>
 	);
-}
-
-/** The filter the accounts load with: one platform's, or every platform's (`null`). */
-function accountFilterOf(platform: Platform | null): { platform?: Platform } {
-	if (platform === null) return {};
-	return { platform };
 }
 
 /** The keys loaded with `change` shown on them; still loading or failed, as they are. */
@@ -538,31 +545,60 @@ async function addAndTellSame(typed: { name: string; key: string }): Promise<Add
 
 // --- Accounts -------------------------------------------------------------------------------
 
-/** The platform menu's options: every platform, then each by its name. */
-const PLATFORM_OPTIONS = [
-	{ value: ALL_PLATFORMS, label: "All platforms" },
-	...Object.entries(PLATFORM_NAMES).map(([value, label]) => ({ value, label })),
-];
-
-/** Which platform's accounts the list shows; every platform's for "All platforms". */
-function PlatformMenu({
+/**
+ * The accounts list's one filter, Linear's: the platform, offering only those the org's accounts
+ * are on, each with how many (none to offer until they load).
+ *
+ *   Jane on LinkedIn and X, Tom on LinkedIn → All platforms 3 · LinkedIn 2 · X 1
+ */
+function buildPlatformFilter({
+	accounts,
 	platform,
-	onPick,
+	onPlatform,
 }: {
+	accounts: Loaded<PubloraAccount[]>;
+	/** The platform shown; null for all of them. */
 	platform: Platform | null;
-	onPick: (platform: Platform | null) => void;
-}) {
-	return (
-		<Menu
-			aria-label="Which platform's accounts show"
-			value={platform ?? ALL_PLATFORMS}
-			options={PLATFORM_OPTIONS}
-			onChange={(picked) => onPick(platformOf(picked))}
-		/>
+	onPlatform: (platform: Platform | null) => void;
+}): FilterGroup {
+	const loadedAccounts = listLoadedAccounts(accounts);
+	const countOnPlatform = (listed: Platform) =>
+		loadedAccounts.filter((account) => account.platform === listed).length;
+	const platformOptions = PLATFORMS.filter((listed) => countOnPlatform(listed) > 0).map(
+		(listed) => ({ value: listed, label: PLATFORM_NAMES[listed], count: countOnPlatform(listed) }),
 	);
+	return {
+		label: "Platform",
+		icon: <Layers aria-hidden="true" />,
+		options: [
+			{ value: ALL_PLATFORMS, label: "All platforms", count: loadedAccounts.length },
+			...platformOptions,
+		],
+		value: platform ?? ALL_PLATFORMS,
+		all: ALL_PLATFORMS,
+		onChange: (value) => onPlatform(platformOf(value)),
+	};
 }
 
-/** The platform a menu value names; null for "all", or a value the menu never gives. */
+/** The accounts on `platform`, all of them for none; loading or failed, as they are. */
+function filterAccountsByPlatform(
+	accounts: Loaded<PubloraAccount[]>,
+	platform: Platform | null,
+): Loaded<PubloraAccount[]> {
+	if (accounts.state !== "ready" || platform === null) return accounts;
+	return {
+		state: "ready",
+		data: accounts.data.filter((account) => account.platform === platform),
+	};
+}
+
+/** The accounts loaded, or none while they load or if they could not be. */
+function listLoadedAccounts(accounts: Loaded<PubloraAccount[]>): PubloraAccount[] {
+	if (accounts.state !== "ready") return [];
+	return accounts.data;
+}
+
+/** The platform a filter value names; null for "all", or a value the filter never gives. */
 function platformOf(value: string): Platform | null {
 	const parsed = z.enum(PLATFORMS).safeParse(value);
 	if (!parsed.success) return null;
