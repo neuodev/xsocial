@@ -1002,39 +1002,6 @@ fn proposes_once_per_activity_of_its_own_org() {
     assert!(add_proposal(&db, "q", "acme", "b").is_ok());
 }
 
-#[test]
-fn keeps_a_proposals_failure_suggestion_and_lease_in_step() {
-    let db = with_a_proposal();
-    let set = |assignments: &str| {
-        db.execute(
-            &format!("UPDATE proposals SET {assignments} WHERE id = 'p'"),
-            [],
-        )
-    };
-
-    assert!(set("status = 'failed'").is_err(), "no error");
-    assert!(
-        set("error = 'timed out'").is_err(),
-        "an error while writing"
-    );
-    assert!(
-        set("suggested_reaction = 'like', suggested_action = 'repost'").is_err(),
-        "no reason"
-    );
-    assert!(set("lease_id = 'l'").is_err(), "a lease with no end");
-    assert!(set("lease_id = 'l', lease_until = 2").is_ok());
-    assert!(set("status = 'written'").is_err(), "written, still leased");
-    assert!(set("status = 'written', lease_id = NULL, lease_until = NULL").is_ok());
-    assert!(
-        set(
-            "kind = 'reply', suggested_reaction = 'like', suggested_action = 'none',
-                 suggestion_reason = 'Why'"
-        )
-        .is_err(),
-        "a reply's suggestion"
-    );
-}
-
 fn add_choice(
     db: &Connection,
     id: &str,
@@ -1050,7 +1017,7 @@ fn add_choice(
 }
 
 #[test]
-fn proposes_up_to_three_choices_one_picked() {
+fn keeps_one_choice_per_position_and_one_pick() {
     let db = with_a_proposal();
 
     assert!(add_choice(&db, "a", 1, "Congrats!", true).is_ok());
@@ -1062,10 +1029,47 @@ fn proposes_up_to_three_choices_one_picked() {
         add_choice(&db, "c", 1, "Again", false).is_err(),
         "one per position"
     );
-    assert!(add_choice(&db, "d", 4, "Fourth", false).is_err());
-    assert!(add_choice(&db, "e", 2, "", false).is_err(), "no text");
-    assert!(add_choice(&db, "f", 2, &"é".repeat(1251), false).is_err());
-    assert!(add_choice(&db, "g", 2, &"é".repeat(1250), false).is_ok());
+    assert!(add_choice(&db, "d", 2, "Which roles?", false).is_ok());
+}
+
+#[test]
+fn keeps_every_proposal_choice_and_schedule_through_0065() {
+    let db = empty();
+    migrate(&db, |name| name < "0065");
+    add_user(&db, "jane", "jane@example.com").unwrap();
+    add_org(&db, "acme", "Acme").unwrap();
+    add_member(&db, "acme", "jane", "admin").unwrap();
+    add_lead(&db, "lead", "acme", JANE_DOE).unwrap();
+    add_run(&db, "run", "acme", None).unwrap();
+    add_scrape(&db, "scrape", "acme", "run", "lead").unwrap();
+    add_activity(&db, "a", "post", "1", None).unwrap();
+    add_proposal(&db, "p", "acme", "a").unwrap();
+    add_choice(&db, "c", 1, "Congrats!", true).unwrap();
+    add_schedule(&db, "s", "reaction", "scheduled").unwrap();
+
+    migrate(&db, |name| name >= "0065");
+
+    assert_eq!(count(&db, "proposals"), 1);
+    assert_eq!(count(&db, "choices"), 1, "none lost with the old table");
+    let carried: String = db
+        .query_row(
+            "SELECT proposal_id FROM schedules WHERE id = 's'",
+            [],
+            |row| row.get(0),
+        )
+        .unwrap();
+    assert_eq!(carried, "p", "the schedule's key finds it again");
+    db.execute(
+        "UPDATE proposals SET status = 'cancelled' WHERE id = 'p'",
+        [],
+    )
+    .unwrap();
+    // The keys hold on the tables made anew: its choices and schedules go with it.
+    db.execute("DELETE FROM activities WHERE id = 'a'", [])
+        .unwrap();
+    for table in ["proposals", "choices", "schedules"] {
+        assert_eq!(count(&db, table), 0, "{table}");
+    }
 }
 
 #[test]

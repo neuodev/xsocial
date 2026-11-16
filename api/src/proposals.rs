@@ -18,7 +18,11 @@
 //!
 //! A lease lasts 15 minutes (models/proposals.rs, `LEASE_MS`). A writer that quit mid-write
 //! holds nothing up: past it, the next lease takes the proposal over, and the late answer is
-//! refused with a 409.
+//! refused with a 409; so is the answer to one its owner cancelled meanwhile:
+//!
+//! ```text
+//! POST /v1/orgs/<org>/proposals/cancel         { "from": "all" } or { "from": "ids", "ids": […] }
+//! ```
 //!
 //! An answer also schedules what the owner lets the app make on its own of the post (their
 //! auto-react and auto-repost; src/schedules.rs, `auto`), in the same batch, under the lease.
@@ -35,9 +39,10 @@ use crate::http::{self, Refusal};
 use crate::models::activities::Activity;
 use crate::models::changes;
 use crate::models::proposals::{Holding, LEASE_MS, NewChoice, Proposal, Provenance};
+use crate::models::schedules::BulkCancel;
 use crate::orgs::{self, Entered};
 use crate::random;
-use crate::schedules;
+use crate::schedules::{self, CancelAsked};
 
 /// The longest error a failed proposal keeps, in characters.
 const MAX_ERROR: usize = 2000;
@@ -163,7 +168,8 @@ pub async fn show(
 /// holding its lease. Checked against the shape every proposal has (a 400 says what breaks it),
 /// its transcript put in R2, then in one batch: the activity's summary and importance, its tags,
 /// the choices, and the proposal written, its lease let go. A 409 when the lease is no longer
-/// held: it ran out and another writer took the proposal over, or it was answered already.
+/// held: it ran out and another writer took the proposal over, or it was answered or cancelled
+/// already.
 pub async fn answer(
     org: &str,
     id: &str,
@@ -333,8 +339,8 @@ pub async fn fail(
     respond(call, org, id).await
 }
 
-/// `POST /v1/orgs/<org>/proposals/<id>/retry`: writes a failed proposal again, for the lead's
-/// owner: back to waiting for their writer. A 409 when it has not failed.
+/// `POST /v1/orgs/<org>/proposals/<id>/retry`: writes a failed or cancelled proposal again, for
+/// the lead's owner: back to waiting for their writer. A 409 for one neither.
 pub async fn retry(
     org: &str,
     id: &str,
@@ -346,10 +352,38 @@ pub async fn retry(
     if !call.db.proposals().retry(org, id, call.now).await? {
         return Err(Refusal::new(
             409,
-            "Only a proposal that failed can be retried.",
+            "Only a proposal that failed or was cancelled can be retried.",
         ));
     }
     respond(call, org, id).await
+}
+
+/// `POST /v1/orgs/<org>/proposals/cancel`: cancels at once the user's proposals waiting to be
+/// written or being written, all of them or those the body names (`schedules::CancelAsked`), in
+/// one statement however many they are; a writer's answer to one is refused after. Answers the
+/// ids it cancelled: one written, failed or cancelled already, another member's, or unknown, is
+/// passed over, not refused. A 400 for more than 1,000 ids.
+///
+///   { "from": "all" } → 200 { "ids": ["p1", "p2", …] }
+pub async fn cancel_many(
+    org: &str,
+    request: &mut Request,
+    call: &Call<'_>,
+) -> Result<Response, Refusal> {
+    let entered = orgs::enter(request, call, org).await?;
+    let body: CancelAsked = http::body(request).await?;
+    let ids_json = body.ids_json("proposals")?;
+    let cancelled = call
+        .db
+        .proposals()
+        .cancel_many(&BulkCancel {
+            org,
+            member: &entered.user,
+            ids: ids_json.as_deref(),
+            now: call.now,
+        })
+        .await?;
+    schedules::answer_cancelled(cancelled)
 }
 
 /// `PUT /v1/orgs/<org>/proposals/<id>/choices`: replaces a written proposal's choices with three
@@ -447,7 +481,7 @@ pub async fn transcript(
 
 /// Why a writer's answer is refused when it no longer holds the proposal's lease.
 const NOT_HELD: &str = "This proposal is no longer this writer's to answer: its lease ran out, \
-                        or it was answered already.";
+                        or it was answered or cancelled already.";
 
 /// Where in R2 a proposal's transcript is: `orgs/<org>/proposals/<proposal>/transcript.json`.
 pub fn transcript_key(org: &str, proposal: &str) -> String {

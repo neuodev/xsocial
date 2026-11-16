@@ -130,8 +130,9 @@ pub struct NewSchedule<'a> {
     pub now: i64,
 }
 
-/// One bulk cancel of a member's schedules ([`Schedules::cancel_many`]): `member`'s schedules
-/// still waiting in `org`, all of them with `ids` `None`, else those it names (a JSON array,
+/// One bulk cancel of a member's schedules ([`Schedules::cancel_many`]) or proposals
+/// ([`Proposals::cancel_many`](super::proposals::Proposals::cancel_many)): `member`'s still
+/// waiting in `org`, all of them with `ids` `None`, else those it names (a JSON array,
 /// `["s1","s2"]`), cancelled at `now`.
 pub struct BulkCancel<'a> {
     pub org: &'a str,

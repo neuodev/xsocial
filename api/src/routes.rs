@@ -88,6 +88,7 @@
 //! POST   /v1/orgs/<org>/proposals/<id>/answer what Claude wrote               (its writer)
 //! POST   /v1/orgs/<org>/proposals/<id>/fail   writing it failed               (its writer)
 //! POST   /v1/orgs/<org>/proposals/<id>/retry  write it again                  (its lead's owner)
+//! POST   /v1/orgs/<org>/proposals/cancel      cancel one's waiting ones at once (all, or by id)
 //! PUT    /v1/orgs/<org>/proposals/<id>/choices     revise its choices         (its lead's owner)
 //! PUT    /v1/orgs/<org>/proposals/<id>/suggestion  change its suggestion      (its lead's owner)
 //! GET    /v1/orgs/<org>/proposals/<id>/transcript  how Claude wrote it        (its lead's owner)
@@ -577,6 +578,7 @@ pub enum Route<'a> {
         org: &'a str,
         proposal: &'a str,
     },
+    CancelProposals(&'a str),
     ReviseProposal {
         org: &'a str,
         proposal: &'a str,
@@ -1399,9 +1401,12 @@ pub fn route<'a>(method: &Method, path: &'a str) -> Routed<'a> {
         }
 
         ["v1", "orgs", org, "proposals"] => to(&[(Method::Get, Route::Proposals(org))]),
-        // Before `proposals/<id>`: no proposal's id is "lease" or "count".
+        // Before `proposals/<id>`: no proposal's id is "lease", "count" or "cancel".
         ["v1", "orgs", org, "proposals", "lease"] => {
             to(&[(Method::Post, Route::LeaseProposal(org))])
+        }
+        ["v1", "orgs", org, "proposals", "cancel"] => {
+            to(&[(Method::Post, Route::CancelProposals(org))])
         }
         ["v1", "orgs", org, "proposals", "count"] => {
             to(&[(Method::Get, Route::ProposalCount(org))])
@@ -2552,6 +2557,11 @@ mod tests {
                     org: "o",
                     proposal: "p",
                 },
+            ),
+            (
+                Method::Post,
+                "/v1/orgs/o/proposals/cancel",
+                Route::CancelProposals("o"),
             ),
             (
                 Method::Put,

@@ -7,14 +7,17 @@
 //! ```text
 //!   writing ──> written
 //!      │
-//!      └─> failed ──(retry)──> writing
+//!      ├─> failed ────(retry)──> writing
+//!      └─> cancelled ─(retry)──> writing
 //! ```
 //!
 //! A scrape's results open one for each post and comment new to the lead ([`Proposals::open`]).
 //! The writer of the owner's desktop leases the oldest waiting ([`Proposals::lease`]), and
 //! answers it under that lease: written ([`Proposals::written`]) or failed
 //! ([`Proposals::fail`]). A lease lasts [`LEASE_MS`]; past it, the next lease takes the proposal
-//! over, so a desktop that quit mid-write holds nothing up, and its late answer is refused.
+//! over, so a desktop that quit mid-write holds nothing up, and its late answer is refused. The
+//! owner may cancel one before it is written ([`Proposals::cancel_many`]), its lease let go, so
+//! its writer's answer is refused too.
 //!
 //! What answering a proposal writes besides it (the activity's summary, importance and tags,
 //! the choices) is only written while the lease is held ([`held`]), so all of it lands with the
@@ -25,6 +28,7 @@ use worker::{D1PreparedStatement, D1Result, D1Type};
 use xsocial_core::engagements::Reaction;
 use xsocial_core::proposals::{Action, Kind, Status, Suggestion, Written};
 
+use super::schedules::BulkCancel;
 use super::{Db, json, ms, optional};
 
 /// How long a writer has a proposal to itself: 15 minutes, a few of Claude Code's attempts.
@@ -554,19 +558,53 @@ impl Proposals<'_> {
         Ok(super::changes(&result)? == 1)
     }
 
-    /// Sends `org`'s failed proposal `id` back to be written, its error cleared, at `now`.
-    /// Whether it had failed.
+    /// Sends `org`'s failed or cancelled proposal `id` back to be written, its error cleared, at
+    /// `now`. Whether it had failed or was cancelled.
     pub async fn retry(&self, org: &str, id: &str, now: i64) -> worker::Result<bool> {
         let result = self
             .db
             .statement(
                 "UPDATE proposals SET status = 'writing', error = NULL, updated_at = ?3
-                 WHERE org_id = ?1 AND id = ?2 AND status = 'failed'",
+                 WHERE org_id = ?1 AND id = ?2 AND status IN ('failed', 'cancelled')",
                 &[D1Type::Text(org), D1Type::Text(id), ms(now)],
             )?
             .run()
             .await?;
         Ok(super::changes(&result)? == 1)
+    }
+
+    /// Cancels at once `cancel.member`'s proposals waiting to be written or being written in
+    /// `cancel.org`, all of them or those `cancel.ids` names, in one statement however many they
+    /// are, their leases let go; returns their ids, in no particular order. One written, failed
+    /// or cancelled already, another member's, or unknown, is passed over: 3 writing, all
+    /// cancelled → their 3 ids; asked again → none.
+    pub async fn cancel_many(&self, cancel: &BulkCancel<'_>) -> worker::Result<Vec<String>> {
+        #[derive(Deserialize)]
+        struct Id {
+            id: String,
+        }
+        let ids: Vec<Id> = self
+            .db
+            .statement(
+                "UPDATE proposals
+                 SET status = 'cancelled', lease_id = NULL, lease_until = NULL, updated_at = ?3
+                 WHERE org_id = ?1 AND status = 'writing'
+                   AND activity_id IN (SELECT activities.id FROM activities
+                                       JOIN leads ON leads.id = activities.lead_id
+                                       WHERE activities.org_id = ?1 AND leads.owner_id = ?2)
+                   AND (?4 IS NULL OR id IN (SELECT value FROM json_each(?4)))
+                 RETURNING id",
+                &[
+                    D1Type::Text(cancel.org),
+                    D1Type::Text(cancel.member),
+                    ms(cancel.now),
+                    optional(cancel.ids),
+                ],
+            )?
+            .all()
+            .await?
+            .results()?;
+        Ok(ids.into_iter().map(|id| id.id).collect())
     }
 
     /// Touches `org`'s written proposal `id` at `now`: the last statement of a revision's batch,
