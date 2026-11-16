@@ -34,7 +34,7 @@ fn changes_an_orgs_settings_by_its_admins(test: &Test) {
     assert_eq!(
         fresh.body,
         json!({
-            "runBudgetCents": 100, "collectComments": false, "autoRunSince": 0,
+            "runBudgetCents": 100, "postsPerLead": 2, "collectComments": false, "autoRunSince": 0,
             "importance": { "high": null, "medium": null, "low": null },
             "defaultOwnerId": null, "mockPublora": false,
             "secrets": { "apifyToken": null, "publoraKey": null, "githubToken": null },
@@ -45,12 +45,14 @@ fn changes_an_orgs_settings_by_its_admins(test: &Test) {
         &path,
         json!({
             "runBudgetCents": 350,
+            "postsPerLead": 5,
             "collectComments": true,
             "importance": { "high": " A lead's launch. ", "medium": "  ", "low": "Job posts." },
         }),
     );
     assert_eq!(changed.status, StatusCode::OK, "{changed:?}");
     assert_eq!(changed.body["runBudgetCents"], 350);
+    assert_eq!(changed.body["postsPerLead"], 5);
     assert_eq!(
         changed.body["importance"],
         json!({ "high": "A lead's launch.", "medium": null, "low": "Job posts." })
@@ -64,6 +66,8 @@ fn changes_an_orgs_settings_by_its_admins(test: &Test) {
     for refused in [
         json!({ "runBudgetCents": 9 }),
         json!({ "runBudgetCents": 5001 }),
+        json!({ "postsPerLead": 0 }),
+        json!({ "postsPerLead": 31 }),
         json!({ "importance": { "high": "a".repeat(1001), "medium": null, "low": null } }),
         json!({ "timeZone": "Africa/Cairo" }),
     ] {
