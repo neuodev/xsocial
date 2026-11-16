@@ -1,5 +1,5 @@
 import { ChoiceList, IconButton, Skeleton } from "@xsocial/ui";
-import { RotateCcw } from "lucide-react";
+import { RotateCcw, X } from "lucide-react";
 import { startTransition, useOptimistic } from "react";
 
 import { type Activity, api, type ProposalCard, type Proposal as ProposalData } from "@/api";
@@ -31,13 +31,15 @@ function Answered({ card }: { card: ProposalCard }) {
 }
 
 /**
- * Where writing a proposal stands: the skeleton of what is on its way, why it failed with Retry,
- * or what Xsocial wrote, to compose the engagement from (composer.tsx). A written proposal whose
- * activity is gone, which the app never deletes, only lists its choices. Shown on its own card
- * here, and folded under the activity's card in the feed (answer.tsx).
+ * Where writing a proposal stands: the skeleton of what is on its way with Cancel, why it failed
+ * or that it was cancelled with Retry, or what Xsocial wrote, to compose the engagement from
+ * (composer.tsx). A written proposal whose activity is gone, which the app never deletes, only
+ * lists its choices. Shown on its own card here, and folded under the activity's card in the
+ * feed (answer.tsx).
  *
- * Retry is optimistic (hooks/optimistic/item.ts): the skeleton of what is on its way shows at
- * once, held until the list loads again; a refusal toasts, and the reload shows it failed still.
+ * Retry and Cancel are optimistic (hooks/optimistic/item.ts): Retry shows the skeleton at once,
+ * Cancel takes the card off Writing (elsewhere, shows it cancelled), each held until the list
+ * loads again; a refusal toasts, and the reload shows it as it was.
  */
 export function Outcome({
 	proposal,
@@ -59,25 +61,89 @@ export function Outcome({
 		});
 	}
 
-	if (status === "writing") return <Writing />;
+	/** Shows it cancelled, or off the list, at once, then asks the app to stop writing it. */
+	function cancel() {
+		startTransition(async () => {
+			showStatus("cancelled");
+			await item.leave(api.cancelProposal(proposal.id));
+		});
+	}
+
+	if (status === "writing") return <Writing onCancel={cancel} />;
 	if (status === "failed") {
 		return <Failed proposal={proposal} activity={activity} onRetry={retry} />;
 	}
+	if (status === "cancelled") return <Cancelled activity={activity} onRetry={retry} />;
 	if (activity === null) return <ChoiceList choices={proposal.choices} />;
 	return <Composer key={proposal.updatedAt} proposal={proposal} activity={activity} />;
 }
 
 /**
- * The suggestion on its way, in the shape of three choices; Claude writes one proposal at a
- * time, so this can take a few minutes behind others.
+ * The suggestion on its way, in the shape of three choices, with Cancel; Claude writes one
+ * proposal at a time, so this can take a few minutes behind others.
+ *
+ *   [ ░░░░░░░░░░ ]
+ *   [ ░░░░░░░░░░ ]
+ *   [ ░░░░░░░░░░ ]
+ *   (×)
  */
-function Writing() {
+function Writing({ onCancel }: { /** Stops writing it. */ onCancel: () => void }) {
 	return (
-		<div className="flex flex-col gap-2">
-			<Skeleton className="h-16 w-full" label="Xsocial is writing its suggestion" />
-			<Skeleton className="h-16 w-full" />
-			<Skeleton className="h-16 w-full" />
+		<div className="flex flex-col gap-3">
+			<div className="flex flex-col gap-2">
+				<Skeleton className="h-16 w-full" label="Xsocial is writing its suggestion" />
+				<Skeleton className="h-16 w-full" />
+				<Skeleton className="h-16 w-full" />
+			</div>
+			<div className="flex gap-2">
+				<IconButton
+					label="Cancel"
+					hint="Stops writing this suggestion. Retry writes it again."
+					icon={<X className="size-4" aria-hidden="true" />}
+					tone="outline"
+					onClick={onCancel}
+				/>
+			</div>
 		</div>
+	);
+}
+
+/**
+ * Cancelled before it was written, with a retry, which writes it again, and Settled.
+ *
+ *   Suggestion cancelled.
+ *   (↻) (✓)
+ */
+function Cancelled({
+	activity,
+	onRetry,
+}: {
+	/** The post or comment it answers; null for one gone, which leaves nothing to settle. */
+	activity: Activity | null;
+	/** Writes the proposal again. */
+	onRetry: () => void;
+}) {
+	return (
+		<div className="flex flex-col gap-3">
+			<p className="text-body-md text-mute">Suggestion cancelled.</p>
+			<div className="flex gap-2">
+				<Retry onRetry={onRetry} />
+				<GiveUp activity={activity} />
+			</div>
+		</div>
+	);
+}
+
+/** Retry, which writes the proposal again. */
+function Retry({ onRetry }: { /** Writes the proposal again. */ onRetry: () => void }) {
+	return (
+		<IconButton
+			label="Retry"
+			hint="Writes the suggestion again."
+			icon={<RotateCcw className="size-4" aria-hidden="true" />}
+			tone="outline"
+			onClick={onRetry}
+		/>
 	);
 }
 
@@ -106,13 +172,7 @@ function Failed({
 		<div className="flex flex-col gap-3">
 			<p className="text-body-md text-error">{proposal.error}</p>
 			<div className="flex gap-2">
-				<IconButton
-					label="Retry"
-					hint="Writes the suggestion again."
-					icon={<RotateCcw className="size-4" aria-hidden="true" />}
-					tone="outline"
-					onClick={onRetry}
-				/>
+				<Retry onRetry={onRetry} />
 				<GiveUp activity={activity} />
 				<Transcript proposalId={proposal.id} size="md" />
 			</div>
