@@ -16,7 +16,7 @@ use serde::{Deserialize, Serialize};
 use xsocial_core::assets::{Asset, AssetChange, AssetPage, Kind, Purpose};
 
 use super::{Removed, Server, message};
-use crate::remote::assets::AssetFilter;
+use crate::remote::assets::{AssetFilter, AssetLink};
 
 /// How many assets a page holds when Claude asks for none.
 const ASSETS_PAGE: u32 = 50;
@@ -117,6 +117,17 @@ impl Server {
     ) -> Result<Json<Asset>, String> {
         let asset = self.state.asset(&args.id).await.map_err(message)?;
         Ok(Json(asset))
+    }
+
+    #[tool(
+        description = "A link to the file of one asset of the org's library that opens without signing in, for 12 hours: to watch a video or open a file in a browser. Anyone holding it can open that file until it expires, so give it only to the user, and only when they ask for one."
+    )]
+    async fn get_asset_link(
+        &self,
+        Parameters(args): Parameters<AssetArgs>,
+    ) -> Result<Json<AssetLink>, String> {
+        let link = self.state.asset_link(&args.id).await.map_err(message)?;
+        Ok(Json(link))
     }
 
     #[tool(

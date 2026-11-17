@@ -21,7 +21,7 @@ use xsocial_core::assets::{
 use super::{AppState, Error, Topic};
 use crate::cloud::Fetched;
 use crate::images::{self, Picture};
-use crate::remote::assets::{AssetFilter, NewAsset};
+use crate::remote::assets::{AssetFilter, AssetLink, NewAsset};
 
 /// The most assets a page holds: a screen of the library, or what Claude reads at once.
 pub const MAX_ASSETS_PAGE: u32 = 100;
@@ -62,6 +62,16 @@ impl AppState {
     /// gone, rather than as a failure.
     pub async fn find_asset(&self, id: &str) -> Result<Option<Asset>, Error> {
         self.account.remote()?.asset(id).await
+    }
+
+    /// A link to the file of the asset `id` needing no session, for 12 hours: what the window's
+    /// video player streams, as it can't send the session.
+    pub async fn asset_link(&self, id: &str) -> Result<AssetLink, Error> {
+        self.account
+            .remote()?
+            .asset_link(id)
+            .await?
+            .ok_or_else(no_such_asset)
     }
 
     /// Adds the file at `path` (picked or dropped) to the library for `purpose`, its type by its

@@ -28,6 +28,7 @@ pub mod refs;
 pub mod skills;
 pub mod strategy;
 pub mod tagging;
+pub mod transfers;
 
 use std::fmt;
 use std::path::{Path, PathBuf};
@@ -167,6 +168,9 @@ pub struct AppState {
     /// How far the diff this desktop builds is (differ/progress.rs), as the differ last told it;
     /// none while it builds none. lib.rs gives the differ's (`building`); none in tests.
     building: Building,
+    /// The window's uploads to the library under way, and the files picked for them
+    /// (state/transfers.rs).
+    transfers: transfers::Uploads,
 }
 
 /// How far the diff this desktop builds is, shared by the differ, which writes it as it goes,
@@ -758,6 +762,7 @@ impl AppState {
             blocks: blocks::Blocks::default(),
             live: Arc::new(Live::new(Arc::new(|_| {}))),
             building: Building::default(),
+            transfers: transfers::Uploads::default(),
         }
     }
 

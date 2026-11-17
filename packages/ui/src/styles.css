@@ -83,6 +83,8 @@
 	--color-check-edge: lch(66 1 282);
 	/* A switch's track while off (§2 Accent & semantic); on, it is the accent. */
 	--color-switch-off: lch(82.484 0.054 281.837);
+	/* A progress bar's unfilled track (§10 "progress … track"). */
+	--color-track: lch(90.55 0 282);
 	/* A menu's surface, its edge and its highlighted option (§2 Surfaces, Borders). */
 	--color-popover: lch(100 0 282);
 	--color-popover-edge: lch(91.9 0 282);
@@ -283,6 +285,7 @@
 	--color-on-accent: lch(100 5 288.421);
 	--color-check-edge: lch(39.452 1.425 272);
 	--color-switch-off: lch(47.551 0.913 271.998);
+	--color-track: lch(20.28 1.93 272);
 	--color-popover: lch(12.72 0.85 272);
 	--color-popover-edge: lch(25.68 1.93 272);
 	--color-menu-highlight: lch(20.82 1.3 272);
@@ -331,6 +334,38 @@
 /* DESIGN.md's hairline, 0.5px (§1 "Hairlines, not borders"): an input's edge. */
 @utility border-half {
 	border-width: 0.5px;
+}
+
+/* Fades in after 300 ms, so what is done sooner (a quick upload's bar) never flashes. */
+@utility appear-late {
+	animation: appear-late 150ms ease-out 300ms both;
+	@media (prefers-reduced-motion: reduce) {
+		animation: none;
+	}
+}
+@keyframes appear-late {
+	from {
+		opacity: 0;
+	}
+}
+
+/* A progress bar that can't be measured (progress.tsx): a band of the accent sweeping across. */
+@utility progress-sweep {
+	background: linear-gradient(90deg, transparent, var(--color-accent), transparent) no-repeat;
+	background-size: 36% 100%;
+	animation: progress-sweep 1.8s cubic-bezier(0.77, 0, 0.175, 1) infinite;
+	@media (prefers-reduced-motion: reduce) {
+		animation: none;
+		background: color-mix(in lch, var(--color-accent) 35%, transparent);
+	}
+}
+@keyframes progress-sweep {
+	from {
+		background-position: -60% 0;
+	}
+	to {
+		background-position: 160% 0;
+	}
 }
 .menu-pop[data-ending-style] {
 	transition: none;

@@ -179,6 +179,18 @@ pub struct AssetPage {
     pub next: Option<String>,
 }
 
+/// A link to an asset's file needing no session, for a player that can't send one (a `<video>`
+/// streams by its `src` alone), as `GET /v1/orgs/<org>/assets/<id>/link` answers it:
+/// `{ "path": "/v1/orgs/o-1/assets/a-1/file?expires=1767229200000&signature=9f…",
+/// "expires": 1767229200000 }`.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, JsonSchema)]
+pub struct FileLink {
+    /// Where the file is on the API, from its own address on.
+    pub path: String,
+    /// When the link stops opening the file, in milliseconds since the epoch.
+    pub expires: i64,
+}
+
 /// What changes of an asset (`PUT /v1/orgs/<org>/assets/<id>`): each part given, in place of
 /// what it had; `alt: null` or `note: null` takes it off. In JSON: `{ "name": "team.png" }`,
 /// `{ "purpose": "design-system", "note": "Primary logo, for dark backgrounds" }`,

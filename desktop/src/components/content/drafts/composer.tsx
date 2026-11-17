@@ -42,15 +42,15 @@ import {
 } from "@/components/content/drafts/live";
 import { Preview, type Previewed } from "@/components/content/drafts/preview";
 import { Properties } from "@/components/content/drafts/properties";
-import { type Draft, useDraft } from "@/components/content/drafts/saving";
+import { type Draft, savedIdOf, useDraft } from "@/components/content/drafts/saving";
 import { SendActions } from "@/components/content/drafts/sending";
 import { Sent } from "@/components/content/drafts/sent";
 import { useShown } from "@/components/content/drafts/shown";
-import { library } from "@/components/content/library";
 import { FileDrop } from "@/components/content/refs/drop";
 import { BarActions } from "@/components/frame";
 import { type Loaded, useCommand } from "@/hooks/command";
 import { useDetail } from "@/hooks/frame";
+import { useUploading } from "@/hooks/optimistic/uploads";
 
 /**
  * What a saved post (`api.publication`), as its page loads and follows it, changes with:
@@ -157,6 +157,7 @@ function Writer({
 	});
 	useFollowed(draft, live);
 	const pick = usePick(draft, live);
+	const uploading = useUploading(draft);
 	const [channels] = useCommand(api.channels, "", { topics: CHANNEL_TOPICS });
 	const [tags] = useCommand(api.contentTags, "", { topics: ["content-tags"] });
 	const [mode, setMode] = useState<Mode>("write");
@@ -199,10 +200,10 @@ function Writer({
 					about={aboutOf(saved)}
 				/>
 				<Delete draft={draft} onBack={onBack} />
-				<SendActions draft={draft} onBack={onBack} />
+				<SendActions draft={draft} uploading={uploading.going} onBack={onBack} />
 			</BarActions>
 			<FileDrop
-				onFiles={(files) => addDropped(draft, files)}
+				onFiles={uploading.drop}
 				title="Drop to add to the draft"
 				note="Files are kept in your library too"
 			>
@@ -220,6 +221,7 @@ function Writer({
 					</div>
 					<Properties
 						draft={draft}
+						uploading={uploading}
 						channels={channels}
 						tags={loadedTags(tags)}
 						live={live}
@@ -236,7 +238,7 @@ function Writer({
 // unless the user is mid-edit. Quiet: a read that fails keeps what is shown. Written live, the
 // read is only noted as saved, and the keeper takes an outside edit into the room (live.ts).
 function useFollowed(draft: Draft, live: Live | null) {
-	const id = idOf(draft.saved);
+	const id = savedIdOf(draft.saved);
 	const [reread] = useCommand(() => readOf(id), keyOf(id), {
 		topics: PUBLICATION_TOPICS,
 		quiet: true,
@@ -274,11 +276,6 @@ function roomOf(start: Publication | null): LiveItem | null {
 	return { kind: "publication", id: start.id };
 }
 
-function idOf(saved: Publication | null): string | null {
-	if (saved === null) return null;
-	return saved.id;
-}
-
 // The post `id` as Publora has it now; nothing before it is made.
 function readOf(id: string | null): Promise<Publication | null> {
 	if (id === null) return Promise.resolve(null);
@@ -302,14 +299,6 @@ function askOf(saved: Publication | null): string | null {
 function aboutOf(saved: Publication | null): Reference | null {
 	if (saved === null) return null;
 	return postReference(saved);
-}
-
-// Files dropped on the draft: each added to the library, then all put in the draft, in the
-// order dropped. One that fails to upload says why in a toast (the library's) and is left out.
-async function addDropped(draft: Draft, files: File[]) {
-	const added = await Promise.all(files.map((file) => library.add(file)));
-	const embeds = added.filter((embed) => embed !== null);
-	if (embeds.length > 0) draft.addFiles(embeds);
 }
 
 // The page's main column: the text being written, with its limits under it; or the post as each

@@ -51,6 +51,8 @@ export const ContentTagIdSchema = ID.brand("ContentTagId");
 export const RefIdSchema = ID.brand("RefId");
 /** A file of the org's library. */
 export const AssetIdSchema = ID.brand("AssetId");
+/** A file on its way into the library: a picked file's token, or the window's id for a dropped one. */
+export const UploadIdSchema = ID.brand("UploadId");
 
 export const IssueIdSchema = ID.brand("IssueId");
 export const IssueLabelIdSchema = ID.brand("IssueLabelId");
@@ -85,6 +87,7 @@ export type IdeaGroupId = z.infer<typeof IdeaGroupIdSchema>;
 export type ContentTagId = z.infer<typeof ContentTagIdSchema>;
 export type RefId = z.infer<typeof RefIdSchema>;
 export type AssetId = z.infer<typeof AssetIdSchema>;
+export type UploadId = z.infer<typeof UploadIdSchema>;
 export type IssueId = z.infer<typeof IssueIdSchema>;
 export type IssueLabelId = z.infer<typeof IssueLabelIdSchema>;
 export type ProjectId = z.infer<typeof ProjectIdSchema>;

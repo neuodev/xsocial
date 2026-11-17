@@ -31,7 +31,7 @@ serde_json = { version = "1", features = ["preserve_order"] }
 rusqlite = { version = "0.40.2", features = ["bundled"] }
 uuid = { version = "1.27.0", features = ["v4"] }
 url = "2.5.8"
-reqwest = { version = "0.13.5", features = ["json", "query"] }
+reqwest = { version = "0.13.5", features = ["json", "query", "stream"] }
 # The WebSocket the API tells the org's desktops "changed" on (src/changes.rs). reqwest opens it
 # (its own TLS and proxies, cloud.rs `changes`) but reads no WebSocket frames, and neither does
 # the standard library; this reads and writes them, without its own TLS or handshake. Already in

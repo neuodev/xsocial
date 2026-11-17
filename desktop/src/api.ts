@@ -96,6 +96,8 @@ import {
 	safe,
 	type Task,
 	ToReviewSchema,
+	type UploadId,
+	UploadIdSchema,
 	type UserId,
 	UserIdSchema,
 	VersionedMemberStrategySchema,
@@ -1248,6 +1250,41 @@ const AssetSchema = z.strictObject({
 });
 
 export type Asset = z.infer<typeof AssetSchema>;
+
+/** Why an upload failed (`UploadFailure`); a refusal carries the API's own words. */
+const UploadFailureSchema = z.discriminatedUnion("reason", [
+	z.strictObject({ reason: z.literal("too-large") }),
+	z.strictObject({ reason: z.literal("unreadable") }),
+	z.strictObject({ reason: z.literal("unreachable") }),
+	z.strictObject({ reason: z.literal("server-failed") }),
+	z.strictObject({ reason: z.literal("refused"), message: z.string() }),
+	z.strictObject({ reason: z.literal("signed-out") }),
+	z.strictObject({ reason: z.literal("cancelled") }),
+]);
+
+export type UploadFailure = z.infer<typeof UploadFailureSchema>;
+
+const UploadedSchema = z.discriminatedUnion("outcome", [
+	z.strictObject({ outcome: z.literal("added"), asset: AssetSchema }),
+	z.strictObject({ outcome: z.literal("failed"), failure: UploadFailureSchema }),
+]);
+
+/** A picked file, not yet read; `bytes` is 0 when unreadable. */
+const ChosenSchema = z.strictObject({
+	token: UploadIdSchema,
+	name: z.string(),
+	mime: z.string(),
+	bytes: z.number(),
+});
+
+/** An upload's progress, as `upload-progress` carries it. */
+export const SentSchema = z.strictObject({
+	upload: UploadIdSchema,
+	sent: z.number(),
+	total: z.number(),
+});
+
+export type Sent = z.infer<typeof SentSchema>;
 
 const AssetPageSchema = z.strictObject({
 	assets: z.array(AssetSchema),
@@ -2629,6 +2666,22 @@ export const api = {
 				"x-purpose": purpose,
 			},
 		}),
+	// Opens the system's picker; the files chosen, each uploaded later by its token.
+	chooseUploads: (media: boolean) => call(z.array(ChosenSchema), "choose_files", { media }),
+	addChosenFile: (request: { token: UploadId; purpose: Purpose }) =>
+		call(UploadedSchema, "add_chosen_file", request),
+	// `addAssetBytes` under the window's `id`, reporting `upload-progress`.
+	uploadAssetBytes: async ({ id, file, purpose }: { id: UploadId; file: File; purpose: Purpose }) =>
+		send(UploadedSchema, "upload_asset_bytes", {
+			bytes: new Uint8Array(await file.arrayBuffer()),
+			headers: {
+				"x-upload": id,
+				"x-name": encodeURIComponent(file.name),
+				"x-mime": file.type,
+				"x-purpose": purpose,
+			},
+		}),
+	cancelUpload: (id: UploadId) => call(z.boolean(), "cancel_upload", { id }),
 	// Fetches the file at a web address, natively, and adds it for `purpose`.
 	addAssetUrl: (request: { url: string; purpose: Purpose }) =>
 		call(AssetSchema, "add_asset_url", request),

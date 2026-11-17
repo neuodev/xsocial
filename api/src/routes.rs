@@ -208,7 +208,8 @@
 //! POST   /v1/orgs/<org>/assets                add a file (?name=), its bytes as the body
 //! GET    /v1/orgs/<org>/assets/<id>           one asset
 //! GET    /v1/orgs/<org>/assets/<id>/file      its bytes, a range of them with `Range`
-//! PUT    /v1/orgs/<org>/assets/<id>           rename it, write its alt text, tag it
+//! GET    /v1/orgs/<org>/assets/<id>/link      a signed address of its bytes, needing no session
+//! PUT   /v1/orgs/<org>/assets/<id>           rename it, write its alt text, tag it
 //! DELETE /v1/orgs/<org>/assets/<id>           forget it
 //!
 //! GET    /v1/orgs/<org>/skills                all its skills, by name
@@ -905,6 +906,10 @@ pub enum Route<'a> {
         asset: &'a str,
     },
     AssetFile {
+        org: &'a str,
+        asset: &'a str,
+    },
+    AssetLink {
         org: &'a str,
         asset: &'a str,
     },
@@ -1706,6 +1711,9 @@ pub fn route<'a>(method: &Method, path: &'a str) -> Routed<'a> {
         ]),
         ["v1", "orgs", org, "assets", asset, "file"] => {
             to(&[(Method::Get, Route::AssetFile { org, asset })])
+        }
+        ["v1", "orgs", org, "assets", asset, "link"] => {
+            to(&[(Method::Get, Route::AssetLink { org, asset })])
         }
         ["v1", "orgs", org, "skills"] => to(&[
             (Method::Get, Route::Skills(org)),
@@ -2818,6 +2826,14 @@ mod tests {
                 Method::Get,
                 "/v1/orgs/o/assets/a/file",
                 Route::AssetFile {
+                    org: "o",
+                    asset: "a",
+                },
+            ),
+            (
+                Method::Get,
+                "/v1/orgs/o/assets/a/link",
+                Route::AssetLink {
                     org: "o",
                     asset: "a",
                 },

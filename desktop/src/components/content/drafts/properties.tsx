@@ -11,6 +11,7 @@ import type { Draft } from "@/components/content/drafts/saving";
 import { TagLabel, TagMenu } from "@/components/content/tags";
 import { ago, ahead, date } from "@/format";
 import type { Loaded } from "@/hooks/command";
+import type { Uploading } from "@/hooks/optimistic/uploads";
 
 // A draft's properties, in a column along the page's right edge, as a blog editor lays out a
 // post's: each under its name, small and grey, written where it shows and saved with the draft.
@@ -39,12 +40,15 @@ import type { Loaded } from "@/hooks/command";
 // previews scroll by.
 export function Properties({
 	draft,
+	uploading,
 	channels,
 	tags,
 	live,
 	pick,
 }: {
 	draft: Draft;
+	/** Its files on their way, shown under its own in Files. */
+	uploading: Uploading;
 	channels: Loaded<Channel[]>;
 	tags: ContentTag[];
 	// The draft's room when it is written live (live.ts): its first comment is shared, and its
@@ -66,7 +70,7 @@ export function Properties({
 					<ChannelPicker channels={channels} picked={written.channels} onPick={pick} />
 				</Section>
 				<Section name="Files">
-					<Files draft={draft} />
+					<Files draft={draft} uploading={uploading} />
 				</Section>
 				<Section name="First comment">
 					<div className="rounded-sm px-2 py-1.5 focus-within:bg-hairline-soft hover:bg-hairline-soft">

@@ -3,24 +3,36 @@ import { CalendarClock, CalendarOff, CalendarPlus, Send } from "lucide-react";
 
 import type { Draft, Sending } from "@/components/content/drafts/saving";
 
-// The draft page's one primary action, at the bar's end, by where the post stands:
-//
-// | stands                 | the bar                                                       |
-// | ---------------------- | ------------------------------------------------------------- |
-// | a draft                | (🗓 Schedule ▾): a moment to send it at, or Publish now        |
-// | not made yet           | the same, pressed once it has text and a channel              |
-// | scheduled              | (⊘) (🗓 Reschedule ▾)                                          |
-// | out, going out, failed | nothing: it can't be sent again                               |
-//
-// Schedule (a calendar with a plus) and Reschedule (a calendar with a clock), the page's primary
-// action, are the labelled primary pill, opening the picker; Back to draft (a calendar struck
-// out) is an icon, as the bar's others (Write, Preview, Delete), named in its tooltip. When it
-// goes out is a property (properties.tsx).
-//
-// Publish now goes back to where the page came from once Publora has it: the post is out.
-export function SendActions({ draft, onBack }: { draft: Draft; onBack: () => void }) {
+/**
+ * The draft page's one primary action, at the bar's end, by where the post stands:
+ *
+ * | stands                 | the bar                                                       |
+ * | ---------------------- | ------------------------------------------------------------- |
+ * | a draft                | (🗓 Schedule ▾): a moment to send it at, or Publish now        |
+ * | not made yet           | the same, pressed once it has text and a channel              |
+ * | scheduled              | (⊘) (🗓 Reschedule ▾)                                          |
+ * | out, going out, failed | nothing: it can't be sent again                               |
+ *
+ * Schedule (a calendar with a plus) and Reschedule (a calendar with a clock), the page's primary
+ * action, are the labelled primary pill, opening the picker; Back to draft (a calendar struck
+ * out) is an icon, as the bar's others (Write, Preview, Delete), named in its tooltip. When it
+ * goes out is a property (properties.tsx). Neither picker opens while files upload, so a post
+ * never goes out without them.
+ *
+ * Publish now goes back to where the page came from once Publora has it: the post is out.
+ */
+export function SendActions({
+	draft,
+	uploading,
+	onBack,
+}: {
+	draft: Draft;
+	/** Whether any of the draft's files is still on its way. */
+	uploading: boolean;
+	onBack: () => void;
+}) {
 	const { saved } = draft;
-	const ready = draft.written.content.trim() !== "" && draft.written.channels.length > 0;
+	const written = draft.written.content.trim() !== "" && draft.written.channels.length > 0;
 	const now = async () => {
 		if (await draft.send("now")) onBack();
 	};
@@ -38,10 +50,11 @@ export function SendActions({ draft, onBack }: { draft: Draft; onBack: () => voi
 				/>
 				<WhenPicker
 					label="Reschedule"
-					hint="Pick another moment, or publish it now."
+					hint={rescheduleHint(uploading)}
 					icon={<CalendarClock aria-hidden="true" />}
 					at={saved.scheduledAt}
 					now={Date.now()}
+					disabled={uploading}
 					onPick={(at) => send({ at })}
 				>
 					<PublishNow onPress={now} />
@@ -53,11 +66,11 @@ export function SendActions({ draft, onBack }: { draft: Draft; onBack: () => voi
 	return (
 		<WhenPicker
 			label="Schedule"
-			hint={scheduleHint(ready)}
+			hint={scheduleHint({ written, uploading })}
 			icon={<CalendarPlus aria-hidden="true" />}
 			at={null}
 			now={Date.now()}
-			disabled={!ready}
+			disabled={!written || uploading}
 			onPick={(at) => send({ at })}
 		>
 			<PublishNow onPress={now} />
@@ -65,13 +78,23 @@ export function SendActions({ draft, onBack }: { draft: Draft; onBack: () => voi
 	);
 }
 
-// What Schedule's tooltip says under its name: what it opens, or what it waits for.
-function scheduleHint(ready: boolean): string {
-	if (!ready) return "Write something and pick a channel first.";
+/** What waits for files says in a picker's tooltip. */
+const UPLOADING_HINT = "Wait for the files to finish uploading.";
+
+/** What Schedule's tooltip says under its name: what it opens, or what it waits for. */
+function scheduleHint({ written, uploading }: { written: boolean; uploading: boolean }): string {
+	if (!written) return "Write something and pick a channel first.";
+	if (uploading) return UPLOADING_HINT;
 	return "Pick a moment to send it at, or publish it now.";
 }
 
-// The picker's foot: out now, at Publora's time, instead of at a moment.
+/** What Reschedule's tooltip says under its name: what it opens, or what it waits for. */
+function rescheduleHint(uploading: boolean): string {
+	if (uploading) return UPLOADING_HINT;
+	return "Pick another moment, or publish it now.";
+}
+
+/** The picker's foot: out now, at Publora's time, instead of at a moment. */
 function PublishNow({ onPress }: { onPress: () => void }) {
 	return (
 		<button

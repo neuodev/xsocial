@@ -11,19 +11,20 @@
 //! GET    /v1/orgs/<org>/assets?kind=&purpose=&shipped=&tag=&search=&from=&limit=
 //! GET    /v1/orgs/<org>/assets/<id>
 //! GET    /v1/orgs/<org>/assets/<id>/file   its bytes; a `Range: bytes=…` gives a part (206)
-//! PUT    /v1/orgs/<org>/assets/<id>        { "name", "purpose", "shipped", "note", "alt", "tagIds" }
+//! GET    /v1/orgs/<org>/assets/<id>/link   an address of its bytes needing no session, for a while
+//! PUT   /v1/orgs/<org>/assets/<id>        { "name", "purpose", "shipped", "note", "alt", "tagIds" }
 //! DELETE /v1/orgs/<org>/assets/<id>
 //! ```
 
 use worker::{FixedLengthStream, Headers, HttpMetadata, Range, Request, Response};
-use xsocial_core::assets::{AssetChange, MAX_BYTES};
+use xsocial_core::assets::{AssetChange, FileLink, MAX_BYTES};
 use xsocial_core::refs::filled;
 
 use crate::Call;
 use crate::content::ids_problem;
 use crate::http::{self, Refusal, sentence};
 use crate::models::assets::{Change, Filter, Kind, NewAsset, Purpose, Source};
-use crate::{orgs, random};
+use crate::{orgs, random, signing};
 
 /// The longest name, in characters, as the table's CHECK allows.
 const MAX_NAME: usize = 200;
@@ -34,6 +35,68 @@ const MAX_NOTE: usize = 2000;
 
 /// The most content tags an asset has.
 const MAX_TAGS: usize = 20;
+
+/// How long a link to an asset's file opens it, in milliseconds: 12 hours, so a draft left open
+/// a working day still plays its video.
+const LINK_LIFETIME_MS: i64 = 12 * 60 * 60 * 1000;
+
+/// One org's asset, as a link to its file names it.
+struct Linked<'a> {
+    org: &'a str,
+    asset: &'a str,
+}
+
+impl Linked<'_> {
+    /// What a link signs: the asset and when the link expires, after a prefix that keeps it from
+    /// passing for anything else signed under the same key.
+    /// `("o-1", "a-1", 1767229200000)` → `"asset-file:o-1:a-1:1767229200000"`.
+    fn message(&self, expires: i64) -> String {
+        format!("asset-file:{}:{}:{expires}", self.org, self.asset)
+    }
+
+    /// A link to the file, signed with the API's `SECRETS_KEY`, expiring [`LINK_LIFETIME_MS`]
+    /// from now.
+    fn link(&self, call: &Call<'_>) -> Result<FileLink, Refusal> {
+        let expires = call.now + LINK_LIFETIME_MS;
+        let signature = signing::sign(key_of(call)?, self.message(expires).as_bytes())
+            .ok_or_else(|| Refusal::internal("a link to an asset's file could not be signed"))?;
+        let path = format!(
+            "/v1/orgs/{}/assets/{}/file?expires={expires}&signature={signature}",
+            self.org, self.asset
+        );
+        Ok(FileLink { path, expires })
+    }
+
+    /// Lets `request` read the file: by a link's `expires` and `signature`, when it has them, else
+    /// as a member of the org (orgs.rs, `enter`). A 404 for a link signed for another asset, or
+    /// tampered with; a 410 for one expired.
+    async fn admit(&self, request: &Request, call: &Call<'_>) -> Result<(), Refusal> {
+        let Some(signature) = http::query(request, "signature")? else {
+            orgs::enter(request, call, self.org).await?;
+            return Ok(());
+        };
+        let expires = http::query(request, "expires")?
+            .and_then(|expires| expires.parse::<i64>().ok())
+            .ok_or_else(Refusal::not_found)?;
+        if !signing::signed(key_of(call)?, self.message(expires).as_bytes(), &signature) {
+            return Err(Refusal::not_found());
+        }
+        if expires <= call.now {
+            return Err(Refusal::new(
+                410,
+                "This link has expired: ask for a new one.",
+            ));
+        }
+        Ok(())
+    }
+}
+
+/// The API's own key, `SECRETS_KEY`, which signs the links to assets' files; a 500 without it.
+fn key_of<'a>(call: &'a Call<'_>) -> Result<&'a str, Refusal> {
+    call.secrets_key
+        .as_deref()
+        .ok_or_else(|| Refusal::internal("SECRETS_KEY is not set"))
+}
 
 /// `POST /v1/orgs/<org>/assets?name=&purpose=&source=&sourceUrl=`: adds a file to the library,
 /// by the member: its bytes as the body, its type as `Content-Type`, its size as
@@ -146,14 +209,15 @@ pub async fn get(
 
 /// `GET /v1/orgs/<org>/assets/<id>/file`: the asset's bytes, of its type; with a `Range` of one
 /// span of bytes, only those (206), so a video plays from anywhere. Never changing, they may be
-/// kept as long as wanted. A 416 for a range past its end.
+/// kept as long as wanted. Read as a member, or through a link (`…/link`) with no session. A 416
+/// for a range past its end.
 pub async fn file(
     org: &str,
     id: &str,
     request: &mut Request,
     call: &Call<'_>,
 ) -> Result<Response, Refusal> {
-    orgs::enter(request, call, org).await?;
+    Linked { org, asset: id }.admit(request, call).await?;
     let asset = call
         .db
         .assets()
@@ -203,6 +267,27 @@ pub async fn file(
     Ok(Response::from_body(body.response_body()?)?
         .with_headers(headers)
         .with_status(status))
+}
+
+/// `GET /v1/orgs/<org>/assets/<id>/link`: an address of the asset's file needing no session, for
+/// a player that can't send one (a `<video>` streams by its `src` alone): `{ "path":
+/// "/v1/orgs/o-1/assets/a-1/file?expires=…&signature=…", "expires": 1767229200000 }`, from the
+/// API's own address, which the caller knows (the Worker may not: `wrangler dev` sees
+/// `http://localhost`, its port dropped). A 404 for no such asset.
+pub async fn link(
+    org: &str,
+    id: &str,
+    request: &mut Request,
+    call: &Call<'_>,
+) -> Result<Response, Refusal> {
+    orgs::enter(request, call, org).await?;
+    call.db
+        .assets()
+        .find(org, id)
+        .await?
+        .ok_or_else(Refusal::not_found)?;
+    let link = Linked { org, asset: id }.link(call)?;
+    Ok(http::json(200, &link)?)
 }
 
 /// `PUT /v1/orgs/<org>/assets/<id>`: renames an asset, changes what it is for, marks it shipped
