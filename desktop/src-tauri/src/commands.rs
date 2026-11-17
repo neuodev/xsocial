@@ -66,12 +66,13 @@ use crate::models::schedules::Status as ScheduleStatus;
 use crate::models::settings::{Effort, ImportanceLevels, Model};
 use crate::models::tags::Tag;
 use crate::profile::Profile;
+use crate::remote::chats::ChatSince;
 use crate::state::bulk::{Many, Proposals};
 use crate::state::references::ReferencePage;
 use crate::state::{
-    ActivityCard, Added, Analytics, AppState, BackupView, CardPage, ChatView, CheckPage, Engage,
-    Error, MessageImage, ProposalCard, ProposalPage, RunDetails, RunPage, SchedulePage, Status,
-    ToReview, Usage, Writing,
+    ActivityCard, Added, Analytics, AppState, BackupView, CardPage, ChatChanges, ChatView,
+    CheckPage, Engage, Error, MessageImage, ProposalCard, ProposalPage, RunDetails, RunPage,
+    SchedulePage, Status, ToReview, Usage, Writing,
 };
 use crate::transcript::Transcript;
 use crate::updates::Update;
@@ -174,6 +175,17 @@ pub async fn start_chat(state: State<'_, Arc<AppState>>) -> Result<Chat> {
 #[tauri::command]
 pub async fn chat(state: State<'_, Arc<AppState>>, id: String) -> Result<Option<ChatView>> {
     state.chat(&id).await
+}
+
+/// What changed in a chat since the window last read it: the messages after the last it has, and
+/// its tool calls still running as they stand now; null for a chat deleted meanwhile.
+#[tauri::command]
+pub async fn chat_changes(
+    state: State<'_, Arc<AppState>>,
+    id: String,
+    since: ChatSince,
+) -> Result<Option<ChatChanges>> {
+    state.chat_changes(&id, &since).await
 }
 
 /// Writes in a chat, with the images and files the user sent, if any, and the ideas and

@@ -163,3 +163,25 @@ export const ChatViewSchema = z.strictObject({
 });
 
 export type ChatView = z.infer<typeof ChatViewSchema>;
+
+/**
+ * What a reader of a chat already has, to read only what changed since: the id of the last
+ * message it has (null for none, which reads them all), and the ids of its tool calls still
+ * running, which a tool's end changes in place. Mirrors `ChatSince` in
+ * src-tauri/src/remote/chats.rs.
+ */
+export type ChatSince = { after: string | null; refresh: string[] };
+
+/**
+ * What changed in a chat since a reader last read it: the chat as it stands (its title), the
+ * messages after the last it had and those it asked for again, oldest first, to merge into what
+ * it has; and whether Claude is answering in it now. Mirrors `ChatChanges` in
+ * src-tauri/src/state.rs.
+ */
+export const ChatChangesSchema = z.strictObject({
+	chat: ChatSchema,
+	messages: z.array(MessageSchema),
+	answering: z.boolean(),
+});
+
+export type ChatChanges = z.infer<typeof ChatChangesSchema>;

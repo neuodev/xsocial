@@ -73,6 +73,7 @@ export const SOURCE: AgentSource = {
 	chats: async () => (await app()).chats(),
 	startChat: async () => (await app()).startChat(),
 	chat: async (chatId) => (await app()).chat(chatId),
+	chatChanges: async (chatId, since) => (await app()).chatChanges(chatId, since),
 	sendMessage: async ({ chatId, text, proposalId, attachments, mentions, images, files }) => {
 		const page = await attached(mentions);
 		return (await app()).sendMessage({

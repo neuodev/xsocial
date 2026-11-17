@@ -10,6 +10,7 @@ import {
 	api,
 	type ContentTag,
 } from "@/api";
+import type { Topic } from "@/changes";
 import { Unavailable } from "@/components/common/unavailable";
 import { AssetRow, altOf } from "@/components/content/assets/row";
 import { PinboardArt } from "@/components/content/refs/art";
@@ -25,6 +26,13 @@ import { useSettled } from "@/hooks/settled";
 
 /** How long typing must pause before the search is asked of the native side, in milliseconds. */
 const SETTLE_MS = 300;
+
+/**
+ * What the library's files change with: "assets" themselves; "content-tags", whose names each
+ * shows; "publications" and "refs", as a file put in a post or made a ref's is in use, and can't
+ * be deleted, until it is taken out of them.
+ */
+const ASSET_TOPICS: readonly Topic[] = ["assets", "content-tags", "publications", "refs"];
 
 /** The kind tabs, in their order: every kind (null), or one. */
 const KINDS: {
@@ -67,15 +75,15 @@ export function Assets() {
 	const [kind, setKind] = useRemembered<AssetKind | null>("assets-kind", KindSchema, null);
 	const [tag, setTag] = useState<string | null>(null);
 	const [previewing, setPreviewing] = useState<string | null>(null);
-	const [tags] = useCommand(api.contentTags);
+	const [tags] = useCommand(api.contentTags, "", { topics: ["content-tags"] });
 	const filter: AssetFilter = { kind, purpose: null, shipped: null, tag, search: wordsOf(search) };
-	const [loaded, more, reload] = usePages(
+	const [loadedAssets, more, reload] = usePages(
 		(from) => api.assets(filter, from),
 		`${kind}:${tag}:${search}`,
-		idOf,
+		{ id: idOf, topics: ASSET_TOPICS },
 	);
 	/** A file deleted leaves the list at once (hooks/optimistic/item.ts, the row's Delete). */
-	const [assets, itemOf] = useLeaving(loaded, idOf, reload);
+	const [assets, itemOf] = useLeaving(loadedAssets, idOf, reload);
 	const known = loadedTags(tags);
 	return (
 		<>

@@ -103,7 +103,7 @@ function Opened({ opening, onClose, onRemove }: { opening: Opening | null } & Cl
  * could not be loaded (its toast says why).
  */
 function Existing({ name, onClose, onRemove }: { name: string } & Closing) {
-	const [opened] = useCommand(() => api.skill(name), name);
+	const [opened] = useCommand(() => api.skill(name), name, { topics: ["skills"] });
 	if (opened.state === "loading") {
 		return <Skeleton className="h-96 w-full rounded-sm" label={`Loading ${name}`} />;
 	}

@@ -20,7 +20,7 @@ import { usePages } from "@/hooks/pages";
 //   NEW FROM  Jane Doe +2 · Omar Ali +1
 //   [Show all 252 checks]
 export function RunReport({ runId, leads }: { runId: RunId; leads: Loaded<Lead[]> }) {
-	const [details] = useCommand(() => api.runDetails(runId), runId);
+	const [details] = useCommand(() => api.runDetails(runId), runId, { topics: ["runs"] });
 	if (details.state === "loading") return <Skeleton className="h-24" label="Loading the run" />;
 	if (details.state === "failed") return <Unavailable what="this run" />;
 	if (details.data === null) return <Unavailable what="this run" />;
@@ -154,7 +154,7 @@ function Checks({ runId, leads }: { runId: RunId; leads: Loaded<Lead[]> }) {
 			return { items: page.scrapes, next: page.next, total: null };
 		},
 		runId,
-		(scrape) => scrape.id,
+		{ id: (scrape) => scrape.id, topics: ["runs"] },
 	);
 	if (checks.state === "loading") return <ChecksSkeleton />;
 	if (checks.state === "failed") return <Unavailable what="this run's checks" />;

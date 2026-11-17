@@ -343,7 +343,9 @@ export function ProjectPicker({
 	onChange: (projectId: ProjectId | null) => void;
 	look?: PropertyLook;
 }) {
-	const [projects] = useCommand(() => api.projects([], null), "projects");
+	const [projects] = useCommand(() => api.projects([], null), "projects", {
+		topics: ["projects"],
+	});
 	const listed = projects.state === "ready" ? projects.data.items : [];
 	const project = briefOf(listed, projectId, known);
 
@@ -472,7 +474,9 @@ export function IdeasPicker({
 	onChange: (ideaIds: IdeaId[]) => void;
 	look?: PropertyLook;
 }) {
-	const [ideas] = useCommand(() => api.ideas(EVERY_IDEA, null), "ideas-to-link");
+	const [ideas] = useCommand(() => api.ideas(EVERY_IDEA, null), "ideas-to-link", {
+		topics: ["ideas"],
+	});
 	const listed = ideas.state === "ready" ? ideas.data.items : [];
 	const icon = <Lightbulb className="size-3.5" aria-hidden="true" />;
 	const unlisted = has.filter((idea) => !listed.some((each) => each.id === idea.id));
@@ -538,8 +542,10 @@ export function ParentPicker({
 	onChange: (parentId: IssueId | null) => void;
 	look?: PropertyLook;
 }) {
-	const [open] = useCommand(() => api.issues(OPEN_ISSUES, null), "open-issues");
-	const candidates = open.state === "ready" ? open.data.items : [];
+	const [openIssues] = useCommand(() => api.issues(OPEN_ISSUES, null), "open-issues", {
+		topics: ["issues"],
+	});
+	const candidates = openIssues.state === "ready" ? openIssues.data.items : [];
 	const others = candidates.filter((each) => each.id !== issue.id);
 
 	/** The issue picked by its menu value, its id; none for "No parent issue". */

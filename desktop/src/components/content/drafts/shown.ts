@@ -7,11 +7,12 @@ import { type Loaded, useCommand } from "@/hooks/command";
 // waiting to go in (a new one's), each read from the library; those still loading, or gone from
 // it, left out.
 export function useShown(draft: Draft): Shown[] {
-	const [waiting] = useCommand(
+	const [waitingAssets] = useCommand(
 		() => Promise.all(draft.waiting.map((id) => api.asset(id))),
 		draft.waiting.join(","),
+		{ topics: ["assets"] },
 	);
-	return [...savedOf(draft), ...waitingOf(waiting)];
+	return [...savedOf(draft), ...waitingOf(waitingAssets)];
 }
 
 function savedOf(draft: Draft): Shown[] {

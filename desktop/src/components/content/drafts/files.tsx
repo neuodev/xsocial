@@ -103,7 +103,7 @@ function kindName(kind: Medium["kind"]): string {
 // A file of the library waiting to go in, read from it; a row of its shape while it loads, and
 // what it was once it is gone from the library.
 function WaitingFile({ assetId, onRemove }: { assetId: AssetId; onRemove: () => void }) {
-	const [asset] = useCommand(() => api.asset(assetId), assetId);
+	const [asset] = useCommand(() => api.asset(assetId), assetId, { topics: ["assets"] });
 	if (asset.state === "loading") return <RowSkeleton />;
 	if (asset.state === "failed" || asset.data === null) {
 		return (

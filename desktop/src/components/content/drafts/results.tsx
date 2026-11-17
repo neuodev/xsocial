@@ -19,7 +19,10 @@ import { useCommand } from "@/hooks/command";
 //
 //   👁 1.2K   ♡ 78   💬 3
 export function RowFigures({ id }: { id: string }) {
-	const [metrics] = useCommand(() => api.publicationMetrics(id), id, { quiet: true });
+	const [metrics] = useCommand(() => api.publicationMetrics(id), id, {
+		topics: ["publications"],
+		quiet: true,
+	});
 	if (metrics.state === "loading") {
 		return <Skeleton className="h-3.5 w-28 shrink-0" label="Loading how it did" />;
 	}
@@ -56,7 +59,10 @@ function Figure({ value, named, icon }: { value: number | null; named: string; i
 //   (JM) janemock  X                               ↗
 //        Publora reports no figures for X
 export function ChannelResults({ id, channels }: { id: string; channels: Channel[] }) {
-	const [metrics] = useCommand(() => api.publicationMetrics(id), id, { quiet: true });
+	const [metrics] = useCommand(() => api.publicationMetrics(id), id, {
+		topics: ["publications"],
+		quiet: true,
+	});
 	if (metrics.state === "loading") return <ResultsSkeleton />;
 	if (metrics.state === "failed") return <Unavailable what="its figures" />;
 	return (

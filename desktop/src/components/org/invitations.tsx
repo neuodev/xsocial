@@ -33,8 +33,10 @@ import { toast } from "@/toasts";
  * again if the app refused.
  */
 export function Invitations({ org }: { org: Org }) {
-	const [loaded, reload] = useCommand(() => api.orgInvitations(org.id), org.id);
-	const [invitations, hide] = useOptimistic(loaded, withoutInvitation);
+	const [loadedInvitations, reload] = useCommand(() => api.orgInvitations(org.id), org.id, {
+		topics: ["members"],
+	});
+	const [invitations, hide] = useOptimistic(loadedInvitations, withoutInvitation);
 
 	/**
 	 * Takes the invitation `id` off the list at once, takes it back, then holds that until the

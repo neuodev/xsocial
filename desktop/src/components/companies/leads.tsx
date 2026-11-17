@@ -27,11 +27,10 @@ export function CompanyLeads({
 	/** Opens a lead's profile. */
 	onOpen: (leadId: LeadId) => void;
 }) {
-	const [leads, more, reload] = usePages(
-		(from) => api.companyLeads(companyId, from),
-		companyId,
-		(lead) => lead.id,
-	);
+	const [leads, more, reload] = usePages((from) => api.companyLeads(companyId, from), companyId, {
+		id: (lead) => lead.id,
+		topics: ["companies", "leads"],
+	});
 	/** The leads unlinked in this visit, hidden at once, until the reload lists them no more. */
 	const [unlinked, hide] = useOptimistic<LeadId[], LeadId>([], (now, id) => [...now, id]);
 

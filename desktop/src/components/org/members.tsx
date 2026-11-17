@@ -43,7 +43,9 @@ export function roleOf(value: string): OrgRole | null {
  *   └──────────────────────────────────────────────────────────┘
  */
 export function Members({ org, userId }: { org: Org; userId: string }) {
-	const [members, reload] = useCommand(() => api.orgMembers(org.id), org.id);
+	const [members, reload] = useCommand(() => api.orgMembers(org.id), org.id, {
+		topics: ["members"],
+	});
 	return (
 		<Group title="Members" help="Who works in the org, and what each may do.">
 			<Block>

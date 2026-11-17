@@ -101,7 +101,7 @@ function taskOf(tasks: readonly Task[], picked: string, shown: Task): Task {
 }
 
 function BriefBody({ task }: { task: Task }) {
-	const [brief] = useCommand(() => api.brief(task), task);
+	const [brief] = useCommand(() => api.brief(task), task, { topics: ["strategy"] });
 	if (brief.state === "loading") return <BriefLoading />;
 	if (brief.state === "failed") return <Unavailable what="the brief" />;
 	return <BriefShown brief={brief.data} />;

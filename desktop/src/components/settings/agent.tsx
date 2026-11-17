@@ -46,7 +46,7 @@ export function ClaudeCode({
 	status: Loaded<Status>;
 	onChanged: () => Promise<void>;
 }) {
-	const [setup, check] = useCommand(api.claudeCode);
+	const [setup, check] = useCommand(api.claudeCode, "", { topics: [] });
 	const [preview, setPreview] = useState<PreviewCase>("real");
 	return (
 		<Group

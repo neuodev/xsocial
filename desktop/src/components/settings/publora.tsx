@@ -99,9 +99,11 @@ type ChangeKeys = (
 /** The page, for the org `org` and the signed-in user `userId`. */
 function OrgPublora({ org, userId }: { org: Org; userId: UserId }) {
 	const [platform, setPlatform] = useState<Platform | null>(null);
-	const [loadedKeys, reloadKeys] = useCommand(api.publoraKeys);
-	const [accounts, reloadAccounts] = useCommand(() => api.publoraAccounts({}));
-	const [members] = useCommand(() => api.orgMembers(org.id), org.id);
+	const [loadedKeys, reloadKeys] = useCommand(api.publoraKeys, "", { topics: ["settings"] });
+	const [accounts, reloadAccounts] = useCommand(() => api.publoraAccounts({}), "", {
+		topics: ["settings"],
+	});
+	const [members] = useCommand(() => api.orgMembers(org.id), org.id, { topics: ["members"] });
 	const [keys, showKeyChange] = useOptimistic(loadedKeys, withKeyChange);
 	const isAdmin = org.role === "admin";
 

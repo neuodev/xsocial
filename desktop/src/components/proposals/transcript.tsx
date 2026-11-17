@@ -45,7 +45,9 @@ export function Transcript({ proposalId, size }: { proposalId: ProposalId; size:
 
 // The transcript, read when the dialog opens.
 function Body({ proposalId }: { proposalId: ProposalId }) {
-	const [transcript] = useCommand(() => api.proposalTranscript(proposalId), proposalId);
+	const [transcript] = useCommand(() => api.proposalTranscript(proposalId), proposalId, {
+		topics: ["proposals"],
+	});
 	if (transcript.state === "loading") return <BodySkeleton />;
 	if (transcript.state === "failed") return <Unavailable what="the transcript" />;
 	if (transcript.data === null) {

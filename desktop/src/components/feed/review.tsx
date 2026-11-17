@@ -9,6 +9,7 @@ import {
 	type Proposal,
 	type Schedule,
 } from "@/api";
+import type { Topic } from "@/changes";
 import { Unavailable } from "@/components/common/unavailable";
 import { CoffeeArt } from "@/components/content/art";
 import { ActivityBody } from "@/components/feed/activity";
@@ -23,6 +24,27 @@ import { QueuedLine, ScheduleLine } from "@/components/schedules/line";
 import { type Item, ItemContext, partOf, useItem, useLeaving } from "@/hooks/optimistic/item";
 import { QueueContext, type Queued, useQueued } from "@/hooks/optimistic/queued";
 import { usePages } from "@/hooks/pages";
+
+/**
+ * What a page of activity cards (`ActivityCard`: To review's, its shelves', a lead's timeline)
+ * holds, as topics: each activity, settled, snoozed or archived, its importance and tags
+ * ("activities"; "tags" for a tag renamed), found or counted again by a run ("runs"); its lead
+ * archived or given to another member, which says "activities" too; its proposal, whose writing
+ * brings it into To review ("proposals"); what is scheduled for it ("schedules"); and what was
+ * done on it on LinkedIn ("engagements"), with the responses ("activities").
+ *
+ * Not "leads", though a card shows its lead's name and picture: those change with a run's
+ * look-up ("runs") or, rarely, by hand, while every tag the agent puts on a lead says "leads",
+ * and tagging 40 leads reloaded To review 40 times.
+ */
+export const ACTIVITY_CARD_TOPICS: readonly Topic[] = [
+	"tags",
+	"activities",
+	"proposals",
+	"schedules",
+	"engagements",
+	"runs",
+];
 
 /**
  * To review, as Linear's Inbox (inbox.tsx): the leads' activities Xsocial has written its
@@ -41,7 +63,7 @@ export function Review({ importance }: { importance: Importance | null }) {
 			return { items: page.activities, next: page.next, total: null };
 		},
 		`review:${importance}`,
-		idOf,
+		{ id: idOf, topics: ACTIVITY_CARD_TOPICS },
 	);
 
 	/** What leaves To review (settled, snoozed, archived) leaves it at once (hooks/optimistic/item.ts). */
@@ -128,7 +150,7 @@ function Shelved({
 			return { items: page.activities, next: page.next, total: null };
 		},
 		shelf,
-		idOf,
+		{ id: idOf, topics: ACTIVITY_CARD_TOPICS },
 	);
 
 	/** What leaves the shelf (woken, unarchived, deleted) leaves it at once (hooks/optimistic/item.ts). */

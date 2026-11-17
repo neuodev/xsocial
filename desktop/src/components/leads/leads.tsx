@@ -38,6 +38,7 @@ import {
 	type Tier,
 	toastFailure,
 } from "@/api";
+import type { Topic } from "@/changes";
 import { Unavailable } from "@/components/common/unavailable";
 import { BarActions } from "@/components/frame";
 import { AddLeads } from "@/components/leads/add";
@@ -78,6 +79,16 @@ const PAGE = 50;
 // How long typing must pause before the search is asked of the native side.
 const SETTLE_MS = 300;
 
+/**
+ * What the leads listed and counted by tier and band hold, as topics: the leads themselves, their
+ * owners and tags ("leads"); and the order a run checks them in, which their tiers and bands
+ * follow: the tags' ranks ("tags"), when each was last checked and what it posted ("runs"), and
+ * how important its posts were judged, as their proposals were written or by hand ("proposals",
+ * "activities"). Their companies, and what is scheduled or done on their posts, show nowhere on
+ * the list.
+ */
+const LEAD_LIST_TOPICS: readonly Topic[] = ["leads", "tags", "runs", "proposals", "activities"];
+
 // Leads, the module's own page, as a Linear list view: in the bar, the find (on ⌘F), the filter
 // button (F), holding the status (a tier, or Archived), the band of importance within Active
 // and Quiet and the assignee (`leadFilters`), and Add leads; under it, while any filter is
@@ -105,7 +116,9 @@ const SETTLE_MS = 300;
 //
 // `org` is null while the server is out of reach and the org unknown: no owners show then.
 export function Leads({ org }: { org: Org | null }) {
-	const [members] = useCommand(() => membersOf(org), org === null ? "" : org.id);
+	const [members] = useCommand(() => membersOf(org), org === null ? "" : org.id, {
+		topics: ["members"],
+	});
 	const team: Team = { org, members };
 	const [text, setText] = useState("");
 	const [tab, setTab] = useRemembered("leads", TabSchema, ALL);
@@ -127,15 +140,18 @@ export function Leads({ org }: { org: Org | null }) {
 			return { items: page.leads, next: page.next, total: page.total };
 		},
 		key,
-		(lead) => lead.id,
+		{ id: (lead) => lead.id, topics: LEAD_LIST_TOPICS },
 	);
 	const [counts] = useCommand(
 		() => api.countLeads({ search, owner }),
 		JSON.stringify({ search, owner }),
+		{ topics: LEAD_LIST_TOPICS },
 	);
-	const [stored] = useCommand(() => archivedTotal(search), search);
+	const [stored] = useCommand(() => archivedTotal(search), search, { topics: ["leads"] });
 	// The leads matching the search, no filter applied: what the filters hide is counted from it.
-	const [everyone] = useCommand(() => api.countLeads({ search, owner: null }), search);
+	const [everyone] = useCommand(() => api.countLeads({ search, owner: null }), search, {
+		topics: LEAD_LIST_TOPICS,
+	});
 	const { scroller } = useFrame();
 
 	// A profile opens at its top; the list comes back where it was left. The screen scrolls in

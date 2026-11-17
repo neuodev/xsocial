@@ -18,6 +18,7 @@ import {
 	sendingFiles,
 	sentFileOf,
 } from "@/agent/files";
+import { useOpenedChat } from "@/agent/opened";
 import { type Block, blocksOf, quoteSource } from "@/agent/quote";
 import { attachmentsOf, mentionsOf, type Part, partsOf, type Reference } from "@/agent/reference";
 import {
@@ -25,7 +26,6 @@ import {
 	type AttachmentRef,
 	type Loaded,
 	toastFailure,
-	useLoad,
 	useSource,
 } from "@/agent/source";
 import { ToolCall } from "@/agent/tool";
@@ -353,8 +353,8 @@ function ExampleCard({ example, onPick }: { example: Example; onPick: (text: str
 	);
 }
 
-// A chat already started, read again whenever the source says something changed (Claude's answer
-// arriving, or a tool it used changing something).
+// A chat already started, as the agent reads it (opened.ts, `useOpenChat`): whole as it opens,
+// then only what changed as Claude's answer arrives and each tool it calls starts and ends.
 function Existing({
 	chatId,
 	draft,
@@ -365,7 +365,7 @@ function Existing({
 	layout: AgentLayout;
 }) {
 	const source = useSource();
-	const view = useLoad(() => source.chat(chatId), chatId);
+	const view = useOpenedChat();
 	// The message on its way, shown at once as sent (`Pending`) until the chat is read back with
 	// it: its text, and how many messages the chat had when it went. Refused, it goes.
 	const [pending, setPending] = useState<Outgoing | null>(null);

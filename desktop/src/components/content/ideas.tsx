@@ -79,8 +79,11 @@ const DRAG_DISTANCE = 8;
  * the app refused (board.ts, `regrouped`).
  */
 export function Ideas() {
-	const [loaded, reloadGroups] = useCommand(api.ideaGroups);
-	const [groups, showChange] = useOptimistic<Loaded<IdeaGroup[]>, GroupChange>(loaded, regroup);
+	const [savedGroups, reloadGroups] = useCommand(api.ideaGroups, "", { topics: ["ideas"] });
+	const [groups, showChange] = useOptimistic<Loaded<IdeaGroup[]>, GroupChange>(
+		savedGroups,
+		regroup,
+	);
 
 	/** Each change to the groups: shown at once, asked of the app, held until they load again. */
 	function changeGroups(change: GroupChange, act: () => Promise<unknown>) {
@@ -97,7 +100,7 @@ export function Ideas() {
 			),
 		remove: (id) => changeGroups({ kind: "removed", id }, () => api.removeIdeaGroup(id)),
 	};
-	const [tags] = useCommand(api.contentTags);
+	const [tags] = useCommand(api.contentTags, "", { topics: ["content-tags"] });
 
 	/** The search as typed, and the words asked for once typing pauses. */
 	const [typed, setTyped] = useState("");

@@ -1,12 +1,14 @@
+import type { ChatView } from "@xsocial/common";
 import { History, SquarePen } from "lucide-react";
 import { type ComponentType, type KeyboardEvent, type ReactNode, useState } from "react";
 
 import { Chats } from "@/agent/chats";
 import { Conversation } from "@/agent/conversation";
 import { AgentIcon } from "@/agent/icon";
+import { OpenChatContext, useOpenChat } from "@/agent/opened";
 import { ChatPicker } from "@/agent/picker";
 import { isMac, isShortcut, keysOf } from "@/agent/shortcut";
-import { type AgentSource, SourceProvider, useLoad, useSource } from "@/agent/source";
+import { type AgentSource, type Loaded, SourceProvider, useSource } from "@/agent/source";
 import { IconButton } from "@/button";
 
 // Whether this computer is a Mac, for ⌘N (Ctrl+N elsewhere) and the keys New chat's tooltip shows.
@@ -94,7 +96,9 @@ function Shell({
 	Bar: ComponentType<AgentBarProps>;
 }) {
 	const [listing, setListing] = useState(false);
-	const title = useTitle(view.chatId);
+	// The chat open, read once here for the header's title and the conversation (opened.ts).
+	const opened = useOpenChat(view.chatId);
+	const title = titleOf(opened);
 
 	function open(chatId: string | null) {
 		setListing(false);
@@ -121,15 +125,17 @@ function Shell({
 					</>
 				}
 			/>
-			<Body
-				listing={listing}
-				view={view}
-				layout={layout}
-				onOpen={open}
-				// The draft and what it was about (a proposal, an idea, a post) belonged to the first
-				// message, now sent: the chat it started opens with an empty box.
-				onStarted={(chatId) => onChange({ ...view, chatId, draft: "", proposalId: null })}
-			/>
+			<OpenChatContext.Provider value={opened}>
+				<Body
+					listing={listing}
+					view={view}
+					layout={layout}
+					onOpen={open}
+					// The draft and what it was about (a proposal, an idea, a post) belonged to the first
+					// message, now sent: the chat it started opens with an empty box.
+					onStarted={(chatId) => onChange({ ...view, chatId, draft: "", proposalId: null })}
+				/>
+			</OpenChatContext.Provider>
 		</NewChatKey>
 	);
 }
@@ -153,16 +159,13 @@ function NewChatKey({ onNew, children }: { onNew: () => void; children: ReactNod
 	);
 }
 
-// The open chat's title (the start of its first message) once it loads; null for a new chat, or
-// one without a title yet.
-function useTitle(chatId: string | null): string | null {
-	const source = useSource();
-	const chat = useLoad(
-		() => (chatId === null ? Promise.resolve(null) : source.chat(chatId)),
-		chatId ?? "",
-	);
-	if (chat.state !== "ready" || chat.data === null) return null;
-	return chat.data.chat.title;
+/**
+ * The open chat's title (the start of its first message) once it loads; null for a new chat, or
+ * one without a title yet.
+ */
+function titleOf(opened: Loaded<ChatView | null>): string | null {
+	if (opened.state !== "ready" || opened.data === null) return null;
+	return opened.data.chat.title;
 }
 
 // The app's own buttons on the chat open (the source's `ChatActions`); none on a new chat, which

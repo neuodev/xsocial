@@ -213,7 +213,7 @@ function Identity({ status, userId, onChanged }: Saving & { userId: UserId | nul
 		save: saveIdentity,
 		reload: onChanged,
 	});
-	const [linkedinAccounts] = useCommand(listLinkedinAccounts);
+	const [linkedinAccounts] = useCommand(listLinkedinAccounts, "", { topics: ["settings"] });
 	if (linkedinAccounts.state === "loading") {
 		return <Skeleton className="h-12 w-full" label="Loading the org's LinkedIn accounts" />;
 	}

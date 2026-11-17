@@ -11,6 +11,7 @@ import {
 	IssueSchema,
 	toastFailure,
 } from "@/api";
+import type { Topic } from "@/changes";
 import { issueTalk, Thread } from "@/components/comments/thread";
 import { eventsOf } from "@/components/comments/timeline";
 import { LiveLine } from "@/components/common/line";
@@ -46,6 +47,13 @@ import { useFresh } from "@/live/fresh";
 import { useLive } from "@/live/item";
 import { fillText, type LiveText, PAGE, TITLE, useLiveText } from "@/live/text";
 import { request } from "@/showing";
+
+/**
+ * What an issue, and each of its sub-issues, holds: itself ("issues", also said as an idea it
+ * carries out changes, which renames the ideas it names), its labels' names ("issue-labels": a
+ * label renamed) and its project's name and status ("projects": the project edited).
+ */
+const ISSUE_TOPICS: readonly Topic[] = ["issues", "issue-labels", "projects"];
 
 // An issue's own page, Linear's, in the list's place: on the left, what it is (the issue it is a
 // step of, its title and description, edited where they show), its sub-issues as rows of the
@@ -90,7 +98,7 @@ export function IssuePage({
 	// Back to the list it was opened from.
 	onBack: () => void;
 }) {
-	const [issue] = useCommand(() => api.issue(id), id);
+	const [issue] = useCommand(() => api.issue(id), id, { topics: ISSUE_TOPICS });
 	// The pull request opened from its PRs field, on its own page in the issue's place.
 	const [pull, setPull] = useState<Line | null>(null);
 	useDetail(nameOf(issue), onBack);
@@ -473,7 +481,7 @@ function StepList({
 	const [steps, more] = usePages(
 		(from) => api.issues(stepsOf(issue.id), from),
 		`steps:${issue.id}`,
-		(step) => step.id,
+		{ id: (step) => step.id, topics: ISSUE_TOPICS },
 	);
 	return (
 		<section aria-label="Sub-issues" className="flex flex-col">

@@ -103,11 +103,11 @@ function Versions<T>({
 	onDelete: ((id: string) => Promise<unknown>) | null;
 	onClose: () => void;
 }) {
-	const [pages, more] = usePages(load, listKey, idOf);
+	const [versionPages, more] = usePages(load, listKey, { id: idOf, topics: ["strategy"] });
 	const { gone, deleteAtOnce } = useDeleting(onDelete);
-	if (pages.state === "loading") return <VersionsLoading />;
-	if (pages.state === "failed") return <Unavailable what="the history" />;
-	if (pages.data.items.length === 0) {
+	if (versionPages.state === "loading") return <VersionsLoading />;
+	if (versionPages.state === "failed") return <Unavailable what="the history" />;
+	if (versionPages.data.items.length === 0) {
 		return (
 			<EmptyState
 				art={<SnapshotsArt />}
@@ -118,7 +118,7 @@ function Versions<T>({
 	}
 	return (
 		<VersionList
-			pages={pages.data}
+			pages={versionPages.data}
 			gone={gone}
 			more={more}
 			nameOf={nameOf}

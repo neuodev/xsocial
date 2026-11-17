@@ -1,9 +1,9 @@
 import { listen } from "@tauri-apps/api/event";
 import { safe } from "@xsocial/common";
 import { coalesced, onRetry, useLatest } from "@xsocial/ui";
-import { useContext, useEffect, useMemo, useState } from "react";
+import { useEffect, useMemo, useState } from "react";
 
-import { skipped, type Topic, UnshownContext } from "@/changes";
+import { concerns, type Topic } from "@/changes";
 import { toast } from "@/toasts";
 
 // What the native side emits whenever a lead, a run or the feed changes (src-tauri/src/lib.rs).
@@ -16,57 +16,54 @@ export type Loaded<T> =
 
 const LOADING = { state: "loading" } as const;
 
-// Loads a command's answer, and loads it again whenever the native side says something changed
-// (a run started, or finished a scrape) or `reload` is called (after the window changed
-// something itself). `reload` settles once a load started after it is done, so an optimistic
-// action (AGENTS.md, React) awaits it to hold its change on screen until the truth replaces it. Never twice at once: what is said while it loads brings one load more after
-// it, not one each (`coalesced`). The app can say "changed" every second or two, and a load for
-// each piled up to 130 requests at once, every one of them, the account's included, waiting 20
-// seconds and more.
-//
-// `key` names the command's inputs: `useCommand(() => api.scrapes(runId), runId)`. A new key
-// loads afresh and shows loading meanwhile, rather than the previous key's answer, so switching
-// the feed's filter never flashes the old filter's activities.
-//
-// A change only about topics it doesn't show leaves it alone (changes.ts, `skipped`): `unshown`,
-// for a loader outside any screen (the status, in app.tsx), else its screen's (`UnshownContext`).
-// The Ideas screen doesn't reload as the agent writes in a chat, nor as the extension records a
-// lead's activity.
-//
-// `quiet` is for an answer from Xsocial's server (the account), which reloads with every change
-// and may be out of reach for a while: a failure then raises no toast, and keeps what was loaded
-// before, if anything was, rather than showing it missing.
-//
-// | quiet | before    | reload fails with "offline" | shows                         |
-// | ----- | --------- | --------------------------- | ----------------------------- |
-// | no    | anything  | toast "offline"             | failed                        |
-// | yes   | loading   | no toast                    | failed                        |
-// | yes   | ready (A) | no toast                    | ready (A)                     |
-//
-// `cache` (one per kind of answer, `cacheOf`) keeps each key's last answer across visits: a
-// screen opened again shows it at once, ready, while it loads anew behind it, then the new one.
-// The third value says such a load is under way, for the screen to show a spinner in its bar
-// (AGENTS.md, React): a PR's page opened again shows its files at once, not a skeleton.
-//
-//   const [files, reload, refreshing] = useCommand(load, id, { cache: FILES });
+/**
+ * Loads a command's answer, and loads it again whenever the native side says something it shows
+ * changed, or `reload` is called (after the window changed something itself). `reload` settles
+ * once a load started after it is done, so an optimistic action (AGENTS.md, React) awaits it to
+ * hold its change on screen until the truth replaces it. Never twice at once: what is said while
+ * it loads brings one load more after it, not one each (`coalesced`).
+ *
+ * `key` names the command's inputs: `useCommand(() => api.scrapes(runId), runId, …)`, "" for
+ * none. A new key loads afresh and shows loading meanwhile, rather than the previous key's
+ * answer, so switching the feed's filter never flashes the old filter's activities.
+ *
+ * It reloads only for a change about a topic it shows (`topics`, changes.ts's `concerns`), or
+ * "everything": each loader names every topic its answer holds, so the Ideas page doesn't reload
+ * as the agent tags leads, nor the account with each message of a chat. One missing leaves the
+ * screen stale until a change it hears; one too many only costs a load.
+ *
+ *   useCommand(() => api.lead(id), id, { topics: ["leads", "tags", "companies"] });
+ *
+ * `quiet` is for an answer from Xsocial's server (the account), which may be out of reach for a
+ * while: a failure then raises no toast, and keeps what was loaded before, if anything was,
+ * rather than showing it missing.
+ *
+ * | quiet | before    | reload fails with "offline" | shows     |
+ * | ----- | --------- | --------------------------- | --------- |
+ * | no    | anything  | toast "offline"             | failed    |
+ * | yes   | loading   | no toast                    | failed    |
+ * | yes   | ready (A) | no toast                    | ready (A) |
+ *
+ * `cache` (one per kind of answer, `cacheOf`) keeps each key's last answer across visits: a
+ * screen opened again shows it at once, ready, while it loads anew behind it, then the new one.
+ * The third value says such a load is under way, for the screen to show a spinner in its bar
+ * (AGENTS.md, React): a PR's page opened again shows its files at once, not a skeleton.
+ *
+ *   const [files, reload, refreshing] = useCommand(load, id, { topics: ["diffs"], cache: FILES });
+ */
 export function useCommand<T>(
 	load: () => Promise<T>,
-	key = "",
-	{
-		quiet = false,
-		unshown,
-		cache,
-	}: { quiet?: boolean; unshown?: readonly Topic[]; cache?: Cache<T> } = {},
+	key: string,
+	{ topics, quiet = false, cache }: CommandOptions<T>,
 ): [Loaded<T>, () => Promise<void>, boolean] {
 	const [answer, setAnswer] = useState<{ key: string; loaded: Loaded<T> } | null>(null);
 
-	// The latest `load`, so `reload` can stay the same function across renders; and the topics to
-	// leave alone, read when a change comes, so a new screen's list needs no listener anew.
+	// The latest `load`, so `reload` can stay the same function across renders; and the topics it
+	// shows, read when a change comes, so a new list of them needs no listener anew.
 	const latest = useLatest(load);
-	const screen = useContext(UnshownContext);
-	const ignored = useLatest(unshown ?? screen);
+	const shownTopics = useLatest(topics);
 	// The key shown now, for a load to know whether its key still is once it answers.
-	const shown = useLatest(key);
+	const shownKey = useLatest(key);
 
 	// A failure is raised as a toast, where its message can be read in full; the screen itself only
 	// shows that its content is missing.
@@ -78,7 +75,7 @@ export function useCommand<T>(
 		() =>
 			coalesced(async () => {
 				const result = await safe(() => latest.current());
-				if (shown.current !== key) return;
+				if (shownKey.current !== key) return;
 				const error = result.error();
 				if (error && quiet) return setAnswer((before) => kept(before, key, error.message));
 				if (error) {
@@ -89,7 +86,7 @@ export function useCommand<T>(
 				cache?.set(key, data);
 				setAnswer({ key, loaded: { state: "ready", data } });
 			}),
-		[key, latest, shown, quiet, cache],
+		[key, latest, shownKey, quiet, cache],
 	);
 
 	// The key's answer from an earlier visit, as one ready to show: made once per answer kept, so
@@ -109,7 +106,7 @@ export function useCommand<T>(
 	useEffect(() => {
 		reload();
 		const unlisten = listen(CHANGED, (event) => {
-			if (!skipped(event.payload, ignored.current)) reload();
+			if (concerns(event.payload, shownTopics.current)) reload();
 		});
 		const stopRetry = onRetry(() => {
 			if (!failed.current) return;
@@ -120,7 +117,7 @@ export function useCommand<T>(
 			unlisten.then((stop) => stop());
 			stopRetry();
 		};
-	}, [reload, ignored, failed]);
+	}, [reload, shownTopics, failed]);
 
 	// This visit's answer once loaded; until then, an earlier visit's while this one loads behind
 	// it (refreshing), or loading.
@@ -128,6 +125,19 @@ export function useCommand<T>(
 	if (cached !== null) return [cached, reload, true];
 	return [LOADING, reload, false];
 }
+
+/** What a loader shows and how it loads (`useCommand`'s third argument). */
+export type CommandOptions<T> = {
+	/** Every topic its answer holds: it reloads on a change about one of them, or "everything". */
+	topics: readonly Topic[];
+	/**
+	 * For an answer from Xsocial's server that may be out of reach for a while (the account): a
+	 * failure then raises no toast, and keeps what was loaded before.
+	 */
+	quiet?: boolean;
+	/** Keeps each key's last answer across visits, shown at once while it loads anew. */
+	cache?: Cache<T>;
+};
 
 // The most answers a cache keeps, the oldest dropped past it: a few dozen pages, each a few
 // hundred KB at most (a large PR's files), so a long session never grows without end.

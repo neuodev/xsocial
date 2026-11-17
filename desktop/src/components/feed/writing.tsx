@@ -2,12 +2,22 @@ import type { ProposalCard, ProposalStatus } from "@xsocial/common";
 import { EmptyState, More, Skeleton } from "@xsocial/ui";
 
 import { api } from "@/api";
+import type { Topic } from "@/changes";
 import { Unavailable } from "@/components/common/unavailable";
 import { CoffeeArt } from "@/components/content/art";
 import { Proposal } from "@/components/proposals/proposal";
 import type { Loaded } from "@/hooks/command";
 import { type Item, ItemContext, useLeaving } from "@/hooks/optimistic/item";
 import { type Pages, usePages } from "@/hooks/pages";
+
+/**
+ * What a page of proposals being written or failed (`ProposalCard`) holds, as topics: each
+ * proposal, written, failed, retried or cancelled ("proposals"), made for the activities a run
+ * found ("runs"); and the activity it answers, settled ("activities"). Its lead given to another
+ * member says "proposals" too. Not "leads" (its name and picture change with a run's look-up, or
+ * rarely by hand), which every tag the agent puts on a lead says.
+ */
+const PROPOSAL_CARD_TOPICS: readonly Topic[] = ["proposals", "runs", "activities"];
 
 /**
  * Writing: the activities Xsocial is writing its suggestion for, each with the skeleton of what is
@@ -72,7 +82,7 @@ function useProposals(
 			return { items: page.proposals, next: page.next, total: null };
 		},
 		status,
-		idOf,
+		{ id: idOf, topics: PROPOSAL_CARD_TOPICS },
 	);
 }
 

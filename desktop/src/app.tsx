@@ -13,13 +13,7 @@ import {
 import { useCallback, useState } from "react";
 
 import { type AccountStanding, api, type Status } from "@/api";
-import {
-	ALL_BUT_EVERYTHING,
-	CONTENT_TOPICS,
-	LEAD_TOPICS,
-	type Topic,
-	UnshownContext,
-} from "@/changes";
+import { ACCOUNT_TOPICS, type Topic } from "@/changes";
 import { BackUpFirst } from "@/components/account/backup";
 import { CouldNotOpen, Opening, OrgFirst, SignInFirst } from "@/components/account/door";
 import { AgentScreen } from "@/components/agent/screen";
@@ -64,11 +58,17 @@ import { type Loaded, useCommand } from "@/hooks/command";
 import { useRemembered } from "@/hooks/remembered";
 import { ShowingContext, type Shown, useShowRequests, whereShown } from "@/showing";
 
-// The window: the app itself once the user may use it, or what they must do first (`Door`), with
-// the toasts over either. The account loads quietly, and again with every change: signing in or
-// out, or a session ending elsewhere, switches the window at once.
+/**
+ * The window: the app itself once the user may use it, or what they must do first (`Door`), with
+ * the toasts over either. The account loads quietly, and again as the org's members or settings
+ * change, or "everything" does: signing in or out, or a session ending elsewhere, switches the
+ * window at once.
+ */
 export function App() {
-	const [account, reloadAccount] = useCommand(api.account, "", { quiet: true });
+	const [account, reloadAccount] = useCommand(api.account, "", {
+		topics: ACCOUNT_TOPICS,
+		quiet: true,
+	});
 	return (
 		<>
 			<Door account={account} onRetry={reloadAccount} />
@@ -114,8 +114,9 @@ function BackedUp({
 	account: AccountStanding;
 	onAccountRetry: () => Promise<void>;
 }) {
-	// Whether the backup is needed changes only with who is signed in, which says "everything".
-	const [backup, reloadBackup] = useCommand(api.backup, "", { unshown: ALL_BUT_EVERYTHING });
+	// Whether the backup is needed changes only with who is signed in, which says "everything",
+	// which every loader hears: it shows no topic of its own.
+	const [backup, reloadBackup] = useCommand(api.backup, "", { topics: [] });
 	if (backup.state === "loading") return <Opening />;
 	if (backup.state === "failed")
 		return <CouldNotOpen error={backup.error} onRetry={reloadBackup} />;
@@ -150,7 +151,7 @@ function Workspace({
 	const [tab, setTab] = useRemembered("screen", ScreenSchema, "leads");
 	const [pages, setPages] = useRemembered("pages", PagesSchema, FIRST_PAGES);
 	const [views, setViews] = useRemembered("views", ViewsSchema, FIRST_VIEWS);
-	const [status, reloadStatus] = useCommand(api.status, "", { unshown: NOT_IN_STATUS });
+	const [status, reloadStatus] = useCommand(api.status, "", { topics: STATUS_TOPICS });
 	const directory = useLoadedDirectory(account);
 	const [agent, setAgent] = useAgentState();
 	const ask = useAsk(setAgent);
@@ -196,21 +197,19 @@ function Workspace({
 							<div className="flex min-w-0 flex-1 flex-col">
 								<div className="flex min-h-0 flex-1">
 									<Frame trail={trailOf(tab, pages, null)} screen={placeOf(tab, pages, views)}>
-										<UnshownContext.Provider value={unshownOn(tab)}>
-											<Screen
-												tab={tab}
-												pages={pages}
-												views={views}
-												onView={(page, view) => setViews(viewing(views, page, view))}
-												status={status}
-												account={account}
-												agent={agent}
-												onTab={go}
-												onChat={showChat}
-												onSettingsChanged={reloadStatus}
-												onAccountRetry={onAccountRetry}
-											/>
-										</UnshownContext.Provider>
+										<Screen
+											tab={tab}
+											pages={pages}
+											views={views}
+											onView={(page, view) => setViews(viewing(views, page, view))}
+											status={status}
+											account={account}
+											agent={agent}
+											onTab={go}
+											onChat={showChat}
+											onSettingsChanged={reloadStatus}
+											onAccountRetry={onAccountRetry}
+										/>
 									</Frame>
 									<div ref={setSlot} className="flex shrink-0 empty:hidden" />
 								</div>
@@ -252,44 +251,22 @@ function advanced(status: Loaded<Status>): boolean {
 	return status.data.advanced;
 }
 
-// What the status doesn't show (eleven requests: the runs, the settings, the counts of proposals,
-// schedules and activities to review, the leads): the chats, the org's content and work, and what
-// the agent knows.
-const NOT_IN_STATUS: readonly Topic[] = [
-	"chats",
-	"members",
-	"knowledge",
-	"skills",
-	...CONTENT_TOPICS,
-];
-
-// What each screen doesn't show, for its loaders to leave alone (changes.ts): a lead's side
-// changing reloads nothing in Content or Work, nor the org's content anything in To review; no
-// screen but Agent reloads as a chat is written in. Settings shows the channels (Publishing) but
-// none of the rest of the content. The Agent screen shows proposals' cards, of any topic.
-//
-// | screen        | doesn't show                                                      |
-// | ------------- | ----------------------------------------------------------------- |
-// | Agent         | (shows any)                                                       |
-// | Content, Work | chats, the leads' side                                            |
-// | Settings      | chats, activities and what came of them, the content but channels |
-// | Leads         | chats, the content and work                                       |
-function unshownOn(tab: Tab): readonly Topic[] {
-	if (tab === "agent") return [];
-	if (tab === "content" || tab === "work") return LEADS_SIDE;
-	if (tab === "settings") return NOT_IN_SETTINGS;
-	return CONTENT_SIDE;
-}
-
-const LEADS_SIDE: readonly Topic[] = ["chats", ...LEAD_TOPICS];
-const CONTENT_SIDE: readonly Topic[] = ["chats", ...CONTENT_TOPICS];
-const NOT_IN_SETTINGS: readonly Topic[] = [
-	"chats",
+/**
+ * What the status shows (eleven requests): the leads monitored, the runs, the settings (the
+ * schedule, the token, scheduling, advanced), the counts of activities to review and proposals
+ * by state, the queue of schedules, what was engaged with (which settles an activity), and the
+ * app's own update. Not the chats, the content, the members, the tags or the companies: the
+ * agent tagging leads says "leads", which it does count.
+ */
+const STATUS_TOPICS: readonly Topic[] = [
+	"leads",
 	"activities",
 	"proposals",
 	"schedules",
 	"engagements",
-	...CONTENT_TOPICS.filter((topic) => topic !== "channels"),
+	"runs",
+	"settings",
+	"update",
 ];
 
 // Which screen, page and view show, as one key: "content:refs", "leads:activities:feed",

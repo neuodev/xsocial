@@ -25,7 +25,7 @@ import { type Loaded, useCommand } from "@/hooks/command";
 //   │ (Event) (Job post)                                            │
 //   └──────────────────────────────────────────────────────────────┘
 export function Priority() {
-	const [tags, reload] = useCommand(api.tags);
+	const [tags, reload] = useCommand(api.tags, "", { topics: ["tags"] });
 	const [shown, show] = useOptimistic(tags, rankedAs);
 
 	// Shows the ranking `ids` at once, saves it (a refusal a toast), then holds it until the tags

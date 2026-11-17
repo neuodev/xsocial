@@ -29,7 +29,7 @@ use std::collections::{BTreeMap, HashSet};
 
 use chrono::{Days, NaiveDate, TimeZone};
 use schemars::JsonSchema;
-use serde::Serialize;
+use serde::{Deserialize, Serialize};
 
 use crate::analytics::leads::{local_date, week_start};
 use crate::models::activities::{Importance, Kind};
@@ -37,7 +37,7 @@ use crate::models::engagements::Content as Done;
 use crate::models::leads::Lead;
 use crate::models::responses::Content as Answer;
 use crate::models::text_enum;
-use crate::priority::{Band, Candidate, Ranked, Tier};
+use crate::priority::{Band, Ranked, Tier};
 use crate::state::ActivityCard;
 
 /// How many weeks the activity calendar covers, this one, so far, the last: a year, as GitHub
@@ -184,8 +184,8 @@ pub struct Shares {
     pub unjudged: u32,
 }
 
-/// What checking the lead cost on Apify.
-#[derive(Debug, Clone, Default, PartialEq, Serialize, JsonSchema)]
+/// What checking the lead cost on Apify, as the API sums it (`GET /leads/<id>/cost`).
+#[derive(Debug, Clone, Default, PartialEq, Serialize, Deserialize, JsonSchema)]
 #[serde(rename_all = "camelCase")]
 pub struct Cost {
     /// In US dollars.
@@ -195,11 +195,11 @@ pub struct Cost {
 }
 
 /// What a profile is drawn from besides the lead and its cards: every lead in the order a run
-/// checks them, what the order read of this lead (its times; `None` off the list), and what
-/// checking it cost, every check together.
+/// checks them, each with its times, and what checking this one cost, every check together.
 pub struct Facts<'a> {
+    /// Every lead on the list, in the order a run checks them.
     pub ranked: &'a [Ranked],
-    pub candidate: Option<&'a Candidate>,
+    /// What checking this lead cost.
     pub cost: Cost,
 }
 
@@ -216,7 +216,7 @@ pub fn profile<Tz: TimeZone>(
     let calendar = calendar(cards, today, zone);
     let importance = importance(cards);
     let paths = paths(cards);
-    let standing = standing(&lead.id, facts.ranked, facts.candidate);
+    let standing = standing(&lead.id, facts.ranked);
     Profile {
         lead,
         standing,
@@ -228,27 +228,23 @@ pub fn profile<Tz: TimeZone>(
     }
 }
 
-/// Where the lead stands: its tier, band and place in `ranked`, and the times of `candidate`;
-/// `None` for a lead not in the order (off the list).
+/// Where the lead stands: its tier, band, place and times in `ranked`; `None` for a lead not in
+/// the order (off the list).
 ///
 /// For Jane third of 1,332, active with a high post, checked yesterday: `{ tier: active, band:
 /// high, place: 3, of: 1332, checked_at: yesterday, posted_at: … }`.
-pub fn standing(
-    lead_id: &str,
-    ranked: &[Ranked],
-    candidate: Option<&Candidate>,
-) -> Option<Standing> {
-    let (index, found) = ranked
+pub fn standing(lead_id: &str, ranked: &[Ranked]) -> Option<Standing> {
+    let (index, this_lead) = ranked
         .iter()
         .enumerate()
         .find(|(_, standing)| standing.lead_id == lead_id)?;
     Some(Standing {
-        tier: found.tier,
-        band: found.band,
+        tier: this_lead.tier,
+        band: this_lead.band,
         place: count(index + 1),
         of: count(ranked.len()),
-        checked_at: candidate.and_then(|candidate| candidate.checked_at),
-        posted_at: candidate.and_then(|candidate| candidate.posted_at),
+        checked_at: this_lead.checked_at,
+        posted_at: this_lead.posted_at,
     })
 }
 
@@ -733,22 +729,20 @@ mod tests {
                 lead_id: "omar".to_string(),
                 tier: Tier::Fresh,
                 band: Band::Other,
+                checked_at: None,
+                posted_at: None,
             },
             Ranked {
                 lead_id: "jane".to_string(),
                 tier: Tier::Active,
                 band: Band::High,
+                checked_at: Some(5),
+                posted_at: Some(3),
             },
         ];
-        let candidate = Candidate {
-            lead_id: "jane".to_string(),
-            checked_at: Some(5),
-            posted_at: Some(3),
-            ..Candidate::default()
-        };
 
         assert_eq!(
-            standing("jane", &ranked, Some(&candidate)),
+            standing("jane", &ranked),
             Some(Standing {
                 tier: Tier::Active,
                 band: Band::High,
@@ -758,7 +752,7 @@ mod tests {
                 posted_at: Some(3),
             })
         );
-        assert_eq!(standing("sara", &ranked, None), None, "off the list");
+        assert_eq!(standing("sara", &ranked), None, "off the list");
     }
 
     #[test]
@@ -781,7 +775,6 @@ mod tests {
         };
         let facts = Facts {
             ranked: &[],
-            candidate: None,
             cost: Cost {
                 usd: 0.75,
                 checks: 2,

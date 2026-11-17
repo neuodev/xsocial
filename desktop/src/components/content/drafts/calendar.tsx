@@ -64,7 +64,9 @@ export function Calendar({ onOpen }: { onOpen: (id: string) => void }) {
 	const [view, setView] = useRemembered<View>("scheduled-calendar", ViewSchema, "week");
 	const [anchor, setAnchor] = useState(() => dayOf(Date.now()));
 	const span = spanOf(view, anchor);
-	const [posts] = useCommand(() => postsWithin(span), `${view}:${anchor}`);
+	const [posts] = useCommand(() => postsWithin(span), `${view}:${anchor}`, {
+		topics: ["publications", "content-tags", "ideas"],
+	});
 	// A post moved and being saved, shown on its new day meanwhile.
 	const [moving, setMoving] = useState<{ id: string; at: number } | null>(null);
 

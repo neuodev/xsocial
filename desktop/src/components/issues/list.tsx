@@ -50,11 +50,10 @@ export function IssueList({
 	onNew: (status: IssueStatus | null) => void;
 }) {
 	const [folded, setFolded] = useRemembered(`issues-folded:${listKey}`, FoldedSchema, []);
-	const [issues, more] = usePages(
-		(from) => api.issues(filter, from),
-		listKey,
-		(issue) => issue.id,
-	);
+	const [issues, more] = usePages((from) => api.issues(filter, from), listKey, {
+		id: (issue) => issue.id,
+		topics: ["issues", "issue-labels", "projects"],
+	});
 	return (
 		<Shown
 			issues={issues}

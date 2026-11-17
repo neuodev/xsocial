@@ -2,9 +2,20 @@ import { ProposalIdSchema } from "@xsocial/common";
 import { ChoiceList, Skeleton } from "@xsocial/ui";
 
 import { type Activity, api, type Proposal } from "@/api";
+import type { Topic } from "@/changes";
 import { Unavailable } from "@/components/common/unavailable";
 import { ActivityBody } from "@/components/feed/activity";
 import { useCommand } from "@/hooks/command";
+
+/**
+ * What the card shows, as topics: the proposal itself, written or revised; the post or comment it
+ * answers, settled or archived, its importance and tags ("activities"; "tags" for a tag renamed),
+ * and its reaction counts as a run last counted them ("runs"). What is scheduled or done on it
+ * the card doesn't show. Not "leads": its lead's name and picture change with a run's look-up
+ * ("runs") or rarely by hand, while every tag the agent puts on a lead says "leads", and a chat
+ * tagging leads showed its cards reloading with each.
+ */
+const CARD_TOPICS: readonly Topic[] = ["proposals", "activities", "tags", "runs"];
 
 // Where writing a proposal stands, said once above its choices.
 const STATUS_LABELS: Record<Proposal["status"], string> = {
@@ -22,7 +33,7 @@ export function ProposalInChat({ proposalId }: { proposalId: string }) {
 	// The id as the agent's UI (packages/ui's `AgentSource`) passes it, a plain string, branded
 	// where it enters the window: "p-1" → the ProposalId "p-1".
 	const id = ProposalIdSchema.parse(proposalId);
-	const [card] = useCommand(() => api.proposal(id), id);
+	const [card] = useCommand(() => api.proposal(id), id, { topics: CARD_TOPICS });
 	if (card.state === "loading") {
 		return <Skeleton className="h-40 w-full rounded-md" label="Loading the suggestions" />;
 	}

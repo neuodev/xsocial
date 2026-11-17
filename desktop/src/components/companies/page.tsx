@@ -63,7 +63,7 @@ export function CompanyPage({
 	/** Back to the list of companies. */
 	onBack: () => void;
 }) {
-	const [company, reload] = useCommand(() => api.company(id), id);
+	const [company, reload] = useCommand(() => api.company(id), id, { topics: ["companies"] });
 	const [linking, setLinking] = useState(false);
 	const [lead, setLead] = useState<LeadId | null>(null);
 	useDetail(titleOf(company), onBack);

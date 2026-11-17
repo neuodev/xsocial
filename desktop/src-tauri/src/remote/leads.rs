@@ -16,6 +16,7 @@ use crate::cloud::segment;
 use crate::models::blocklist::Blocked;
 use crate::models::leads::{Lead, Seen};
 use crate::priority::Candidate;
+use crate::profile::Cost;
 use crate::remote::{Remote, query};
 use crate::search::Page;
 use crate::state::{Added, BlockedAdded, Error};
@@ -83,6 +84,12 @@ impl Remote {
     /// One lead, on the list or not; `None` for an id the org has none of.
     pub async fn lead(&self, id: &str) -> Result<Option<Lead>, Error> {
         self.maybe(&format!("/leads/{}", segment(id))).await
+    }
+
+    /// What checking one lead cost, ever, summed by the API from its own checks; `None` for an
+    /// id the org has none of.
+    pub async fn lead_cost(&self, id: &str) -> Result<Option<Cost>, Error> {
+        self.maybe(&format!("/leads/{}/cost", segment(id))).await
     }
 
     /// Adds every profile in `text` (one per line, or separated by spaces or commas), with what

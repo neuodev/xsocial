@@ -100,10 +100,14 @@ type Viewer = { isAdmin: boolean; userId: UserId };
 /** The page, for the org `org` and the signed-in user `userId`. */
 function OrgAdvocates({ org, userId }: { org: Org; userId: UserId }) {
 	const [filters, setFilters] = useState<RosterFilters>(NO_FILTERS);
-	const [accounts] = useCommand(() => api.publoraAccounts({ platform: "linkedin" }));
-	const [loadedAdvocates, reloadAdvocates] = useCommand(api.advocates);
-	const [keys] = useCommand(api.publoraKeys);
-	const [members] = useCommand(() => api.orgMembers(org.id), org.id);
+	const [accounts] = useCommand(() => api.publoraAccounts({ platform: "linkedin" }), "", {
+		topics: ["settings"],
+	});
+	const [loadedAdvocates, reloadAdvocates] = useCommand(api.advocates, "", {
+		topics: ["advocates"],
+	});
+	const [keys] = useCommand(api.publoraKeys, "", { topics: ["settings"] });
+	const [members] = useCommand(() => api.orgMembers(org.id), org.id, { topics: ["members"] });
 	const [advocates, showAdvocateChange] = useOptimistic(
 		loadedAdvocates,
 		applyAdvocateChangeToLoaded,

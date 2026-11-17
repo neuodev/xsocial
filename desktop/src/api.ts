@@ -12,8 +12,10 @@ import {
 	BriefSchema,
 	type ByHand,
 	CardPageSchema,
+	ChatChangesSchema,
 	type ChatId,
 	ChatSchema,
+	type ChatSince,
 	ChatViewSchema,
 	type CompanyId,
 	CompanyPageSchema,
@@ -2937,6 +2939,10 @@ export const api = {
 	chats: () => call(z.array(ChatSchema), "chats"),
 	startChat: () => call(ChatSchema, "start_chat"),
 	chat: (id: ChatId) => call(ChatViewSchema.nullable(), "chat", { id }),
+	// What changed in a chat since the window last read it: its last message, and its tool calls
+	// still running, as `since` names them; null for a chat deleted meanwhile.
+	chatChanges: (id: ChatId, since: ChatSince) =>
+		call(ChatChangesSchema.nullable(), "chat_changes", { id, since }),
 	// The agent's answer arrives later, with the `monitor-changed` event.
 	// With `proposalId`, the message carries that proposal and the agent is given all of it; with
 	// `attachments`, the ideas and posts its text references, each read and kept with it as it

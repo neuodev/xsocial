@@ -362,6 +362,8 @@ mod tests {
             lead_id: lead_id.to_string(),
             tier,
             band,
+            checked_at: None,
+            posted_at: None,
         }
     }
 

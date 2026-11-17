@@ -4,6 +4,7 @@ import { z } from "zod";
 
 // The answer's type is renamed `Report`, apart from this screen's Usage component.
 import { api, type LookupDay, type Usage as Report, type ResearchDay, type RunSpend } from "@/api";
+import type { Topic } from "@/changes";
 import { Unavailable } from "@/components/common/unavailable";
 import { totalSpent } from "@/cost";
 import { calendarDay, count, date, dollars } from "@/format";
@@ -12,6 +13,13 @@ import { useRemembered } from "@/hooks/remembered";
 
 /** How far back the chart looks, in days. */
 const DAYS = 30;
+
+/**
+ * What the usage holds: each run's spend ("runs"), the run budget ("settings", the org's), the
+ * research run on profiles ("leads", which a research is saved under) and the companies looked up
+ * as each is followed ("companies").
+ */
+const USAGE_TOPICS: readonly Topic[] = ["runs", "settings", "leads", "companies"];
 
 /**
  * What the pills show: the runs, which the run budget covers; or, outside it, the research the
@@ -35,7 +43,7 @@ const SHOWN: { shown: Shown; label: string }[] = [
  * how many a day.
  */
 export function Usage() {
-	const [usage] = useCommand(() => api.usage(DAYS));
+	const [usage] = useCommand(() => api.usage(DAYS), "", { topics: USAGE_TOPICS });
 	const [shown, setShown] = useRemembered("usage", ShownSchema, "runs");
 
 	return (

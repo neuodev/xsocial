@@ -2,6 +2,7 @@ import type { OrgId, UserId } from "@xsocial/common";
 import { createContext, useContext } from "react";
 
 import { type AccountStanding, api, type Member } from "@/api";
+import { ACCOUNT_TOPICS } from "@/changes";
 import type { Team } from "@/components/issues/people";
 import { type Loaded, useCommand } from "@/hooks/command";
 
@@ -21,8 +22,8 @@ export function useTeam(account: AccountStanding): Loaded<Team> {
 	const signed = signedOf(account);
 	const org = signed === null ? null : signed.org;
 	const me = signed === null ? null : signed.me;
-	const [members] = useCommand(() => membersOf(org), keyOf(org));
-	const [labels] = useCommand(api.issueLabels);
+	const [members] = useCommand(() => membersOf(org), keyOf(org), { topics: ["members"] });
+	const [labels] = useCommand(api.issueLabels, "", { topics: ["issue-labels"] });
 	if (members.state !== "ready") return members;
 	if (labels.state !== "ready") return labels;
 	return { state: "ready", data: { members: members.data, labels: labels.data, me } };
@@ -30,7 +31,7 @@ export function useTeam(account: AccountStanding): Loaded<Team> {
 
 // The team of the account signed in on this device, read here, for a screen not given it.
 export function useOwnTeam(): Loaded<Team> {
-	const [account] = useCommand(api.account, "", { quiet: true });
+	const [account] = useCommand(api.account, "", { topics: ACCOUNT_TOPICS, quiet: true });
 	return useTeam(account.state === "ready" ? account.data : SIGNED_OUT);
 }
 

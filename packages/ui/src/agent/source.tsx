@@ -1,6 +1,8 @@
 import {
 	type Attachment,
 	type Chat,
+	type ChatChanges,
+	type ChatSince,
 	type ChatView,
 	type Message,
 	type MessageImage,
@@ -35,8 +37,13 @@ export type AgentSource = {
 	// The chats, the latest written in first.
 	chats: () => Promise<Chat[]>;
 	startChat: () => Promise<Chat>;
-	// A chat with its messages; null for an unknown id (deleted, perhaps from the other app).
+	// A chat with its messages; null for an unknown id (deleted, perhaps from the other app). Read
+	// once as it opens; after, only what changed (`chatChanges`).
 	chat: (id: string) => Promise<ChatView | null>;
+	// What changed in a chat since it was last read (`since`: the last message read, the tool
+	// calls read while running): one or two messages as each answer and tool call comes, not the
+	// whole chat again; null for a chat deleted meanwhile.
+	chatChanges: (id: string, since: ChatSince) => Promise<ChatChanges | null>;
 	// Writes in a chat, its references as markers in its text (reference.ts), with the names of
 	// the mentions among them (`useMentions`), for the source to send what they refer to:
 	// ["page"] sends the page beside the extension's panel; and the images the user attached,

@@ -59,7 +59,7 @@ const ICON_BY_STATUS = { succeeded: CircleCheck, partial: CircleAlert, failed: C
  *   ✓ 21 Oct 2026 at 08:00  Sched…  │
  */
 export function Runs({ status }: { status: Loaded<Status> }) {
-	const [leads] = useCommand(api.leads);
+	const [leads] = useCommand(api.leads, "", { topics: ["leads"] });
 	const [runs, more] = usePages(
 		/** A page of the runs from `from` on, the latest first. */
 		async (from) => {
@@ -67,7 +67,7 @@ export function Runs({ status }: { status: Loaded<Status> }) {
 			return { items: page.runs, next: page.next, total: null };
 		},
 		"runs",
-		(run) => run.id,
+		{ id: (run) => run.id, topics: ["runs"] },
 	);
 	const [open, onOpen] = useOpenItem(idsOf(runs));
 	const shown = openRun(runs, open);

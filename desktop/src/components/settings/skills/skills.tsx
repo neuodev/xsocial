@@ -38,7 +38,7 @@ import { type Loaded, useCommand } from "@/hooks/command";
  * Adding one shows once the app answers: the skill's name and description are inside the file.
  */
 export function Skills() {
-	const [skills, reload] = useCommand(api.skills);
+	const [skills, reload] = useCommand(api.skills, "", { topics: ["skills"] });
 	const [switchedOn, show] = useOptimistic(skills, enabledAs);
 	const [shown, hide] = useOptimistic(switchedOn, withoutSkill);
 	const [opening, setOpening] = useState<Opening | null>(null);

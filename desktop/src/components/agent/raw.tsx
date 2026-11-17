@@ -54,7 +54,7 @@ export function RawMessages({ chatId }: { chatId: string }) {
  * the agent's UI (packages/ui's `AgentSource`) passes `RawMessages` a plain string.
  */
 function Body({ chatId }: { chatId: ChatId }) {
-	const [chat] = useCommand(() => api.chat(chatId), chatId);
+	const [chat] = useCommand(() => api.chat(chatId), chatId, { topics: ["chats"] });
 	if (chat.state === "loading") return <BodySkeleton />;
 	if (chat.state === "failed") return <Unavailable what="the messages" />;
 	if (chat.data === null) return <p className="text-body-md text-mute">This chat was deleted.</p>;

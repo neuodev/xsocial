@@ -50,6 +50,7 @@ function Suggestion({ activity, reload }: { activity: Activity; reload: () => Pr
 	const [proposal, reloadProposal] = useCommand(
 		() => api.activityProposal(activity.id),
 		activity.id,
+		{ topics: ["proposals"] },
 	);
 	if (proposal.state === "loading") {
 		return <Skeleton className="h-32 w-full" label="Loading the suggestions" />;

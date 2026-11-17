@@ -105,11 +105,10 @@ function ProjectTable({
 	onOpen: (id: ProjectId) => void;
 	onNew: () => void;
 }) {
-	const [projects, more] = usePages(
-		(from) => api.projects([], from),
-		"projects",
-		(project) => project.id,
-	);
+	const [projects, more] = usePages((from) => api.projects([], from), "projects", {
+		id: (project) => project.id,
+		topics: ["projects", "issues"],
+	});
 	if (projects.state === "loading") return <TableSkeleton />;
 	if (projects.state === "failed") return <Unavailable what="the projects" />;
 	if (projects.data.items.length === 0) return <NoProjects onNew={onNew} />;

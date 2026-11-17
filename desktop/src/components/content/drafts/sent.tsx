@@ -2,6 +2,7 @@ import { FileText, Film, Image } from "lucide-react";
 
 import { api, type Medium, type Publication } from "@/api";
 import { AskAgent, postReference } from "@/components/content/ask";
+import { CHANNEL_TOPICS } from "@/components/content/channels";
 import { BoostSection } from "@/components/content/drafts/boost";
 import { loadedChannels } from "@/components/content/drafts/channels";
 import { titleOf } from "@/components/content/drafts/draft";
@@ -24,7 +25,7 @@ import { useDetail } from "@/hooks/frame";
 //   │   ▣ team.png                                     │   1,240 impressions · …   │
 //   └──────────────────────────────────────────────────┴───────────────────────────┘
 export function Sent({ publication, onBack }: { publication: Publication; onBack: () => void }) {
-	const [channels] = useCommand(api.channels);
+	const [channels] = useCommand(api.channels, "", { topics: CHANNEL_TOPICS });
 	useDetail(titleOf(publication.content), onBack);
 	// As tall as the panel at the least, as the writer's page is, so the properties' line runs
 	// to its foot however short the post.

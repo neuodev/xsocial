@@ -8,6 +8,7 @@ import { Section } from "@/components/analytics/section";
 import { Unavailable } from "@/components/common/unavailable";
 import { ActivityCard } from "@/components/feed/activity";
 import { Engaged } from "@/components/feed/engaged";
+import { ACTIVITY_CARD_TOPICS } from "@/components/feed/review";
 import { ago, date } from "@/format";
 import type { Loaded } from "@/hooks/command";
 import { type Pages, usePages } from "@/hooks/pages";
@@ -22,7 +23,7 @@ export function Timeline({ leadId }: { leadId: LeadId }) {
 			return { items: page.activities, next: page.next, total: null };
 		},
 		leadId,
-		(card) => card.activity.id,
+		{ id: (card) => card.activity.id, topics: ACTIVITY_CARD_TOPICS },
 	);
 	return (
 		<Section

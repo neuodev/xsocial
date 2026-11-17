@@ -137,7 +137,7 @@ export function CompanyTags() {
  * coming back into the form that added it.
  */
 function TagGroup({ set }: { set: TagSet }) {
-	const [tags, reload] = useCommand(set.load, set.key);
+	const [tags, reload] = useCommand(set.load, set.key, { topics: ["tags"] });
 	const [shown, change] = useOptimistic<Loaded<Named[]>, Change>(tags, changed);
 
 	/**
