@@ -113,6 +113,7 @@ export {
 export { type LineMark, type LinePress, LineRow, Patch } from "@/patch";
 export { SidePeek } from "@/peek";
 export { Pill } from "@/pill";
+export { VideoPlayer } from "@/player";
 export { Popover } from "@/popover";
 export { countsLine, PostCard, type ShownPost } from "@/post";
 export { type Presence, usePresence } from "@/presence";

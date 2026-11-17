@@ -1,3 +1,4 @@
+import type { AssetId } from "@xsocial/common";
 import { Avatar } from "@xsocial/ui";
 import {
 	BarChart3,
@@ -11,20 +12,21 @@ import {
 } from "lucide-react";
 import { type ReactNode, useLayoutEffect, useRef, useState } from "react";
 
-import type { Channel, Platform } from "@/api";
+import { assetUrl, type Channel, type Platform } from "@/api";
 import { connectionName } from "@/components/common/connection";
+import { AssetVideo } from "@/components/content/assets/video";
 import { PLATFORM_NAMES } from "@/components/content/channels";
 import { overflowOf } from "@/components/content/drafts/draft";
 
 // How many files a preview shows; past it, the last one says how many more.
 const SHOWN_FILES = 4;
 
-// A file as a preview shows it: an image by its picture, a video or a PDF by a tile.
+// A file as a preview shows it: an image by its picture, a video playing, a PDF by a tile.
 export type Shown = {
 	key: string;
 	kind: "image" | "video" | "document" | "file";
-	// An image's picture; null for any other kind, or one not in the library.
-	url: string | null;
+	// The library's asset it is; null for one put in on Publora's own app, shown as a tile.
+	assetId: AssetId | null;
 	name: string;
 };
 
@@ -338,9 +340,9 @@ function moreOn(file: Shown, shown: Shown[], more: number): number {
 	return more;
 }
 
-// One file: an image's picture, cropped to fill its cell; a video's or a PDF's tile. A post's one
-// file stands 4:5, the portrait shape a phone's feed shows whole and largest (1080 × 1350); with
-// more, each cell is square.
+// One file: an image's picture, cropped to fill its cell; a video, playable; a PDF's tile. A
+// post's one file stands 4:5, the portrait shape a phone's feed shows whole and largest (1080 ×
+// 1350); with more, each cell is square.
 function File({ file, more, tall }: { file: Shown; more: number; tall: boolean }) {
 	const size = tall ? "aspect-[4/5] w-full" : "aspect-square w-full";
 	return (
@@ -352,8 +354,11 @@ function File({ file, more, tall }: { file: Shown; more: number; tall: boolean }
 }
 
 function Face({ file, size }: { file: Shown; size: string }) {
-	if (file.url !== null) {
-		return <img src={file.url} alt={file.name} className={`${size} object-cover`} />;
+	if (file.assetId !== null && file.kind === "video") {
+		return <AssetVideo assetId={file.assetId} label={file.name} className={size} look="filling" />;
+	}
+	if (file.assetId !== null && file.kind === "image") {
+		return <img src={assetUrl(file.assetId)} alt={file.name} className={`${size} object-cover`} />;
 	}
 	if (file.kind === "video") {
 		return (

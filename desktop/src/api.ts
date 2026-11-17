@@ -1312,8 +1312,14 @@ export type AssetChange = {
 	tagIds?: string[];
 };
 
+// A link to an asset's file needing no session, which a `<video>` streams (WebKitGTK plays no
+// video from `xsocial://`), until `expires` (ms since the epoch); 12 hours from when it was asked.
+const AssetLinkSchema = z.strictObject({ url: z.string(), expires: z.number() });
+export type AssetLink = z.infer<typeof AssetLinkSchema>;
+
 // Where the window reads an asset's bytes: the app's own `xsocial://` address for it, served
-// natively with the session (src-tauri/src/protocol.rs), as an `<img>` or a `<video>` takes it.
+// natively with the session (src-tauri/src/protocol.rs), as an `<img>` takes it; a video plays
+// from `api.assetLink`'s.
 export function assetUrl(id: string): string {
 	return convertFileSrc(id, "xsocial");
 }
@@ -2652,6 +2658,8 @@ export const api = {
 	},
 	// The asset `id`; null once removed.
 	asset: (id: AssetId) => call(AssetSchema.nullable(), "asset", { id }),
+	// A link to the asset's file that a video player streams, needing no session.
+	assetLink: (id: AssetId) => call(AssetLinkSchema, "asset_link", { id }),
 	// Opens the system's file picker, for images and videos (`media`) or any file, and adds what
 	// is chosen for `purpose`; none when cancelled.
 	pickAssets: (request: { purpose: Purpose; media: boolean }) =>

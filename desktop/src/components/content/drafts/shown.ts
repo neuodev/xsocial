@@ -1,4 +1,4 @@
-import { type Asset, api, assetUrl, type Medium } from "@/api";
+import { type Asset, api, type Medium } from "@/api";
 import type { Shown } from "@/components/content/drafts/preview";
 import type { Draft } from "@/components/content/drafts/saving";
 import { type Loaded, useCommand } from "@/hooks/command";
@@ -25,27 +25,28 @@ function waitingOf(waiting: Loaded<(Asset | null)[]>): Shown[] {
 	return waiting.data.flatMap((asset) => (asset === null ? [] : [shownOfAsset(asset)]));
 }
 
-// A file in Publora as a preview shows it: an image from the library by its picture.
+// A file in Publora as a preview shows it, by the library's asset it is.
 //
 // | medium                          | shown                                 |
 // | ------------------------------- | ------------------------------------- |
-// | image, from the library's a1    | image, xsocial://a1                   |
-// | document "deck.pdf"             | document, no picture, "deck.pdf"      |
-// | image put in on Publora's app   | image, no picture (a tile)            |
+// | video, from the library's a1    | video, asset a1                       |
+// | document "deck.pdf"             | document, "deck.pdf"                  |
+// | image put in on Publora's app   | image, no asset (a tile)              |
 export function shownOfMedium(medium: Medium): Shown {
 	const kind = medium.kind === null ? "file" : medium.kind;
-	const url = kind === "image" && medium.assetId !== null ? assetUrl(medium.assetId) : null;
-	return { key: medium.id, kind, url, name: nameOf(medium.name) };
+	return { key: medium.id, kind, assetId: medium.assetId, name: nameOf(medium.name) };
 }
 
 // A file of the library waiting to go in, as a preview shows it: a PDF as a document.
 export function shownOfAsset(asset: Asset): Shown {
-	if (asset.kind === "image") {
-		return { key: asset.id, kind: "image", url: assetUrl(asset.id), name: asset.name };
-	}
-	if (asset.kind === "video") return { key: asset.id, kind: "video", url: null, name: asset.name };
-	const kind = asset.mime === "application/pdf" ? "document" : "file";
-	return { key: asset.id, kind, url: null, name: asset.name };
+	return { key: asset.id, kind: kindOf(asset), assetId: asset.id, name: asset.name };
+}
+
+// An asset's kind as a preview shows it: "deck.pdf" → document, "notes.zip" → file.
+function kindOf(asset: Asset): Shown["kind"] {
+	if (asset.kind !== "file") return asset.kind;
+	if (asset.mime === "application/pdf") return "document";
+	return "file";
 }
 
 function nameOf(name: string | null): string {
