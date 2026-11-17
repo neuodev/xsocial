@@ -12,7 +12,7 @@ use xsocial_testing::{self as support, tests};
 
 use std::io::ErrorKind;
 use std::net::TcpStream;
-use std::time::Duration;
+use std::time::{Duration, Instant};
 
 use reqwest::StatusCode;
 use tungstenite::client::IntoClientRequest;
@@ -30,6 +30,10 @@ const QUIET_FOR: Duration = Duration::from_secs(1);
 /// How long what one socket said is given to reach the object before another socket's message
 /// that must come after it: two sockets are two connections, with no order between them.
 const SETTLE: Duration = Duration::from_millis(300);
+
+/// How often a socket opens an item again while it waits for the item's log to read as another
+/// socket left it ([`Socket::reopen_until_log_reads`]).
+const REOPEN_EVERY: Duration = Duration::from_millis(50);
 
 /// A desktop's socket to its org, speaking `live:`.
 struct Socket(WebSocket<TcpStream>);
@@ -98,6 +102,32 @@ impl Socket {
             } => Some((keeper, updates)),
             _ => None,
         })
+    }
+
+    /// Opens the idea `item` again and again until its answer is `wanted`, within
+    /// [`TOLD_WITHIN`], and the last answer. What another socket said just before, a compaction,
+    /// which the object answers nothing to, may still be on its way: a fixed wait for it
+    /// ([`SETTLE`]) fell short when every test file ran at once (`pnpm api test:release`), and a
+    /// newcomer opened the log before the compaction landed.
+    ///
+    /// | log as it reads               | wanted          | answer                    |
+    /// | ----------------------------- | --------------- | ------------------------- |
+    /// | 1, 2, then compacted: 2, copy | 2, copy         | 2, copy (on the 2nd open) |
+    /// | 1, 2 for 5 s                  | 2, copy         | 1, 2: the test fails      |
+    fn reopen_until_log_reads(
+        &mut self,
+        item: &str,
+        wanted: &(bool, Vec<String>),
+    ) -> (bool, Vec<String>) {
+        let deadline = Instant::now() + TOLD_WITHIN;
+        loop {
+            self.say(&opening(item));
+            let answer = self.opened();
+            if answer == *wanted || Instant::now() >= deadline {
+                return answer;
+            }
+            std::thread::sleep(REOPEN_EVERY);
+        }
     }
 
     /// The next update relayed to it.
@@ -218,11 +248,10 @@ fn the_keeper_alone_compacts_the_log(test: &Test) {
         data: "Aw==".into(),
         up_to: first,
     });
-    std::thread::sleep(SETTLE);
-    linas.say(&opening("i1"));
+    let compacted = (false, vec!["Ag==".into(), "Aw==".into()]);
     assert_eq!(
-        linas.opened(),
-        (false, vec!["Ag==".into(), "Aw==".into()]),
+        linas.reopen_until_log_reads("i1", &compacted),
+        compacted,
         "the second update, past what the compaction covers, is kept"
     );
 
