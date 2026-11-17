@@ -7,7 +7,7 @@
 use serde_json::json;
 use xsocial_core::skills::{About, Skill, Skills, Source};
 
-use crate::cloud::{Refused, segment};
+use crate::cloud::{FileUpload, Refused, segment};
 use crate::remote::{Remote, query};
 use crate::state::Error;
 
@@ -86,17 +86,14 @@ impl Remote {
                 ("scripts", Some(saving.scripts.to_string())),
             ],
         ));
-        let sent = self
-            .account
-            .cloud()
-            .upload(
-                reqwest::Method::POST,
-                &path,
-                &self.token,
-                "application/zip",
-                saving.archive,
-            )
-            .await;
+        let archive = FileUpload {
+            method: reqwest::Method::POST,
+            path: &path,
+            mime: "application/zip",
+            bytes: saving.archive,
+            on_sent: None,
+        };
+        let sent = self.account.cloud().upload(&self.token, archive).await;
         self.account.checked(sent)
     }
 }

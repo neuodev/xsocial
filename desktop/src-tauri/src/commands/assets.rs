@@ -6,16 +6,19 @@
 //! window; one pasted or dropped comes from the window as its bytes ([`add_asset_bytes`],
 //! read by [`pasted_of`], as an image dropped on Refs is).
 
+use std::path::PathBuf;
 use std::sync::Arc;
 
+use serde::Serialize;
 use tauri::ipc::{InvokeBody, Request};
-use tauri::{AppHandle, State};
+use tauri::{AppHandle, Emitter, State};
 use tauri_plugin_dialog::DialogExt;
 use xsocial_core::assets::{Asset, AssetChange, AssetPage, Purpose, mime_of};
 
 use super::Result;
-use crate::remote::assets::AssetFilter;
+use crate::remote::assets::{AssetFilter, AssetLink};
 use crate::state::assets::{Pasted, percent_decoded};
+use crate::state::transfers::{Report, Sent, Upload, Uploaded};
 use crate::state::{AppState, Error};
 
 /// How many assets a page of the library holds.
@@ -38,6 +41,12 @@ pub async fn asset(state: State<'_, Arc<AppState>>, id: String) -> Result<Option
     state.find_asset(&id).await
 }
 
+/// A link to an asset's file needing no session, for 12 hours: what a video plays from.
+#[tauri::command]
+pub async fn asset_link(state: State<'_, Arc<AppState>>, id: String) -> Result<AssetLink> {
+    state.asset_link(&id).await
+}
+
 /// Opens the system's file picker, for images and videos (`media`) or any file, and adds the
 /// files chosen to the library for `purpose`, in order; none when the user cancelled.
 #[tauri::command]
@@ -47,8 +56,119 @@ pub async fn pick_assets(
     purpose: Purpose,
     media: bool,
 ) -> Result<Vec<Asset>> {
-    // The picker, kept to images and videos for a media pick, answering on a one-shot channel
-    // when the user chooses or cancels.
+    // A file that fails doesn't stop the rest; it is named after.
+    let mut added = Vec::new();
+    let mut failed = Vec::new();
+    for path in picked_paths(&app, media).await {
+        match state.add_asset_file(&path, purpose, None).await {
+            Ok(asset) => added.push(asset),
+            Err(error) => failed.push(error.0),
+        }
+    }
+    if failed.is_empty() {
+        return Ok(added);
+    }
+    Err(Error(not_added(&failed, added.len())))
+}
+
+/// Why each file failed, then how many others were added: "… The other 2 were added."
+fn not_added(failed: &[String], added: usize) -> String {
+    let why = failed.join(". ");
+    match added {
+        0 => why,
+        1 => format!("{why}. The other one was added."),
+        count => format!("{why}. The other {count} were added."),
+    }
+}
+
+/// Carries an upload's progress (state/transfers.rs, `Sent`).
+const UPLOAD_PROGRESS: &str = "upload-progress";
+
+/// A picked file, for the window's row before it uploads; `bytes` is 0 when unreadable.
+#[derive(Debug, Serialize)]
+#[serde(rename_all = "camelCase")]
+pub struct Chosen {
+    token: String,
+    name: String,
+    mime: String,
+    bytes: u64,
+}
+
+/// Opens the system's picker and answers with the files chosen, unread, each uploaded later by
+/// its token.
+#[tauri::command]
+pub async fn choose_files(
+    app: AppHandle,
+    state: State<'_, Arc<AppState>>,
+    media: bool,
+) -> Result<Vec<Chosen>> {
+    let mut chosen = Vec::new();
+    for path in picked_paths(&app, media).await {
+        let name = path
+            .file_name()
+            .map(|name| name.to_string_lossy().into_owned())
+            .unwrap_or_default();
+        let bytes = tokio::fs::metadata(&path)
+            .await
+            .map(|metadata| metadata.len())
+            .unwrap_or(0);
+        chosen.push(Chosen {
+            mime: mime_of(&name).to_string(),
+            name,
+            bytes,
+            token: state.choose_upload(path),
+        });
+    }
+    Ok(chosen)
+}
+
+/// Uploads a file from [`choose_files`], reporting its progress.
+#[tauri::command]
+pub async fn add_chosen_file(
+    app: AppHandle,
+    state: State<'_, Arc<AppState>>,
+    token: String,
+    purpose: Purpose,
+) -> Result<Uploaded> {
+    let upload = Upload {
+        id: token,
+        purpose,
+        report: reporter(app),
+    };
+    Ok(state.upload_chosen(upload).await)
+}
+
+/// [`add_asset_bytes`] under the window's id (`x-upload`), reporting its progress.
+#[tauri::command]
+pub async fn upload_asset_bytes(
+    app: AppHandle,
+    state: State<'_, Arc<AppState>>,
+    request: Request<'_>,
+) -> Result<Uploaded> {
+    let upload = Upload {
+        id: header_of(&request, "x-upload")?,
+        purpose: purpose_of(&request)?,
+        report: reporter(app),
+    };
+    let pasted = pasted_of(&request)?;
+    Ok(state.upload_pasted(pasted, upload).await)
+}
+
+#[tauri::command]
+pub fn cancel_upload(state: State<'_, Arc<AppState>>, id: String) -> bool {
+    state.cancel_upload(&id)
+}
+
+/// Emits `upload-progress`; one missed while the window closes is harmless.
+fn reporter(app: AppHandle) -> Report {
+    Arc::new(move |sent: Sent| {
+        let _ = app.emit(UPLOAD_PROGRESS, sent);
+    })
+}
+
+/// The files chosen in the system's picker (images and videos only for `media`); none when
+/// cancelled.
+async fn picked_paths(app: &AppHandle, media: bool) -> Vec<PathBuf> {
     let (chosen, picked) = tokio::sync::oneshot::channel();
     let mut picker = app.dialog().file().set_title("Add to your library");
     if media {
@@ -64,18 +184,11 @@ pub async fn pick_assets(
         let _ = chosen.send(files);
     });
     // A dropped sender (the picker closed some other way) counts as cancelled.
-    let Some(files) = picked.await.ok().flatten() else {
-        return Ok(Vec::new());
-    };
-    // Each file added in the order chosen; the first that can't be read stops the rest.
-    let mut added = Vec::with_capacity(files.len());
-    for file in files {
-        let path = file
-            .into_path()
-            .map_err(|error| Error(format!("could not use that file: {error}")))?;
-        added.push(state.add_asset_file(&path, purpose, None).await?);
-    }
-    Ok(added)
+    let files = picked.await.ok().flatten().unwrap_or_default();
+    files
+        .into_iter()
+        .filter_map(|file| file.into_path().ok())
+        .collect()
 }
 
 /// Adds a file the window pasted or dropped to the library: its bytes as the call's raw body,
@@ -92,10 +205,13 @@ pub async fn add_asset_bytes(
     request: Request<'_>,
 ) -> Result<Asset> {
     let pasted = pasted_of(&request)?;
-    let purpose: Purpose =
-        serde_json::from_value(serde_json::Value::String(header_of(&request, "x-purpose")?))
-            .map_err(|_| Error("its purpose is content, design-system or reference".to_string()))?;
-    state.add_asset_bytes(pasted, purpose).await
+    state.add_asset_bytes(pasted, purpose_of(&request)?).await
+}
+
+/// A call's `x-purpose` header.
+fn purpose_of(request: &Request<'_>) -> Result<Purpose> {
+    serde_json::from_value(serde_json::Value::String(header_of(request, "x-purpose")?))
+        .map_err(|_| Error("its purpose is content, design-system or reference".to_string()))
 }
 
 /// The file a call sends as its raw body, named and typed by its `x-name` (URI-encoded) and
@@ -165,4 +281,23 @@ pub async fn update_asset(
 #[tauri::command]
 pub async fn remove_asset(state: State<'_, Arc<AppState>>, id: String) -> Result<bool> {
     state.remove_asset(&id).await
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn names_the_files_not_added_and_counts_those_that_were() {
+        let failed = ["deck.pdf can't be read".to_string()];
+        assert_eq!(not_added(&failed, 0), "deck.pdf can't be read");
+        assert_eq!(
+            not_added(&failed, 1),
+            "deck.pdf can't be read. The other one was added."
+        );
+        assert_eq!(
+            not_added(&failed, 2),
+            "deck.pdf can't be read. The other 2 were added."
+        );
+    }
 }

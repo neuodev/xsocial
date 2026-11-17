@@ -63,6 +63,7 @@ export function Picker({
 	anchor,
 	onPick,
 	onClose,
+	onChoose,
 }: {
 	library: Library;
 	// The kind it opens on: any (null) for "Image or video", a file for "File".
@@ -72,6 +73,8 @@ export function Picker({
 	anchor: () => DOMRect;
 	onPick: (embeds: Embed[]) => void;
 	onClose: () => void;
+	/** Takes "Upload from computer" over: the picker closes and the caller uploads. */
+	onChoose?: (media: boolean) => void;
 }) {
 	return (
 		<Base.Root
@@ -96,12 +99,28 @@ export function Picker({
 						className="flex max-h-[min(32rem,var(--available-height))] w-[min(36rem,calc(100vw-2rem))] flex-col overflow-hidden rounded-md border border-hairline bg-canvas-elevated shadow-[0_2px_2px_rgba(0,0,0,0.04),0_16px_32px_-8px_rgba(0,0,0,0.24)] outline-none"
 					>
 						<Base.Title className="sr-only">Pick from the library</Base.Title>
-						<Browser library={library} opened={kind} onPick={onPick} />
+						<Browser
+							library={library}
+							opened={kind}
+							onPick={onPick}
+							onChoose={chooserOf(onChoose, onClose)}
+						/>
 					</Base.Popup>
 				</Base.Positioner>
 			</Base.Portal>
 		</Base.Root>
 	);
+}
+
+function chooserOf(
+	onChoose: ((media: boolean) => void) | undefined,
+	onClose: () => void,
+): ((media: boolean) => void) | null {
+	if (onChoose === undefined) return null;
+	return (media) => {
+		onClose();
+		onChoose(media);
+	};
 }
 
 // What dims the window behind the picker, at the scrim's full strength; a press on it closes the
@@ -124,10 +143,12 @@ function Browser({
 	library,
 	opened,
 	onPick,
+	onChoose,
 }: {
 	library: Library;
 	opened: Kind | null;
 	onPick: (embeds: Embed[]) => void;
+	onChoose: ((media: boolean) => void) | null;
 }) {
 	const [kind, setKind] = useState(opened);
 	const [typed, setTyped] = useState("");
@@ -177,7 +198,7 @@ function Browser({
 			<Grid grid={grid} field={field}>
 				<Assets pages={pages} more={more} search={search} onPick={onPick} />
 			</Grid>
-			<Upload library={library} kind={kind} onPick={onPick} />
+			<Upload library={library} kind={kind} onPick={onPick} onChoose={onChoose} />
 		</>
 	);
 }
@@ -388,20 +409,25 @@ export function extensionOf(name: string): string {
 }
 
 // The picker's foot: a file from the computer instead, for the kind shown (images and videos,
-// unless it shows files or every kind), added to the library and embedded.
+// unless it shows files or every kind), added to the library and embedded; or handed to
+// `onChoose`.
 function Upload({
 	library,
 	kind,
 	onPick,
+	onChoose,
 }: {
 	library: Library;
 	kind: Kind | null;
 	onPick: (embeds: Embed[]) => void;
+	onChoose: ((media: boolean) => void) | null;
 }) {
 	const [busy, setBusy] = useState(false);
+	const media = kind === "image" || kind === "video";
 	async function upload() {
+		if (onChoose !== null) return onChoose(media);
 		setBusy(true);
-		const picked = await library.pick(kind === "image" || kind === "video");
+		const picked = await library.pick(media);
 		setBusy(false);
 		if (picked.length > 0) onPick(picked);
 	}
@@ -428,7 +454,9 @@ function tiles(grid: HTMLElement | null): HTMLElement[] {
 // row back to the search.
 function moveAround(event: KeyboardEvent, grid: HTMLElement | null, field: HTMLElement | null) {
 	const all = tiles(grid);
-	const at = all.findIndex((tile) => tile === document.activeElement);
+	const focused = document.activeElement;
+	if (!(focused instanceof HTMLElement)) return;
+	const at = all.indexOf(focused);
 	if (at < 0) return;
 	const step = STEPS.get(event.key);
 	if (step === undefined) return;

@@ -3558,6 +3558,7 @@ mod tests {
             "remove_annotation_reply",
             "list_assets",
             "get_asset",
+            "get_asset_link",
             "view_asset",
             "add_asset",
             "update_asset",

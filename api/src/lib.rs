@@ -62,6 +62,7 @@ mod routes;
 mod schedules;
 mod secrets;
 mod settings;
+mod signing;
 mod skills;
 mod socials;
 mod strategy;
@@ -512,6 +513,7 @@ async fn answer(
         Route::AddAsset(org) => assets::add(org, request, call).await,
         Route::Asset { org, asset } => assets::get(org, asset, request, call).await,
         Route::AssetFile { org, asset } => assets::file(org, asset, request, call).await,
+        Route::AssetLink { org, asset } => assets::link(org, asset, request, call).await,
         Route::UpdateAsset { org, asset } => assets::update(org, asset, request, call).await,
         Route::RemoveAsset { org, asset } => assets::remove(org, asset, request, call).await,
         Route::Skills(org) => skills::list(org, request, call).await,

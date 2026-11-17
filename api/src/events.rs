@@ -14,15 +14,14 @@
 //!   of the org's: routes.rs, `changes`); a publication that went out marks the library's files
 //!   in it shipped (models/publications.rs, `ship`).
 
-use hmac::{Hmac, Mac};
 use serde::{Deserialize, Serialize};
-use sha2::Sha256;
 use worker::{Request, Response};
 
 use crate::Call;
 use crate::http::{self, Refusal};
 use crate::publora::Publora;
 use crate::settings::cipher;
+use crate::signing::signed;
 
 /// What the org's webhook hears of: a publication scheduled, gone out on a channel, failed on
 /// one, or taken back to draft (a file changed, a check before sending failed).
@@ -157,65 +156,4 @@ pub async fn receive(
         call.db.publications().ship(org, id, call.now).await?;
     }
     Ok(http::json(200, &Received { received: true })?)
-}
-
-/// Whether `signature` (hex, as Publora writes it) is the HMAC-SHA256 of `body` under
-/// `secret`, compared in constant time, so a forger learns nothing from how long a wrong one
-/// takes to refuse. One that isn't hex is no signature.
-///
-/// | secret | body                           | signature                            | signed |
-/// | ------ | ------------------------------ | ------------------------------------ | ------ |
-/// | "Jefe" | "what do ya want for nothing?" | "5bdcc146…64ec3843" (RFC 4231, 2)    | yes    |
-/// | "Jefe" | "what do ya want for nothing!" | the same                             | no     |
-/// | "Jefe" | the first                      | "not hex"                            | no     |
-fn signed(secret: &str, body: &[u8], signature: &str) -> bool {
-    let Some(given) = bytes_of(signature.trim()) else {
-        return false;
-    };
-    // An HMAC takes a key of any length, so making one never fails.
-    let Ok(mut mac) = Hmac::<Sha256>::new_from_slice(secret.as_bytes()) else {
-        return false;
-    };
-    mac.update(body);
-    mac.verify_slice(&given).is_ok()
-}
-
-/// Hex as bytes: "5bdc" → [0x5b, 0xdc]; `None` for an odd length or a character that isn't hex.
-fn bytes_of(hex: &str) -> Option<Vec<u8>> {
-    if !hex.len().is_multiple_of(2) || !hex.is_ascii() {
-        return None;
-    }
-    (0..hex.len())
-        .step_by(2)
-        .map(|at| u8::from_str_radix(&hex[at..at + 2], 16).ok())
-        .collect()
-}
-
-#[cfg(test)]
-mod tests {
-    use super::*;
-
-    // RFC 4231's second test case: a short key, and a body under one block.
-    const KEY: &str = "Jefe";
-    const BODY: &[u8] = b"what do ya want for nothing?";
-    const MAC: &str = "5bdcc146bf60754e6a042426089575c75a003f089d2739839dec58b964ec3843";
-
-    #[test]
-    fn checks_a_signature_in_constant_time() {
-        assert!(signed(KEY, BODY, MAC));
-        assert!(signed(KEY, BODY, &format!(" {MAC}\n")));
-        assert!(!signed(KEY, b"what do ya want for nothing!", MAC));
-        assert!(!signed("Jeff", BODY, MAC));
-        assert!(!signed(KEY, BODY, "not hex"));
-        assert!(!signed(KEY, BODY, &MAC[..62]));
-        assert!(!signed(KEY, BODY, ""));
-    }
-
-    #[test]
-    fn reads_hex() {
-        assert_eq!(bytes_of("5bdc"), Some(vec![0x5b, 0xdc]));
-        assert_eq!(bytes_of("5bd"), None);
-        assert_eq!(bytes_of("zz"), None);
-        assert_eq!(bytes_of("é1"), None);
-    }
 }

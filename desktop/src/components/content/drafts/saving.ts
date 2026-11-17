@@ -145,27 +145,27 @@ export function useDraft({
 		save(next);
 	}
 
-	// Files of the library put in: into the draft, one by one; waiting, before it is made (each
-	// once).
-	function addFiles(embeds: Embed[]) {
-		toastFailure(
-			run(async () => {
-				const now = current.current.saved;
-				// The files' ids as the library's picker (packages/ui's `Embed`) gives them, plain
-				// strings, branded where they enter the draft: "a1" → the AssetId "a1".
-				const ids = embeds.map((embed) => AssetIdSchema.parse(embed.id));
-				if (now === null) {
-					const before = current.current.waiting;
-					wait([...before, ...ids.filter((id) => !before.includes(id))]);
-					return null;
-				}
-				let added: Publication | null = null;
-				for (const assetId of ids) {
-					added = await api.addPublicationMedium({ id: now.id, assetId });
-				}
-				return added;
-			}),
-		);
+	/**
+	 * Puts library files into the draft, or keeps them waiting before it is made. Rejects with
+	 * Publora's words, for the caller to show.
+	 */
+	function addFiles(embeds: Embed[]): Promise<void> {
+		return run(async () => {
+			const now = current.current.saved;
+			// The files' ids as the library's picker (packages/ui's `Embed`) gives them, plain
+			// strings, branded where they enter the draft: "a1" → the AssetId "a1".
+			const ids = embeds.map((embed) => AssetIdSchema.parse(embed.id));
+			if (now === null) {
+				const before = current.current.waiting;
+				wait([...before, ...ids.filter((id) => !before.includes(id))]);
+				return null;
+			}
+			let added: Publication | null = null;
+			for (const assetId of ids) {
+				added = await api.addPublicationMedium({ id: now.id, assetId });
+			}
+			return added;
+		});
 	}
 
 	// A file taken off: out of the draft, by its medium's id; or out of those waiting, by its
@@ -243,6 +243,12 @@ export function useDraft({
 }
 
 export type Draft = ReturnType<typeof useDraft>;
+
+/** A saved draft's id; null before it is made. */
+export function savedIdOf(saved: Publication | null): string | null {
+	if (saved === null) return null;
+	return saved.id;
+}
 
 // How a draft is sent: scheduled at a moment (milliseconds), out now, or back to a draft.
 export type Sending = { at: number } | "now" | "draft";

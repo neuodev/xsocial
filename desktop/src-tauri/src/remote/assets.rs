@@ -7,9 +7,9 @@
 use schemars::JsonSchema;
 use serde::{Deserialize, Serialize};
 use serde_json::to_value;
-use xsocial_core::assets::{Asset, AssetChange, AssetPage, Kind, Purpose, Source};
+use xsocial_core::assets::{Asset, AssetChange, AssetPage, FileLink, Kind, Purpose, Source};
 
-use crate::cloud::{Fetched, segment};
+use crate::cloud::{Fetched, FileUpload, OnSent, Refused, segment};
 use crate::remote::{Remote, query};
 use crate::state::Error;
 
@@ -51,6 +51,16 @@ pub struct NewAsset {
     pub bytes: Vec<u8>,
 }
 
+/// A link to an asset's file needing no session, which a video player streams and anyone holding
+/// it opens until it expires: `{ "url": "https://api…/v1/orgs/o-1/assets/a-1/file?expires=…",
+/// "expires": 1767229200000 }`.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, JsonSchema)]
+pub struct AssetLink {
+    pub url: String,
+    /// When it stops opening the file, in milliseconds since the epoch.
+    pub expires: i64,
+}
+
 impl Remote {
     /// Up to `limit` of the org's assets that `filter` keeps, the latest added first, from the
     /// asset `from` on (the previous page's `next`).
@@ -83,8 +93,29 @@ impl Remote {
         self.maybe(&format!("/assets/{}", segment(id))).await
     }
 
+    /// A link to the file of the org's asset `id`, good for as long as the API says (12 hours);
+    /// `None` when it has none. The API answers its path, read here from the API's address.
+    pub async fn asset_link(&self, id: &str) -> Result<Option<AssetLink>, Error> {
+        let link: Option<FileLink> = self.maybe(&format!("/assets/{}/link", segment(id))).await?;
+        Ok(link.map(|link| AssetLink {
+            url: self.account.cloud().url_of(&link.path),
+            expires: link.expires,
+        }))
+    }
+
     /// Adds `asset` to the org's library, its bytes sent as they are; the asset.
     pub async fn add_asset(&self, asset: NewAsset) -> Result<Asset, Error> {
+        let added = self.send_asset(asset, None).await;
+        self.account.checked(added)
+    }
+
+    /// [`Remote::add_asset`] reporting progress, keeping the API's refusal for the window to word.
+    pub async fn upload_asset(&self, asset: NewAsset, on_sent: OnSent) -> Result<Asset, Refused> {
+        let added = self.send_asset(asset, Some(on_sent)).await;
+        self.checked(added)
+    }
+
+    async fn send_asset(&self, asset: NewAsset, on_sent: Option<OnSent>) -> Result<Asset, Refused> {
         let path = self.path(&query(
             "/assets",
             &[
@@ -94,18 +125,14 @@ impl Remote {
                 ("sourceUrl", asset.source_url),
             ],
         ));
-        let added = self
-            .account
-            .cloud()
-            .upload(
-                reqwest::Method::POST,
-                &path,
-                &self.token,
-                &asset.mime,
-                asset.bytes,
-            )
-            .await;
-        self.account.checked(added)
+        let file = FileUpload {
+            method: reqwest::Method::POST,
+            path: &path,
+            mime: &asset.mime,
+            bytes: asset.bytes,
+            on_sent,
+        };
+        self.account.cloud().upload(&self.token, file).await
     }
 
     /// Changes what `change` gives of the org's asset `id`; `None` when it has none.
@@ -153,6 +180,60 @@ mod tests {
             source_url: None,
             bytes: file(size),
         }
+    }
+
+    // A 1 MB upload in 256 KB pieces reports each, and arrives byte for byte.
+    #[tokio::test]
+    async fn uploads_a_file_piece_by_piece_telling_how_much_has_gone() {
+        let test = Test::new();
+        let jane = test.admin("jane").await;
+        let as_jane = jane.remote().unwrap();
+        let told = std::sync::Arc::new(std::sync::Mutex::new(Vec::new()));
+        let heard = std::sync::Arc::clone(&told);
+        let on_sent: OnSent = Box::new(move |sent| heard.lock().unwrap().push(sent));
+
+        let size = 1024 * 1024;
+        let video = as_jane
+            .upload_asset(
+                new("launch.mp4", "video/mp4", Purpose::Content, size),
+                on_sent,
+            )
+            .await
+            .unwrap();
+
+        assert_eq!(
+            *told.lock().unwrap(),
+            [262_144, 524_288, 786_432, 1_048_576],
+            "told after each piece, ending at the whole file"
+        );
+        assert_eq!(video.bytes, size as i64);
+        let stored = as_jane.asset_file(&video.id, None).await.unwrap();
+        assert_eq!(stored.bytes, file(size), "the same bytes, in order");
+    }
+
+    // A link to a video streams it with no session, a part as a player seeks; an asset the org
+    // doesn't have has none.
+    #[tokio::test]
+    async fn links_a_file_a_player_streams_without_a_session() {
+        let test = Test::new();
+        let jane = test.admin("jane").await;
+        let as_jane = jane.remote().unwrap();
+        let video = as_jane
+            .add_asset(new("launch.mp4", "video/mp4", Purpose::Content, 4096))
+            .await
+            .unwrap();
+
+        let link = as_jane.asset_link(&video.id).await.unwrap().unwrap();
+        let part = reqwest::Client::new()
+            .get(&link.url)
+            .header(reqwest::header::RANGE, "bytes=256-511")
+            .send()
+            .await
+            .unwrap();
+
+        assert_eq!(part.status(), 206);
+        assert_eq!(part.bytes().await.unwrap(), file(4096)[256..512]);
+        assert_eq!(as_jane.asset_link("missing").await.unwrap(), None);
     }
 
     // A member adds the org's logo and a photo, its name in Arabic; the admin finds them by

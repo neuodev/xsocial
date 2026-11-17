@@ -1,25 +1,35 @@
 import type { AssetId } from "@xsocial/common";
-import { Button, type Embed, IconButton, Picker, Skeleton } from "@xsocial/ui";
-import { Paperclip, X } from "lucide-react";
-import { useState } from "react";
+import { Button, type Embed, IconButton, Picker, ProgressBar, Skeleton } from "@xsocial/ui";
+import { cva } from "class-variance-authority";
+import { Paperclip, RotateCcw, X } from "lucide-react";
+import { type ReactNode, useState } from "react";
 
-import { type Asset, api, assetUrl, type Medium } from "@/api";
+import { type Asset, api, assetUrl, type Medium, toastFailure } from "@/api";
+import { altOf } from "@/components/content/assets/row";
 import type { Draft } from "@/components/content/drafts/saving";
+import { barOf, failureWords, metaOf, type UploadRow } from "@/components/content/drafts/uploading";
 import { library } from "@/components/content/library";
+import { FileViewer } from "@/components/content/refs/preview";
 import { FileKindIcon } from "@/components/content/refs/row";
-import { fileSize } from "@/format";
 import { useCommand } from "@/hooks/command";
+import type { Uploading } from "@/hooks/optimistic/uploads";
 
-// The files a draft carries (images, a video, a PDF), Linear's attachments: one compact row
-// each, then "Add files", which opens the org's library under it to pick from, or to upload
-// from the computer into it. A draft not made yet holds them waiting, by their library id, and
-// they go in as it is made; a saved one shows Publora's, each "Processing…" until it is ready.
-// Remove (×) shows as a row is hovered.
-//
-//   [▣]  team.png   Image                                             [×]
-//   [▤]  deck.pdf   PDF · Processing…
-//   (📎 Add files)
-export function Files({ draft }: { draft: Draft }) {
+/**
+ * The files a draft carries, Linear's attachments: one row each, then "Add files", which picks
+ * from the library or uploads into it. A draft not made yet holds them waiting; a saved one shows
+ * Publora's. A file on its way shows at once, its progress on a bar at its foot. A file in the
+ * library opens with a click. Remove (×) shows on hover.
+ *
+ *   [▣]  team.png                                            [×]
+ *        Image
+ *   [▶]  teaser.mp4
+ *        Processing
+ *   [▶]  launch.mp4
+ *        Uploading
+ *        ━━━━━━━━━━━━━━━━━━━━━━━━━──────────────────────
+ *   (📎 Add files)
+ */
+export function Files({ draft, uploading }: { draft: Draft; uploading: Uploading }) {
 	return (
 		<section aria-label="Files" className="flex flex-col gap-1.5">
 			<SavedFiles draft={draft} />
@@ -30,12 +40,18 @@ export function Files({ draft }: { draft: Draft }) {
 					onRemove={() => draft.removeWaiting(assetId)}
 				/>
 			))}
-			<AddFiles onPick={draft.addFiles} />
+			{uploading.rows.map((row) => (
+				<UploadFile key={row.id} row={row} uploading={uploading} />
+			))}
+			<AddFiles
+				onPick={(embeds) => toastFailure(draft.addFiles(embeds))}
+				onChoose={uploading.choose}
+			/>
 		</section>
 	);
 }
 
-// The files in a saved draft, as Publora has them; none before it is made.
+/** The files in a saved draft, as Publora has them; none before it is made. */
 function SavedFiles({ draft }: { draft: Draft }) {
 	if (draft.saved === null) return null;
 	return (
@@ -51,7 +67,7 @@ function SavedFiles({ draft }: { draft: Draft }) {
 	);
 }
 
-// A file in Publora: its name and kind, and "Processing…" until Publora has it ready.
+/** A file in Publora. */
 function MediumFile({ medium, onRemove }: { medium: Medium; onRemove: () => void }) {
 	return (
 		<FileRow
@@ -59,12 +75,13 @@ function MediumFile({ medium, onRemove }: { medium: Medium; onRemove: () => void
 			meta={mediumMeta(medium)}
 			mime={mimeOf(medium)}
 			picture={pictureOf(medium)}
-			onRemove={onRemove}
+			assetId={medium.assetId}
+			action={<RemoveButton name={nameOf(medium)} onRemove={onRemove} />}
 		/>
 	);
 }
 
-// A medium's name: its file's, else "A file" (one put in on Publora's app may have none).
+/** A medium's name: its file's, else "A file" (one put in on Publora's app may have none). */
 function nameOf(medium: Medium): string {
 	if (medium.name === null) return "A file";
 	return medium.name;
@@ -75,22 +92,16 @@ function mimeOf(medium: Medium): string {
 	return medium.mime;
 }
 
-// The library's picture of an image medium; none for another kind, or one not from the library.
+/** The library's picture of an image medium; none for another kind, or one not from the library. */
 function pictureOf(medium: Medium): string | null {
 	if (medium.kind !== "image" || medium.assetId === null) return null;
 	return assetUrl(medium.assetId);
 }
 
-// What a medium is, and whether Publora is still processing it.
-//
-// | kind     | ready | meta                  |
-// | -------- | ----- | --------------------- |
-// | image    | yes   | "Image"               |
-// | document | no    | "PDF · Processing…"   |
-export function mediumMeta(medium: Medium): string {
-	const kind = kindName(medium.kind);
-	if (medium.ready) return kind;
-	return `${kind} · Processing…`;
+/** A medium's kind ("Video"), or "Processing" while Publora prepares it. */
+function mediumMeta(medium: Medium): string {
+	if (!medium.ready) return "Processing";
+	return kindName(medium.kind);
 }
 
 function kindName(kind: Medium["kind"]): string {
@@ -100,8 +111,10 @@ function kindName(kind: Medium["kind"]): string {
 	return "File";
 }
 
-// A file of the library waiting to go in, read from it; a row of its shape while it loads, and
-// what it was once it is gone from the library.
+/**
+ * A file of the library waiting to go in, read from it; a row of its shape while it loads, and
+ * what it was once it is gone from the library.
+ */
 function WaitingFile({ assetId, onRemove }: { assetId: AssetId; onRemove: () => void }) {
 	const [asset] = useCommand(() => api.asset(assetId), assetId, { topics: ["assets"] });
 	if (asset.state === "loading") return <RowSkeleton />;
@@ -112,21 +125,23 @@ function WaitingFile({ assetId, onRemove }: { assetId: AssetId; onRemove: () => 
 				meta="Gone from the library"
 				mime=""
 				picture={null}
-				onRemove={onRemove}
+				action={<RemoveButton name="the file" onRemove={onRemove} />}
 			/>
 		);
 	}
 	return <AssetFile asset={asset.data} onRemove={onRemove} />;
 }
 
+/** A library file waiting for the draft to be made. */
 function AssetFile({ asset, onRemove }: { asset: Asset; onRemove: () => void }) {
 	return (
 		<FileRow
 			name={asset.name}
-			meta={fileSize(asset.bytes)}
+			meta="Goes in once the draft is saved"
 			mime={asset.mime}
 			picture={assetPicture(asset)}
-			onRemove={onRemove}
+			assetId={asset.id}
+			action={<RemoveButton name={asset.name} onRemove={onRemove} />}
 		/>
 	);
 }
@@ -136,43 +151,222 @@ function assetPicture(asset: Asset): string | null {
 	return assetUrl(asset.id);
 }
 
-// One file, one compact row: its picture (an image's own, small) or its kind's icon in a tile,
-// its name, what it is in faint, and × as it is hovered.
-function FileRow({
-	name,
-	meta,
-	mime,
-	picture,
-	onRemove,
-}: {
-	name: string;
-	meta: string;
-	mime: string;
-	picture: string | null;
-	onRemove: () => void;
-}) {
+/** A file on its way: its step, its bar, × to stop it; failed, why and what to do. */
+function UploadFile({ row, uploading }: { row: UploadRow; uploading: Uploading }) {
 	return (
-		<div className="group flex h-11 items-center gap-3 rounded-md border border-hairline ps-1.5 pe-1 transition-colors hover:bg-hairline-soft">
-			<Tile name={name} mime={mime} picture={picture} />
-			<span className="flex min-w-0 flex-1 items-baseline gap-2">
-				<span dir="auto" className="truncate text-body-md text-ink">
-					{name}
-				</span>
-				<span className="shrink-0 text-body-sm text-faint">{meta}</span>
-			</span>
-			<span className="shrink-0 opacity-0 transition-opacity focus-within:opacity-100 group-hover:opacity-100">
-				<IconButton
-					size="sm"
-					label={`Remove ${name}`}
-					icon={<X aria-hidden="true" className="size-3.5" />}
-					onClick={onRemove}
-				/>
+		<FileRow
+			name={row.name}
+			meta={metaOf(row)}
+			mime={row.mime}
+			picture={null}
+			action={<StopButton row={row} uploading={uploading} />}
+			failed={row.stage.kind === "failed"}
+		>
+			<UploadBar row={row} />
+			<WhyFailed row={row} uploading={uploading} />
+		</FileRow>
+	);
+}
+
+/**
+ * How much of the file has gone, or a sweep while the library and the post take it. Shown after
+ * 300 ms only (`appear-late`), so a quick upload never flashes it.
+ */
+function UploadBar({ row }: { row: UploadRow }) {
+	const share = barOf(row);
+	if (share === undefined) return null;
+	return (
+		<ProgressBar
+			share={share}
+			label={`Uploading ${row.name}`}
+			className="absolute inset-x-0 bottom-0 appear-late"
+		/>
+	);
+}
+
+/** None once the library has it. */
+function StopButton({ row, uploading }: { row: UploadRow; uploading: Uploading }) {
+	if (row.stage.kind === "attaching" || row.stage.kind === "failed") return null;
+	return (
+		<IconButton
+			size="sm"
+			label={`Stop uploading ${row.name}`}
+			icon={<X aria-hidden="true" className="size-3.5" />}
+			onClick={() => uploading.remove(row.id)}
+		/>
+	);
+}
+
+function WhyFailed({ row, uploading }: { row: UploadRow; uploading: Uploading }) {
+	if (row.stage.kind !== "failed") return null;
+	const words = failureWords(row, row.stage.failure);
+	return (
+		<div className="flex flex-col gap-2 ps-11 pt-1.5 pb-1">
+			<p role="status" className="text-body-sm text-fg-secondary">
+				{words.why}
+			</p>
+			<span className="flex items-center gap-1.5">
+				<RetryButton retry={words.retry} onRetry={() => uploading.retry(row.id)} />
+				<Button variant="ghost" onClick={() => uploading.remove(row.id)}>
+					Remove
+				</Button>
 			</span>
 		</div>
 	);
 }
 
-// An image's own picture, cropped square; else its kind's icon, in a tile of the same size.
+function RetryButton({ retry, onRetry }: { retry: boolean; onRetry: () => void }) {
+	if (!retry) return null;
+	return (
+		<Button variant="ghost" icon={<RotateCcw aria-hidden="true" />} onClick={onRetry}>
+			Retry
+		</Button>
+	);
+}
+
+/** × to take a file off the draft, as its row is hovered. */
+function RemoveButton({ name, onRemove }: { name: string; onRemove: () => void }) {
+	return (
+		<IconButton
+			size="sm"
+			label={`Remove ${name}`}
+			icon={<X aria-hidden="true" className="size-3.5" />}
+			onClick={onRemove}
+		/>
+	);
+}
+
+/** A file's row, tinted when its upload failed. */
+const fileRow = cva(
+	"group relative flex min-h-11 flex-col justify-center overflow-hidden rounded-md border py-1.5 ps-1.5 pe-1 transition-colors",
+	{
+		variants: {
+			failed: {
+				true: "border-danger/35 bg-diff-remove",
+				false: "border-hairline hover:bg-hairline-soft",
+			},
+		},
+	},
+);
+
+/** The row's ×: on hover or focus; none once failed. */
+const actionSlot = cva("shrink-0 transition-opacity", {
+	variants: {
+		failed: {
+			true: "hidden",
+			false: "opacity-0 focus-within:opacity-100 group-hover:opacity-100",
+		},
+	},
+});
+
+/**
+ * One file: its tile, its name over its words, its action; an upload's bar or failure as
+ * `children`. A file in the library (`assetId`) opens in the viewer with a click.
+ */
+function FileRow({
+	name,
+	meta,
+	mime,
+	picture,
+	action,
+	assetId = null,
+	failed = false,
+	children,
+}: {
+	name: string;
+	meta: string;
+	mime: string;
+	picture: string | null;
+	action: ReactNode;
+	assetId?: AssetId | null;
+	failed?: boolean;
+	children?: ReactNode;
+}) {
+	const [open, setOpen] = useState(false);
+	return (
+		<div className={fileRow({ failed })}>
+			<div className="flex items-center gap-3">
+				<Opener name={name} assetId={assetId} onOpen={() => setOpen(true)}>
+					<Tile name={name} mime={mime} picture={picture} />
+					<span className="flex min-w-0 flex-col">
+						<span dir="auto" className="truncate text-body-md text-ink">
+							{name}
+						</span>
+						<span className={metaLine({ failed })}>{meta}</span>
+					</span>
+				</Opener>
+				<span className={actionSlot({ failed })}>{action}</span>
+			</div>
+			{children}
+			<Preview assetId={assetId} open={open} onClose={() => setOpen(false)} />
+		</div>
+	);
+}
+
+/** A row's tile and name: a button when the file is in the library. */
+function Opener({
+	name,
+	assetId,
+	onOpen,
+	children,
+}: {
+	name: string;
+	assetId: AssetId | null;
+	onOpen: () => void;
+	children: ReactNode;
+}) {
+	if (assetId === null) {
+		return <span className="flex min-w-0 flex-1 items-center gap-3">{children}</span>;
+	}
+	return (
+		<button
+			type="button"
+			onClick={onOpen}
+			aria-label={`Open ${name}`}
+			className="flex min-w-0 flex-1 cursor-pointer items-center gap-3 rounded-sm text-start outline-none focus-visible:outline-2 focus-visible:outline-accent focus-visible:outline-offset-2"
+		>
+			{children}
+		</button>
+	);
+}
+
+/** The file in Content › Assets' viewer, read from the library as it opens. */
+function Preview({
+	assetId,
+	open,
+	onClose,
+}: {
+	assetId: AssetId | null;
+	open: boolean;
+	onClose: () => void;
+}) {
+	if (!open || assetId === null) return null;
+	return <Viewing assetId={assetId} onClose={onClose} />;
+}
+
+function Viewing({ assetId, onClose }: { assetId: AssetId; onClose: () => void }) {
+	const [asset] = useCommand(() => api.asset(assetId), assetId, { topics: ["assets"] });
+	if (asset.state !== "ready" || asset.data === null) return null;
+	return (
+		<FileViewer
+			assetId={assetId}
+			file={asset.data}
+			alt={altOf(asset.data)}
+			open
+			onOpenChange={(next) => {
+				if (!next) onClose();
+			}}
+		/>
+	);
+}
+
+const metaLine = cva("truncate text-body-sm", {
+	variants: {
+		failed: { true: "text-error-deep", false: "text-fg-tertiary" },
+	},
+});
+
+/** An image's own picture, cropped square; else its kind's icon, in a tile of the same size. */
 function Tile({ name, mime, picture }: { name: string; mime: string; picture: string | null }) {
 	const [broken, setBroken] = useState(false);
 	if (picture === null || broken) {
@@ -192,9 +386,18 @@ function Tile({ name, mime, picture }: { name: string; mime: string; picture: st
 	);
 }
 
-// "Add files", DESIGN.md's ghost button (📎 before its label): opens the library's picker under
-// it, whose picks go in the draft.
-function AddFiles({ onPick }: { onPick: (embeds: Embed[]) => void }) {
+/**
+ * "Add files", DESIGN.md's ghost button (📎 before its label): opens the library's picker under
+ * it, whose picks go in the draft; its "Upload from computer" closes it and opens the system's
+ * picker, each file chosen showing its upload at once (`onChoose`).
+ */
+function AddFiles({
+	onPick,
+	onChoose,
+}: {
+	onPick: (embeds: Embed[]) => void;
+	onChoose: (media: boolean) => void;
+}) {
 	/** The button the picker opened under, while it is open; none while closed. */
 	const [pickerAnchor, setPickerAnchor] = useState<HTMLElement | null>(null);
 	return (
@@ -213,20 +416,23 @@ function AddFiles({ onPick }: { onPick: (embeds: Embed[]) => void }) {
 					setPickerAnchor(null);
 					onPick(embeds);
 				}}
+				onChoose={onChoose}
 				onClose={() => setPickerAnchor(null)}
 			/>
 		</>
 	);
 }
 
-// The library's picker, while open (`anchor`, the button it opened under), under that button.
+/** The library's picker, while open (`anchor`, the button it opened under), under that button. */
 function Picking({
 	anchor,
 	onPick,
+	onChoose,
 	onClose,
 }: {
 	anchor: HTMLElement | null;
 	onPick: (embeds: Embed[]) => void;
+	onChoose: (media: boolean) => void;
 	onClose: () => void;
 }) {
 	if (anchor === null) return null;
@@ -236,6 +442,7 @@ function Picking({
 			kind={null}
 			anchor={() => anchor.getBoundingClientRect()}
 			onPick={onPick}
+			onChoose={onChoose}
 			onClose={onClose}
 		/>
 	);

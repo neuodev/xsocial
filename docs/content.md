@@ -107,7 +107,8 @@ paged by cursor. What is Publora's has routes and tools too, but no tables.
 Publora keeps media only inside a publication, so the library is ours.
 
 - `assets` (0019): `kind` (image, video, file, by type), name, mime, bytes, note, alt, source,
-  tags; bytes in R2, served in ranges, up to 100 MB; ideas embed them as `![name](asset:<id>)`.
+  tags; bytes in R2, up to 100 MB, served in ranges to members or by a signed 12-hour link
+  (what a `<video>` streams: `…/link`); ideas embed them as `![name](asset:<id>)`.
 - Each says its **purpose**, never guessed: `content` (ours, to post), `design-system` (our
   brand, to follow) or `reference` (someone else's, never posted); and `shippedAt`, when it first
   went out in a published post (Publora's word from stage 7; by hand for older ones).
@@ -174,7 +175,7 @@ Computed on request in pure code from a period's publications and metrics, as Re
 | activities | `get_activity` gains a filter by words; with `list_lead_activities` and `review` they find what to save |
 | ideas | `list_ideas`, `get_idea`, `add_idea`, `update_idea`, `edit_idea` (its text, by pieces), `move_idea`, `remove_idea`, and the groups' |
 | refs | `list_refs`, `get_ref`, `read_ref`, `add_refs` (posts captured from a page, activities, URLs, texts, files), `update_ref`, `set_ref_note`, `tag_ref`, `remove_ref` |
-| assets | `list_assets`, `view_asset`, `add_asset`, `update_asset` (name, alt, tags), `remove_asset` |
+| assets | `list_assets`, `view_asset`, `get_asset_link`, `add_asset`, `update_asset` (name, alt, tags), `remove_asset` |
 | tags, channels | `list_content_tags`, `add_content_tag`, `rename_content_tag`, `remove_content_tag`; `list_channels` |
 | publications | `list_publications`, `get_publication`, `draft_publication`, `update_publication`, `edit_publication` (its text or first comment, by pieces: core's `edits`), `check_publication`, `delete_publication` |
 | sending, results | `schedule_publication`, `publish_now`, `unschedule_publication`; `get_publication_metrics`, `get_channel_stats`, `get_content_insights` |

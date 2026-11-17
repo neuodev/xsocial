@@ -7,14 +7,99 @@
 
 use xsocial_testing::{self as support, tests};
 
+use hmac::{Hmac, Mac};
 use reqwest::StatusCode;
+use reqwest::blocking::{Client, Response};
 use serde_json::{Value, json};
+use sha2::Sha256;
 
 use support::people::{Test, text};
 
 /// A file of `size` bytes, each its place's last eight bits: 0, 1, …, 255, 0, 1, …
 fn file(size: usize) -> Vec<u8> {
     (0..size).map(|at| (at % 256) as u8).collect()
+}
+
+/// Gets `url` with no session, as a video player streams it, those bytes of `range` if given.
+fn stream(url: &str, range: Option<&str>) -> Response {
+    let request = Client::new().get(url);
+    let request = match range {
+        Some(range) => request.header("Range", range),
+        None => request,
+    };
+    request.send().expect("the API answers")
+}
+
+/// The signature the API gives a link to `org`'s `asset` expiring at `expires`, under the tests'
+/// `SECRETS_KEY`: the hex HMAC-SHA256 of "asset-file:<org>:<asset>:<expires>".
+fn link_signature(org: &str, asset: &str, expires: i64) -> String {
+    let mut mac = Hmac::<Sha256>::new_from_slice(support::SECRETS_KEY.as_bytes()).expect("any key");
+    mac.update(format!("asset-file:{org}:{asset}:{expires}").as_bytes());
+    mac.finalize()
+        .into_bytes()
+        .iter()
+        .map(|byte| format!("{byte:02x}"))
+        .collect()
+}
+
+/// A member asks a link to a video's file; with no session, a player streams it through the
+/// link, from anywhere in it. A link changed to another asset, tampered with, or expired opens
+/// nothing; someone outside the org gets no link.
+fn streams_a_file_through_a_signed_link(test: &Test) {
+    let jane = test.person("jane");
+    let omar = test.person("omar");
+    let org = test.by(&jane).org("Acme");
+    test.by(&omar).org("Elsewhere");
+    let assets = format!("/v1/orgs/{org}/assets");
+    let video = test.by(&jane).upload(
+        &format!("{assets}?name=demo.mp4&purpose=content"),
+        "video/mp4",
+        file(4096),
+    );
+    let video = text(&video.body["id"]);
+    let image = test.by(&jane).upload(
+        &format!("{assets}?name=team.png&purpose=content"),
+        "image/png",
+        file(10),
+    );
+    let image = text(&image.body["id"]);
+
+    let link = test.by(&jane).get(&format!("{assets}/{video}/link"));
+    assert_eq!(link.status, StatusCode::OK, "{link:?}");
+    let base = test.api.base();
+    let url = format!("{base}{}", text(&link.body["path"]));
+    let expires = link.body["expires"].as_i64().expect("a time");
+
+    let whole = stream(&url, None);
+    assert_eq!(whole.status(), StatusCode::OK);
+    assert_eq!(whole.bytes().unwrap().to_vec(), file(4096));
+    let part = stream(&url, Some("bytes=256-511"));
+    assert_eq!(part.status(), StatusCode::PARTIAL_CONTENT);
+    assert_eq!(part.bytes().unwrap().to_vec(), file(4096)[256..512]);
+
+    let other = format!(
+        "{base}{assets}/{image}/file?expires={expires}&signature={}",
+        link_signature(&org, &video, expires)
+    );
+    assert_eq!(stream(&other, None).status(), StatusCode::NOT_FOUND);
+    let tampered = url.replace("signature=", "signature=00");
+    assert_eq!(stream(&tampered, None).status(), StatusCode::NOT_FOUND);
+    let unsigned = format!("{base}{assets}/{video}/file");
+    assert_eq!(stream(&unsigned, None).status(), StatusCode::UNAUTHORIZED);
+    let expired = format!(
+        "{base}{assets}/{video}/file?expires=1&signature={}",
+        link_signature(&org, &video, 1)
+    );
+    assert_eq!(stream(&expired, None).status(), StatusCode::GONE);
+
+    assert_eq!(
+        test.by(&omar).get(&format!("{assets}/{video}/link")).status,
+        StatusCode::NOT_FOUND
+    );
+    assert_eq!(
+        test.by(&jane).get(&format!("{assets}/missing/link")).status,
+        StatusCode::NOT_FOUND
+    );
 }
 
 /// A member uploads an image and a video; another member of the org lists them, reads the
@@ -351,6 +436,7 @@ fn main() {
         18,
         &tests![
             adds_reads_and_removes_assets,
+            streams_a_file_through_a_signed_link,
             says_what_each_asset_is_for_and_what_shipped,
             refuses_what_is_no_file,
             keeps_an_asset_in_use

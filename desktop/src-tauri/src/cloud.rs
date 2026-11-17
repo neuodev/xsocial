@@ -46,6 +46,33 @@ pub struct Fetched {
     pub bytes: Vec<u8>,
 }
 
+/// The piece a file is sent in when its progress is reported: a 48 MB video is 192 pieces.
+const UPLOAD_PIECE: usize = 256 * 1024;
+
+/// A file to send to the API ([`Cloud::upload`]), reporting to `on_sent` if given.
+pub struct FileUpload<'a> {
+    pub method: Method,
+    pub path: &'a str,
+    pub mime: &'a str,
+    pub bytes: Vec<u8>,
+    pub on_sent: Option<OnSent>,
+}
+
+/// Told the bytes sent so far, after each piece.
+pub type OnSent = Box<dyn FnMut(u64) + Send + Sync>;
+
+/// `bytes` sent a piece at a time: 600 KB → 256, 256 and 88 KB, `on_sent` told 262,144, then
+/// 524,288, then 614,400.
+fn counted(bytes: Vec<u8>, mut on_sent: OnSent) -> reqwest::Body {
+    let size = bytes.len();
+    let pieces = (0..size).step_by(UPLOAD_PIECE).map(move |start| {
+        let end = (start + UPLOAD_PIECE).min(size);
+        on_sent(end as u64);
+        Ok::<_, std::io::Error>(bytes[start..end].to_vec())
+    });
+    reqwest::Body::wrap_stream(futures_util::stream::iter(pieces))
+}
+
 /// The API.
 pub struct Cloud {
     http: reqwest::Client,
@@ -76,7 +103,9 @@ pub enum Refused {
     Conflict(String),
     /// Refused for what the API says (another 4xx), in words for the user.
     Said(String),
-    /// The API couldn't be reached, or failed (a 5xx, or an answer it shouldn't give).
+    /// The API couldn't be reached: no connection, or no answer in time.
+    Unreachable(String),
+    /// The API failed (a 5xx, or an answer it shouldn't give).
     Unavailable(String),
 }
 
@@ -88,6 +117,7 @@ impl Refused {
             | Refused::NotFound(message)
             | Refused::Conflict(message)
             | Refused::Said(message)
+            | Refused::Unreachable(message)
             | Refused::Unavailable(message) => message,
         }
     }
@@ -340,6 +370,11 @@ impl Cloud {
         }
     }
 
+    /// The full address of the API's `path`: "/v1/health" → "https://api…/v1/health".
+    pub fn url_of(&self, path: &str) -> String {
+        format!("{}{path}", self.base)
+    }
+
     // --- Accounts -------------------------------------------------------------------------------
 
     /// `POST /v1/invitations/lookup`: what the invitation `code` is for, before using it.
@@ -421,8 +456,14 @@ impl Cloud {
     /// `PUT /v1/me/picture`: sets the account's picture to `jpeg` (pictures.rs, `square`), and
     /// the account, its `pictureAt` now.
     pub async fn set_picture(&self, token: &str, jpeg: Vec<u8>) -> Result<User, Refused> {
-        self.upload(Method::PUT, "/v1/me/picture", token, "image/jpeg", jpeg)
-            .await
+        let picture = FileUpload {
+            method: Method::PUT,
+            path: "/v1/me/picture",
+            mime: "image/jpeg",
+            bytes: jpeg,
+            on_sent: None,
+        };
+        self.upload(token, picture).await
     }
 
     /// `GET /v1/orgs/<org>/members/<user>/picture`: a member's picture, its bytes and type.
@@ -669,22 +710,16 @@ impl Cloud {
         self.done(method, path, token, body).await
     }
 
-    /// Sends a file's `bytes` of type `mime` to `path` with `method`, signed in with `token`,
-    /// and reads the answer's JSON as `T`: an asset's upload (`POST /v1/orgs/<org>/assets?…`),
-    /// a picture's (`PUT /v1/me/picture`). Given up on after [`FILE_TIMEOUT`], room for 100 MB
-    /// over a slow connection.
+    /// Sends `file` and reads the answer's JSON as `T`: an asset, a picture, a skill. Given up on
+    /// after [`FILE_TIMEOUT`].
     pub async fn upload<T: DeserializeOwned>(
         &self,
-        method: Method,
-        path: &str,
         token: &str,
-        mime: &str,
-        bytes: Vec<u8>,
+        file: FileUpload<'_>,
     ) -> Result<T, Refused> {
         let started = Instant::now();
-        let answer = self
-            .try_upload(method.clone(), path, token, mime, bytes)
-            .await;
+        let (method, path) = (file.method.clone(), file.path);
+        let answer = self.try_upload(token, file).await;
         let (status, text) = noted(&method, path, started, answer)?;
         misread(&method, path, started, read(status, &text))
     }
@@ -692,19 +727,23 @@ impl Cloud {
     /// [`Cloud::upload`]'s status and body, not yet noted nor read.
     async fn try_upload(
         &self,
-        method: Method,
-        path: &str,
         token: &str,
-        mime: &str,
-        bytes: Vec<u8>,
+        file: FileUpload<'_>,
     ) -> Result<(StatusCode, String), Refused> {
+        // Set by hand: a body sent in pieces has none, and the API refuses a file without it.
+        let size = file.bytes.len();
+        let body = match file.on_sent {
+            None => reqwest::Body::from(file.bytes),
+            Some(on_sent) => counted(file.bytes, on_sent),
+        };
         let request = self
             .http
-            .request(method, format!("{}{path}", self.base))
+            .request(file.method, self.url_of(file.path))
             .timeout(FILE_TIMEOUT)
             .bearer_auth(token)
-            .header(reqwest::header::CONTENT_TYPE, mime)
-            .body(bytes);
+            .header(reqwest::header::CONTENT_TYPE, file.mime)
+            .header(reqwest::header::CONTENT_LENGTH, size)
+            .body(body);
         let response = request
             .send()
             .await
@@ -744,7 +783,7 @@ impl Cloud {
     ) -> Result<Fetched, Refused> {
         let mut request = self
             .http
-            .get(format!("{}{path}", self.base))
+            .get(self.url_of(path))
             .timeout(FILE_TIMEOUT)
             .bearer_auth(token);
         if let Some(range) = range {
@@ -902,10 +941,7 @@ impl Cloud {
     ) -> Result<(StatusCode, String), Refused> {
         let mut request = self
             .http
-            .request(
-                exchange.method.clone(),
-                format!("{}{}", self.base, exchange.path),
-            )
+            .request(exchange.method.clone(), self.url_of(exchange.path))
             .timeout(exchange.timeout);
         if let Some(token) = exchange.token {
             request = request.bearer_auth(token);
@@ -990,7 +1026,11 @@ fn cause_of(error: reqwest::Error) -> String {
 /// | GET    | answered              | no          |
 /// | POST   | cut short             | no          |
 fn retried<T>(method: &Method, answer: &Result<T, Refused>) -> bool {
-    *method == Method::GET && matches!(answer, Err(Refused::Unavailable(_)))
+    *method == Method::GET
+        && matches!(
+            answer,
+            Err(Refused::Unreachable(_) | Refused::Unavailable(_))
+        )
 }
 
 /// What the API answered, as the log tells it: its status and its body's size.
@@ -1077,6 +1117,7 @@ fn misread<T>(
 fn refusal(method: &Method, path: &str, started: Instant, refused: &Refused) {
     let (level, kind) = match refused {
         Refused::Unavailable(_) => (Level::Error, "unavailable"),
+        Refused::Unreachable(_) => (Level::Error, "unreachable"),
         Refused::Said(_) => (Level::Warn, "said"),
         Refused::NotFound(_) => (Level::Warn, "not-found"),
         Refused::Conflict(_) => (Level::Warn, "conflict"),
@@ -1095,7 +1136,7 @@ fn refusal(method: &Method, path: &str, started: Instant, refused: &Refused) {
 /// after a colon, as a toast shows them apart (its title, then the cause, quieter, below):
 /// "Xsocial couldn't reach its server, check your connection: error sending request for url (…)".
 fn unreachable(error: impl std::fmt::Display) -> Refused {
-    unavailable(format!(
+    Refused::Unreachable(format!(
         "Xsocial couldn't reach its server, check your connection: {error}"
     ))
 }

@@ -57,7 +57,7 @@ function wordsOf(search: string): string | null {
 }
 
 // An asset as the editor shows it, read through the app's own address.
-function embedOf(asset: Asset): Embed {
+export function embedOf(asset: Asset): Embed {
 	return {
 		id: asset.id,
 		kind: asset.kind,
