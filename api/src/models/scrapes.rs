@@ -69,6 +69,17 @@ pub struct Charge {
     pub checks: i64,
 }
 
+/// What Apify charged for checking one lead, ever, and over how many checks: what its profile
+/// shows ("$0.04 over 18 checks").
+#[derive(Debug, Deserialize, Serialize)]
+#[serde(rename_all = "camelCase")]
+pub struct LeadCost {
+    /// The charges summed, in US dollars.
+    pub usd: f64,
+    /// The checks whose charge is known.
+    pub checks: i64,
+}
+
 /// A scrape about to start.
 pub struct NewScrape<'a> {
     pub id: &'a str,
@@ -211,8 +222,13 @@ impl Scrapes<'_> {
     /// What Apify charged for checking each of `org`'s leads each day since `since`, the day
     /// taken `offset` milliseconds from UTC, and how many checks that was. A check from before
     /// each scrape was charged on its own takes its share of its source's charge for the run
-    /// (`usage`, split evenly among the leads checked for it). Checks with no charge known are
-    /// left out.
+    /// (`usage`, split evenly among the leads checked for it: $0.004 for 2 checks → $0.002 each).
+    /// Checks with no charge known are left out.
+    ///
+    /// Each share (`shares`) is counted once per run and source, from the few `usage` rows, then
+    /// joined to the scrapes: counting it again for every scrape read each run's scrapes once
+    /// per scrape, 32 million rows for 28,000 scrapes, 6 seconds in which D1 answered nothing
+    /// else.
     pub async fn charges_by_day(
         &self,
         org: &str,
@@ -221,18 +237,22 @@ impl Scrapes<'_> {
     ) -> worker::Result<Vec<Charge>> {
         self.db
             .statement(
-                "SELECT lead_id AS leadId, date((started_at + ?3) / 1000, 'unixepoch') AS day,
+                "WITH shares AS (
+                     SELECT usage.run_id, usage.source, usage.cost_usd / count(*) AS usd
+                     FROM usage
+                     JOIN scrapes AS checked ON checked.run_id = usage.run_id
+                                            AND checked.source = usage.source
+                     WHERE usage.org_id = ?1 AND usage.cost_usd IS NOT NULL
+                     GROUP BY usage.run_id, usage.source
+                 )
+                 SELECT lead_id AS leadId, date((started_at + ?3) / 1000, 'unixepoch') AS day,
                         sum(usd) AS usd, count(*) AS checks
                  FROM (
                      SELECT scrapes.lead_id, scrapes.started_at,
-                            coalesce(scrapes.cost_usd,
-                                     usage.cost_usd / (SELECT count(*) FROM scrapes AS same
-                                                       WHERE same.run_id = scrapes.run_id
-                                                         AND same.source = scrapes.source))
-                                AS usd
+                            coalesce(scrapes.cost_usd, shares.usd) AS usd
                      FROM scrapes
-                     LEFT JOIN usage ON usage.run_id = scrapes.run_id
-                                    AND usage.source = scrapes.source
+                     LEFT JOIN shares ON shares.run_id = scrapes.run_id
+                                     AND shares.source = scrapes.source
                      WHERE scrapes.org_id = ?1 AND scrapes.started_at >= ?2
                  )
                  WHERE usd IS NOT NULL
@@ -242,6 +262,47 @@ impl Scrapes<'_> {
             .all()
             .await?
             .results()
+    }
+
+    /// What Apify charged for checking `org`'s lead `lead`, ever, as [`Self::charges_by_day`]
+    /// counts each check: its own charge, or its share of its run's for the source. Read from the
+    /// lead's own scrapes (`scrapes_lead`), and only the shares of the runs it was in: a few
+    /// hundred rows, where the org's every charge by day was 100,000 for one lead's sum.
+    ///
+    /// | the lead's checks                                   | cost              |
+    /// | --------------------------------------------------- | ----------------- |
+    /// | $0.001, $0.002                                      | $0.003, 2 checks  |
+    /// | one of a run charged $0.004 for its 2 posts checks  | $0.002, 1 check   |
+    /// | one with no charge known                            | $0, 0 checks      |
+    pub async fn lead_cost(&self, org: &str, lead: &str) -> worker::Result<LeadCost> {
+        let cost: Option<LeadCost> = self
+            .db
+            .statement(
+                "WITH lead_checks AS (
+                     SELECT run_id, source, cost_usd FROM scrapes
+                     WHERE org_id = ?1 AND lead_id = ?2
+                 ),
+                 shares AS (
+                     SELECT usage.run_id, usage.source, usage.cost_usd / count(*) AS usd
+                     FROM usage
+                     JOIN scrapes AS checked ON checked.run_id = usage.run_id
+                                            AND checked.source = usage.source
+                     WHERE usage.org_id = ?1 AND usage.cost_usd IS NOT NULL
+                       AND usage.run_id IN (SELECT run_id FROM lead_checks)
+                     GROUP BY usage.run_id, usage.source
+                 )
+                 SELECT coalesce(sum(usd), 0) AS usd, count(usd) AS checks
+                 FROM (
+                     SELECT coalesce(lead_checks.cost_usd, shares.usd) AS usd
+                     FROM lead_checks
+                     LEFT JOIN shares ON shares.run_id = lead_checks.run_id
+                                     AND shares.source = lead_checks.source
+                 )",
+                &[D1Type::Text(org), D1Type::Text(lead)],
+            )?
+            .first(None)
+            .await?;
+        cost.ok_or_else(|| worker::Error::RustError("a sum gave no row".into()))
     }
 
     /// Marks `org`'s scrape `id`, still running, succeeded at `now`: it found `found` of the

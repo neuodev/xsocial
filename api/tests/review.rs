@@ -395,7 +395,7 @@ fn archiving_a_lead_takes_it_out_of_runs_and_the_review(test: &Test) {
     let (jane, org, lead) = jane_collected(test);
     test.by(&jane).write_all(&org, |_| None);
     let review = format!("/v1/orgs/{org}/review");
-    let candidates = format!("/v1/orgs/{org}/runs/candidates");
+    let leads_to_check = format!("/v1/orgs/{org}/runs/candidates");
     let leads = |action: &str| {
         let answer = test.by(&jane).post(
             &format!("/v1/orgs/{org}/leads/{action}"),
@@ -406,12 +406,12 @@ fn archiving_a_lead_takes_it_out_of_runs_and_the_review(test: &Test) {
 
     leads("archive");
     assert!(test.by(&jane).ids(&review).is_empty());
-    let planned = test.by(&jane).get(&candidates).body["leads"].clone();
+    let planned = test.by(&jane).get(&leads_to_check).body["leads"].clone();
     assert_eq!(planned, json!([]));
 
     leads("unarchive");
     assert_eq!(test.by(&jane).ids(&review).len(), 2);
-    let planned = test.by(&jane).get(&candidates).body["leads"].clone();
+    let planned = test.by(&jane).get(&leads_to_check).body["leads"].clone();
     assert_eq!(planned[0]["leadId"], json!(lead));
 }
 

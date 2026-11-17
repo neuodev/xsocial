@@ -225,6 +225,7 @@ async fn answer(
         Route::DeleteChat { org, chat } => chats::delete(org, chat, request, call).await,
         Route::ChatSession { org, chat } => chats::set_session(org, chat, request, call).await,
         Route::AddMessage { org, chat } => chats::add(org, chat, request, call).await,
+        Route::ChatMessages { org, chat } => chats::messages(org, chat, request, call).await,
         Route::CallTool { org, chat } => chats::call_tool(org, chat, request, call).await,
         Route::EndTool { org, message } => chats::end_tool(org, message, request, call).await,
         Route::Image { org, image } => chats::image(org, image, request, call).await,
@@ -290,7 +291,7 @@ async fn answer(
 
         Route::Runs(org) => collection::list(org, request, call).await,
         Route::StartRun(org) => collection::start(org, request, call).await,
-        Route::Candidates(org) => collection::candidates(org, request, call).await,
+        Route::LeadsToCheck(org) => collection::leads_to_check(org, request, call).await,
         Route::Run { org, run } => collection::show(org, run, request, call).await,
         Route::FinishRun { org, run } => collection::finish(org, run, request, call).await,
         Route::HoldRun { org, run } => collection::hold(org, run, request, call).await,
@@ -304,6 +305,7 @@ async fn answer(
         Route::LeadActivities { org, lead } => {
             collection::lead_activities(org, lead, request, call).await
         }
+        Route::LeadCost { org, lead } => analytics::lead_cost(org, lead, request, call).await,
 
         Route::LeaseProposal(org) => proposals::lease(org, request, call).await,
         Route::Proposal { org, proposal } => proposals::show(org, proposal, request, call).await,

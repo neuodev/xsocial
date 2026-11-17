@@ -8,6 +8,8 @@
 //! GET    /v1/orgs/<org>/chats                   { "chats": [{ "id", "title", … }] }
 //! POST   /v1/orgs/<org>/chats                   an empty chat
 //! GET    /v1/orgs/<org>/chats/<id>              { "chat", "messages", "session" }
+//! GET    /v1/orgs/<org>/chats/<id>/messages?after=<id>&refresh=<id>,<id>
+//!                                               { "chat", "messages": [what changed since] }
 //! DELETE /v1/orgs/<org>/chats/<id>
 //! PUT    /v1/orgs/<org>/chats/<id>/session      { "id": "…", "device": "Jane's Mac" }
 //! POST   /v1/orgs/<org>/chats/<id>/messages     { "role": "user", "text": "Hi", "images": […],
@@ -32,7 +34,9 @@ use xsocial_core::messages::{
 
 use crate::Call;
 use crate::http::{self, Refusal};
-use crate::models::chats::{Chat, Finished, Message, NewMessage, PageRef, SentFile, Session};
+use crate::models::chats::{
+    Chat, Finished, Message, NewMessage, PageRef, SentFile, Session, Since,
+};
 use crate::orgs::{self, Entered};
 use crate::random;
 
@@ -174,6 +178,64 @@ pub async fn show(
         chat,
     };
     Ok(http::json(200, &shown)?)
+}
+
+/// The most messages a reader names to read again at once (`refresh`): its tool calls still
+/// running, a few at a time.
+const MAX_REFRESHED: usize = 100;
+
+/// What changed in a chat since a reader last read it: the chat as it stands (its title, set by
+/// its first message), and the messages after it.
+#[derive(Serialize)]
+struct Changed {
+    chat: Chat,
+    messages: Vec<Message>,
+}
+
+/// `GET /v1/orgs/<org>/chats/<id>/messages?after=<id>&refresh=<id>,<id>`: what changed in a chat
+/// since a reader last read it: the messages after the last it has (`after`; all of them without
+/// one), and those it names to read again as they stand (`refresh`: its tool calls still
+/// running). A chat of 300 messages read again as a tool ends is one or two, not 300.
+pub async fn messages(
+    org: &str,
+    id: &str,
+    request: &mut Request,
+    call: &Call<'_>,
+) -> Result<Response, Refusal> {
+    let entered = orgs::enter(request, call, org).await?;
+    let chat = own(call, &entered, org, id).await?;
+    let after = http::query(request, "after")?;
+    let refresh = refreshed_ids(http::query(request, "refresh")?.as_deref())?;
+    let since = Since {
+        after: after.as_deref(),
+        refresh: &refresh,
+    };
+    let messages = call.db.chats().messages_since(org, id, &since).await?;
+    Ok(http::json(200, &Changed { chat, messages })?)
+}
+
+/// The ids a reader names to read again, comma-separated; none for none, a 400 past
+/// [`MAX_REFRESHED`].
+///
+/// | refresh        | ids          |
+/// | -------------- | ------------ |
+/// | none, ""       | []           |
+/// | "t1, t2,"      | ["t1", "t2"] |
+/// | 101 ids        | 400          |
+fn refreshed_ids(refresh: Option<&str>) -> Result<Vec<String>, Refusal> {
+    let ids: Vec<String> = refresh
+        .unwrap_or_default()
+        .split(',')
+        .map(str::trim)
+        .filter(|id| !id.is_empty())
+        .map(str::to_string)
+        .collect();
+    if ids.len() > MAX_REFRESHED {
+        return Err(Refusal::bad_request(format!(
+            "Name at most {MAX_REFRESHED} messages to read again."
+        )));
+    }
+    Ok(ids)
 }
 
 /// `DELETE /v1/orgs/<org>/chats/<id>`: deletes a chat with its messages; their images' bytes

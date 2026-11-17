@@ -114,13 +114,13 @@ fn runs_a_run_from_start_to_finish(test: &Test) {
     let org = test.by(&jane).org("Acme");
     let lead = test.by(&jane).lead(&org);
 
-    let candidates = test
+    let to_check = test
         .by(&jane)
         .get(&format!("/v1/orgs/{org}/runs/candidates"))
         .body;
-    assert_eq!(candidates["leads"][0]["leadId"], json!(lead));
-    assert_eq!(candidates["leads"][0]["checkedAt"], Value::Null);
-    assert_eq!(candidates["leads"][0]["lookedUp"], false);
+    assert_eq!(to_check["leads"][0]["leadId"], json!(lead));
+    assert_eq!(to_check["leads"][0]["checkedAt"], Value::Null);
+    assert_eq!(to_check["leads"][0]["lookedUp"], false);
 
     let tiers = json!({ "fresh": 1, "active": 0, "quiet": 0, "dormant": 0 });
     let run = test
@@ -182,12 +182,12 @@ fn runs_a_run_from_start_to_finish(test: &Test) {
         ),
         (&json!("Jane Doe"), &json!("CTO at Acme"), &Value::Null)
     );
-    let candidates = test
+    let checked = test
         .by(&jane)
         .get(&format!("/v1/orgs/{org}/runs/candidates"))
         .body;
-    assert_ne!(candidates["leads"][0]["checkedAt"], Value::Null);
-    assert_eq!(candidates["leads"][0]["lookedUp"], true);
+    assert_ne!(checked["leads"][0]["checkedAt"], Value::Null);
+    assert_eq!(checked["leads"][0]["lookedUp"], true);
     let runs = test.by(&jane).get(&format!("/v1/orgs/{org}/runs")).body;
     assert_eq!(runs["runs"][0]["id"], json!(run));
     let scrapes = test

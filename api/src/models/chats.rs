@@ -30,6 +30,14 @@ pub struct Session {
     pub device: String,
 }
 
+/// What a reader of a chat already has, to read only what changed since ([`Chats::messages_since`]).
+pub struct Since<'a> {
+    /// The id of the last message it has; `None` for none, which reads them all.
+    pub after: Option<&'a str>,
+    /// The messages it has that may have changed since: its tool calls still running.
+    pub refresh: &'a [String],
+}
+
 /// A message, as the desktop's `Message` (desktop/src-tauri/src/models/messages.rs).
 #[derive(Debug, Serialize)]
 #[serde(rename_all = "camelCase")]
@@ -272,6 +280,48 @@ impl Chats<'_> {
                      ORDER BY created_at, rowid"
                 ),
                 &[D1Type::Text(org), D1Type::Text(chat)],
+            )?
+            .all()
+            .await?
+            .results()?;
+        rows.into_iter().map(Row::message).collect()
+    }
+
+    /// What changed in the chat `chat` since a reader last read it (`since`): the messages after
+    /// the last it has, in order, and those it names to read again as they stand now (its tool
+    /// calls still running when it read them, which a tool's end changes in place).
+    ///
+    /// | messages      | after | refresh | answer      |
+    /// | ------------- | ----- | ------- | ----------- |
+    /// | m1, t2, m3    | m1    | []      | t2, m3      |
+    /// | m1, t2 (done) | t2    | [t2]    | t2          |
+    /// | m1, t2, m3    | none  | []      | m1, t2, m3  |
+    pub async fn messages_since(
+        &self,
+        org: &str,
+        chat: &str,
+        since: &Since<'_>,
+    ) -> worker::Result<Vec<Message>> {
+        let refresh = serde_json::to_string(since.refresh)
+            .map_err(|error| worker::Error::RustError(format!("the ids to read: {error}")))?;
+        let rows: Vec<Row> = self
+            .db
+            .statement(
+                &format!(
+                    "SELECT {MESSAGE} FROM messages
+                     WHERE org_id = ?1 AND chat_id = ?2
+                       AND (?3 IS NULL
+                            OR (created_at, rowid) > (SELECT created_at, rowid FROM messages AS last
+                                                      WHERE last.org_id = ?1 AND last.id = ?3)
+                            OR messages.id IN (SELECT value FROM json_each(?4)))
+                     ORDER BY created_at, rowid"
+                ),
+                &[
+                    D1Type::Text(org),
+                    D1Type::Text(chat),
+                    optional(since.after),
+                    D1Type::Text(&refresh),
+                ],
             )?
             .all()
             .await?
