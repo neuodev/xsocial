@@ -4,6 +4,7 @@ import { Download } from "lucide-react";
 import { useState } from "react";
 
 import { api, assetUrl, type Ref, type RefFile } from "@/api";
+import { AssetVideo } from "@/components/content/assets/video";
 import { altOf, FileKindIcon } from "@/components/content/refs/row";
 import { type Loaded, useCommand } from "@/hooks/command";
 import { toast, toastDone } from "@/toasts";
@@ -165,10 +166,7 @@ function Previewed({ file, assetId, alt }: { file: RefFile; assetId: AssetId; al
 		return <img src={url} alt={alt} className="size-full object-contain p-6" />;
 	}
 	if (look === "video") {
-		return (
-			// biome-ignore lint/a11y/useMediaCaption: a reference clip comes with no caption track.
-			<video src={url} controls autoPlay aria-label={file.name} className="size-full p-6" />
-		);
+		return <AssetVideo assetId={assetId} label={file.name} className="size-full p-6" />;
 	}
 	if (look === "audio") {
 		return (
