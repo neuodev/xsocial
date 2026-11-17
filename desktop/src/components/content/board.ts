@@ -2,11 +2,19 @@ import { type IdeaGroupId, IdeaGroupIdSchema, IdeaIdSchema, type UserId } from "
 import { sortBy } from "remeda";
 
 import type { ContentTag, Idea, IdeaGroup } from "@/api";
+import type { Topic } from "@/changes";
 
 /**
  * The Ideas board's arithmetic, apart from its screens (ideas.tsx, column.tsx, idea.tsx), so it is
  * tested on its own.
  */
+
+/**
+ * What an idea, as a column or its page loads it, changes with: "ideas" itself; "issues", whose
+ * status and assignee its card shows; "content-tags", whose names it shows; "refs", as a ref
+ * removed leaves its `refIds`.
+ */
+export const IDEA_TOPICS: readonly Topic[] = ["ideas", "issues", "content-tags", "refs"];
 
 /**
  * What a card or a column dropped on: a card, at its index in its column as shown, or a column

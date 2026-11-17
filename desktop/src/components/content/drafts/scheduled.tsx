@@ -4,6 +4,7 @@ import { useState } from "react";
 import { z } from "zod";
 import { api } from "@/api";
 import { ClockArt } from "@/components/content/art";
+import { CHANNEL_TOPICS } from "@/components/content/channels";
 import { Calendar } from "@/components/content/drafts/calendar";
 import { loadedChannels } from "@/components/content/drafts/channels";
 import { Composer, type Opening, openSaved } from "@/components/content/drafts/composer";
@@ -76,12 +77,11 @@ function Shown({ shape, onOpen }: { shape: Shape; onOpen: (id: string) => void }
 }
 
 function List({ onOpen }: { onOpen: (id: string) => void }) {
-	const [channels] = useCommand(api.channels);
-	const [posts, more] = usePages(
-		(from) => api.publications("scheduled", from),
-		"scheduled",
-		(post) => post.id,
-	);
+	const [channels] = useCommand(api.channels, "", { topics: CHANNEL_TOPICS });
+	const [posts, more] = usePages((from) => api.publications("scheduled", from), "scheduled", {
+		id: (post) => post.id,
+		topics: ["publications", "content-tags", "ideas"],
+	});
 	return (
 		<Listing
 			posts={posts}

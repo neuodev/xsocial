@@ -4,7 +4,6 @@ import { ExternalLink, ListOrdered } from "lucide-react";
 import { startTransition, useMemo, useOptimistic, useState } from "react";
 
 import { api, type Diff, type Diffs, type Progress, type Pull, toastFailure } from "@/api";
-import { ALL_BUT_EVERYTHING } from "@/changes";
 import { BarActions } from "@/components/frame";
 import type { Line } from "@/components/issues/linked";
 import { nameOf as memberName, memberOf, type Team } from "@/components/issues/people";
@@ -67,12 +66,13 @@ export function PullPage({
 	onBack: () => void;
 }) {
 	useDetail(nameOf(line), onBack);
-	const [links] = useCommand(() => api.issuePulls(issueId), issueId);
+	const [links] = useCommand(() => api.issuePulls(issueId), issueId, { topics: ["issues"] });
 	const pull = livePull(links, line);
 	const asked = { repositoryId: line.repositoryId, number: line.number };
 	// Each load shown from its last answer at once, opened again, while it loads anew behind it
 	// (`refreshing`, a spinner in the bar).
 	const [diffs, reload, refreshingDiffs] = useCommand(() => api.pullDiffs(asked), nameOf(line), {
+		topics: ["diffs"],
 		cache: DIFFS,
 	});
 	const [latest, show] = useOptimistic(latestOf(diffs), shownPending);
@@ -89,14 +89,14 @@ export function PullPage({
 	const [shown, , refreshingShown] = useCommand(
 		() => shownOf({ waiting, diff: kept, pull: asked }),
 		`${nameOf(line)}\n${sourceOf({ waiting, diff: kept })}`,
-		{ unshown: ALL_BUT_EVERYTHING, cache: SHOWN },
+		{ topics: [], cache: SHOWN },
 	);
 	// Laid out once per load, so its rows keep their identity as the list scrolls.
 	const laid = useMemo(() => laidOf(shown), [shown]);
 	const [views, reloadViews, refreshingViews] = useCommand(
 		() => viewsOf(kept),
 		kept?.id ?? "none",
-		{ cache: VIEWS },
+		{ topics: ["diffs"], cache: VIEWS },
 	);
 	const refreshing = refreshingDiffs || refreshingShown || refreshingViews;
 	// How far this desktop's build of the latest diff is, as Claude works on it, whichever is shown.

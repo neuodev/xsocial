@@ -1,28 +1,28 @@
 import { describe, expect, it } from "vitest";
 
-import { ALL_BUT_EVERYTHING, skipped } from "@/changes";
+import { concerns } from "@/changes";
 
-describe("skipped", () => {
-	it("leaves a change alone when it names only topics the loader doesn't show", () => {
-		expect(skipped(["chats"], ["chats", "ideas"])).toBe(true);
-		expect(skipped(["ideas", "chats"], ["chats", "ideas"])).toBe(true);
+describe("concerns", () => {
+	it("reloads a loader for a topic it shows", () => {
+		expect(concerns(["tags"], ["leads", "tags"])).toBe(true);
+		expect(concerns(["chats", "tags"], ["leads", "tags"])).toBe(true);
 	});
 
-	it("loads again when one topic named is shown", () => {
-		expect(skipped(["chats", "activities"], ["chats", "ideas"])).toBe(false);
-		expect(skipped(["activities"], [])).toBe(false);
+	it("leaves a loader alone for topics it doesn't show", () => {
+		expect(concerns(["chats"], ["leads", "tags"])).toBe(false);
+		expect(concerns(["chats", "ideas"], ["members"])).toBe(false);
+		expect(concerns(["tags"], [])).toBe(false);
 	});
 
-	it("loads again on everything, even skipping every other topic", () => {
-		expect(skipped(["everything"], ALL_BUT_EVERYTHING)).toBe(false);
-		expect(skipped(["everything"], ["everything"])).toBe(false);
-		expect(skipped(["chats"], ALL_BUT_EVERYTHING)).toBe(true);
+	it("reloads every loader on everything", () => {
+		expect(concerns(["everything"], ["members"])).toBe(true);
+		expect(concerns(["everything"], [])).toBe(true);
 	});
 
-	it("loads again on what it can't read: an unknown topic, none, not a list", () => {
-		expect(skipped(["zebras"], ["chats"])).toBe(false);
-		expect(skipped([], ["chats"])).toBe(false);
-		expect(skipped("chats", ["chats"])).toBe(false);
-		expect(skipped(null, ["chats"])).toBe(false);
+	it("reloads on what it can't read: an unknown topic, none, not a list", () => {
+		expect(concerns(["zebras"], ["chats"])).toBe(true);
+		expect(concerns([], ["chats"])).toBe(true);
+		expect(concerns("chats", ["ideas"])).toBe(true);
+		expect(concerns(null, ["ideas"])).toBe(true);
 	});
 });

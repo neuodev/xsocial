@@ -8,7 +8,7 @@ import { startTransition, useOptimistic, useState } from "react";
 
 import { api, type ContentTag, type Idea, type IdeaGroup, toastFailure } from "@/api";
 import { Unavailable } from "@/components/common/unavailable";
-import { arranged, type Moving, pendingIdea } from "@/components/content/board";
+import { arranged, IDEA_TOPICS, type Moving, pendingIdea } from "@/components/content/board";
 import type { Dragged } from "@/components/content/drag";
 import { IdeaCard } from "@/components/content/idea";
 import type { Kept } from "@/components/content/ideas";
@@ -79,13 +79,13 @@ export function Column({
 	/** Removes the lane, off the board at once (ideas.tsx). */
 	onRemove: () => void;
 }) {
-	const [loaded, more, reload] = usePages(
+	const [loadedIdeas, more, reload] = usePages(
 		(from) => api.ideas({ group: group.id, ...filter }, from),
 		`${group.id}:${filter.tag}:${filter.search}`,
-		idOf,
+		{ id: idOf, topics: IDEA_TOPICS },
 	);
 	/** An idea removed leaves the lane at once (hooks/optimistic/item.ts, the card's Remove). */
-	const [ideas, itemOf] = useLeaving(loaded, idOf, reload);
+	const [ideas, itemOf] = useLeaving(loadedIdeas, idOf, reload);
 	/** The ideas just added, on top of the lane until it loads again with them. */
 	const [added, show] = useOptimistic<Idea[], Idea>([], (now, idea) => [idea, ...now]);
 	const team = useTeamContext();

@@ -12,6 +12,7 @@ import {
 	type PubloraAccount,
 	toastFailure,
 } from "@/api";
+import type { Topic } from "@/changes";
 import {
 	applyBoostChange,
 	type BoostChange,
@@ -24,6 +25,19 @@ import {
 import { nameOf } from "@/components/content/drafts/results";
 import { plural } from "@/format";
 import { type Loaded, useCommand } from "@/hooks/command";
+
+/**
+ * What a publication's boost changes with: "publications" and "schedules", which its choice, its
+ * comments written or approved and the publication sent or taken back name; "schedules" alone, a
+ * part taken off, tried again, or sent by the publisher.
+ */
+export const BOOST_TOPICS: readonly Topic[] = ["publications", "schedules"];
+
+/**
+ * What the org's Publora accounts, which name each advocate, change with: "settings", their keys
+ * synced and owners set (under `publora/`); "channels", a channel's owner, which is its account's.
+ */
+export const PUBLORA_ACCOUNT_TOPICS: readonly Topic[] = ["settings", "channels"];
 
 /**
  * A publication's Boost section (docs/advocacy.md, §4 and §8), under its post: its advocates'
@@ -49,10 +63,11 @@ export function BoostSection({
 	const [loadedBoost, reloadBoost] = useCommand(
 		() => api.publicationBoost(publication),
 		publication,
-		{ quiet: true },
+		{ topics: BOOST_TOPICS, quiet: true },
 	);
-	const [advocates] = useCommand(api.advocates, "", { quiet: true });
+	const [advocates] = useCommand(api.advocates, "", { topics: ["advocates"], quiet: true });
 	const [accounts] = useCommand(() => api.publoraAccounts({ platform: "linkedin" }), "linkedin", {
+		topics: PUBLORA_ACCOUNT_TOPICS,
 		quiet: true,
 	});
 	const [boost, showBoostChange] = useOptimistic(loadedBoost, applyBoostChangeToLoaded);

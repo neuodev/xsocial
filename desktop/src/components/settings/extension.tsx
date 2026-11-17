@@ -20,7 +20,7 @@ import { toast } from "@/toasts";
 //   Version 0.2.0, up to date in Chrome.
 //   (Download extension)
 export function ChromeExtension() {
-	const [versions] = useCommand(api.extensionVersions);
+	const [versions] = useCommand(api.extensionVersions, "", { topics: ["settings"] });
 	const [folder, setFolder] = useState<string | null>(null);
 
 	async function download() {

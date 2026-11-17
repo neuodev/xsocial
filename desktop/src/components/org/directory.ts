@@ -2,7 +2,6 @@ import type { OrgId } from "@xsocial/common";
 import { createContext, useContext } from "react";
 
 import { type AccountStanding, api, type Member } from "@/api";
-import { TOPICS, type Topic } from "@/changes";
 import { useCommand } from "@/hooks/command";
 
 // The org's members, loaded once for the whole window (app.tsx, `Workspace`) and loaded again
@@ -22,14 +21,10 @@ export function useDirectory(): Member[] {
 // to, or there is no org.
 export function useLoadedDirectory(account: AccountStanding): Member[] {
 	const org = orgOf(account);
-	const [members] = useCommand(() => membersOf(org), keyOf(org), { unshown: NOT_MEMBERS });
+	const [members] = useCommand(() => membersOf(org), keyOf(org), { topics: ["members"] });
 	if (members.state !== "ready") return [];
 	return members.data;
 }
-
-// Every topic but the members': what leaves the directory as it is ("everything" still loads it
-// again: changes.ts, `skipped`, never leaves that alone).
-const NOT_MEMBERS: readonly Topic[] = TOPICS.filter((topic) => topic !== "members");
 
 // The org this device works in; null while signed out, out of reach, or in none.
 function orgOf(account: AccountStanding): OrgId | null {

@@ -1,6 +1,7 @@
 import { Chart, Page, type Series, Skeleton } from "@xsocial/ui";
 
 import { type Analytics as AnalyticsData, api, type EngagementDay } from "@/api";
+import type { Topic } from "@/changes";
 import { Leads } from "@/components/analytics/leads";
 import { rate, Section, type TileData, Tiles } from "@/components/analytics/section";
 import { Unavailable } from "@/components/common/unavailable";
@@ -10,13 +11,28 @@ import { type Loaded, useCommand } from "@/hooks/command";
 // How far back the screen looks.
 const DAYS = 30;
 
+/**
+ * What the analytics hold: the leads on the list, added and removed ("leads"); the activities
+ * collected each day and the responses to the user's comments ("activities"); what became of
+ * their proposals ("proposals"), scheduled ("schedules") or done on LinkedIn ("engagements"); and
+ * the leads' tiers, as the runs check them ("runs").
+ */
+const ANALYTICS_TOPICS: readonly Topic[] = [
+	"leads",
+	"activities",
+	"proposals",
+	"schedules",
+	"engagements",
+	"runs",
+];
+
 // The Analytics screen: how the list of leads is doing (`Leads`), then what comes of what the
 // runs collect: today's numbers, then the last 30 days, day by day. Each day counts the
 // activities collected that day and what became of their proposals so far
 // (src-tauri/src/analytics.rs), so a day keeps moving while its proposals wait for review. Read
-// again whenever the app says something changed.
+// again as what it counts changes (`ANALYTICS_TOPICS`).
 export function Analytics() {
-	const [analytics] = useCommand(() => api.analytics(DAYS));
+	const [analytics] = useCommand(() => api.analytics(DAYS), "", { topics: ANALYTICS_TOPICS });
 	return (
 		<Page>
 			<Body analytics={analytics} />

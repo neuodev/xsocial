@@ -144,6 +144,8 @@ export function useActivityFilters({
 	const [counts] = useCommand(
 		() => feedCounts({ view, kind, leadIds }),
 		JSON.stringify({ view, kind, leadIds }),
+		// Activities a run found, ranked as their proposals are written or by hand, archived.
+		{ topics: ["runs", "proposals", "activities"] },
 	);
 	const onImportance = (next: Importance | null) =>
 		onNarrow({ ...narrowed, importance: next, shelf: null });

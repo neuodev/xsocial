@@ -22,11 +22,12 @@ import {
 	type Publication,
 	type PublicationStatus,
 } from "@/api";
+import type { Topic } from "@/changes";
 import { connectionName } from "@/components/common/connection";
 import { Unavailable } from "@/components/common/unavailable";
 import { Viewers } from "@/components/common/viewers";
 import { AskAgent, postReference } from "@/components/content/ask";
-import { byPlatform, PLATFORM_NAMES } from "@/components/content/channels";
+import { byPlatform, CHANNEL_TOPICS, PLATFORM_NAMES } from "@/components/content/channels";
 import { BoostSection } from "@/components/content/drafts/boost";
 import { loadedChannels } from "@/components/content/drafts/channels";
 import { type Checking, useChecking } from "@/components/content/drafts/checking";
@@ -50,6 +51,13 @@ import { FileDrop } from "@/components/content/refs/drop";
 import { BarActions } from "@/components/frame";
 import { type Loaded, useCommand } from "@/hooks/command";
 import { useDetail } from "@/hooks/frame";
+
+/**
+ * What a saved post (`api.publication`), as its page loads and follows it, changes with:
+ * "publications" itself; "content-tags", whose names it shows; "ideas", as an idea removed leaves
+ * its `ideaId`; "refs", as a ref removed leaves its `refIds`.
+ */
+const PUBLICATION_TOPICS: readonly Topic[] = ["publications", "content-tags", "ideas", "refs"];
 
 // What the composer opens on: a saved draft, by its id; or a new one from its seed (empty, an
 // idea's, a ref's). `key` names it, so opening another starts afresh, saving what was pending.
@@ -102,7 +110,9 @@ export function Composer({ opening, onBack }: { opening: Opening; onBack: () => 
 // The writer stays once shown, whatever later reads say (each save reads it again): one that
 // fails meanwhile (offline a moment) never takes away what is being written.
 function Saved({ id, onBack }: { id: string; onBack: () => void }) {
-	const [publication] = useCommand(() => api.publication(id), id);
+	const [publication] = useCommand(() => api.publication(id), id, {
+		topics: PUBLICATION_TOPICS,
+	});
 	const [first, setFirst] = useState<Publication | null>(null);
 
 	// The first answer kept, and the page shown from it from then on.
@@ -147,8 +157,8 @@ function Writer({
 	});
 	useFollowed(draft, live);
 	const pick = usePick(draft, live);
-	const [channels] = useCommand(api.channels);
-	const [tags] = useCommand(api.contentTags);
+	const [channels] = useCommand(api.channels, "", { topics: CHANNEL_TOPICS });
+	const [tags] = useCommand(api.contentTags, "", { topics: ["content-tags"] });
 	const [mode, setMode] = useState<Mode>("write");
 	const { saved, written, waiting } = draft;
 	const checking = useChecking(askedOf({ saved, written, waiting }), mediaOf(saved));
@@ -227,15 +237,18 @@ function Writer({
 // read is only noted as saved, and the keeper takes an outside edit into the room (live.ts).
 function useFollowed(draft: Draft, live: Live | null) {
 	const id = idOf(draft.saved);
-	const [read] = useCommand(() => readOf(id), keyOf(id), { quiet: true });
+	const [reread] = useCommand(() => readOf(id), keyOf(id), {
+		topics: PUBLICATION_TOPICS,
+		quiet: true,
+	});
 	const takeIn = useLatest((latest: Publication) => {
 		if (live === null) return draft.takeIn(latest);
 		draft.note(latest);
 		takeOutside(live, latest, draft.written);
 	});
 	useEffect(() => {
-		if (read.state === "ready" && read.data !== null) takeIn.current(read.data);
-	}, [read, takeIn]);
+		if (reread.state === "ready" && reread.data !== null) takeIn.current(reread.data);
+	}, [reread, takeIn]);
 }
 
 // How the channels are picked: in the room, written live, which tells the draft back as they

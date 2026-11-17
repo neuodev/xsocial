@@ -11,10 +11,12 @@ import {
 	type Ranked,
 	type Week,
 } from "@/api";
+import type { Topic } from "@/changes";
 import { Section } from "@/components/analytics/section";
 import { Unavailable } from "@/components/common/unavailable";
 import { TileArt } from "@/components/content/art";
 import { AskAgent } from "@/components/content/ask";
+import { CHANNEL_TOPICS } from "@/components/content/channels";
 import { loadedChannels } from "@/components/content/drafts/channels";
 import { Composer, type Opening, openSaved } from "@/components/content/drafts/composer";
 import { nameOf, pictureOf } from "@/components/content/drafts/results";
@@ -31,6 +33,13 @@ import { BarActions } from "@/components/frame";
 import { calendarDay, compact, count, shortDate } from "@/format";
 import { type Loaded, useCommand } from "@/hooks/command";
 import { useRemembered } from "@/hooks/remembered";
+
+/**
+ * What the insights change with: "publications", the posts they count (a post sent, deleted, or
+ * its figures read); "content-tags", whose names "What works" groups posts by; "settings", the
+ * member's time zone their weeks and best times are counted in.
+ */
+const INSIGHT_TOPICS: readonly Topic[] = ["publications", "content-tags", "settings"];
 
 // Content's Insights (docs/content.md, §4.7): what the org's posts that went out in the last 30
 // or 90 days say, read from Publora and computed each time it opens (api/src/insights.rs), in
@@ -56,8 +65,9 @@ export function Insights() {
 	const [insights] = useCommand(
 		() => api.contentInsights(spanOf(period, Date.now())),
 		`insights:${period}`,
+		{ topics: INSIGHT_TOPICS },
 	);
-	const [channels] = useCommand(api.channels);
+	const [channels] = useCommand(api.channels, "", { topics: CHANNEL_TOPICS });
 	if (opened !== null) {
 		return <Composer key={opened.key} opening={opened} onBack={() => setOpened(null)} />;
 	}

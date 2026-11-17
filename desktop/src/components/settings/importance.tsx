@@ -25,7 +25,7 @@ import { type Loaded, useCommand } from "@/hooks/command";
 //   │                                              (Save) (Cancel)  │
 //   └──────────────────────────────────────────────────────────────┘
 export function Importance() {
-	const [levels, reload] = useCommand(api.importanceLevels);
+	const [levels, reload] = useCommand(api.importanceLevels, "", { topics: ["settings"] });
 	return (
 		<Group
 			title="Importance"

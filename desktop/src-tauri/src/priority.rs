@@ -102,15 +102,20 @@ pub fn band(lead: &Candidate) -> Band {
 }
 
 /// A lead as the Leads screen sorts and splits them: its place is its index in a list from
-/// [`ranked`].
+/// [`ranked`]; with the times its profile shows, read with the order, so a profile needs no
+/// other read of every lead.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct Ranked {
     pub lead_id: String,
     pub tier: Tier,
     pub band: Band,
+    /// When its posts were last checked, successfully; `None` if never.
+    pub checked_at: Option<i64>,
+    /// When its latest post Xsocial collected was posted; `None` if none.
+    pub posted_at: Option<i64>,
 }
 
-/// The leads in the order a run checks them ([`order`]), each with its tier and band.
+/// The leads in the order a run checks them ([`order`]), each with its tier, band and times.
 pub fn ranked<Tz: TimeZone>(
     leads: Vec<Candidate>,
     priority: &[String],
@@ -122,6 +127,8 @@ pub fn ranked<Tz: TimeZone>(
         .map(|lead| Ranked {
             tier: tier(&lead, now),
             band: band(&lead),
+            checked_at: lead.checked_at,
+            posted_at: lead.posted_at,
             lead_id: lead.lead_id,
         })
         .collect()

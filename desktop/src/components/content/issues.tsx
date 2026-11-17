@@ -225,8 +225,10 @@ function LinkIssue({
 	linked: LinkedIssue[];
 	onLink: (issue: LinkedIssue) => void;
 }) {
-	const [open] = useCommand(() => api.issues(OPEN_ISSUES, null), "open-issues");
-	const listed = open.state === "ready" ? open.data.items : [];
+	const [openIssues] = useCommand(() => api.issues(OPEN_ISSUES, null), "open-issues", {
+		topics: ["issues"],
+	});
+	const listed = openIssues.state === "ready" ? openIssues.data.items : [];
 	const ids = linked.map((issue) => issue.id);
 	const unlinked = listed.filter((issue) => !ids.includes(issue.id));
 	const choices: Choice[] = unlinked.map((issue) => ({

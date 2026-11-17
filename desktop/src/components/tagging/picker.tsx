@@ -47,7 +47,9 @@ export function TagsPicker({
 	/** How the trigger looks; a page's row by default. */
 	look?: PropertyLook;
 }) {
-	const [tags] = useCommand(() => api.subjectTags(tagged.subject), tagged.subject);
+	const [tags] = useCommand(() => api.subjectTags(tagged.subject), tagged.subject, {
+		topics: ["tags"],
+	});
 	const [shown, setShown] = useOptimistic(tagIds);
 	const set = tags.state === "ready" ? tags.data : [];
 

@@ -21,6 +21,7 @@ import {
 } from "react";
 
 import { api, type Member, toastFailure } from "@/api";
+import type { Topic } from "@/changes";
 import {
 	type Entry,
 	type Opening,
@@ -79,11 +80,10 @@ export function Thread({
 	talk: Talk;
 	team: Team;
 }) {
-	const [comments, more, reload] = usePages(
-		talk.comments,
-		`comments:${talk.key}`,
-		(comment) => comment.id,
-	);
+	const [comments, more, reload] = usePages(talk.comments, `comments:${talk.key}`, {
+		id: (comment) => comment.id,
+		topics: talk.topics,
+	});
 	const [spoken, speak] = useOptimistic<Spoken[], Spoken>([], (was, one) => [...was, one]);
 	const saying = sayingOf({ talk, me: team.me, speak, reload });
 	return (
@@ -158,6 +158,11 @@ function saidBy(said: { body: string; replyTo: string | null }, me: string | nul
 export type Talk = {
 	// Names its thread, so another thing's loads afresh: "issue:<id>".
 	key: string;
+	/**
+	 * What its comments change with, as topics: an issue's, ["issues"]; an idea's, ["ideas"]. A
+	 * comment on either is told as both (packages/core's `topics_of`), so one is enough.
+	 */
+	topics: readonly Topic[];
 	// A page of its threads, oldest first, each with its replies.
 	comments: (from: string | null) => Promise<CursorPage<Opening>>;
 	// Opens a thread, or replies in one (`replyTo`, the comment opening it).
@@ -170,6 +175,7 @@ export type Talk = {
 export function issueTalk(id: string): Talk {
 	return {
 		key: `issue:${id}`,
+		topics: ["issues"],
 		comments: (from) => api.issueComments(id, from),
 		comment: ({ body, replyTo }) => api.commentOnIssue({ key: id, body, replyTo }),
 		edit: (said) => api.editIssueComment(said),
@@ -181,6 +187,7 @@ export function issueTalk(id: string): Talk {
 export function ideaTalk(id: string): Talk {
 	return {
 		key: `idea:${id}`,
+		topics: ["ideas"],
 		comments: (from) => api.ideaComments(id, from),
 		comment: ({ body, replyTo }) => api.commentOnIdea({ id, body, replyTo }),
 		edit: (said) => api.editIdeaComment(said),

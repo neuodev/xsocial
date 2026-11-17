@@ -1,6 +1,7 @@
 import { EmptyState, REACTION_LOOKS } from "@xsocial/ui";
 
 import { type Activity, api, type ScheduleCard, type ScheduleStatus } from "@/api";
+import type { Topic } from "@/changes";
 import { Unavailable } from "@/components/common/unavailable";
 import { ClockArt } from "@/components/content/art";
 import { ActivityBody, action } from "@/components/feed/activity";
@@ -53,6 +54,13 @@ const LISTING_BY_VIEW: Record<ScheduleView, Listing> = {
 };
 
 /**
+ * What a schedule's card holds: the schedule ("schedules"), and the activity it engages with
+ * ("activities"), shown with its lead's name and picture ("leads") and its tags' names ("tags": a
+ * tag renamed).
+ */
+const SCHEDULE_TOPICS: readonly Topic[] = ["schedules", "activities", "leads", "tags"];
+
+/**
  * Leads › Schedules: what Xsocial sends on LinkedIn through Publora for the user, one reaction,
  * repost or comment at a time, each with the activity it engages with. Its views, tabs in the
  * panel's bar with their counts (navigation.ts, tabs.tsx): the Queue, soonest due first,
@@ -68,18 +76,18 @@ const LISTING_BY_VIEW: Record<ScheduleView, Listing> = {
  * A page with none shows Linear's empty state, the clock on its tile, in the middle of the panel.
  */
 export function Schedules({ view }: { view: ScheduleView }) {
-	const [loaded, more, reload] = usePages(
+	const [loadedSchedules, more, reload] = usePages(
 		/** A page of the view's schedules from `from` on. */
 		async (from) => {
 			const page = await api.schedules(LISTING_BY_VIEW[view].statuses, from);
 			return { items: page.schedules, next: page.next, total: null };
 		},
 		view,
-		idOf,
+		{ id: idOf, topics: SCHEDULE_TOPICS },
 	);
 
 	/** What leaves the page (cancelled off the Queue, retried off Failed) leaves it at once. */
-	const [cards, itemOf] = useLeaving(loaded, idOf, reload);
+	const [cards, itemOf] = useLeaving(loadedSchedules, idOf, reload);
 
 	if (cards.state === "loading") return <InboxSkeleton label="Loading the schedules" />;
 	if (cards.state === "failed") return <Unavailable what="the schedules" />;

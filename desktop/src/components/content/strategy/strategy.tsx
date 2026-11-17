@@ -14,6 +14,7 @@ import { Building2 } from "lucide-react";
 import { type ReactNode, useState } from "react";
 
 import { type AccountStanding, api, type Member, type Org } from "@/api";
+import { ACCOUNT_TOPICS } from "@/changes";
 import { Unavailable } from "@/components/common/unavailable";
 import { AboutCard, InstructionsCard, PicksCard } from "@/components/content/strategy/about";
 import { Bar, type BarDrafting, type Peek } from "@/components/content/strategy/bar";
@@ -53,7 +54,7 @@ type Whose = { kind: "org" } | { kind: "member"; member: Member };
 //   │                           │ One-liner     Payroll for teams of 5–200 …       │
 //   └───────────────────────────┴──────────────────────────────────────────────────┘
 export function StrategyPage() {
-	const [account] = useCommand(api.account, "", { quiet: true });
+	const [account] = useCommand(api.account, "", { topics: ACCOUNT_TOPICS, quiet: true });
 	if (account.state === "loading") return <Loading />;
 	if (account.state === "failed") return <Unavailable what="the strategies" />;
 	const signed = signedOf(account.data);
@@ -71,7 +72,7 @@ function signedOf(account: AccountStanding): { org: Org; userId: string } | null
 
 function Panes({ org, userId }: { org: Org; userId: string }) {
 	const [whose, setWhose] = useState<Whose>({ kind: "org" });
-	const [members] = useCommand(() => api.orgMembers(org.id), org.id);
+	const [members] = useCommand(() => api.orgMembers(org.id), org.id, { topics: ["members"] });
 	return (
 		<div className="flex h-full">
 			<aside
@@ -241,10 +242,12 @@ function Opened({
 // The org's strategy, editable for an admin, from what they are editing of it if anything.
 function OrgOpened({ org, nameOf }: { org: Org; nameOf: (userId: string) => string }) {
 	const admin = org.role === "admin";
-	const [loaded] = useCommand(api.strategy);
-	const [draft] = useCommand(draftOf(admin, api.strategyDraft), String(admin));
-	if (loaded.state === "loading" || draft.state === "loading") return <PaneLoading />;
-	if (loaded.state === "failed")
+	const [orgStrategy] = useCommand(api.strategy, "", { topics: ["strategy"] });
+	const [draft] = useCommand(draftOf(admin, api.strategyDraft), String(admin), {
+		topics: ["strategy"],
+	});
+	if (orgStrategy.state === "loading" || draft.state === "loading") return <PaneLoading />;
+	if (orgStrategy.state === "failed")
 		return (
 			<Pane>
 				<Unavailable what="the org's strategy" />
@@ -252,10 +255,10 @@ function OrgOpened({ org, nameOf }: { org: Org; nameOf: (userId: string) => stri
 		);
 	return (
 		<OrgEditor
-			key={versionKey(loaded.data.version)}
+			key={versionKey(orgStrategy.data.version)}
 			org={org}
-			saved={loaded.data}
-			draft={startOf(readyOrNull(draft), loaded.data.version)}
+			saved={orgStrategy.data}
+			draft={startOf(readyOrNull(draft), orgStrategy.data.version)}
 			admin={admin}
 			nameOf={nameOf}
 		/>
@@ -265,11 +268,11 @@ function OrgOpened({ org, nameOf }: { org: Org; nameOf: (userId: string) => stri
 // The user's own strategy, theirs to edit, from what they are editing of it if anything, with
 // the org's pillars to pick from.
 function OwnOpened({ member, nameOf }: { member: Member; nameOf: (userId: string) => string }) {
-	const [loaded] = useCommand(api.ownStrategy);
-	const [draft] = useCommand(api.ownStrategyDraft);
-	const [org] = useCommand(api.strategy);
-	if (loaded.state === "loading" || draft.state === "loading") return <PaneLoading />;
-	if (loaded.state === "failed")
+	const [ownStrategy] = useCommand(api.ownStrategy, "", { topics: ["strategy"] });
+	const [draft] = useCommand(api.ownStrategyDraft, "", { topics: ["strategy"] });
+	const [orgStrategy] = useCommand(api.strategy, "", { topics: ["strategy"] });
+	if (ownStrategy.state === "loading" || draft.state === "loading") return <PaneLoading />;
+	if (ownStrategy.state === "failed")
 		return (
 			<Pane>
 				<Unavailable what="your strategy" />
@@ -277,11 +280,11 @@ function OwnOpened({ member, nameOf }: { member: Member; nameOf: (userId: string
 		);
 	return (
 		<MemberEditor
-			key={versionKey(loaded.data.version)}
+			key={versionKey(ownStrategy.data.version)}
 			member={member}
-			saved={loaded.data}
-			draft={startOf(readyOrNull(draft), loaded.data.version)}
-			orgPillars={pillarsOf(org)}
+			saved={ownStrategy.data}
+			draft={startOf(readyOrNull(draft), ownStrategy.data.version)}
+			orgPillars={pillarsOf(orgStrategy)}
 			mine
 			nameOf={nameOf}
 		/>
@@ -303,10 +306,12 @@ function readyOrNull<T>(loaded: Loaded<T | null>): T | null {
 
 // Another member's strategy, to read: only they save it.
 function TheirsOpened({ member, nameOf }: { member: Member; nameOf: (userId: string) => string }) {
-	const [loaded] = useCommand(() => api.memberStrategy(member.userId), member.userId);
-	const [org] = useCommand(api.strategy);
-	if (loaded.state === "loading") return <PaneLoading />;
-	if (loaded.state === "failed")
+	const [theirStrategy] = useCommand(() => api.memberStrategy(member.userId), member.userId, {
+		topics: ["strategy"],
+	});
+	const [orgStrategy] = useCommand(api.strategy, "", { topics: ["strategy"] });
+	if (theirStrategy.state === "loading") return <PaneLoading />;
+	if (theirStrategy.state === "failed")
 		return (
 			<Pane>
 				<Unavailable what="their strategy" />
@@ -314,11 +319,11 @@ function TheirsOpened({ member, nameOf }: { member: Member; nameOf: (userId: str
 		);
 	return (
 		<MemberEditor
-			key={`${member.userId}:${versionKey(loaded.data.version)}`}
+			key={`${member.userId}:${versionKey(theirStrategy.data.version)}`}
 			member={member}
-			saved={loaded.data}
+			saved={theirStrategy.data}
 			draft={null}
-			orgPillars={pillarsOf(org)}
+			orgPillars={pillarsOf(orgStrategy)}
 			mine={false}
 			nameOf={nameOf}
 		/>

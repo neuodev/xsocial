@@ -170,9 +170,11 @@ function CompanyList({
 	const [companies, more] = usePages(
 		(from) => api.companies(filter, from),
 		JSON.stringify(filter),
-		(company) => company.id,
+		{ id: (company) => company.id, topics: ["companies"] },
 	);
-	const [tags] = useCommand(() => api.subjectTags("company"), "company-tags");
+	const [tags] = useCommand(() => api.subjectTags("company"), "company-tags", {
+		topics: ["tags"],
+	});
 	const tagById = new Map(
 		tags.state === "ready" ? tags.data.map((tag) => [tag.id, tag] as const) : [],
 	);

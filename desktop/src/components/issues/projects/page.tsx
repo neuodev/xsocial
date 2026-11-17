@@ -12,6 +12,7 @@ import {
 	ProjectSchema,
 	toastFailure,
 } from "@/api";
+import type { Topic } from "@/changes";
 import { LiveLine } from "@/components/common/line";
 import { Unavailable } from "@/components/common/unavailable";
 import { Viewers } from "@/components/common/viewers";
@@ -39,6 +40,12 @@ import { useRemembered } from "@/hooks/remembered";
 import { useFresh } from "@/live/fresh";
 import { useLive } from "@/live/item";
 import { fillText, type LiveText, PAGE, SUMMARY, TITLE, useLiveText } from "@/live/text";
+
+/**
+ * What a project holds: itself ("projects") and how far its issues are, done of all ("issues": an
+ * issue made, moved or completed changes its progress).
+ */
+const PROJECT_TOPICS: readonly Topic[] = ["projects", "issues"];
 
 // A project's page, Linear's: two tabs under the bar, Overview and Issues (the last one opened
 // remembered), beside its sidebar's cards (sidebar.tsx): its properties, each named beside its
@@ -76,7 +83,7 @@ export function ProjectPage({
 	// Makes an issue in the project, in this status, or the page's own when null.
 	onNewIssue: (status: IssueStatus | null) => void;
 }) {
-	const [project] = useCommand(() => api.project(id), id);
+	const [project] = useCommand(() => api.project(id), id, { topics: PROJECT_TOPICS });
 	const [tab, setTab] = useRemembered("project-tab", TabSchema, "overview");
 	// The path: Work › Projects › Hiring, and › Issues on that tab, its project going back to
 	// Overview.
@@ -133,7 +140,7 @@ export function ProjectSteps({
 	onList: () => void;
 	onOverview: () => void;
 }) {
-	const [project] = useCommand(() => api.project(id), id);
+	const [project] = useCommand(() => api.project(id), id, { topics: PROJECT_TOPICS });
 	const [tab, setTab] = useRemembered("project-tab", TabSchema, "overview");
 	useDetail(titleOf(project), onList);
 	useDetail(tabStepOf(tab), () => {

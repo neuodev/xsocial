@@ -4,7 +4,10 @@ import {
 	type CardPage,
 	CardPageSchema,
 	type Chat,
+	type ChatChanges,
+	ChatChangesSchema,
 	ChatSchema,
+	type ChatSince,
 	type ChatView,
 	ChatViewSchema,
 	type Company,
@@ -194,6 +197,7 @@ const COMPANIES_PAGE = 50;
 // chat, its messages and a proposal card are the very JSON the window reads (@xsocial/common).
 const ChatsSchema = z.strictObject({ chats: z.array(ChatSchema) });
 const OpenedSchema = z.strictObject({ chat: ChatViewSchema.nullable() });
+const ChangesOfChatSchema = z.strictObject({ changes: ChatChangesSchema.nullable() });
 const DeletedSchema = z.strictObject({ deleted: z.boolean() });
 
 /**
@@ -355,6 +359,9 @@ export type Desktop = {
 	startChat: () => Promise<Chat>;
 	// A chat with its messages, and whether the agent is answering in it; null for an unknown id.
 	chat: (chatId: string) => Promise<ChatView | null>;
+	// What changed in a chat since the panel last read it (`since`: its last message, its tool
+	// calls still running); null for an unknown id.
+	chatChanges: (chatId: string, since: ChatSince) => Promise<ChatChanges | null>;
 	// Writes in a chat; the agent answers in the background, its answer arriving in `chat`. With
 	// `page`, the page open beside the panel (page.ts), which the agent can read; with `images`
 	// (shrunk by the composer), the agent sees them; with `files` (any but images, as its text
@@ -527,6 +534,8 @@ export function connect(): Desktop {
 		chats: async () => ChatsSchema.parse(await call("list_chats", {})).chats,
 		startChat: async () => ChatSchema.parse(await call("start_chat", {})),
 		chat: async (chatId) => OpenedSchema.parse(await call("get_chat", { chatId })).chat,
+		chatChanges: async (chatId, since) =>
+			ChangesOfChatSchema.parse(await call("get_chat_changes", { chatId, since })).changes,
 		sendMessage: async (message) => MessageSchema.parse(await call("send_message", message)),
 		messageImage: async (imageId) =>
 			MessageImageSchema.parse(await call("get_message_image", { imageId })),

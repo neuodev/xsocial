@@ -2,6 +2,7 @@ import { ActivityIdSchema, type Lead, LeadIdSchema } from "@xsocial/common";
 import type { PanelClient, PanelHost } from "@xsocial/panel";
 
 import { api, toastFailure } from "@/api";
+import { LEAD_TOPICS } from "@/changes";
 import { onChanged } from "@/hooks/pages";
 
 /**
@@ -65,7 +66,8 @@ const NOT_A_PROFILE = "The Xsocial app did not recognise this page as a profile.
 /**
  * The host of the panel beside the in-app browser (@xsocial/panel's `PanelHost`): the window's
  * commands; never blocked, the window being the app; a post or profile opened in the browser
- * itself; what the panel shows read again on the app's `monitor-changed`. The app names no
+ * itself; what the panel shows (the review, its counts, the lead open: the leads' side) read
+ * again on the app's `monitor-changed` about it. The app names no
  * profile when a lead is added elsewhere (by the agent, the extension), so the profile open
  * shows it once opened again; the panel's own "Add to leads" shows at once.
  */
@@ -73,6 +75,6 @@ export const WINDOW_HOST: PanelHost = {
 	client: () => WINDOW_CLIENT,
 	blocked: async () => null,
 	open: (url) => void toastFailure(api.navigateBrowser(url)),
-	onChanged: (listener) => onChanged(listener),
+	onChanged: (listener) => onChanged(listener, LEAD_TOPICS),
 	onLeadAdded: () => () => undefined,
 };

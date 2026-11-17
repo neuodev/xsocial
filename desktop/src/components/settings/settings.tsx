@@ -76,7 +76,9 @@ export function Settings({
 	/** Loads the account again, settling once it has, for the Account page's changes to await. */
 	onAccountRetry: () => Promise<void>;
 }) {
-	const [knowledge, reloadKnowledge] = useCommand(api.knowledge);
+	const [knowledge, reloadKnowledge] = useCommand(api.knowledge, "", {
+		topics: ["knowledge", "settings"],
+	});
 	return (
 		<Column title={titleOf(open)}>
 			<Section section="account" open={open}>
@@ -339,7 +341,7 @@ function ConnectClaude() {
  * again; a refusal toasts, and the reload puts back what is true.
  */
 function ClaudeDesktop() {
-	const [setup, reload] = useCommand(api.claudeDesktop);
+	const [setup, reload] = useCommand(api.claudeDesktop, "", { topics: [] });
 	const [shown, show] = useOptimistic(setup, setupAfter);
 
 	/**
@@ -425,7 +427,7 @@ function NotInstalled({ installed }: { installed: boolean }) {
 
 /** The entry to paste into Claude Desktop's config by hand, folded away. */
 function ByHand() {
-	const [connection] = useCommand(api.mcpConnection);
+	const [connection] = useCommand(api.mcpConnection, "", { topics: [] });
 	return (
 		<details className="group">
 			<summary className="cursor-pointer text-body-sm text-mute hover:text-ink">

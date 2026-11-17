@@ -2,7 +2,6 @@ import type { RepositoryId } from "@xsocial/common";
 import { startTransition, useOptimistic, useRef, useState } from "react";
 
 import { type Annotation, api, type Side, toastFailure } from "@/api";
-import { ALL_BUT_EVERYTHING } from "@/changes";
 import { memberOf, type Team } from "@/components/issues/people";
 import { type Change, changed } from "@/components/pulls/threads";
 import { cacheOf, type Loaded, useCommand } from "@/hooks/command";
@@ -47,9 +46,6 @@ export type Annotating = {
 // The annotations as last answered, by PR, for a page opened again.
 const ANNOTATIONS = cacheOf<readonly Annotation[]>();
 
-// The topics the annotations load again on: theirs, and anything (a sign-in, the org switched).
-const UNSHOWN = ALL_BUT_EVERYTHING.filter((topic) => topic !== "annotations");
-
 // The id a new annotation or reply shows under until the app answers: "pending:<n>". Nothing is
 // done to one under it (replying to one not made yet), its actions waiting for its own id.
 export function isPending(id: string): boolean {
@@ -69,7 +65,7 @@ export function useAnnotating({
 	const [loaded, reload] = useCommand(
 		async () => (await api.annotations(pull)).annotations,
 		`annotations\n${key}`,
-		{ unshown: UNSHOWN, cache: ANNOTATIONS },
+		{ topics: ["annotations"], cache: ANNOTATIONS },
 	);
 	const [annotations, show] = useOptimistic(listOf(loaded), changed);
 	const [unfolded, setUnfolded] = useState<ReadonlySet<string>>(new Set());

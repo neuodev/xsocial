@@ -184,8 +184,8 @@ function Previewed({ file, assetId, alt }: { file: RefFile; assetId: AssetId; al
 // A text file as text, in a fixed-width font, its lines kept; its start only past MAX_TEXT
 // characters, saying so. Its lines' shape while it loads.
 function TextShown({ url }: { url: string }) {
-	const [text] = useCommand(() => textAt(url), url);
-	return <TextState text={text} />;
+	const [fileText] = useCommand(() => textAt(url), url, { topics: [] });
+	return <TextState text={fileText} />;
 }
 
 function TextState({ text }: { text: Loaded<string> }) {

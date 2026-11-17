@@ -2,6 +2,7 @@
 //! the agent in Claude Code (assistant.rs) and records each message, each tool call and the
 //! session it answers in, for every one of the member's desktops to show.
 
+use schemars::JsonSchema;
 use serde::Deserialize;
 use serde_json::{Value, json};
 
@@ -9,7 +10,7 @@ use crate::cloud::segment;
 use crate::images::Sent;
 use crate::models::chats::Chat;
 use crate::models::messages::{Attachment, Compacted, Message, PageRef, Role, ToolStatus};
-use crate::remote::Remote;
+use crate::remote::{Remote, query};
 use crate::state::Error;
 use crate::uploads::FileToSend;
 
@@ -31,6 +32,27 @@ pub struct Session {
 #[derive(Deserialize)]
 struct Chats {
     chats: Vec<Chat>,
+}
+
+/// What a reader of a chat already has, to read only what changed since: the window's and the
+/// extension's chat as each answer and tool call comes.
+#[derive(Debug, Clone, Default, Deserialize, JsonSchema)]
+#[serde(rename_all = "camelCase", deny_unknown_fields)]
+pub struct ChatSince {
+    /// The id of the last message it has; none for none, which reads them all.
+    pub after: Option<String>,
+    /// The ids of the messages it has that may have changed since: its tool calls still
+    /// running. At most 100.
+    #[serde(default)]
+    pub refresh: Vec<String>,
+}
+
+/// What changed in a chat, as the API answers it: the chat as it stands (its title), and the
+/// messages after the last read and those asked for again.
+#[derive(Debug, Deserialize)]
+pub struct Changed {
+    pub chat: Chat,
+    pub messages: Vec<Message>,
 }
 
 /// A message about to be added to a chat.
@@ -83,6 +105,27 @@ impl Remote {
     /// The chat `id` with its messages; `None` for none of the member's.
     pub async fn chat(&self, id: &str) -> Result<Option<Shown>, Error> {
         self.maybe(&format!("/chats/{}", segment(id))).await
+    }
+
+    /// What changed in the chat `id` since a reader last read it (`since`): the messages after
+    /// the last it has, and those it names to read again as they stand now. `None` for none of
+    /// the member's (deleted meanwhile).
+    pub async fn chat_changes(
+        &self,
+        id: &str,
+        since: &ChatSince,
+    ) -> Result<Option<Changed>, Error> {
+        let path = query(
+            &format!("/chats/{}/messages", segment(id)),
+            &[
+                ("after", since.after.clone()),
+                (
+                    "refresh",
+                    (!since.refresh.is_empty()).then(|| since.refresh.join(",")),
+                ),
+            ],
+        );
+        self.maybe(&path).await
     }
 
     /// Deletes the chat `id`; false for none.

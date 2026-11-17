@@ -31,7 +31,7 @@ const TONES: Record<Tier, Series["tone"]> = {
 //   Every lead                1,272 leads   $1.52   dormant 44% (401 of 900)
 //   [each tier's share across the runs]
 export function BudgetCoverage() {
-	const [coverage] = useCommand(() => api.coverage(DAYS));
+	const [coverage] = useCommand(() => api.coverage(DAYS), "", { topics: ["runs", "settings"] });
 	return (
 		<Section
 			title="Budget coverage"

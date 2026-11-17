@@ -509,6 +509,7 @@ pub fn run() {
             commands::chats,
             commands::start_chat,
             commands::chat,
+            commands::chat_changes,
             commands::send_message,
             commands::message_image,
             commands::open_message_file,

@@ -13,6 +13,7 @@ import { Archive, ArchiveRestore } from "lucide-react";
 import type { ReactNode } from "react";
 
 import { api, type Lead, type Profile, type Standing, toastFailure } from "@/api";
+import type { Topic } from "@/changes";
 import { Notes, Section } from "@/components/analytics/section";
 import { Unavailable } from "@/components/common/unavailable";
 import { Employers } from "@/components/companies/employers";
@@ -38,6 +39,23 @@ import { useDetail } from "@/hooks/frame";
 import { useSaved } from "@/hooks/optimistic/saved";
 
 /**
+ * What a lead's profile (`api.leadProfile`) holds, as topics: the lead and its tags ("leads");
+ * its standing in the order a run checks leads, which the tags' ranks ("tags"), its posts'
+ * importance ("activities", "proposals") and its checks ("runs") decide; its costs ("runs"); and
+ * its activities summed up, with what was scheduled, done and answered on them ("schedules",
+ * "engagements"). Its companies are `Employers`' own load, so not "companies".
+ */
+const PROFILE_TOPICS: readonly Topic[] = [
+	"leads",
+	"tags",
+	"activities",
+	"proposals",
+	"schedules",
+	"engagements",
+	"runs",
+];
+
+/**
  * A lead's profile page, opened from the Leads screen (src-tauri/src/profile.rs), as Linear lays
  * out an issue: the main column, who they are, then their year, how important their activities
  * are, how they went, and each activity, as open sections under hairlines; beside it, a panel of
@@ -59,7 +77,9 @@ import { useSaved } from "@/hooks/optimistic/saved";
  * The panel's bar names the lead after the screen: "Leads › Jane Doe", "Leads" going back.
  */
 export function LeadProfile({ leadId, onBack }: { leadId: LeadId; onBack: () => void }) {
-	const [profile, reload] = useCommand(() => api.leadProfile(leadId), leadId);
+	const [profile, reload] = useCommand(() => api.leadProfile(leadId), leadId, {
+		topics: PROFILE_TOPICS,
+	});
 	useDetail(titleOf(profile), onBack);
 	return <Body profile={profile} reload={reload} />;
 }

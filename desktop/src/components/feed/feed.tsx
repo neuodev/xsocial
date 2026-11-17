@@ -10,6 +10,7 @@ import {
 	type Lead,
 	type Status,
 } from "@/api";
+import type { Topic } from "@/changes";
 import { Unavailable } from "@/components/common/unavailable";
 import { CoffeeArt } from "@/components/content/art";
 import { ActivityCard } from "@/components/feed/activity";
@@ -31,6 +32,19 @@ import { Toolbar } from "@/components/tabs";
 import { type Loaded, useCommand } from "@/hooks/command";
 import { usePages } from "@/hooks/pages";
 import { useRemembered } from "@/hooks/remembered";
+
+/**
+ * What a page of the feed (`Activity`) holds, as topics: each activity, settled or archived, its
+ * importance and tags ("activities"; "tags" for a tag renamed); those a run found, and its posts'
+ * counts ("runs"); its summary, importance and tags as its proposal was written, and where the
+ * proposal stands ("proposals"); and its lead archived, which says "activities" too. Each card's
+ * suggestion loads itself (answer.tsx).
+ *
+ * Not "leads", though a card shows its lead's name and picture: those change with a run's
+ * look-up ("runs") or, rarely, by hand, while every tag the agent puts on a lead says "leads",
+ * and tagging 40 leads reloaded the feed 40 times.
+ */
+const FEED_TOPICS: readonly Topic[] = ["tags", "activities", "proposals", "runs"];
 
 /**
  * Leads › Activities: what the leads did on LinkedIn, with what Xsocial suggests for each. Its
@@ -64,7 +78,7 @@ export function Activity({
 	onTab: (tab: Tab, page: string | null) => void;
 }) {
 	const [kept, setKept] = useRemembered("activity", KeptSchema, FIRST_KEPT);
-	const [leads] = useCommand(api.leads);
+	const [leads] = useCommand(api.leads, "", { topics: ["leads"] });
 	const narrowed = narrowedOf(view, kept);
 
 	/** Narrows the view open, keeping what it narrows to across launches. */
@@ -241,7 +255,7 @@ function Feed({ query }: { query: FeedQuery }) {
 			return { items: page.activities, next: page.next, total: null };
 		},
 		JSON.stringify(query),
-		(activity) => activity.id,
+		{ id: (activity) => activity.id, topics: FEED_TOPICS },
 	);
 
 	if (feed.state === "loading") return <FeedSkeleton />;

@@ -58,7 +58,7 @@ export function useItem(): Item {
  * A paged list whose items can leave it at once: the pages as shown, those that left hidden until
  * the list loads again, and the `Item` each of its items provides its actions.
  *
- *   const [cards, more, reload] = usePages(load, key, idOf);
+ *   const [cards, more, reload] = usePages(load, key, { id: idOf, topics: ["activities"] });
  *   const [shown, itemOf] = useLeaving(cards, idOf, reload);
  *   <ItemContext value={itemOf(card.activity.id)}>…</ItemContext>
  *

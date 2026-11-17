@@ -44,7 +44,8 @@ export const library: Library = {
 		const page = await api.assets(filter, from);
 		return { ...page, items: page.items.map(embedOf) };
 	},
-	onChange: onChanged,
+	// The library's assets, their names and tags: what the picker browses changes with them.
+	onChange: (changed) => onChanged(changed, ["assets", "content-tags"]),
 	report: toast,
 };
 

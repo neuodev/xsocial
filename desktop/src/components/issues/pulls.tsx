@@ -37,7 +37,9 @@ import { toast } from "@/toasts";
 // app is asked, and the change holds until the links load again; a refusal is said in a toast,
 // and the reload puts back what is true.
 export function IssuePulls({ issue, onOpen }: { issue: Issue; onOpen: (line: Line) => void }) {
-	const [links, reload] = useCommand(() => api.issuePulls(issue.id), issue.id);
+	const [links, reload] = useCommand(() => api.issuePulls(issue.id), issue.id, {
+		topics: ["issues", "settings"],
+	});
 	const [shown, change] = useOptimistic(shownOf(links), changed);
 
 	// Shows `made` at once, runs `command` (its failure a toast), then holds `made` until the

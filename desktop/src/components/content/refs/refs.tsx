@@ -13,6 +13,7 @@ import {
 	type RefKind,
 	toastFailure,
 } from "@/api";
+import type { Topic } from "@/changes";
 import { Unavailable } from "@/components/common/unavailable";
 import { Composer, type Opening, openNew } from "@/components/content/drafts/composer";
 import { seedOfRef } from "@/components/content/drafts/draft";
@@ -32,6 +33,12 @@ import { toast } from "@/toasts";
 
 /** How long typing must pause before the search is asked of the native side, in milliseconds. */
 const SETTLE_MS = 300;
+
+/**
+ * What the refs change with: "refs" themselves; "content-tags", whose names each shows;
+ * "assets", the library's files a file ref is, whose name, type and size it shows.
+ */
+const REF_TOPICS: readonly Topic[] = ["refs", "content-tags", "assets"];
 
 /** The kind tabs, in their order: every kind (null), or one. */
 const KINDS: {
@@ -88,15 +95,15 @@ export function Refs() {
 	 */
 	const [drafting, setDrafting] = useState<Opening | null>(null);
 	const [uploading, setUploading] = useState<Upload[]>([]);
-	const [tags] = useCommand(api.contentTags);
+	const [tags] = useCommand(api.contentTags, "", { topics: ["content-tags"] });
 	const filter: RefFilter = { kind, tag, search: wordsOf(search) };
-	const [loaded, more, reload] = usePages(
+	const [loadedRefs, more, reload] = usePages(
 		(from) => api.refs(filter, from),
 		`${kind}:${tag}:${search}`,
-		idOf,
+		{ id: idOf, topics: REF_TOPICS },
 	);
 	/** A ref removed leaves the list at once (hooks/optimistic/item.ts, the peek's Remove). */
-	const [refs, itemOf] = useLeaving(loaded, idOf, reload);
+	const [refs, itemOf] = useLeaving(loadedRefs, idOf, reload);
 	const known = loadedTags(tags);
 
 	/**

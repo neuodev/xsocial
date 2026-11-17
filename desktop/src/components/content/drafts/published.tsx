@@ -2,6 +2,7 @@ import { EmptyState } from "@xsocial/ui";
 import { useState } from "react";
 import { api } from "@/api";
 import { TileArt } from "@/components/content/art";
+import { CHANNEL_TOPICS } from "@/components/content/channels";
 import { loadedChannels } from "@/components/content/drafts/channels";
 import { Composer, type Opening, openSaved } from "@/components/content/drafts/composer";
 import { Listing } from "@/components/content/drafts/listing";
@@ -28,12 +29,11 @@ export function Published() {
 	const [opened, setOpened] = useState<Opening | null>(null);
 	// A post shown from elsewhere (its card in the agent's chat) opens on its page.
 	useShowing("published", (id) => setOpened(openSaved(id)));
-	const [channels] = useCommand(api.channels);
-	const [posts, more] = usePages(
-		(from) => api.publications("published", from),
-		"published",
-		(post) => post.id,
-	);
+	const [channels] = useCommand(api.channels, "", { topics: CHANNEL_TOPICS });
+	const [posts, more] = usePages((from) => api.publications("published", from), "published", {
+		id: (post) => post.id,
+		topics: ["publications", "content-tags", "ideas"],
+	});
 	if (opened !== null) {
 		return <Composer key={opened.key} opening={opened} onBack={() => setOpened(null)} />;
 	}

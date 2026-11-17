@@ -38,10 +38,14 @@ const SETTLE_MS = 300;
  * back what is true.
  */
 export function Employers({ leadId }: { leadId: LeadId }) {
-	const [linked, reload] = useCommand(() => api.leadCompanies(leadId), leadId);
+	const [linked, reload] = useCommand(() => api.leadCompanies(leadId), leadId, {
+		topics: ["companies"],
+	});
 	const [query, setQuery] = useState("");
 	const search = useSettled(query.trim(), SETTLE_MS);
-	const [found] = useCommand(() => api.companies({ search }, null), `followed:${search}`);
+	const [found] = useCommand(() => api.companies({ search }, null), `followed:${search}`, {
+		topics: ["companies"],
+	});
 	const own = linked.state === "ready" ? linked.data : [];
 	const latest = useLastFound(found);
 	const [shown, setShown] = useOptimistic<CompanyId[]>(own.map((company) => company.id));

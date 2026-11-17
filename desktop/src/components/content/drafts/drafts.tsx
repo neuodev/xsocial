@@ -3,6 +3,7 @@ import { Plus } from "lucide-react";
 import { useState } from "react";
 import { api, type Channel, type Listed } from "@/api";
 import { Unavailable } from "@/components/common/unavailable";
+import { CHANNEL_TOPICS } from "@/components/content/channels";
 import { CardsArt } from "@/components/content/drafts/art";
 import { loadedChannels } from "@/components/content/drafts/channels";
 import { Composer, type Opening, openNew, openSaved } from "@/components/content/drafts/composer";
@@ -40,12 +41,11 @@ export function Drafts() {
 // The list, and "+ New draft", the screen's action, in the bar (and in the empty state too,
 // without any draft).
 function List({ onOpen }: { onOpen: (opening: Opening) => void }) {
-	const [channels] = useCommand(api.channels);
-	const [drafts, more] = usePages(
-		(from) => api.publications("draft", from),
-		"drafts",
-		(draft) => draft.id,
-	);
+	const [channels] = useCommand(api.channels, "", { topics: CHANNEL_TOPICS });
+	const [drafts, more] = usePages((from) => api.publications("draft", from), "drafts", {
+		id: (draft) => draft.id,
+		topics: ["publications", "content-tags", "ideas"],
+	});
 	const onNew = () => onOpen(openNew(EMPTY_SEED));
 	return (
 		<>

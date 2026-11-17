@@ -69,14 +69,15 @@ use crate::models::settings::{Effort, ImportanceLevels, Model};
 use crate::models::tags::Tag;
 use crate::page::{self, Page, Within};
 use crate::profile::Profile;
+use crate::remote::chats::ChatSince;
 use crate::research::{Plan, Researched, Within as Period};
 use crate::search;
 use crate::state::bulk::{Activities, Bulk, Many, Proposals, Schedules};
 use crate::state::references::ReferencePage;
 use crate::state::{
-    ActivityCard, Added, Analytics, AppState, BlockedAdded, CardPage, ChatView, CheckPage, Engage,
-    Error, LeadViews, MessageImage, Notified, ProposalCard, ProposalPage, RunDetails, RunPage,
-    SchedulePage, ShownReply, Status, ToReview, Usage, Viewer, Writing,
+    ActivityCard, Added, Analytics, AppState, BlockedAdded, CardPage, ChatChanges, ChatView,
+    CheckPage, Engage, Error, LeadViews, MessageImage, Notified, ProposalCard, ProposalPage,
+    RunDetails, RunPage, SchedulePage, ShownReply, Status, ToReview, Usage, Viewer, Writing,
 };
 use crate::updates::Update;
 use crate::uploads::FileToSend;
@@ -975,6 +976,16 @@ pub struct ChatArgs {
 
 #[derive(Debug, Deserialize, JsonSchema)]
 #[serde(rename_all = "camelCase", deny_unknown_fields)]
+pub struct ChatChangesArgs {
+    /// The chat's id, from list_chats or start_chat.
+    pub chat_id: String,
+    /// What was read of it already: the last message's id, and the tool calls still running.
+    #[serde(default)]
+    pub since: ChatSince,
+}
+
+#[derive(Debug, Deserialize, JsonSchema)]
+#[serde(rename_all = "camelCase", deny_unknown_fields)]
 pub struct SendArgs {
     pub chat_id: String,
     /// What the user wrote.
@@ -1111,6 +1122,12 @@ pub struct Chats {
 #[derive(Debug, Serialize, JsonSchema)]
 pub struct Opened {
     pub chat: Option<ChatView>,
+}
+
+/// What changed in a chat since it was last read; null for an unknown id.
+#[derive(Debug, Serialize, JsonSchema)]
+pub struct ChangesOfChat {
+    pub changes: Option<ChatChanges>,
 }
 
 #[derive(Debug, Serialize, JsonSchema)]
@@ -2946,6 +2963,21 @@ impl Server {
     }
 
     #[tool(
+        description = "What changed in a chat since it was last read: the messages after `since.after` (the last one read; all without it), and those named in `since.refresh` (the tool calls read while still running) as they stand now, in order, to merge into what was read; and whether the agent is answering in it now. `changes` is null for an unknown id."
+    )]
+    async fn get_chat_changes(
+        &self,
+        Parameters(args): Parameters<ChatChangesArgs>,
+    ) -> Result<Json<ChangesOfChat>, String> {
+        let changes = self
+            .state
+            .chat_changes(&args.chat_id, &args.since)
+            .await
+            .map_err(message)?;
+        Ok(Json(ChangesOfChat { changes }))
+    }
+
+    #[tool(
         description = "One image the user sent with a chat message, for the chat to show: its type and its bytes in base64."
     )]
     async fn get_message_image(
@@ -3301,10 +3333,11 @@ mod tests {
         (names, started)
     }
 
-    const CHAT_TOOLS: [&str; 8] = [
+    const CHAT_TOOLS: [&str; 9] = [
         "list_chats",
         "start_chat",
         "get_chat",
+        "get_chat_changes",
         "send_message",
         "get_message_image",
         "open_message_file",

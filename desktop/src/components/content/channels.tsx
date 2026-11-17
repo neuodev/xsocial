@@ -3,6 +3,7 @@ import { Avatar, Button, EmptyState, IconButton, LinkedinIcon, Skeleton } from "
 import { ExternalLink, TriangleAlert } from "lucide-react";
 
 import { api, type Channel, type Member, type Metrics, type Platform, toastFailure } from "@/api";
+import type { Topic } from "@/changes";
 import { connectionName } from "@/components/common/connection";
 import { Unavailable } from "@/components/common/unavailable";
 import { TileArt } from "@/components/content/art";
@@ -14,6 +15,13 @@ import { type Loaded, useCommand } from "@/hooks/command";
 
 // Where the org's channels are connected, reconnected and removed: its Publora account.
 const PUBLORA = "https://app.publora.com";
+
+/**
+ * What the org's channels (`api.channels`) change with, wherever they load: "channels", for
+ * whose each is; "settings", for the Publora keys reaching them (a key added, synced or removed
+ * brings or takes accounts) and their accounts' owners, which writes under `publora/` name.
+ */
+export const CHANNEL_TOPICS: readonly Topic[] = ["channels", "settings"];
 
 // Each platform's name as its users know it: X for `twitter`.
 export const PLATFORM_NAMES: Record<Platform, string> = {
@@ -50,8 +58,8 @@ export const PLATFORM_NAMES: Record<Platform, string> = {
 // Each row ends with whose the channel is (owner.tsx): the org's, a member's, or nobody's yet,
 // picked from the org's members (`org`, the org this device works in; none while it is unknown).
 export function Channels({ org }: { org: OrgId | null }) {
-	const [channels, reload] = useCommand(api.channels);
-	const [members] = useCommand(() => membersOf(org), org ?? "");
+	const [channels, reload] = useCommand(api.channels, "", { topics: CHANNEL_TOPICS });
+	const [members] = useCommand(() => membersOf(org), org ?? "", { topics: ["members"] });
 	const owning: Owning = { members, onChanged: reload };
 	return (
 		<div className="flex min-h-full flex-col">
@@ -169,7 +177,10 @@ function Followers({ channel }: { channel: Channel }) {
 }
 
 function Counted({ channel }: { channel: string }) {
-	const [stats] = useCommand(() => api.channelStats(channel), channel, { quiet: true });
+	const [stats] = useCommand(() => api.channelStats(channel), channel, {
+		topics: ["channels"],
+		quiet: true,
+	});
 	if (stats.state !== "ready" || stats.data.followers === null) return null;
 	const { followers, totals } = stats.data;
 	return (

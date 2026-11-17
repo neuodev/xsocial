@@ -59,7 +59,9 @@ import { type Loaded, useCommand } from "@/hooks/command";
 const DRAG_DISTANCE = 4;
 
 export function RepositoryLayers({ repository }: { repository: string }) {
-	const [layers, reload] = useCommand(() => api.repositoryLayers(repository), repository);
+	const [layers, reload] = useCommand(() => api.repositoryLayers(repository), repository, {
+		topics: ["settings"],
+	});
 	const [shown, show] = useOptimistic(shownOf(layers), toShown);
 
 	// Shows `next` at once, saves it whole (a refusal a toast), then holds it until the layers

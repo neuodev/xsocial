@@ -26,8 +26,8 @@ import { type Loaded, useCommand } from "@/hooks/command";
  * again, which lists it again if the app refused.
  */
 export function Sessions() {
-	const [loaded, reload] = useCommand(api.sessions);
-	const [sessions, hide] = useOptimistic(loaded, withoutSession);
+	const [loadedSessions, reload] = useCommand(api.sessions, "", { topics: ["settings"] });
+	const [sessions, hide] = useOptimistic(loadedSessions, withoutSession);
 
 	/**
 	 * Takes the session `id` off the list at once, ends it, then holds that until the devices have

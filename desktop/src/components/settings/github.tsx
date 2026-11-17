@@ -81,8 +81,8 @@ export function Github({
 	/** Loads the status again, once the token is saved. */
 	onChanged: () => void;
 }) {
-	const [loaded, reload] = useCommand(api.repositories);
-	const [repositories, show] = useOptimistic(loaded, withChange);
+	const [loadedRepositories, reload] = useCommand(api.repositories, "", { topics: ["settings"] });
+	const [repositories, show] = useOptimistic(loadedRepositories, withChange);
 
 	/**
 	 * Shows `shown` at once, runs `command` (a refusal a toast, then `onRefused`), then holds

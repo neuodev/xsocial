@@ -24,7 +24,7 @@ import { ideaTalk, Thread } from "@/components/comments/thread";
 import { Unavailable } from "@/components/common/unavailable";
 import { Viewers } from "@/components/common/viewers";
 import { AskAgent, ideaReference } from "@/components/content/ask";
-import { summary } from "@/components/content/board";
+import { IDEA_TOPICS, summary } from "@/components/content/board";
 import { IdeaIssues } from "@/components/content/issues";
 import { library } from "@/components/content/library";
 import { Ring } from "@/components/content/ring";
@@ -85,7 +85,7 @@ export function IdeaPage({
 	// Drafts a post from the idea, as it is written now.
 	onDraft: (idea: Idea) => void;
 }) {
-	const [idea, reload] = useCommand(() => api.idea(id), id);
+	const [idea, reload] = useCommand(() => api.idea(id), id, { topics: IDEA_TOPICS });
 	useDetail(titleOf(idea), onBack);
 	useKey("Escape", onBack);
 	// The text as last written, which the idea loaded may not hold yet (its save waits for a

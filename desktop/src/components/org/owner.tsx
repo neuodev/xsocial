@@ -41,7 +41,7 @@ export function DefaultOwner({
 	/** Loads the status again, settling once it has: what a change holds out for. */
 	onChanged: () => Promise<void>;
 }) {
-	const [members] = useCommand(() => api.orgMembers(org.id), org.id);
+	const [members] = useCommand(() => api.orgMembers(org.id), org.id, { topics: ["members"] });
 	return (
 		<Row
 			label="New leads go to"

@@ -32,7 +32,9 @@ type Noting = (change: NoteChange, act: () => Promise<unknown>) => Promise<void>
  *   + Add a note…
  */
 export function LeadNotes({ lead }: { lead: Lead }) {
-	const [loaded, reload] = useCommand(() => api.leadNotes(lead.id), lead.id);
+	const [loaded, reload] = useCommand(() => api.leadNotes(lead.id), lead.id, {
+		topics: ["leads"],
+	});
 	const [notes, showChange] = useOptimistic<Loaded<Note[]>, NoteChange>(loaded, changed);
 	const ask = useAgent();
 	const name = leadLabel(lead);

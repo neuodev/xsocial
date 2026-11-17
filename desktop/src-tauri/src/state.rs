@@ -92,7 +92,7 @@ use crate::models::tags::{self, Tag};
 use crate::models::viewings::ProfileView;
 use crate::monitor::{Monitor, NotStarted};
 use crate::page::{self, Kept, Page, Pages};
-use crate::remote::chats::Said;
+use crate::remote::chats::{ChatSince, Said};
 use crate::report::{self, Report};
 use crate::research::{self, Plan, Researched};
 use crate::search;
@@ -451,6 +451,17 @@ pub struct Usage {
 #[derive(Debug, Serialize, JsonSchema)]
 #[serde(rename_all = "camelCase")]
 pub struct ChatView {
+    pub chat: Chat,
+    pub messages: Vec<Message>,
+    pub answering: bool,
+}
+
+/// What changed in a chat since a reader last read it ([`AppState::chat_changes`]): the chat as it
+/// stands (its title), the messages after the last it had and those it asked for again, in
+/// order, for it to merge into what it has; and whether Claude is answering in it now.
+#[derive(Debug, Serialize, JsonSchema)]
+#[serde(rename_all = "camelCase")]
+pub struct ChatChanges {
     pub chat: Chat,
     pub messages: Vec<Message>,
     pub answering: bool,
@@ -1164,35 +1175,22 @@ impl AppState {
     pub async fn lead_profile(&self, id: &str) -> Result<profile::Profile, Error> {
         let remote = self.account.remote()?;
         // What the profile shows, asked at once; only the activities' cards wait on the
-        // activities.
-        let (lead, activities, listing, candidates, costs) = tokio::try_join!(
+        // activities. Its place and times come with the order the Leads screen reads too
+        // (`listing`, read at most every LISTING_FOR), and its cost is the API's sum of its own
+        // checks: never every lead's checks, nor the org's every charge by day.
+        let (lead, activities, listing, cost) = tokio::try_join!(
             remote.lead(id),
             remote.all_lead_activities(id),
             self.listing(),
-            remote.candidates(),
-            remote.costs(0),
+            remote.lead_cost(id),
         )?;
-        let Some(lead) = lead else {
+        let (Some(lead), Some(cost)) = (lead, cost) else {
             return Err(Error("no such lead".to_string()));
         };
         let cards = remote.cards_of(activities).await?;
-        let candidate = candidates
-            .into_iter()
-            .find(|candidate| candidate.lead_id == id);
-        // Every check's charge, this lead's kept, every day together.
-        let charges: Vec<_> = costs
-            .charges
-            .into_iter()
-            .filter(|charge| charge.lead_id == id)
-            .collect();
         let facts = profile::Facts {
             ranked: &listing.ranked,
-            candidate: candidate.as_ref(),
-            cost: profile::Cost {
-                usd: charges.iter().map(|charge| charge.usd).sum(),
-                checks: u32::try_from(charges.iter().map(|charge| charge.checks).sum::<i64>())
-                    .unwrap_or(0),
-            },
+            cost,
         };
         let today = Local::now().date_naive();
         Ok(profile::profile(lead, &cards, &facts, today, &Local))
@@ -2754,6 +2752,23 @@ impl AppState {
             messages: shown.messages,
             answering: self.assistant.is_answering(id),
             chat: shown.chat,
+        }))
+    }
+
+    /// What changed in a chat since a reader last read it (`since`: the last message it has, and
+    /// its tool calls still running), with whether Claude is answering in it now: as each answer
+    /// and tool call comes, one or two messages, not the whole chat again. `None` for a chat
+    /// deleted meanwhile.
+    pub async fn chat_changes(
+        &self,
+        id: &str,
+        since: &ChatSince,
+    ) -> Result<Option<ChatChanges>, Error> {
+        let changed = self.account.remote()?.chat_changes(id, since).await?;
+        Ok(changed.map(|changed| ChatChanges {
+            chat: changed.chat,
+            messages: changed.messages,
+            answering: self.assistant.is_answering(id),
         }))
     }
 

@@ -14,8 +14,10 @@ import {
 } from "@/api";
 import {
 	applyBoostChangeToLoaded,
+	BOOST_TOPICS,
 	findAccountPicture,
 	listLoaded,
+	PUBLORA_ACCOUNT_TOPICS,
 } from "@/components/content/drafts/boost";
 import {
 	findAdvocateAccount,
@@ -96,10 +98,11 @@ function BoostChooser({ publication }: { publication: string }) {
 	const [loadedBoost, reloadBoost] = useCommand(
 		() => api.publicationBoost(publication),
 		publication,
-		{ quiet: true },
+		{ topics: BOOST_TOPICS, quiet: true },
 	);
-	const [advocates] = useCommand(api.advocates, "", { quiet: true });
+	const [advocates] = useCommand(api.advocates, "", { topics: ["advocates"], quiet: true });
 	const [accounts] = useCommand(() => api.publoraAccounts({ platform: "linkedin" }), "linkedin", {
+		topics: PUBLORA_ACCOUNT_TOPICS,
 		quiet: true,
 	});
 	const [boost, showBoostChange] = useOptimistic(loadedBoost, applyBoostChangeToLoaded);
