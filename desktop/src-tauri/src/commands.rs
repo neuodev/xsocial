@@ -241,7 +241,7 @@ pub async fn search_references(
 /// for it.
 #[tauri::command]
 pub async fn claude_code() -> Result<agent::Setup> {
-    Ok(agent::setup().await)
+    Ok(agent::check_setup().await)
 }
 
 /// A page of Anthropic's Claude Code documentation the Settings screen links to.
