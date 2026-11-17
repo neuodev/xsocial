@@ -30,6 +30,7 @@ mod engagement;
 mod extension;
 mod github;
 mod images;
+mod inflight;
 mod ipc;
 mod knowledge;
 mod live;

@@ -22,6 +22,7 @@ use serde_json::{Value, json};
 use xsocial_core::imports::{Settings, Table};
 
 use crate::channel;
+use crate::inflight::ReadsInFlight;
 use crate::logs::{self, Level};
 
 /// How long a call may take before it fails: well over a sign-in's hashing, short enough that a
@@ -49,10 +50,23 @@ pub struct Fetched {
 pub struct Cloud {
     http: reqwest::Client,
     base: String,
+    /// The reads on their way, shared by whoever asks the same at the same moment.
+    reads_in_flight: ReadsInFlight<Result<(StatusCode, String), Refused>>,
 }
 
-/// Why a call failed.
-#[derive(Debug, PartialEq, Eq)]
+/// One call to the API: `method path`, signed in with `token` if given, with `body` as JSON if
+/// given, given up on after `timeout`.
+struct Exchange<'a> {
+    method: Method,
+    path: &'a str,
+    token: Option<&'a str>,
+    body: Option<Value>,
+    timeout: Duration,
+}
+
+/// Why a call failed. `Clone`, so one read's refusal reaches every caller sharing it
+/// (inflight.rs).
+#[derive(Debug, Clone, PartialEq, Eq)]
 pub enum Refused {
     /// The session is no longer valid (401): signed out, its token forgotten.
     SignedOut(String),
@@ -322,6 +336,7 @@ impl Cloud {
         Self {
             http: warm_client(),
             base: base.trim_end_matches('/').to_string(),
+            reads_in_flight: ReadsInFlight::new(),
         }
     }
 
@@ -537,7 +552,13 @@ impl Cloud {
         let path = format!("/v1/orgs/{}/imports/{}/rows", segment(org), segment(import));
         let body = json!({ "table": table, "last": last, "rows": rows });
         let (status, text) = self
-            .call(Method::POST, &path, Some(token), Some(body), UPLOAD_TIMEOUT)
+            .call(Exchange {
+                method: Method::POST,
+                path: &path,
+                token: Some(token),
+                body: Some(body),
+                timeout: UPLOAD_TIMEOUT,
+            })
             .await?;
         read(status, &text)
     }
@@ -623,7 +644,13 @@ impl Cloud {
     ) -> Result<Option<T>, Refused> {
         let started = Instant::now();
         let (status, text) = self
-            .call(method.clone(), path, Some(token), body, TIMEOUT)
+            .call(Exchange {
+                method: method.clone(),
+                path,
+                token: Some(token),
+                body,
+                timeout: TIMEOUT,
+            })
             .await?;
         if status == StatusCode::NO_CONTENT {
             return Ok(None);
@@ -762,7 +789,13 @@ impl Cloud {
     ) -> Result<T, Refused> {
         let started = Instant::now();
         let (status, text) = self
-            .call(method.clone(), path, token, body, TIMEOUT)
+            .call(Exchange {
+                method: method.clone(),
+                path,
+                token,
+                body,
+                timeout: TIMEOUT,
+            })
             .await?;
         misread(&method, path, started, read(status, &text))
     }
@@ -775,7 +808,15 @@ impl Cloud {
         token: &str,
         body: Option<Value>,
     ) -> Result<(), Refused> {
-        let (status, text) = self.call(method, path, Some(token), body, TIMEOUT).await?;
+        let (status, text) = self
+            .call(Exchange {
+                method,
+                path,
+                token: Some(token),
+                body,
+                timeout: TIMEOUT,
+            })
+            .await?;
         if status.is_success() {
             return Ok(());
         }
@@ -822,51 +863,55 @@ impl Cloud {
         response.upgrade().await.map_err(unreachable)
     }
 
-    /// The status and body of `method path`, given up on after `timeout`; a refusal for a 4xx or
-    /// 5xx, noted in the log with how long it took. A read the server never answered, or whose
-    /// answer was cut short, is asked once more on a fresh try (`retried`): a connection that
-    /// stalled for a moment (Cloudflare WARP on a lossy network) usually answers the second time.
-    async fn call(
+    /// The status and body of an exchange; a refusal for a 4xx or 5xx. A read (`GET`) asked
+    /// while the same one, by the same session, is on its way shares its answer (inflight.rs):
+    /// one "changed" heard by the window, its panel and MCP asks the API once, not three times.
+    async fn call(&self, exchange: Exchange<'_>) -> Result<(StatusCode, String), Refused> {
+        if exchange.method != Method::GET {
+            return self.call_with_retry(&exchange).await;
+        }
+        // Who asks is part of what is asked: another session's read may answer otherwise.
+        let key = format!("{}\n{}", exchange.path, exchange.token.unwrap_or_default());
+        self.reads_in_flight
+            .read_or_join(key, self.call_with_retry(&exchange))
+            .await
+    }
+
+    /// The status and body of an exchange, noted in the log with how long it took. A read the
+    /// server never answered, or whose answer was cut short, is asked once more on a fresh try
+    /// (`retried`): a connection that stalled for a moment (Cloudflare WARP on a lossy network)
+    /// usually answers the second time.
+    async fn call_with_retry(
         &self,
-        method: Method,
-        path: &str,
-        token: Option<&str>,
-        body: Option<Value>,
-        timeout: Duration,
+        exchange: &Exchange<'_>,
     ) -> Result<(StatusCode, String), Refused> {
+        let (method, path) = (&exchange.method, exchange.path);
         let started = Instant::now();
-        let answer = self
-            .exchange(method.clone(), path, token, body.clone(), timeout)
-            .await;
-        let first = noted(&method, path, started, answer);
-        if !retried(&method, &first) {
+        let first = noted(method, path, started, self.exchange_once(exchange).await);
+        if !retried(method, &first) {
             return first;
         }
         let again = Instant::now();
-        let answer = self
-            .exchange(method.clone(), path, token, body, timeout)
-            .await;
-        noted(&method, path, again, answer)
+        noted(method, path, again, self.exchange_once(exchange).await)
     }
 
-    /// [`Cloud::call`], its refusal not yet noted.
-    async fn exchange(
+    /// One try of an exchange, its refusal not yet noted.
+    async fn exchange_once(
         &self,
-        method: Method,
-        path: &str,
-        token: Option<&str>,
-        body: Option<Value>,
-        timeout: Duration,
+        exchange: &Exchange<'_>,
     ) -> Result<(StatusCode, String), Refused> {
         let mut request = self
             .http
-            .request(method, format!("{}{path}", self.base))
-            .timeout(timeout);
-        if let Some(token) = token {
+            .request(
+                exchange.method.clone(),
+                format!("{}{}", self.base, exchange.path),
+            )
+            .timeout(exchange.timeout);
+        if let Some(token) = exchange.token {
             request = request.bearer_auth(token);
         }
-        if let Some(body) = body {
-            request = request.json(&body);
+        if let Some(body) = &exchange.body {
+            request = request.json(body);
         }
         let response = request
             .send()
