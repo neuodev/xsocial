@@ -9,15 +9,12 @@ import {
 	partsOf,
 	suggested,
 } from "@xsocial/common";
-import { Button, Choices, IconButton, ReactionPicker, toast } from "@xsocial/ui";
-import { CalendarClock, Check, Copy, Send } from "lucide-react";
+import { Button, Choices, CopyButton, IconButton, ReactionPicker, toast } from "@xsocial/ui";
+import { CalendarClock, Send } from "lucide-react";
 import { useState, useTransition } from "react";
 
 import type { Schedule } from "@/review/load";
 import type { Queue } from "@/review/queued";
-
-/** How long "Copied" shows on a copy button after it was pressed, in milliseconds. */
-const COPIED_FOR = 2000;
 
 /**
  * What Xsocial suggests for the activity, for the user to choose what goes out and schedule it,
@@ -283,35 +280,4 @@ function Actions({
 			</Button>
 		</div>
 	);
-}
-
-/**
- * Copies a comment to paste on LinkedIn; a check for a moment once it is copied. Resting with
- * nothing to copy.
- */
-export function CopyButton({ text }: { text: string }) {
-	const [copied, setCopied] = useState(false);
-
-	/** Copies the words, then shows the check for `COPIED_FOR`. */
-	async function copy() {
-		await navigator.clipboard.writeText(text);
-		setCopied(true);
-		setTimeout(() => setCopied(false), COPIED_FOR);
-	}
-
-	return (
-		<IconButton
-			label={copied ? "Copied" : "Copy"}
-			icon={<CopyIcon copied={copied} />}
-			size="sm"
-			disabled={text.trim() === ""}
-			onClick={copy}
-		/>
-	);
-}
-
-/** The copy button's icon: a check once copied, else the copy mark. */
-function CopyIcon({ copied }: { copied: boolean }) {
-	if (copied) return <Check className="size-4" aria-hidden="true" />;
-	return <Copy className="size-4" aria-hidden="true" />;
 }
