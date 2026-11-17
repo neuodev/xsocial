@@ -121,6 +121,12 @@ objc2-app-kit = { version = "0.3.2", default-features = false, features = ["std"
 objc2-foundation = { version = "0.3.2", default-features = false, features = ["std", "NSBundle", "NSString", "NSUUID"] }
 objc2-web-kit = { version = "0.3.2", default-features = false, features = ["std", "WKWebViewConfiguration", "WKWebsiteDataStore"] }
 
+# The browser on Linux (src/browser/overlay.rs): laid over the window as a GTK widget, which works
+# on Wayland and X11 alike, in a layer of GTK widgets of our own. gtk is the crate Tauri's window
+# is made of (`gtk_window`, `default_vbox`), already in the lock.
+[target.'cfg(target_os = "linux")'.dependencies]
+gtk = "0.18.2"
+
 # Its release profile (the smallest, fastest binary) is in the workspace's Cargo.toml at the
 # root, where cargo reads profiles from.
 

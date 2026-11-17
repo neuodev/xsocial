@@ -1,5 +1,6 @@
 //! The in-app browser's view: a bare system webview, built by wry as a child of the app's main
-//! window and laid over the Browser screen's panel, where React measured it (`PanelArea`).
+//! window (on Linux, in a layer of GTK widgets over it: overlay.rs) and laid over the Browser
+//! screen's panel, where React measured it (`PanelArea`).
 //!
 //! It is given no IPC handler and no scripts, so pages get nothing of ours: on macOS and Windows
 //! wry adds its `window.ipc` only with an IPC handler. Every site opens in it. A page's popup
@@ -17,8 +18,11 @@
 
 use serde::Deserialize;
 use tauri::WebviewWindow;
+#[cfg(not(target_os = "linux"))]
+use wry::Rect;
+#[cfg(not(target_os = "linux"))]
 use wry::dpi::{LogicalPosition, LogicalSize};
-use wry::{NewWindowFeatures, NewWindowResponse, PageLoadEvent, Rect, WebView, WebViewBuilder};
+use wry::{NewWindowFeatures, NewWindowResponse, PageLoadEvent, WebView, WebViewBuilder};
 
 use super::profile::Profile;
 
@@ -34,10 +38,19 @@ pub struct PanelArea {
 }
 
 /// Places `webview` over `area`, the panel React measured, where it shows on the window. On
+/// Linux, the holder it fills is placed there instead (overlay.rs).
+#[cfg(target_os = "linux")]
+pub fn place_over(webview: &WebView, area: PanelArea) -> wry::Result<()> {
+    super::overlay::place(webview, area);
+    Ok(())
+}
+
+/// Places `webview` over `area`, the panel React measured, where it shows on the window. On
 /// macOS, wry places it from the top of a view reaching under the title bar, so the area is
 /// moved down by the title bar first (webkit.rs, `content_area_offset`):
 ///
 ///   the panel at `{ x: 240, y: 98 }`, a 28pt title bar → placed at `{ x: 240, y: 126 }`
+#[cfg(not(target_os = "linux"))]
 pub fn place_over(webview: &WebView, area: PanelArea) -> wry::Result<()> {
     #[cfg(target_os = "macos")]
     let offset = super::webkit::content_area_offset(webview);
@@ -86,7 +99,7 @@ pub fn build_browser_view(
     #[cfg(not(target_os = "macos"))]
     let builder = WebViewBuilder::new_with_web_context(&mut web_context);
 
-    let webview = builder
+    let builder = builder
         .with_url(address)
         // A two-finger swipe goes back and forward, as in Safari (macOS; ignored elsewhere).
         .with_back_forward_navigation_gestures(true)
@@ -94,9 +107,14 @@ pub fn build_browser_view(
         .with_on_page_load_handler(move |load_event, _loaded_address| {
             on_load(page_event_of(load_event))
         })
-        .with_document_title_changed_handler(move |title| on_title(PageEvent::TitleChanged(title)))
+        .with_document_title_changed_handler(move |title| on_title(PageEvent::TitleChanged(title)));
+    #[cfg(not(target_os = "linux"))]
+    let webview = builder
         .build_as_child(window)
         .map_err(|error| format!("The browser couldn't open: {error}"))?;
+    // On Linux, built over the window in GTK, on Wayland as on X11 (overlay.rs).
+    #[cfg(target_os = "linux")]
+    let webview = super::overlay::build_over(window, builder)?;
     Ok(BrowserView {
         webview,
         #[cfg(not(target_os = "macos"))]

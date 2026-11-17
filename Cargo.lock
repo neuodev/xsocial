@@ -6506,6 +6506,7 @@ dependencies = [
  "dunce",
  "futures-util",
  "gethostname",
+ "gtk",
  "htmd",
  "iana-time-zone",
  "image",
