@@ -340,11 +340,86 @@ fn keeps_a_compaction_with_its_tokens(test: &Test) {
     }
 }
 
+/// A reader of a chat reads only what changed since it last read it: the messages after the last
+/// it has, and its tool calls still running as they stand now; another's chat is a 404, and too
+/// many to read again a 400.
+fn reads_only_what_changed_since_the_last_read(test: &Test) {
+    let jane = test.person("jane");
+    let org = test.by(&jane).org("Acme");
+    let chat = test.by(&jane).chat(&org);
+    let changed = |query: &str| {
+        let answer = test
+            .by(&jane)
+            .get(&format!("/v1/orgs/{org}/chats/{chat}/messages{query}"));
+        assert_eq!(answer.status, StatusCode::OK, "{answer:?}");
+        answer.body["messages"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .map(|message| {
+                format!(
+                    "{} {}",
+                    message["text"].as_str().unwrap(),
+                    message["toolStatus"]
+                )
+            })
+            .collect::<Vec<_>>()
+    };
+
+    test.by(&jane).say(
+        &org,
+        &chat,
+        json!({ "role": "user", "text": "Tag my leads" }),
+    );
+    let tool = test.by(&jane).post(
+        &format!("/v1/orgs/{org}/chats/{chat}/tools"),
+        json!({ "name": "tag_leads", "input": {} }),
+    );
+    let tool_id = text(&tool.body["id"]);
+    let everything = changed("");
+    let titled = test.by(&jane).get(&format!(
+        "/v1/orgs/{org}/chats/{chat}/messages?after={tool_id}"
+    ));
+    assert_eq!(
+        titled.body["chat"]["title"], "Tag my leads",
+        "the chat as it stands"
+    );
+    let still_running = changed(&format!("?after={tool_id}&refresh={tool_id}"));
+    test.by(&jane).put(
+        &format!("/v1/orgs/{org}/messages/{tool_id}/tool"),
+        json!({ "status": "done", "output": "{}" }),
+    );
+    let answer = test
+        .by(&jane)
+        .say(&org, &chat, json!({ "role": "claude", "text": "Tagged." }));
+    let ended_and_answered = changed(&format!("?after={tool_id}&refresh={tool_id}"));
+    let nothing_new = changed(&format!("?after={}", text(&answer["id"])));
+
+    assert_eq!(everything, ["Tag my leads null", "tag_leads \"running\""]);
+    assert_eq!(still_running, ["tag_leads \"running\""]);
+    assert_eq!(ended_and_answered, ["tag_leads \"done\"", "Tagged. null"]);
+    assert!(nothing_new.is_empty());
+
+    let omar = test.person("omar");
+    let code = test.by(&jane).invite(&org, &test.email("omar"), "member");
+    assert_eq!(test.by(&omar).join(&code).status, StatusCode::OK);
+    let theirs = test
+        .by(&omar)
+        .get(&format!("/v1/orgs/{org}/chats/{chat}/messages"));
+    assert_eq!(theirs.status, StatusCode::NOT_FOUND);
+    let too_many = vec!["m"; 101].join(",");
+    let refused = test.by(&jane).get(&format!(
+        "/v1/orgs/{org}/chats/{chat}/messages?refresh={too_many}"
+    ));
+    assert_eq!(refused.status, StatusCode::BAD_REQUEST);
+}
+
 fn main() {
     support::people::run(
         15,
         &tests![
             keeps_a_chat_with_its_messages_tools_and_images,
+            reads_only_what_changed_since_the_last_read,
             keeps_a_compaction_with_its_tokens,
             refuses_what_cannot_be_kept_and_keeps_chats_to_their_member,
             keeps_what_the_agent_knows_of_each_member,

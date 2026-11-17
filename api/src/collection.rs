@@ -164,21 +164,23 @@ struct KindSeen {
     count: i64,
 }
 
+/// The answer of `GET …/runs/candidates`: `{ "leads": [ … ] }`.
 #[derive(Serialize)]
-struct CandidateList {
-    leads: Vec<crate::models::runs::Candidate>,
+struct LeadsToCheck {
+    leads: Vec<crate::models::runs::LeadToCheck>,
 }
 
-/// `GET /v1/orgs/<org>/runs/candidates`: the leads on the list as a run plans them, for the
-/// desktop to order (its priority.rs) and check as far as the budget goes.
-pub async fn candidates(
+/// `GET /v1/orgs/<org>/runs/candidates`: the leads a run may check, for the desktop to order
+/// (its priority.rs) and check as far as the budget goes. The path keeps its first name, which
+/// every installed desktop calls.
+pub async fn leads_to_check(
     org: &str,
     request: &mut Request,
     call: &Call<'_>,
 ) -> Result<Response, Refusal> {
     orgs::enter(request, call, org).await?;
-    let leads = call.db.runs().candidates(org, call.now).await?;
-    Ok(http::json(200, &CandidateList { leads })?)
+    let leads = call.db.runs().leads_to_check(org, call.now).await?;
+    Ok(http::json(200, &LeadsToCheck { leads })?)
 }
 
 /// `POST /v1/orgs/<org>/runs`: starts a run on the user's desktop, for a slot or now. A 409 when

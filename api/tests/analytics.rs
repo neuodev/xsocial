@@ -18,6 +18,7 @@ use support::people::{As, Test, text};
 trait Facts {
     fn facts(&self, org: &str, view: &str, query: &str) -> Value;
     fn activity_id(&self, org: &str, id: &str) -> String;
+    fn import_tables(&self, org: &str, tables: Vec<(&str, Vec<Value>)>);
 }
 
 impl Facts for As<'_> {
@@ -37,6 +38,26 @@ impl Facts for As<'_> {
             .find(|activity| activity["url"] == json!(url(id)))
             .unwrap_or_else(|| panic!("{id} in the feed"));
         text(&found["id"])
+    }
+
+    /// Imports `tables` into `org` as a desktop does (src/imports.rs): an import started, then
+    /// each table's rows sent in turn, each landing whole (`last` naming its last row's id).
+    fn import_tables(&self, org: &str, tables: Vec<(&str, Vec<Value>)>) {
+        let started = self.post(
+            &format!("/v1/orgs/{org}/imports"),
+            json!({ "device": "Jane's Mac" }),
+        );
+        assert_eq!(started.status, StatusCode::OK, "{started:?}");
+        let import = text(&started.body["id"]);
+        for (table, rows) in tables {
+            let last = rows.last().map(|row| text(&row["id"]));
+            let landed = self.post(
+                &format!("/v1/orgs/{org}/imports/{import}/rows"),
+                json!({ "table": table, "last": last, "rows": rows }),
+            );
+            assert_eq!(landed.status, StatusCode::OK, "{table}: {landed:?}");
+            assert_eq!(landed.body["skipped"], json!([]), "{table}: {landed:?}");
+        }
     }
 }
 
@@ -143,6 +164,10 @@ fn counts_costs_per_lead_per_day(test: &Test) {
         (&charge["leadId"], &charge["usd"], &charge["checks"]),
         (&json!(lead), &json!(0.001), &json!(1))
     );
+    let cost = test
+        .by(&jane)
+        .get(&format!("/v1/orgs/{org}/leads/{lead}/cost"));
+    assert_eq!(cost.body, json!({ "usd": 0.001, "checks": 1 }));
     assert_eq!(
         utc["posted"],
         json!([{ "leadId": lead, "day": "2026-10-03", "count": 2 }])
@@ -164,6 +189,81 @@ fn counts_costs_per_lead_per_day(test: &Test) {
             "{refused}"
         );
     }
+}
+
+/// When the imported run below ran: 2026-09-21 13:46:40 UTC.
+const IMPORTED_AT: i64 = 1_790_000_000_000;
+
+/// A run from before each scrape was charged on its own (imported from a desktop): Apify's
+/// charge for each of its sources, in `usage`, is split evenly among the checks of that source,
+/// and a source whose charge isn't known is left out.
+///
+/// | source   | charge  | checks          | each lead's share   |
+/// | -------- | ------- | --------------- | ------------------- |
+/// | posts    | $0.004  | Jane, Omar      | $0.004 / 2 = $0.002 |
+/// | comments | unknown | Jane            | left out            |
+fn shares_an_imported_runs_charge_among_its_checks(test: &Test) {
+    let jane = test.person("jane");
+    let org = test.by(&jane).org("Acme");
+    let id = |name: &str| format!("{name}-{}", test.n);
+    let lead = |name: &str| {
+        json!({ "id": id(name), "linkedinUrl": format!("https://www.linkedin.com/in/{}", id(name)),
+                "name": name, "createdAt": IMPORTED_AT })
+    };
+    let scrape = |name: &str, source: &str| {
+        json!({ "id": id(&format!("{name}-{source}")), "runId": id("run"), "leadId": id(name),
+                "source": source, "status": "succeeded", "found": 0, "added": 0,
+                "startedAt": IMPORTED_AT, "finishedAt": IMPORTED_AT + 1_000 })
+    };
+    let usage = |source: &str, cost: Value| {
+        json!({ "id": id(&format!("usage-{source}")), "runId": id("run"), "source": source,
+                "leads": 2, "active": 0, "budget": 10, "returned": 0, "costUsd": cost,
+                "createdAt": IMPORTED_AT })
+    };
+    let tables = vec![
+        ("leads", vec![lead("jane"), lead("omar")]),
+        (
+            "runs",
+            vec![
+                json!({ "id": id("run"), "trigger": "manual", "status": "succeeded",
+                         "startedAt": IMPORTED_AT, "finishedAt": IMPORTED_AT + 60_000 }),
+            ],
+        ),
+        (
+            "scrapes",
+            vec![
+                scrape("jane", "posts"),
+                scrape("omar", "posts"),
+                scrape("jane", "comments"),
+            ],
+        ),
+        (
+            "usage",
+            vec![usage("posts", json!(0.004)), usage("comments", Value::Null)],
+        ),
+    ];
+    test.by(&jane).import_tables(&org, tables);
+
+    let facts = test.by(&jane).facts(&org, "costs", "?since=0");
+
+    let day = "2026-09-21";
+    assert_eq!(
+        facts["charges"],
+        json!([
+            { "leadId": id("jane"), "day": day, "usd": 0.002, "checks": 1 },
+            { "leadId": id("omar"), "day": day, "usd": 0.002, "checks": 1 },
+        ])
+    );
+    // One lead's cost, as its profile reads it: the same share, its comments left out.
+    let cost = test
+        .by(&jane)
+        .get(&format!("/v1/orgs/{org}/leads/{}/cost", id("jane")));
+    assert_eq!(cost.status, StatusCode::OK, "{cost:?}");
+    assert_eq!(cost.body, json!({ "usd": 0.002, "checks": 1 }));
+    let unknown = test
+        .by(&jane)
+        .get(&format!("/v1/orgs/{org}/leads/nobody/cost"));
+    assert_eq!(unknown.status, StatusCode::NOT_FOUND);
 }
 
 /// How far the run budget went: a run's plan by tier, and its checks counted by tier and source.
@@ -255,6 +355,7 @@ fn main() {
         &tests![
             counts_what_became_of_ones_own_leads,
             counts_costs_per_lead_per_day,
+            shares_an_imported_runs_charge_among_its_checks,
             counts_coverage_by_tier,
             counts_usage_and_records_research,
         ],

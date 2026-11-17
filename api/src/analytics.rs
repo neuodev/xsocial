@@ -121,6 +121,24 @@ pub async fn costs(org: &str, request: &mut Request, call: &Call<'_>) -> Result<
     Ok(http::json(200, &facts)?)
 }
 
+/// `GET /v1/orgs/<org>/leads/<lead>/cost`: what checking one lead cost, ever, and over how many
+/// checks, for its profile; a 404 for a lead not the org's.
+pub async fn lead_cost(
+    org: &str,
+    lead: &str,
+    request: &mut Request,
+    call: &Call<'_>,
+) -> Result<Response, Refusal> {
+    orgs::enter(request, call, org).await?;
+    call.db
+        .leads()
+        .get(org, lead)
+        .await?
+        .ok_or_else(Refusal::not_found)?;
+    let cost = call.db.scrapes().lead_cost(org, lead).await?;
+    Ok(http::json(200, &cost)?)
+}
+
 /// `GET /v1/orgs/<org>/analytics/coverage?since=`: how far the run budget went: the org's runs
 /// since a moment that planned by tier, their checks counted by tier and source, and the run
 /// budget as set now.

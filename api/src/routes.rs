@@ -82,6 +82,7 @@
 //! POST   /v1/orgs/<org>/scrapes/<id>/fail     it failed                          (its member)
 //! POST   /v1/orgs/<org>/scrapes/<id>/results  what it found                      (its member)
 //! GET    /v1/orgs/<org>/leads/<id>/activities a page of what was found of a lead
+//! GET    /v1/orgs/<org>/leads/<id>/cost       what checking a lead cost, ever
 //!
 //! POST   /v1/orgs/<org>/proposals/lease       the next one to write, on one's desktop
 //! GET    /v1/orgs/<org>/proposals/<id>        one proposal
@@ -244,6 +245,7 @@
 //! GET    /v1/orgs/<org>/chats/<id>            one, with its messages             (its member)
 //! DELETE /v1/orgs/<org>/chats/<id>            delete one                         (its member)
 //! PUT    /v1/orgs/<org>/chats/<id>/session    the session a desktop answers it in (its member)
+//! GET    /v1/orgs/<org>/chats/<id>/messages   what changed since (?after=&refresh=) (its member)
 //! POST   /v1/orgs/<org>/chats/<id>/messages   add a message                      (its member)
 //! POST   /v1/orgs/<org>/chats/<id>/tools      a tool call the agent made         (its member)
 //! PUT    /v1/orgs/<org>/messages/<id>/tool    end a tool call                    (its member)
@@ -379,6 +381,11 @@ pub enum Route<'a> {
         chat: &'a str,
     },
     AddMessage {
+        org: &'a str,
+        chat: &'a str,
+    },
+    /// What changed in a chat since a reader last read it (`GET …/chats/<id>/messages`).
+    ChatMessages {
         org: &'a str,
         chat: &'a str,
     },
@@ -523,7 +530,8 @@ pub enum Route<'a> {
 
     Runs(&'a str),
     StartRun(&'a str),
-    Candidates(&'a str),
+    /// The leads a run may check (`GET …/runs/candidates`).
+    LeadsToCheck(&'a str),
     Run {
         org: &'a str,
         run: &'a str,
@@ -557,6 +565,11 @@ pub enum Route<'a> {
         scrape: &'a str,
     },
     LeadActivities {
+        org: &'a str,
+        lead: &'a str,
+    },
+    /// What checking one lead cost, ever (`GET …/leads/<lead>/cost`).
+    LeadCost {
         org: &'a str,
         lead: &'a str,
     },
@@ -1253,9 +1266,10 @@ pub fn route<'a>(method: &Method, path: &'a str) -> Routed<'a> {
         ["v1", "orgs", org, "chats", chat, "session"] => {
             to(&[(Method::Put, Route::ChatSession { org, chat })])
         }
-        ["v1", "orgs", org, "chats", chat, "messages"] => {
-            to(&[(Method::Post, Route::AddMessage { org, chat })])
-        }
+        ["v1", "orgs", org, "chats", chat, "messages"] => to(&[
+            (Method::Get, Route::ChatMessages { org, chat }),
+            (Method::Post, Route::AddMessage { org, chat }),
+        ]),
         ["v1", "orgs", org, "chats", chat, "tools"] => {
             to(&[(Method::Post, Route::CallTool { org, chat })])
         }
@@ -1372,13 +1386,16 @@ pub fn route<'a>(method: &Method, path: &'a str) -> Routed<'a> {
         ["v1", "orgs", org, "leads", lead, "activities"] => {
             to(&[(Method::Get, Route::LeadActivities { org, lead })])
         }
+        ["v1", "orgs", org, "leads", lead, "cost"] => {
+            to(&[(Method::Get, Route::LeadCost { org, lead })])
+        }
 
         ["v1", "orgs", org, "runs"] => to(&[
             (Method::Get, Route::Runs(org)),
             (Method::Post, Route::StartRun(org)),
         ]),
         // Before `runs/<id>`: no run's id is "candidates".
-        ["v1", "orgs", org, "runs", "candidates"] => to(&[(Method::Get, Route::Candidates(org))]),
+        ["v1", "orgs", org, "runs", "candidates"] => to(&[(Method::Get, Route::LeadsToCheck(org))]),
         ["v1", "orgs", org, "runs", run] => to(&[(Method::Get, Route::Run { org, run })]),
         ["v1", "orgs", org, "runs", run, "finish"] => {
             to(&[(Method::Post, Route::FinishRun { org, run })])
@@ -2184,6 +2201,14 @@ mod tests {
                 },
             ),
             (
+                Method::Get,
+                "/v1/orgs/o/chats/c/messages",
+                Route::ChatMessages {
+                    org: "o",
+                    chat: "c",
+                },
+            ),
+            (
                 Method::Post,
                 "/v1/orgs/o/chats/c/tools",
                 Route::CallTool {
@@ -2465,12 +2490,20 @@ mod tests {
                     lead: "l",
                 },
             ),
+            (
+                Method::Get,
+                "/v1/orgs/o/leads/l/cost",
+                Route::LeadCost {
+                    org: "o",
+                    lead: "l",
+                },
+            ),
             (Method::Get, "/v1/orgs/o/runs", Route::Runs("o")),
             (Method::Post, "/v1/orgs/o/runs", Route::StartRun("o")),
             (
                 Method::Get,
                 "/v1/orgs/o/runs/candidates",
-                Route::Candidates("o"),
+                Route::LeadsToCheck("o"),
             ),
             (
                 Method::Get,

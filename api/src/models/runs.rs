@@ -180,24 +180,31 @@ pub struct Page {
     pub next: Option<String>,
 }
 
-/// A lead as a run plans its checks, as the desktop's `priority::Candidate`: when its posts
-/// were last checked, its latest post, whether it was looked up, and of its posts in the last
-/// 60 days, how many Claude judged high and medium, and the tags it put on them.
+/// A lead a run may check, with what the desktop orders the run by (its `priority.rs`): when
+/// its posts were last checked, its latest post, whether it was looked up, and of its posts in
+/// the last 60 days, how many Claude judged high and medium, and the tags it put on them.
 #[derive(Debug, Serialize)]
 #[serde(rename_all = "camelCase")]
-pub struct Candidate {
+pub struct LeadToCheck {
     pub lead_id: String,
+    /// When its posts were last checked successfully; `None` for a lead never checked.
     pub checked_at: Option<i64>,
+    /// When it last posted, of the posts collected; `None` for a lead with none.
     pub posted_at: Option<i64>,
+    /// Whether its profile was looked up (name, headline, picture).
     pub looked_up: bool,
+    /// How many of its posts of the last 60 days Claude judged high.
     pub high: u32,
+    /// How many of its posts of the last 60 days Claude judged medium.
     pub medium: u32,
+    /// The ids of the tags on its posts of the last 60 days, each once.
     pub tags: Vec<String>,
 }
 
+/// A [`LeadToCheck`] as D1 answers it: `looked_up` a 0 or 1, `tags` a JSON array as text.
 #[derive(Deserialize)]
 #[serde(rename_all = "camelCase")]
-struct CandidateRow {
+struct LeadToCheckRow {
     lead_id: String,
     checked_at: Option<i64>,
     posted_at: Option<i64>,
@@ -445,10 +452,12 @@ impl Runs<'_> {
         ])
     }
 
-    /// `org`'s leads on the list as a run plans them at `now`, in the order they were added: an
-    /// archived one is not checked until unarchived.
-    pub async fn candidates(&self, org: &str, now: i64) -> worker::Result<Vec<Candidate>> {
-        let rows: Vec<CandidateRow> = self
+    /// The leads of `org` a run may check at `now`, in the order they were added, each with what
+    /// the desktop orders the run by: an archived one is not checked until unarchived.
+    pub async fn leads_to_check(&self, org: &str, now: i64) -> worker::Result<Vec<LeadToCheck>> {
+        // Posts count for a lead's importance and tags from this moment on: 60 days back.
+        let posts_count_since = now - DORMANT_MS;
+        let rows: Vec<LeadToCheckRow> = self
             .db
             .statement(
                 "SELECT leads.id AS leadId,
@@ -474,7 +483,7 @@ impl Runs<'_> {
                  WHERE leads.org_id = ?1 AND leads.removed_at IS NULL
                    AND leads.archived_at IS NULL
                  ORDER BY leads.created_at, leads.id",
-                &[D1Type::Text(org), ms(now - DORMANT_MS)],
+                &[D1Type::Text(org), ms(posts_count_since)],
             )?
             .all()
             .await?
@@ -483,7 +492,7 @@ impl Runs<'_> {
             .map(|row| {
                 let tags = serde_json::from_str(&row.tags)
                     .map_err(|error| worker::Error::RustError(format!("a lead's tags: {error}")))?;
-                Ok(Candidate {
+                Ok(LeadToCheck {
                     lead_id: row.lead_id,
                     checked_at: row.checked_at,
                     posted_at: row.posted_at,
