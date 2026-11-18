@@ -57,11 +57,16 @@ export { Picker } from "@/editor/picker";
 export type { Shared, Writer } from "@/editor/shared";
 export { EmptyState } from "@/empty";
 export {
+	FILTER_MODES,
 	FilterBar,
 	type FilterGroup,
 	FilterMenu,
+	type FilterMode,
 	type FilterOption,
 	HiddenByFilters,
+	type MultiFilterGroup,
+	type Picked,
+	UNPICKED,
 } from "@/filter";
 export { Find } from "@/find";
 export { Flow, type FlowLink, type FlowNode } from "@/flow";
