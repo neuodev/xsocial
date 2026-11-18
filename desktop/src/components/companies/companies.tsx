@@ -19,7 +19,6 @@ import {
 } from "@xsocial/ui";
 import { CircleUserRound, Plus, UserRound, UsersRound } from "lucide-react";
 import { useState } from "react";
-import { isDefined } from "remeda";
 import { z } from "zod";
 
 import { type AccountStanding, api, toastFailure } from "@/api";
@@ -32,6 +31,7 @@ import { BarActions } from "@/components/frame";
 import { nameOf, ordered, type Team } from "@/components/issues/people";
 import { AssigneePicker } from "@/components/issues/pickers";
 import { loadedTeam, useTeam } from "@/components/issues/team";
+import { Tags, tagByIdOf } from "@/components/tagging/pills";
 import { date, plural, shortDate } from "@/format";
 import { useCommand } from "@/hooks/command";
 import { useHeld } from "@/hooks/optimistic/held";
@@ -141,9 +141,6 @@ function companyFilters({
 	];
 }
 
-/** The most tags a row shows before "+2". */
-const SHOWN_TAGS = 2;
-
 /**
  * The companies matching the search and filter, a page at a time, as Linear lists issues; why
  * none, when none do. The company tags are read once, to name each row's.
@@ -175,9 +172,7 @@ function CompanyList({
 	const [tags] = useCommand(() => api.subjectTags("company"), "company-tags", {
 		topics: ["tags"],
 	});
-	const tagById = new Map(
-		tags.state === "ready" ? tags.data.map((tag) => [tag.id, tag] as const) : [],
-	);
+	const tagById = tagByIdOf(tags);
 	if (companies.state === "loading") return <ListSkeleton />;
 	if (companies.state === "failed") return <Unavailable what="the companies" />;
 	if (companies.data.items.length === 0) {
@@ -283,43 +278,6 @@ function About({ company }: { company: Company }) {
 			{about}
 		</span>
 	);
-}
-
-/**
- * Its tags, as Linear's hairline pills with their dot, the first two and how many more; a tag
- * removed meanwhile is left out.
- *
- *   4 tags → 4 − 2 = 2 more: (• Customer) (• Hiring) +2
- */
-function Tags({ ids, tagById }: { ids: SubjectTagId[]; tagById: Map<SubjectTagId, SubjectTag> }) {
-	const tags = ids.map((id) => tagById.get(id)).filter(isDefined);
-	if (tags.length === 0) return null;
-	return (
-		<span className="flex shrink-0 items-center gap-1">
-			{tags.slice(0, SHOWN_TAGS).map((tag) => (
-				<TagPill key={tag.id} name={tag.name} />
-			))}
-			<MoreTags count={tags.length - SHOWN_TAGS} />
-		</span>
-	);
-}
-
-/** One tag, a hairline pill with its dot: "(• Customer)", a long name cut short with "…". */
-function TagPill({ name }: { name: string }) {
-	return (
-		<span className="flex h-6 max-w-32 items-center gap-1.5 rounded-full border border-hairline px-2 text-body-sm text-body">
-			<span aria-hidden="true" className="size-2 shrink-0 rounded-full bg-mute" />
-			<span dir="auto" className="truncate">
-				{name}
-			</span>
-		</span>
-	);
-}
-
-/** How many tags the row leaves out, "+2"; nothing when it shows them all. */
-function MoreTags({ count }: { count: number }) {
-	if (count <= 0) return null;
-	return <span className="text-body-sm text-mute">+{count}</span>;
 }
 
 /** The size it declares, in grey with its icon: "👥 11-50"; nothing before it is known. */

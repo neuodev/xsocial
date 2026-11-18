@@ -1,4 +1,10 @@
-import { type LeadId, LeadIdSchema, type UserId } from "@xsocial/common";
+import {
+	type LeadId,
+	LeadIdSchema,
+	type SubjectTag,
+	type SubjectTagId,
+	type UserId,
+} from "@xsocial/common";
 import {
 	Avatar,
 	Button,
@@ -9,17 +15,20 @@ import {
 	HiddenByFilters,
 	IconButton,
 	More,
+	type MultiFilterGroup,
 	Skeleton,
 } from "@xsocial/ui";
 import {
 	Archive,
 	ArchiveRestore,
+	Building2,
 	ChartNoAxesColumnIncreasing,
 	CircleUserRound,
 	ExternalLink,
 	Gauge,
 	NotebookPen,
 	Plus,
+	Tag,
 	Trash2,
 } from "lucide-react";
 import { startTransition, useEffect, useOptimistic, useRef, useState } from "react";
@@ -34,6 +43,7 @@ import {
 	type LeadsQuery,
 	type Member,
 	type Org,
+	type TagFilter,
 	TIERS,
 	type Tier,
 	toastFailure,
@@ -64,7 +74,16 @@ import {
 	tabDetail,
 	tierTabs,
 } from "@/components/leads/tabs";
+import {
+	matchedCompanyTags,
+	NO_TAGS,
+	type PickedTags,
+	PickedTagsSchema,
+	tagFilterOf,
+	tagsDetail,
+} from "@/components/leads/tagged";
 import { LeadProfile } from "@/components/profile/profile";
+import { Tags, tagByIdOf } from "@/components/tagging/pills";
 import { bareUrl, count, date, leadLabel, shortDate } from "@/format";
 import { type Loaded, useCommand } from "@/hooks/command";
 import { useFrame } from "@/hooks/frame";
@@ -84,17 +103,34 @@ const SETTLE_MS = 300;
  * owners and tags ("leads"); and the order a run checks them in, which their tiers and bands
  * follow: the tags' ranks ("tags"), when each was last checked and what it posted ("runs"), and
  * how important its posts were judged, as their proposals were written or by hand ("proposals",
- * "activities"). Their companies, and what is scheduled or done on their posts, show nowhere on
- * the list.
+ * "activities"); and the tags of the companies they work at, which the company-tag filter
+ * keeps them by ("companies"). What is scheduled or done on their posts shows nowhere on the
+ * list.
  */
-const LEAD_LIST_TOPICS: readonly Topic[] = ["leads", "tags", "runs", "proposals", "activities"];
+const LEAD_LIST_TOPICS: readonly Topic[] = [
+	"leads",
+	"tags",
+	"companies",
+	"runs",
+	"proposals",
+	"activities",
+];
+
+/** Every lead the search finds: no filter applied, what the filters hide is counted from. */
+const UNFILTERED: Omit<LeadsQuery, "search"> = {
+	tier: null,
+	importance: null,
+	owner: null,
+	tags: null,
+	companyTags: null,
+};
 
 // Leads, the module's own page, as a Linear list view: in the bar, the find (on ⌘F), the filter
 // button (F), holding the status (a tier, or Archived), the band of importance within Active
-// and Quiet and the assignee (`leadFilters`), and Add leads; under it, while any filter is
-// applied, Linear's filter bar (@xsocial/ui's `FilterBar`); then one dense row per lead under a
-// group header saying how many the tab holds and what it is, which picks them all, and under
-// them how many the filters hide (`hiddenOf`). The list shows the leads in the order a run
+// and Quiet, the assignee, and the lead's and its companies' tags (`leadFilters`), and Add
+// leads; under it, while any filter is applied, Linear's filter bar (@xsocial/ui's
+// `FilterBar`); then one dense row per lead under a group header saying how many the tab holds
+// and what it is, which picks them all, and under them how many the filters hide (`hiddenOf`). The list shows the leads in the order a run
 // checks them, a page at a time as it scrolls, paged by cursor (hooks/pages.ts), and loaded
 // again, with the filters' counts, whenever the app says something changed. Add leads opens a
 // dialog to paste LinkedIn profiles into (add.tsx).
@@ -124,6 +160,17 @@ export function Leads({ org }: { org: Org | null }) {
 	const [tab, setTab] = useRemembered("leads", TabSchema, ALL);
 	// The member whose leads alone are listed, by their user id; every member's when null.
 	const [owner, setOwner] = useRemembered("leads-owner", z.string().nullable(), null);
+	const [pickedTags, setPickedTags] = useRemembered("leads-tags", PickedTagsSchema, NO_TAGS);
+	const [pickedCompanyTags, setPickedCompanyTags] = useRemembered(
+		"leads-company-tags",
+		PickedTagsSchema,
+		NO_TAGS,
+	);
+	const [leadTags] = useCommand(() => api.subjectTags("lead"), "lead-tags", { topics: ["tags"] });
+	const [companyTags] = useCommand(() => api.subjectTags("company"), "company-tags", {
+		topics: ["tags"],
+	});
+	const names: TagNames = { lead: tagByIdOf(leadTags), company: tagByIdOf(companyTags) };
 	// Whether the Archived tab is open, in the tier tabs' place; not remembered, as a profile is
 	// not: Leads always reopens on the list.
 	const [archived, setArchived] = useState(false);
@@ -132,7 +179,13 @@ export function Leads({ org }: { org: Org | null }) {
 	const [adding, setAdding] = useState(false);
 	const returnTo = useRef(0);
 	const search = useSettled(text.trim(), SETTLE_MS);
-	const query: LeadsQuery = { search, ...tab, owner };
+	const query: LeadsQuery = {
+		search,
+		...tab,
+		owner,
+		tags: tagFilterOf(pickedTags),
+		companyTags: tagFilterOf(pickedCompanyTags),
+	};
 	const key = JSON.stringify({ ...query, archived });
 	const [leads, more, reload] = usePages(
 		async (cursor) => {
@@ -142,14 +195,11 @@ export function Leads({ org }: { org: Org | null }) {
 		key,
 		{ id: (lead) => lead.id, topics: LEAD_LIST_TOPICS },
 	);
-	const [counts] = useCommand(
-		() => api.countLeads({ search, owner }),
-		JSON.stringify({ search, owner }),
-		{ topics: LEAD_LIST_TOPICS },
-	);
+	const [counts] = useCommand(() => api.countLeads(query), JSON.stringify(query), {
+		topics: LEAD_LIST_TOPICS,
+	});
 	const [stored] = useCommand(() => archivedTotal(search), search, { topics: ["leads"] });
-	// The leads matching the search, no filter applied: what the filters hide is counted from it.
-	const [everyone] = useCommand(() => api.countLeads({ search, owner: null }), search, {
+	const [everyone] = useCommand(() => api.countLeads({ ...UNFILTERED, search }), search, {
 		topics: LEAD_LIST_TOPICS,
 	});
 	const { scroller } = useFrame();
@@ -169,8 +219,8 @@ export function Leads({ org }: { org: Org | null }) {
 	// id comes on a window event as a plain string, so branded here.
 	useShowing("leads", (id) => open(LeadIdSchema.parse(id)));
 
-	// The list's filters: its status (a tier, or Archived), the band within a tier, and the
-	// assignee.
+	// The list's filters: its status (a tier, or Archived), the band within a tier, the assignee,
+	// and the lead's and its companies' tags.
 	const filters = leadFilters({
 		counts: countsOf(counts),
 		stored: storedCount(stored),
@@ -179,6 +229,10 @@ export function Leads({ org }: { org: Org | null }) {
 		onTab: setTab,
 		onArchived: setArchived,
 		assignee: { owner, members, onOwner: setOwner },
+		tagSets: {
+			lead: { tags: leadTags, picked: pickedTags, onPick: setPickedTags },
+			company: { tags: companyTags, picked: pickedCompanyTags, onPick: setPickedCompanyTags },
+		},
 	});
 
 	return (
@@ -199,6 +253,7 @@ export function Leads({ org }: { org: Org | null }) {
 					query={query}
 					archived={archived}
 					team={team}
+					names={names}
 					onOpen={open}
 					onMore={more}
 					reload={reload}
@@ -262,13 +317,27 @@ type Assignee = {
 	onOwner: (owner: string | null) => void;
 };
 
+/** A tag set's filter state: the org's tags of it, those picked, and what picking does. */
+type TagSet = {
+	tags: Loaded<SubjectTag[]>;
+	picked: PickedTags;
+	onPick: (picked: PickedTags) => void;
+};
+
+/** The org's lead and company tags by id, to name a row's and the filters' in the header. */
+type TagNames = {
+	lead: ReadonlyMap<SubjectTagId, SubjectTag>;
+	company: ReadonlyMap<SubjectTagId, SubjectTag>;
+};
+
 // The list's filters, Linear's (@xsocial/ui's `FilterMenu`, and its bar `FilterBar`): the
-// status (`statusGroup`); within Active and Quiet, the band of importance (`bandGroup`); and the
-// assignee (`assigneeGroup`). Archived lists every tier's archived leads, of every member, as
-// the API keeps them: no band nor assignee filter shows under it.
+// status (`statusGroup`); within Active and Quiet, the band of importance (`bandGroup`); the
+// assignee (`assigneeGroup`); and the lead's tags and its companies' (`tagGroup`). Archived
+// lists every tier's archived leads, of every member, as the API keeps them: no other filter
+// shows under it.
 //
-//   Active   → Status, Importance, Assignee
-//   Fresh    → Status, Assignee
+//   Active   → Status, Importance, Assignee, Lead tags, Company tags
+//   Fresh    → Status, Assignee, Lead tags, Company tags
 //   Archived → Status
 function leadFilters({
 	counts,
@@ -278,6 +347,7 @@ function leadFilters({
 	onTab,
 	onArchived,
 	assignee,
+	tagSets,
 }: {
 	counts: LeadCounts | null;
 	stored: number | null;
@@ -286,12 +356,74 @@ function leadFilters({
 	onTab: (tab: Tab) => void;
 	onArchived: (archived: boolean) => void;
 	assignee: Assignee;
+	tagSets: { lead: TagSet; company: TagSet };
 }): FilterGroup[] {
 	const status = statusGroup({ counts, stored, tab, archived, onTab, onArchived });
 	if (archived) return [status];
 	const band = bandGroup(counts, tab, onTab);
 	const owner = assigneeGroup(assignee);
-	return [status, band, owner].filter((group) => group !== null);
+	const leadTags = tagGroup(tagSets.lead, LEAD_TAGS, counts);
+	const companyTags = tagGroup(tagSets.company, COMPANY_TAGS, counts);
+	return [status, band, owner, leadTags, companyTags].filter((group) => group !== null);
+}
+
+/**
+ * How a tag set's filter names itself, what it says while the org has none of its tags, and
+ * which of the counts counts them.
+ */
+type TagLook = Pick<MultiFilterGroup, "label" | "icon" | "none"> & {
+	counted: (counts: LeadCounts) => Readonly<Record<SubjectTagId, number>>;
+};
+
+const LEAD_TAGS: TagLook = {
+	label: "Lead tags",
+	icon: <Tag />,
+	none: "No lead tags yet.",
+	counted: (counts) => counts.leadsByTag,
+};
+
+const COMPANY_TAGS: TagLook = {
+	label: "Company tags",
+	icon: <Building2 />,
+	none: "No company tags yet.",
+	counted: (counts) => counts.leadsByCompanyTag,
+};
+
+/**
+ * A tag set's filter, each tag counted by how many leads hold it under the other filters; none
+ * until the set loads.
+ *
+ *   Lead tags: Decision maker 7, Champion ✓ 4, Recruiter 0
+ */
+function tagGroup(
+	set: TagSet,
+	{ counted, ...look }: TagLook,
+	counts: LeadCounts | null,
+): MultiFilterGroup | null {
+	if (set.tags.state !== "ready") return null;
+	return {
+		...look,
+		options: set.tags.data.map((tag) => ({
+			value: tag.id,
+			label: tag.name,
+			count: heldBy(counts, counted, tag.id),
+		})),
+		picked: set.picked,
+		onPick: (picked) => set.onPick(PickedTagsSchema.parse(picked)),
+	};
+}
+
+/**
+ * How many leads hold a tag: unknown while the counts load; 0 for a tag the counts leave out, as
+ * they leave out every tag no lead holds.
+ */
+function heldBy(
+	counts: LeadCounts | null,
+	counted: TagLook["counted"],
+	id: SubjectTagId,
+): number | null {
+	if (counts === null) return null;
+	return counted(counts)[id] ?? 0;
 }
 
 // The status filter, with its counts: a lead's tier (tabs.ts, `tierTabs`) in the order a run
@@ -493,6 +625,7 @@ type LeadListProps = {
 	// Whether the Archived tab is open: the archived leads, the search alone narrowing them.
 	archived: boolean;
 	team: Team;
+	names: TagNames;
 	onOpen: (leadId: LeadId) => void;
 	onMore: (cursor: string) => void;
 	// Loads the list again, settling once it has: what a row's change holds out for.
@@ -501,7 +634,7 @@ type LeadListProps = {
 
 // The list's state, then the list; an empty tab says what it would hold. Keyed by the search and
 // tab, so a new one starts the list afresh, nothing picked.
-function LeadList({ leads, query, archived, team, onOpen, onMore, reload }: LeadListProps) {
+function LeadList({ leads, query, archived, team, names, onOpen, onMore, reload }: LeadListProps) {
 	if (leads.state === "loading") return <ListSkeleton />;
 	if (leads.state === "failed") return <Unavailable what="the leads" />;
 	if (leads.data.total === 0) return <None text={emptyText(query, archived)} />;
@@ -511,6 +644,7 @@ function LeadList({ leads, query, archived, team, onOpen, onMore, reload }: Lead
 			query={query}
 			archived={archived}
 			team={team}
+			names={names}
 			onOpen={onOpen}
 			onMore={onMore}
 			reload={reload}
@@ -518,14 +652,18 @@ function LeadList({ leads, query, archived, team, onOpen, onMore, reload }: Lead
 	);
 }
 
-// What an empty tab says: the tier tab's text (tabs.ts, `noneText`), or Archived's.
+// What an empty tab says: the tier tab's text (tabs.ts, `noneText`), the tag filters', or
+// Archived's.
 //
 // | search, tab       | text                                 |
 // | ----------------- | ------------------------------------ |
 // | "", archived      | "No archived leads."                 |
 // | "omar", archived  | "No archived leads match “omar”."    |
 // | "", all           | "No leads yet."                      |
+// | "", all, tags     | "No leads match these filters."      |
 function emptyText(query: LeadsQuery, archived: boolean): string {
+	const tagged = query.tags !== null || query.companyTags !== null;
+	if (!archived && tagged) return "No leads match these filters.";
 	if (!archived) return noneText(query.search, query);
 	if (query.search === "") return "No archived leads.";
 	return `No archived leads match “${query.search}”.`;
@@ -540,6 +678,7 @@ type MonitoredProps = {
 	query: LeadsQuery;
 	archived: boolean;
 	team: Team;
+	names: TagNames;
 	onOpen: (leadId: LeadId) => void;
 	onMore: (cursor: string) => void;
 	reload: () => Promise<void>;
@@ -554,7 +693,16 @@ type MonitoredProps = {
 // leads archived, unarchived or deleted leave the list and the selection at once, those assigned
 // show their new owner at once, each held until the list loads again (`reload`), which puts back
 // what the server refused. The leads assigned stay picked.
-function Monitored({ leads, query, archived, team, onOpen, onMore, reload }: MonitoredProps) {
+function Monitored({
+	leads,
+	query,
+	archived,
+	team,
+	names,
+	onOpen,
+	onMore,
+	reload,
+}: MonitoredProps) {
 	const [selected, setSelected] = useState<ReadonlySet<LeadId>>(new Set());
 	const [changes, change] = useOptimistic<Changes, Change>(UNCHANGED, changed);
 	const shown = applied(leads.items, changes);
@@ -591,7 +739,7 @@ function Monitored({ leads, query, archived, team, onOpen, onMore, reload }: Mon
 			<Header
 				shown={shown}
 				total={leads.total}
-				query={query}
+				detail={listDetail(query, archived, names)}
 				archived={archived}
 				picked={picked}
 				team={team}
@@ -606,6 +754,7 @@ function Monitored({ leads, query, archived, team, onOpen, onMore, reload }: Mon
 				selected={selected}
 				members={team.members}
 				admin={team.org?.role === "admin"}
+				tagging={{ names, companyTags: query.companyTags }}
 				reload={reload}
 				onOpen={onOpen}
 				onToggle={(id) => setSelected(toggled(selected, id))}
@@ -628,7 +777,8 @@ function shelving(archived: boolean): (ids: LeadId[]) => Promise<number> {
 type HeaderProps = {
 	shown: Lead[];
 	total: number | null;
-	query: LeadsQuery;
+	/** What the list holds, in grey after its count (`listDetail`). */
+	detail: string;
 	archived: boolean;
 	picked: Lead[];
 	team: Team;
@@ -649,7 +799,7 @@ type HeaderProps = {
 function Header({
 	shown,
 	total,
-	query,
+	detail,
 	archived,
 	picked,
 	team,
@@ -669,7 +819,7 @@ function Header({
 				onChange={onToggleAll}
 				className="size-3.5 shrink-0 accent-primary"
 			/>
-			<Counted total={total} picked={picked.length} query={query} archived={archived} />
+			<Counted total={total} picked={picked.length} detail={detail} />
 			<div className="ms-auto flex items-center gap-2">
 				<AssignTo
 					org={team.org}
@@ -693,30 +843,39 @@ function Header({
 function Counted({
 	total,
 	picked,
-	query,
-	archived,
+	detail,
 }: {
 	total: number | null;
 	picked: number;
-	query: LeadsQuery;
-	archived: boolean;
+	detail: string;
 }) {
 	if (picked > 0) return <span className="text-label-sm text-ink">{count(picked)} selected</span>;
 	return (
 		<span className="flex min-w-0 items-baseline gap-2">
 			<Total total={total} />
-			<span className="truncate text-body-sm text-mute">{listDetail(query, archived)}</span>
+			<span title={detail} className="truncate text-body-sm text-mute">
+				{detail}
+			</span>
 		</span>
 	);
 }
 
-// What the list open holds, as its header says it.
-//
-//   archived     → "Left out of runs and the review until unarchived. Oldest added first."
-//   tier tab all → "Every lead. In the order a run checks them."
-function listDetail(query: LeadsQuery, archived: boolean): string {
+/**
+ * What the list open holds, as its header says it: its tab's sentence, then its tag filters'.
+ *
+ *   archived     → "Left out of runs and the review until unarchived. Oldest added first."
+ *   tier tab all → "Every lead. In the order a run checks them."
+ *   tagged       → "Every lead. Tagged “Champion”. In the order a run checks them."
+ */
+function listDetail(query: LeadsQuery, archived: boolean, names: TagNames): string {
 	if (archived) return "Left out of runs and the review until unarchived. Oldest added first.";
-	return `${tabDetail(query)} In the order a run checks them.`;
+	const tagged = tagsDetail(
+		{ filter: query.tags, tagById: names.lead },
+		{ filter: query.companyTags, tagById: names.company },
+	);
+	return [tabDetail(query), tagged, "In the order a run checks them."]
+		.filter((sentence) => sentence !== "")
+		.join(" ");
 }
 
 function Total({ total }: { total: number | null }) {
@@ -780,11 +939,15 @@ type RowsProps = {
 	members: Loaded<Member[]>;
 	// Whether the user is one of the org's admins, who give a lead to another member from its row.
 	admin: boolean;
+	tagging: RowTagging;
 	reload: () => Promise<void>;
 	onOpen: (id: LeadId) => void;
 	onToggle: (id: LeadId) => void;
 	moves: Moves;
 };
+
+/** What a row's tags need: the org's tags by id, and the company-tag filter it matched. */
+type RowTagging = { names: TagNames; companyTags: TagFilter | null };
 
 // The leads loaded, Linear's rows: no rule between them, inset 8px from the panel's sides as the
 // group header is; `none` once the last of them left the tab.
@@ -795,6 +958,7 @@ function Rows({
 	selected,
 	members,
 	admin,
+	tagging,
 	reload,
 	onOpen,
 	onToggle,
@@ -812,6 +976,7 @@ function Rows({
 					picking={selected.size > 0}
 					members={members}
 					admin={admin}
+					tagging={tagging}
 					reload={reload}
 					onOpen={() => onOpen(lead.id)}
 					onToggle={() => onToggle(lead.id)}
@@ -838,6 +1003,7 @@ type LeadRowProps = {
 	// Whether the user is one of the org's admins: their owner's disc then opens a menu to give
 	// the lead to another member (owner.tsx).
 	admin: boolean;
+	tagging: RowTagging;
 	// Loads the list again: what giving the lead to another holds its new owner's disc out for.
 	reload: () => Promise<void>;
 	onOpen: () => void;
@@ -848,12 +1014,12 @@ type LeadRowProps = {
 
 // A lead, as one dense line, washed half the hover grey under the pointer (quieter than the group
 // header) and tinted with the accent once picked: a box to pick them (on hover, or once any is
-// picked), their picture
-// and name, then what they do in grey, which open their profile page; on hover, their LinkedIn
-// profile, their notes (what the user taught Claude about engaging with them, notes.tsx),
-// archiving them (unarchiving, under Archived) and deleting them alone; who owns them
-// (owner.tsx); and the day they were added. Deleting keeps their history, so adding them back
-// later does not show old activity as new.
+// picked), their picture and name, then what they do in grey, which open their profile page;
+// their tags, and while a company-tag filter includes some, those of its companies it matched,
+// marked with a building; on hover, their LinkedIn profile, their notes (what the user taught
+// Claude about engaging with them, notes.tsx), archiving them (unarchiving, under Archived) and
+// deleting them alone; who owns them (owner.tsx); and the day they were added. Deleting keeps
+// their history, so adding them back later does not show old activity as new.
 function LeadRow({
 	lead,
 	archived,
@@ -861,6 +1027,7 @@ function LeadRow({
 	picking,
 	members,
 	admin,
+	tagging,
 	reload,
 	onOpen,
 	onToggle,
@@ -891,6 +1058,12 @@ function LeadRow({
 					</span>
 					<About lead={lead} />
 				</button>
+				<Tags ids={lead.tagIds} tagById={tagging.names.lead} />
+				<Tags
+					ids={matchedCompanyTags(lead, tagging.companyTags)}
+					tagById={tagging.names.company}
+					icon={<Building2 />}
+				/>
 				<div className="flex shrink-0 items-center opacity-0 transition-opacity focus-within:opacity-100 group-hover:opacity-100">
 					<IconButton
 						label={`${name} on LinkedIn`}

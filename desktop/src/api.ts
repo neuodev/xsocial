@@ -104,7 +104,7 @@ import {
 	VersionedMemberStrategySchema,
 	VersionedStrategySchema,
 } from "@xsocial/common";
-import type { AttachmentRef, FileToSend } from "@xsocial/ui";
+import type { AttachmentRef, FileToSend, FilterMode } from "@xsocial/ui";
 import { z } from "zod";
 
 import { toast } from "@/toasts";
@@ -225,7 +225,14 @@ export type LeadsQuery = {
 	importance: Band | null;
 	// The member whose leads alone are listed, by their user id; every member's when null.
 	owner: string | null;
+	/** Only the leads whose own tags pass this filter; null for every lead. */
+	tags: TagFilter | null;
+	/** Only the leads whose companies' tags pass this filter; null for every lead. */
+	companyTags: TagFilter | null;
 };
+
+/** A filter on a set of tags (src-tauri/src/search.rs, `TagFilter`): any of `ids`, all, or none. */
+export type TagFilter = { ids: SubjectTagId[]; mode: FilterMode };
 
 // One tier's leads, all of them and by band.
 const BandCountsSchema = z.strictObject({
@@ -2345,8 +2352,7 @@ export const api = {
 		call(CardPageSchema, "lead_activities", { id, from }),
 	// How many leads match `search`, and are `owner`'s when given, in each tier and band: the
 	// Leads screen's status filter.
-	countLeads: (query: { search: string; owner: string | null }) =>
-		call(LeadCountsSchema, "count_leads", { query }),
+	countLeads: (query: LeadsQuery) => call(LeadCountsSchema, "count_leads", { query }),
 	addLeads: (text: string) => call(AddedSchema, "add_leads", { text }),
 	/** The lead of a profile, on the list or archived; null for neither (the Browser screen's panel). */
 	findLead: (profile: string) => call(LeadSchema.nullable(), "find_lead", { profile }),

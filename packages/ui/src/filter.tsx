@@ -52,7 +52,7 @@ export type FilterMode = (typeof FILTER_MODES)[number];
 export type Picked = { values: readonly string[]; mode: FilterMode };
 
 /** A multi-select filter not narrowing: nothing picked, any as the mode to start with. */
-export const UNPICKED: Picked = { values: [], mode: "any" };
+const UNPICKED: Picked = { values: [], mode: "any" };
 
 export type FilterOption = { value: string; label: string; count: number | null };
 
