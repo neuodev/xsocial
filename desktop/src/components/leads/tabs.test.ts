@@ -18,6 +18,8 @@ const COUNTS: LeadCounts = {
 	active: { all: 167, high: 10, medium: 49, other: 108 },
 	quiet: { all: 0, high: 0, medium: 0, other: 0 },
 	dormant: 0,
+	leadsByTag: {},
+	leadsByCompanyTag: {},
 };
 
 // Each tab as "Label count".

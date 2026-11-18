@@ -328,7 +328,8 @@ pub async fn lead_activities(
         .await
 }
 
-/// How many leads match a search in each tier and band of importance: the Leads screen's tabs.
+/// How many leads match a search in each tier and band of importance, the Leads screen's tabs,
+/// and how many hold each tag, its tag filters' choices.
 #[tauri::command]
 pub async fn count_leads(
     state: State<'_, Arc<AppState>>,

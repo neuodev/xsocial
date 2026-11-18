@@ -1108,7 +1108,8 @@ impl AppState {
     }
 
     /// How many leads match `query` in each tier and band of importance, its own tier and
-    /// importance left aside (src/search.rs): the Leads screen's tabs.
+    /// importance left aside, and how many hold each tag (src/search.rs): the Leads screen's tabs
+    /// and its tag filters' choices.
     pub async fn count_leads(&self, query: &search::Query) -> Result<search::Counts, Error> {
         let listing = self.listing().await?;
         search::counts(&listing.leads, &listing.ranked, query).map_err(Error)

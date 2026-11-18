@@ -16,6 +16,7 @@ const lead: Lead = {
 	removedAt: null,
 	archivedAt: null,
 	tagIds: [],
+	companyTagIds: [],
 };
 
 describe("settled", () => {

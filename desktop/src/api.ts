@@ -43,6 +43,7 @@ import {
 	type Kind,
 	type LeadId,
 	LeadIdSchema,
+	LeadSchema,
 	type MemberStrategy,
 	MemberStrategyDraftSchema,
 	MemberStrategySchema,
@@ -131,6 +132,7 @@ export {
 	type Importance,
 	KINDS,
 	type Kind,
+	type Lead,
 	type Media,
 	type MediaCard,
 	type MediaImage,
@@ -201,29 +203,6 @@ export type Model = (typeof MODELS)[number];
 export const EFFORTS = ["low", "medium", "high", "xhigh", "max"] as const;
 export type Effort = (typeof EFFORTS)[number];
 
-export const LeadSchema = z.strictObject({
-	id: LeadIdSchema,
-	// The member who owns it, by user id: whose review its activities go to and whose desktop
-	// writes its proposals.
-	ownerId: UserIdSchema,
-	linkedinUrl: z.string(),
-	name: z.string().nullable(),
-	// Their LinkedIn profile picture; the link expires after a few weeks, so it may not load.
-	pictureUrl: z.string().nullable(),
-	// What they do and where they are, as the page they were added from showed it (the Chrome
-	// extension sends it): "SR HR at Estarta Solutions", "Egypt".
-	headline: z.string().nullable(),
-	location: z.string().nullable(),
-	createdAt: z.int(),
-	removedAt: z.int().nullable(),
-	// When its owner archived it: off the list, out of runs and the review; null while on it.
-	archivedAt: z.int().nullable(),
-	// The org's lead tags it has, by id, in no order.
-	tagIds: z.array(SubjectTagIdSchema),
-});
-
-export type Lead = z.infer<typeof LeadSchema>;
-
 // One page of the leads matching a search (src-tauri/src/search.rs): `total` matching across
 // every page, and the lead the `next` page starts at, to pass back, null after the last.
 const LeadPageSchema = z.strictObject({
@@ -264,6 +243,10 @@ const LeadCountsSchema = z.strictObject({
 	active: BandCountsSchema,
 	quiet: BandCountsSchema,
 	dormant: z.int(),
+	/** How many leads hold each lead tag, under every filter but the lead-tag one. */
+	leadsByTag: z.record(SubjectTagIdSchema, z.int()),
+	/** How many leads hold each company tag, under every filter but the company-tag one. */
+	leadsByCompanyTag: z.record(SubjectTagIdSchema, z.int()),
 });
 
 export type LeadCounts = z.infer<typeof LeadCountsSchema>;

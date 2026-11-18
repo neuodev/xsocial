@@ -33,6 +33,9 @@ pub struct Lead {
     /// that tags no leads yet.
     #[serde(default)]
     pub tag_ids: Vec<String>,
+    /// The company tags of every company it works at, by id, each once, in no order.
+    #[serde(default)]
+    pub company_tag_ids: Vec<String>,
 }
 
 /// One profile's [`Details`], as `add_leads` takes them alongside its list of profiles: the

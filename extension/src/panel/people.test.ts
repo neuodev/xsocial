@@ -34,6 +34,7 @@ const lead = (slug: string): Lead => ({
 	removedAt: null,
 	archivedAt: null,
 	tagIds: [],
+	companyTagIds: [],
 });
 
 describe("profilesKey", () => {

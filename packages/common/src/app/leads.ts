@@ -27,6 +27,8 @@ export const LeadSchema = z.strictObject({
 	archivedAt: z.int().nullable(),
 	/** The org's lead tags it has, by id, in no order. */
 	tagIds: z.array(SubjectTagIdSchema),
+	/** The company tags of every company it works at, by id, each once, in no order. */
+	companyTagIds: z.array(SubjectTagIdSchema),
 });
 export type Lead = z.infer<typeof LeadSchema>;
 
