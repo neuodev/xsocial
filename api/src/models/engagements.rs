@@ -13,7 +13,9 @@ use xsocial_core::engagements::{Content, Part, Reaction, Source};
 
 use super::{Db, changes, ms, optional};
 
+/// The `engagements` table's queries, reached as `db.engagements()`.
 pub struct Engagements<'a> {
+    /// The database they run on.
     pub(super) db: &'a Db,
 }
 
@@ -28,34 +30,55 @@ pub struct Engagements<'a> {
 #[derive(Debug, Serialize)]
 #[serde(rename_all = "camelCase")]
 pub struct Engagement {
+    /// Its UUID.
     pub id: String,
+    /// The lead's post or comment it is on.
     pub activity_id: String,
+    /// What was done: a reaction (which one), a repost or a comment (its text).
     #[serde(flatten)]
     pub content: Content,
+    /// The post or comment it made on LinkedIn, when known (always through Publora).
     pub linkedin_urn: Option<String>,
+    /// Where the API learned of it: the publisher made it, or the member did and something told.
     pub source: Source,
+    /// When it was done on LinkedIn, in milliseconds.
     pub made_at: i64,
+    /// When a reaction was taken back on LinkedIn; `None` while it stands, and for anything else.
     pub undone_at: Option<i64>,
+    /// When the API recorded it, in milliseconds.
     pub created_at: i64,
 }
 
-/// An engagement as D1 answers it: its content in three columns.
+/// An engagement as D1 answers it: its content in three columns (`part`, `reaction`, `text`),
+/// the rest as [`Engagement`]'s fields.
 #[derive(Deserialize)]
 #[serde(rename_all = "camelCase")]
 struct Row {
+    /// As [`Engagement::id`].
     id: String,
+    /// As [`Engagement::activity_id`].
     activity_id: String,
+    /// What was done: a reaction, a repost or a comment.
     part: Part,
+    /// A reaction's kind; `None` for anything else.
     reaction: Option<Reaction>,
+    /// A comment's text; `None` for anything else.
     text: Option<String>,
+    /// As [`Engagement::linkedin_urn`].
     linkedin_urn: Option<String>,
+    /// As [`Engagement::source`].
     source: Source,
+    /// As [`Engagement::made_at`].
     made_at: i64,
+    /// As [`Engagement::undone_at`].
     undone_at: Option<i64>,
+    /// As [`Engagement::created_at`].
     created_at: i64,
 }
 
 impl Row {
+    /// The engagement this row holds, its three content columns made one [`Content`]; an error
+    /// for a row with half its content (a reaction with no kind, a comment with no text).
     fn engagement(self) -> worker::Result<Engagement> {
         let content =
             Content::from_columns(self.part, self.reaction, self.text).ok_or_else(|| {
@@ -74,6 +97,7 @@ impl Row {
     }
 }
 
+/// The columns of a [`Row`], as its fields are named.
 const ENGAGEMENT: &str = "id, activity_id AS activityId, part, reaction, text,
     linkedin_urn AS linkedinUrn, source, made_at AS madeAt, undone_at AS undoneAt,
     created_at AS createdAt";
@@ -82,36 +106,34 @@ const ENGAGEMENT: &str = "id, activity_id AS activityId, part, reaction, text,
 #[derive(Debug, Deserialize)]
 #[serde(rename_all = "camelCase")]
 pub struct Comment {
+    /// The engagement's UUID.
     pub id: String,
+    /// The lead's post or comment it is on.
     pub activity_id: String,
+    /// What it says.
     pub text: String,
+    /// The comment on LinkedIn, when known.
     pub linkedin_urn: Option<String>,
 }
 
 /// An engagement to record.
 pub struct Made<'a> {
+    /// Its UUID, made by the caller.
     pub id: &'a str,
+    /// The member who made it.
     pub member: &'a str,
+    /// The lead's post or comment it is on.
     pub activity: &'a str,
+    /// What was done.
     pub content: &'a Content,
+    /// The post or comment it made on LinkedIn, when known.
     pub linkedin_urn: Option<&'a str>,
+    /// Where the API learned of it.
     pub source: Source,
+    /// When it was done on LinkedIn, in milliseconds.
     pub made_at: i64,
     /// When the API recorded it.
     pub now: i64,
-}
-
-/// An engagement the publisher made as an advocate on a channel's post of a publication
-/// (migrations/0061_boosted_engagements.sql), to record: its id, whose, on which post, what, as
-/// which post or comment on LinkedIn (none for a reaction), and when.
-pub struct MadeOnPost<'a> {
-    pub id: &'a str,
-    pub advocate: &'a str,
-    pub publication: &'a str,
-    pub channel: &'a str,
-    pub content: &'a Content,
-    pub linkedin_urn: Option<&'a str>,
-    pub made_at: i64,
 }
 
 /// The engagements of `result`, the answer to [`Engagements::on_activities_statement`].
@@ -292,36 +314,6 @@ impl Engagements<'_> {
                 D1Type::Text(made.source.as_str()),
                 ms(made.made_at),
                 ms(made.now),
-            ],
-        )
-    }
-
-    /// Records `made_on_post` in `org`, made by the publisher: an advocate's engagement on a
-    /// channel's post of a publication, unless their reaction stands there or they reposted it
-    /// already (the table's unique indexes). For the caller's batch, before the schedule's
-    /// `finish`, which tells which.
-    pub fn record_on_post(
-        &self,
-        org: &str,
-        made_on_post: &MadeOnPost<'_>,
-    ) -> worker::Result<D1PreparedStatement> {
-        let part = made_on_post.content.part();
-        self.db.statement(
-            "INSERT INTO engagements (id, org_id, advocate_id, publication_id, channel, part,
-                                      reaction, text, linkedin_urn, source, made_at, created_at)
-             VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9, 'schedule', ?10, ?10)
-             ON CONFLICT DO NOTHING",
-            &[
-                D1Type::Text(made_on_post.id),
-                D1Type::Text(org),
-                D1Type::Text(made_on_post.advocate),
-                D1Type::Text(made_on_post.publication),
-                D1Type::Text(made_on_post.channel),
-                D1Type::Text(part.as_str()),
-                optional(made_on_post.content.reaction().map(Reaction::as_str)),
-                optional(made_on_post.content.text()),
-                optional(made_on_post.linkedin_urn),
-                ms(made_on_post.made_at),
             ],
         )
     }

@@ -118,6 +118,14 @@ pub fn answer_cancelled(ids: Vec<String>) -> Result<Response, Refusal> {
     http::unchanged_if(nothing, http::json(200, &CancelledIds { ids })?)
 }
 
+/// The activity a route names: `/v1/orgs/<org>/activities/<id>/…`.
+pub struct ActivityAt<'a> {
+    /// The org whose activity it is.
+    pub org: &'a str,
+    /// The activity's UUID.
+    pub id: &'a str,
+}
+
 /// `POST /v1/orgs/<org>/activities/<id>/schedules`: schedules the engagement the user chose for
 /// an activity of a lead they own ([`Engage`]): each part in its own slot of their paced queue,
 /// in the order they go out, on the first day (in their time zone) its lead is under their daily
@@ -133,14 +141,16 @@ pub fn answer_cancelled(ids: Vec<String>) -> Result<Response, Refusal> {
 /// the user has scheduling off, for an activity Claude has proposed nothing for yet, or for only
 /// what is waiting already.
 pub async fn schedule(
-    org: &str,
-    activity: &str,
+    activity_at: &ActivityAt<'_>,
     request: &mut Request,
     call: &Call<'_>,
 ) -> Result<Response, Refusal> {
+    let org = activity_at.org;
+    // Who asks, what they chose, the proposal it answers (refused for another member's lead,
+    // or before Claude proposed anything), its parts, and the member's settings.
     let entered = orgs::enter(request, call, org).await?;
     let engage: Engage = http::body(request).await?;
-    let proposal = proposal_of(call, &entered, org, activity).await?;
+    let proposal = proposal_of(call, &entered, org, activity_at.id).await?;
     let contents = engage
         .contents(proposal.kind)
         .map_err(|reason| Refusal::bad_request(sentence(reason)))?;
@@ -152,6 +162,7 @@ pub async fn schedule(
              scheduling on in Settings.",
         ));
     }
+    // "Post now" needs a way to send as the member's account before anything is added.
     let now = http::query(request, "now")?.as_deref() == Some("true");
     let publisher = call.publisher();
     if now
@@ -166,11 +177,14 @@ pub async fn schedule(
              LinkedIn account, in Settings.",
         ));
     }
+    // Each part's time: now, past the queue, for "Post now"; else its slot in the paced queue.
     let planned = if now {
         at_once(contents, call.now)?
     } else {
         plan(call, org, &entered.user, &proposal, &settings, contents).await?
     };
+    // Added in one batch; a part waiting already adds nothing (`schedules_open`), so only those
+    // added are kept, and none added is a 409.
     let db = call.db;
     let statements = planned
         .iter()
@@ -194,14 +208,7 @@ pub async fn schedule(
         // rest into the queue. One the publisher took first, being due, is on its way anyway.
         for id in scheduled {
             match publisher.send(org, id, call.now).await {
-                // A lead's part is on an activity, never a boosted post: never waits for one.
-                Ok(())
-                | Err(
-                    NotSent::Taken
-                    | NotSent::NotSetUp
-                    | NotSent::PostNotOut { .. }
-                    | NotSent::PostGone,
-                ) => {}
+                Ok(()) | Err(NotSent::Taken | NotSent::NotSetUp) => {}
                 Err(NotSent::Limited { until }) => {
                     return Err(Refusal::new(429, paused_until(until, &settings.zone())));
                 }

@@ -155,14 +155,6 @@ name = "socials"
 harness = false
 
 [[test]]
-name = "advocates"
-harness = false
-
-[[test]]
-name = "boosts"
-harness = false
-
-[[test]]
 name = "analytics"
 harness = false
 

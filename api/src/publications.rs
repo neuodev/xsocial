@@ -31,7 +31,6 @@ use xsocial_core::refs::filled;
 
 use crate::Call;
 use crate::assets::file_key;
-use crate::boosts::{self, BoostToPlan};
 use crate::content::ids_problem;
 use crate::http::{self, Refusal, sentence};
 use crate::orgs;
@@ -241,14 +240,22 @@ pub async fn change(
     Ok(http::json(200, &whole(call, org, &posts, id).await?)?)
 }
 
+/// The publication a route names: `/v1/orgs/<org>/publications/<id>/…`.
+pub struct PublicationAt<'a> {
+    /// The org whose publication it is.
+    pub org: &'a str,
+    /// Its id: Publora's post group's.
+    pub id: &'a str,
+}
+
 /// `DELETE /v1/orgs/<org>/publications/<id>`: deletes a publication in Publora, and all we know
 /// of it. A 404 when neither had it.
 pub async fn remove(
-    org: &str,
-    id: &str,
+    publication_at: &PublicationAt<'_>,
     request: &mut Request,
     call: &Call<'_>,
 ) -> Result<Response, Refusal> {
+    let (org, id) = (publication_at.org, publication_at.id);
     orgs::enter(request, call, org).await?;
     let posts = posts_of(call, org).await?;
     let deleted = posts.delete(id).await?;
@@ -256,11 +263,6 @@ pub async fn remove(
     if !deleted && !forgotten {
         return Err(Refusal::not_found());
     }
-    // Gone, its boost's waiting parts have no post to engage on, and what was chosen and
-    // written of it nothing to plan.
-    boosts::cancel_boost(call, org, id).await?;
-    call.db.boost_choices().remove(org, id).await?;
-    call.db.boost_comments().remove_all(org, id).await?;
     Ok(http::done()?)
 }
 
@@ -306,14 +308,13 @@ pub async fn remove_medium(
 /// at a time (`{ "at": 1772373600000 }`), or reschedules one waiting for its time; Publora sends
 /// it then. The publication, whole. A 400 for a time past, under a minute ahead or over a year
 /// (core's `when_problem`), for one that went out, and for one that breaks a limit on any of its
-/// platforms (core's `unsendable`), saying which; a 409 while a comment of its boost waits to be
-/// written or approved (boosts/comments.rs); a 404 for none of that id.
+/// platforms (core's `unsendable`), saying which; a 404 for none of that id.
 pub async fn schedule(
-    org: &str,
-    id: &str,
+    publication_at: &PublicationAt<'_>,
     request: &mut Request,
     call: &Call<'_>,
 ) -> Result<Response, Refusal> {
+    let (org, id) = (publication_at.org, publication_at.id);
     orgs::enter(request, call, org).await?;
     let body: Schedule = http::body(request).await?;
 
@@ -323,59 +324,40 @@ pub async fn schedule(
     }
     let time = iso_of(body.at).ok_or_else(|| Refusal::bad_request("That isn't a time."))?;
 
-    // A publication still being written, fitting every platform it goes out on; then sent, and
-    // its boost planned for when it goes out (moved with it, rescheduled).
+    // A publication still being written, fitting every platform it goes out on (refused
+    // otherwise); then sent, and read again as it is now.
     let posts = posts_of(call, org).await?;
-    let publication_before_sending = find_sendable(call, org, &posts, id).await?;
-    boosts::comments::refuse_unapproved_comments(call, org, &publication_before_sending).await?;
+    find_sendable(call, org, &posts, id).await?;
     posts.send(id, Sending::At(time)).await?;
-    let scheduled_publication = whole(call, org, &posts, id).await?;
-    let boost_to_plan = BoostToPlan {
-        org,
-        publication: &scheduled_publication,
-        posted_at: body.at,
-        previous_posted_at: publication_before_sending.scheduled_at,
-    };
-    boosts::plan_boost(call, &boost_to_plan).await?;
-    Ok(http::json(200, &scheduled_publication)?)
+    Ok(http::json(200, &whole(call, org, &posts, id).await?)?)
 }
 
 /// `POST /v1/orgs/<org>/publications/<id>/publish`: sends a publication still being written now,
 /// at Publora's time. The publication, whole, as Publora has it then (going out, or out). A 400
-/// for one that went out, or breaks a limit on any of its platforms; a 409 while a comment of its
-/// boost waits to be written or approved; a 404 for none of that id.
+/// for one that went out, or breaks a limit on any of its platforms; a 404 for none of that id.
 pub async fn publish(
-    org: &str,
-    id: &str,
+    publication_at: &PublicationAt<'_>,
     request: &mut Request,
     call: &Call<'_>,
 ) -> Result<Response, Refusal> {
+    let (org, id) = (publication_at.org, publication_at.id);
     orgs::enter(request, call, org).await?;
     let posts = posts_of(call, org).await?;
-    let publication_before_sending = find_sendable(call, org, &posts, id).await?;
-    boosts::comments::refuse_unapproved_comments(call, org, &publication_before_sending).await?;
+    // Refused unless it is still being written and fits every platform it goes out on.
+    find_sendable(call, org, &posts, id).await?;
     posts.send(id, Sending::Now).await?;
-    // Its boost planned from now, moved here when it was scheduled for later.
-    let published_publication = whole(call, org, &posts, id).await?;
-    let boost_to_plan = BoostToPlan {
-        org,
-        publication: &published_publication,
-        posted_at: call.now,
-        previous_posted_at: publication_before_sending.scheduled_at,
-    };
-    boosts::plan_boost(call, &boost_to_plan).await?;
-    Ok(http::json(200, &published_publication)?)
+    Ok(http::json(200, &whole(call, org, &posts, id).await?)?)
 }
 
 /// `POST /v1/orgs/<org>/publications/<id>/unschedule`: takes a scheduled publication back to a
 /// draft, so it waits for no time. The publication, whole; a draft already stays one. A 400 for
 /// one that went out, is going out or failed; a 404 for none of that id.
 pub async fn unschedule(
-    org: &str,
-    id: &str,
+    publication_at: &PublicationAt<'_>,
     request: &mut Request,
     call: &Call<'_>,
 ) -> Result<Response, Refusal> {
+    let (org, id) = (publication_at.org, publication_at.id);
     orgs::enter(request, call, org).await?;
     let posts = posts_of(call, org).await?;
     let publication = whole(call, org, &posts, id).await?;
@@ -383,8 +365,6 @@ pub async fn unschedule(
         Status::Draft => Ok(http::json(200, &publication)?),
         Status::Scheduled => {
             posts.send(id, Sending::Draft).await?;
-            // Waiting for no time, its boost waits for nothing.
-            boosts::cancel_boost(call, org, id).await?;
             Ok(http::json(200, &whole(call, org, &posts, id).await?)?)
         }
         _ => Err(Refusal::bad_request(
@@ -456,18 +436,6 @@ async fn find_sendable(
         return Err(Refusal::bad_request(sentence(&problem)));
     }
     Ok(publication)
-}
-
-/// `org`'s publication `id`, whole, read from wherever its publications live, for a route of
-/// another domain holding none of its `Posts` (boosts.rs). As [`whole`] refuses; a 409 for an
-/// org with no Publora key yet.
-pub(crate) async fn find_publication(
-    call: &Call<'_>,
-    org: &str,
-    id: &str,
-) -> Result<Publication, Refusal> {
-    let posts = posts_of(call, org).await?;
-    whole(call, org, &posts, id).await
 }
 
 /// The publication `id`, whole: Publora's group with what we know of it. A 404 for none of that

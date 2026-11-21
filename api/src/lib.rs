@@ -14,12 +14,10 @@ use crate::models::Db;
 use crate::routes::{Route, Routed, View};
 
 mod accounts;
-mod advocates;
 mod analytics;
 mod annotations;
 mod assets;
 mod auth;
-mod boosts;
 mod channels;
 mod chats;
 mod cipher;
@@ -378,7 +376,8 @@ async fn answer(
         Route::Past { org, lead } => engagements::past(org, lead, request, call).await,
 
         Route::ScheduleEngagement { org, activity } => {
-            schedules::schedule(org, activity, request, call).await
+            let activity_at = schedules::ActivityAt { org, id: activity };
+            schedules::schedule(&activity_at, request, call).await
         }
         Route::ActivitySchedules { org, activity } => {
             schedules::of_activity(org, activity, request, call).await
@@ -403,14 +402,6 @@ async fn answer(
         Route::PubloraAccounts(org) => socials::list_accounts(org, request, call).await,
         Route::SetPubloraAccountOwner { org, account } => {
             socials::set_account_owner(org, account, request, call).await
-        }
-        Route::Advocates(org) => advocates::list_advocates(org, request, call).await,
-        Route::AddAdvocates(org) => advocates::add_advocates(org, request, call).await,
-        Route::UpdateAdvocate { org, advocate } => {
-            advocates::update_advocate(org, advocate, request, call).await
-        }
-        Route::RemoveAdvocate { org, advocate } => {
-            advocates::remove_advocate(org, advocate, request, call).await
         }
 
         Route::Channels(org) => channels::list_channels(org, request, call).await,
@@ -536,7 +527,11 @@ async fn answer(
             publications::change(org, publication, request, call).await
         }
         Route::RemovePublication { org, publication } => {
-            publications::remove(org, publication, request, call).await
+            let publication_at = publications::PublicationAt {
+                org,
+                id: publication,
+            };
+            publications::remove(&publication_at, request, call).await
         }
         Route::AddMedium { org, publication } => {
             publications::add_medium(org, publication, request, call).await
@@ -547,40 +542,25 @@ async fn answer(
             medium,
         } => publications::remove_medium(org, publication, medium, request, call).await,
         Route::SchedulePublication { org, publication } => {
-            publications::schedule(org, publication, request, call).await
+            let publication_at = publications::PublicationAt {
+                org,
+                id: publication,
+            };
+            publications::schedule(&publication_at, request, call).await
         }
         Route::PublishPublication { org, publication } => {
-            publications::publish(org, publication, request, call).await
+            let publication_at = publications::PublicationAt {
+                org,
+                id: publication,
+            };
+            publications::publish(&publication_at, request, call).await
         }
         Route::UnschedulePublication { org, publication } => {
-            publications::unschedule(org, publication, request, call).await
-        }
-        Route::PublicationBoost { org, publication } => {
-            boosts::get_boost(&boosts::BoostAt { org, publication }, request, call).await
-        }
-        Route::SetPublicationBoost { org, publication } => {
-            boosts::set_boost(&boosts::BoostAt { org, publication }, request, call).await
-        }
-        Route::PublicationBoostComments { org, publication } => {
-            let boost_at = boosts::BoostAt { org, publication };
-            boosts::comments::get_boost_comments(&boost_at, request, call).await
-        }
-        Route::SavePublicationBoostComments { org, publication } => {
-            let boost_at = boosts::BoostAt { org, publication };
-            boosts::comments::save_boost_comments(&boost_at, request, call).await
-        }
-        Route::EditBoostComment { org, comment } => {
-            let boost_comment_at = boosts::comments::BoostCommentAt { org, comment };
-            boosts::comments::edit_boost_comment(&boost_comment_at, request, call).await
-        }
-        Route::ApproveBoostComments(org) => {
-            boosts::comments::approve_boost_comments(org, request, call).await
-        }
-        Route::CancelBoostPart { org, part } => {
-            boosts::cancel_boost_part(&boosts::BoostPartAt { org, part }, request, call).await
-        }
-        Route::RetryBoostPart { org, part } => {
-            boosts::retry_boost_part(&boosts::BoostPartAt { org, part }, request, call).await
+            let publication_at = publications::PublicationAt {
+                org,
+                id: publication,
+            };
+            publications::unschedule(&publication_at, request, call).await
         }
         Route::PublicationMetrics { org, publication } => {
             metrics::publication(org, publication, request, call).await
