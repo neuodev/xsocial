@@ -215,7 +215,7 @@ pub fn allowed_from(pace: &Pace, now: i64, last: Option<i64>, recent: &[i64]) ->
 }
 
 impl Publisher<'_> {
-    /// Makes `org`'s lead's part `id` on LinkedIn now, past the queue and the gap, as its member's
+    /// Makes `org`'s schedule `id` on LinkedIn now, past the queue and the gap, as its member's
     /// identity through the first key reaching it that Publora takes
     /// ([`Publisher::find_member_senders`]), and records what came of it: an engagement, the
     /// schedule failed with why ([`NotSent::Failed`]), or, when LinkedIn limited the account,
