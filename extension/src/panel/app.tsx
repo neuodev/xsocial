@@ -1,4 +1,3 @@
-import { CompanyView, Review, useWaiting } from "@xsocial/panel";
 import {
 	AgentContext,
 	AgentPanel,
@@ -24,6 +23,9 @@ import { Search } from "@/panel/search";
 import { Settings } from "@/panel/settings";
 import { useActiveTab } from "@/panel/tab";
 import { Viewers } from "@/panel/viewers";
+import { CompanyView } from "@/panel/views/company";
+import { Review } from "@/panel/views/review/list";
+import { useWaiting } from "@/panel/views/review/load";
 
 // The panel's views: what the page beside it offers to add, the activities waiting for the
 // user's review, and the extension's settings (the gear in the header).

@@ -11,9 +11,16 @@ import {
 import { AlarmClock, Archive } from "lucide-react";
 import { useState } from "react";
 
-import { Card } from "@/review/card";
-import { type Acts, type Schedule, type Shelf, type Tab, useGate, useReview } from "@/review/load";
-import { Outdated, Unreachable } from "@/standing";
+import { Card } from "@/panel/views/review/card";
+import {
+	type Acts,
+	type Schedule,
+	type Shelf,
+	type Tab,
+	useGate,
+	useReview,
+} from "@/panel/views/review/load";
+import { Outdated, Unreachable } from "@/panel/views/standing";
 
 // The To review view: the leads' new posts and comments Xsocial has written its suggestion for,
 // the most important first, then newest, one card each, for the user to engage with by hand on

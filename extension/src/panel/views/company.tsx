@@ -10,8 +10,8 @@ import { Avatar, Button, IconButton, Skeleton, toast } from "@xsocial/ui";
 import { Plus, Unlink } from "lucide-react";
 import { startTransition, useCallback, useEffect, useOptimistic, useState } from "react";
 
-import { type Blocked, type PanelHost, usePanelHost } from "@/host";
-import { Outdated, Unreachable } from "@/standing";
+import { type Blocked, type PanelHost, usePanelHost } from "@/panel/views/host";
+import { Outdated, Unreachable } from "@/panel/views/standing";
 
 /**
  * How long the panel waits between asking again about a company still being looked up on

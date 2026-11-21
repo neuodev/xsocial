@@ -1,17 +1,16 @@
 import { type ActivityCard, postUrl } from "@xsocial/common";
+import { Notice, Skeleton } from "@xsocial/ui";
+
+import { emptyWhy, type Shown, tally, useNotified } from "@/panel/notified";
 import {
 	Answered,
 	BESIDE_THE_PANEL,
 	Engaged,
 	Lead,
 	Open,
-	Outdated,
 	TO_POST,
-	Unreachable,
-} from "@xsocial/panel";
-import { Notice, Skeleton } from "@xsocial/ui";
-
-import { emptyWhy, type Shown, tally, useNotified } from "@/panel/notified";
+} from "@/panel/views/review/card";
+import { Outdated, Unreachable } from "@/panel/views/standing";
 
 // The panel beside LinkedIn's notifications page: the leads' posts and comments the user
 // commented on that the page's notifications answer, in the page's order, each with what was

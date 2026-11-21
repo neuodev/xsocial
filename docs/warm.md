@@ -174,9 +174,9 @@ a `warm` lead can be more personal, and one to an `invited` lead never pitches t
 
 ## 8. Screens (DESIGN.md)
 
-- **The side panel, a lead's page** (`@xsocial/panel`'s `Standing`): the stage as a `Pill`, its
-  reason on one line, and the one recommendation of §2 ("Warm: replied twice this month. Connect
-  with them"); the connection per member; "I sent the first message" and "Converted" as
+- **The side panel, a lead's page** (`Standing`, extension/src/panel/views/standing.tsx): the
+  stage as a `Pill`, its reason on one line, and the one recommendation of §2 ("Warm: replied
+  twice this month. Connect with them"); the connection per member; "I sent the first message" and "Converted" as
   `IconButton`s, optimistic. Xsocial never clicks Connect or sends a message: the member does.
 - **The panel's header** gains a "To connect" chip beside "To review", its count the member's warm
   leads not connected, opening their list; each row opens the profile (a visit).

@@ -13,7 +13,7 @@ import { Building } from "lucide-react";
 import { startTransition, useCallback, useEffect, useOptimistic, useState } from "react";
 import { difference } from "remeda";
 
-import { type PanelClient, usePanelHost } from "@/host";
+import { type PanelClient, usePanelHost } from "@/panel/views/host";
 
 /** How long typing in the menu must pause before the companies are searched, in milliseconds. */
 const SETTLE_MS = 300;

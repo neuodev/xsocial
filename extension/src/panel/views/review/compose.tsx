@@ -13,8 +13,8 @@ import { Button, Choices, IconButton, ReactionPicker, toast } from "@xsocial/ui"
 import { CalendarClock, Check, Copy, Send } from "lucide-react";
 import { useState, useTransition } from "react";
 
-import type { Schedule } from "@/review/load";
-import type { Queue } from "@/review/queued";
+import type { Schedule } from "@/panel/views/review/load";
+import type { Queue } from "@/panel/views/review/queued";
 
 /** How long "Copied" shows on a copy button after it was pressed, in milliseconds. */
 const COPIED_FOR = 2000;

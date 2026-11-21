@@ -9,8 +9,8 @@ import {
 import { type Loaded, type Pages, toast, usePages } from "@xsocial/ui";
 import { useCallback, useEffect, useState } from "react";
 
-import { type Blocked, type PanelClient, usePanelHost } from "@/host";
-import { DESTINATIONS, moved } from "@/review/moves";
+import { type Blocked, type PanelClient, usePanelHost } from "@/panel/views/host";
+import { DESTINATIONS, moved } from "@/panel/views/review/moves";
 
 /**
  * Whether To review can ask the app at all, checked when it opens and on "Try again":
