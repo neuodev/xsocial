@@ -67,14 +67,9 @@ use crate::models::chats::Chat;
 use crate::models::engagements::{
     ByHand, Engagement as Engaged, Source as EngagementSource, comment_id_of, post_id_of,
 };
-use crate::models::leads::{Lead, Seen, canonical_url};
-use crate::remote::analytics::LeadDay;
-use crate::uploads::{self, FileToSend, Filed, SentFile, Text};
-// The entries of a pasted list of profiles, split as the API splits them (packages/core).
-use crate::models::advocates::{Advocate, AdvocateChange};
-use crate::models::boosts::{Boost, BoostChoice};
 use crate::models::images::Attached;
 use crate::models::keys::{AddedKey, KeyChange, PubloraKey};
+use crate::models::leads::{Lead, Seen, canonical_url};
 use crate::models::links::Link;
 use crate::models::messages::{Attachment, AttachmentRef, Message, PageRef, Role};
 use crate::models::notes::Note;
@@ -93,6 +88,7 @@ use crate::models::tags::{self, Tag};
 use crate::models::viewings::ProfileView;
 use crate::monitor::{Monitor, NotStarted};
 use crate::page::{self, Kept, Page, Pages};
+use crate::remote::analytics::LeadDay;
 use crate::remote::chats::{ChatSince, Said};
 use crate::report::{self, Report};
 use crate::research::{self, Plan, Researched};
@@ -100,6 +96,7 @@ use crate::search;
 use crate::skills::mirror::Mirror;
 use crate::transcript::{self, Transcript};
 use crate::updates::{self, Update, Updates};
+use crate::uploads::{self, FileToSend, Filed, SentFile, Text};
 use crate::writer::Writer;
 use crate::{channel, office, schedule};
 use crate::{priority, profile};
@@ -1856,8 +1853,7 @@ impl AppState {
     /// Makes `owner` whose the org's account `id` is: the org (its pages) or a member (their own
     /// profile), or nobody's for `None`. An admin sets any; a member only takes an account
     /// nobody has as their own, or lets theirs go. The account, with its owner; the window is
-    /// told, its channels and advocates too (an account's owner is its channel's, and says whose
-    /// advocate it is).
+    /// told, its channels too (an account's owner is its channel's).
     pub async fn set_publora_account_owner(
         &self,
         id: &str,
@@ -1868,84 +1864,8 @@ impl AppState {
             .remote()?
             .set_publora_account_owner(id, owner)
             .await?;
-        (self.notify)(&[Topic::Settings, Topic::Channels, Topic::Advocates]);
+        (self.notify)(&[Topic::Settings, Topic::Channels]);
         Ok(owned_account)
-    }
-
-    /// The org's advocates (docs/advocacy.md, §3), by their account's name, each with what they
-    /// commit to.
-    pub async fn advocates(&self) -> Result<Vec<Advocate>, Error> {
-        self.account.remote()?.advocates().await
-    }
-
-    /// Makes each of the org's LinkedIn accounts `account_ids` an advocate, every part on (an
-    /// admin any, a member only their own); those already one stay as they are. Their
-    /// advocates; the window is told.
-    pub async fn add_advocates(&self, account_ids: &[String]) -> Result<Vec<Advocate>, Error> {
-        let added_advocates = self.account.remote()?.add_advocates(account_ids).await?;
-        (self.notify)(&[Topic::Advocates]);
-        Ok(added_advocates)
-    }
-
-    /// Changes what the advocate `id` commits to, who they are, or pauses them, as `change`
-    /// says (an admin any, a member only their own); the advocate as it is then. The window is
-    /// told.
-    pub async fn update_advocate(
-        &self,
-        id: &str,
-        change: &AdvocateChange,
-    ) -> Result<Advocate, Error> {
-        let updated_advocate = self.account.remote()?.update_advocate(id, change).await?;
-        (self.notify)(&[Topic::Advocates]);
-        Ok(updated_advocate)
-    }
-
-    /// Removes the advocate `id` (an admin any, a member only their own); false when the org had
-    /// none such. The window is told.
-    pub async fn remove_advocate(&self, id: &str) -> Result<bool, Error> {
-        let removed = self.account.remote()?.remove_advocate(id).await?;
-        (self.notify)(&[Topic::Advocates]);
-        Ok(removed)
-    }
-
-    /// The boost of the publication `publication` (docs/advocacy.md, §4): whether it is boosted,
-    /// the parts it leaves out, and its advocates' parts on each of its LinkedIn posts, finished
-    /// ones included.
-    pub async fn publication_boost(&self, publication: &str) -> Result<Boost, Error> {
-        self.account.remote()?.publication_boost(publication).await
-    }
-
-    /// Chooses the publication `publication`'s boost, whole: boosted or not, and the parts it
-    /// leaves out, before scheduling or after (the API cancelling or planning what is planned).
-    /// Its boost then; the window is told.
-    pub async fn set_publication_boost(
-        &self,
-        publication: &str,
-        choice: &BoostChoice,
-    ) -> Result<Boost, Error> {
-        let boost = self
-            .account
-            .remote()?
-            .set_publication_boost(publication, choice)
-            .await?;
-        (self.notify)(&[Topic::Publications, Topic::Schedules]);
-        Ok(boost)
-    }
-
-    /// Takes the waiting boost part `id` off its post: one advocate's part, for this post only,
-    /// left out from then on. Its publication's boost then; the window is told.
-    pub async fn cancel_boost_part(&self, id: &str) -> Result<Boost, Error> {
-        let boost = self.account.remote()?.cancel_boost_part(id).await?;
-        (self.notify)(&[Topic::Schedules]);
-        Ok(boost)
-    }
-
-    /// Tries the failed boost part `id` again, due now. Its publication's boost then; the window
-    /// is told.
-    pub async fn retry_boost_part(&self, id: &str) -> Result<Boost, Error> {
-        let boost = self.account.remote()?.retry_boost_part(id).await?;
-        (self.notify)(&[Topic::Schedules]);
-        Ok(boost)
     }
 
     /// The LinkedIn accounts connected to the user's Publora account, to choose which one

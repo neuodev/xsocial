@@ -8,11 +8,9 @@
 //! `GET /v1/orgs/<org>/leads`. A 401 forgets the session, as every call to the API does, so the
 //! window then shows the user signed out.
 
-pub mod advocates;
 pub mod analytics;
 pub mod annotations;
 pub mod assets;
-pub mod boosts;
 pub mod channels;
 pub mod chats;
 pub mod collection;
@@ -241,6 +239,7 @@ pub mod tests {
     }
 
     impl Test {
+        /// A test with a number of its own, the shared API started first if no test has yet.
         pub fn new() -> Self {
             xsocial_testing::shared();
             Self {

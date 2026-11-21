@@ -10,9 +10,7 @@
 //! wait for ever on its own thread.)
 
 pub mod activities;
-pub mod advocates;
 pub mod blocklist;
-pub mod boosts;
 pub mod chats;
 pub mod companies;
 pub mod engagements;
@@ -40,19 +38,22 @@ pub mod viewings;
 use crate::db::Database;
 
 impl Database {
+    /// The user's knowledge folders as the device kept them before the API did, read once to
+    /// move them to the member's settings (knowledge.rs, `sync_folders`).
     pub fn folders(&self) -> folders::Folders<'_> {
         folders::Folders::new(self)
     }
 
+    /// The device's own settings: launch at login, and those the move to the cloud reads.
     pub fn settings(&self) -> settings::Settings<'_> {
         settings::Settings::new(self)
     }
 }
 
-/// Stores an enum as the kebab-case text its column's `CHECK` allows, and sends it to and reads
-/// it from the window as that same text (packages/core, `xsocial_core::text_enum!`, which the
-/// `sqlite` feature this app turns on gives its SQLite half). For the app's own enums; those it
-/// shares with the API are declared in packages/core and re-exported by their models.
+/// Stores an enum as its kebab-case text, which the code alone checks (no `CHECK`), and sends it
+/// to and reads it from the window as that same text (packages/core, `xsocial_core::text_enum!`,
+/// which the `sqlite` feature this app turns on gives its SQLite half). For the app's own enums;
+/// those it shares with the API are declared in packages/core and re-exported by their models.
 pub(crate) use xsocial_core::text_enum;
 
 #[cfg(test)]
