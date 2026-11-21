@@ -1,8 +1,7 @@
 //! Sends the org's schedules on LinkedIn through Publora (docs/cloud.md, §4): each reaction,
 //! repost and comment a member scheduled on their leads, and those the app planned on their
-//! settings, every one as the member's identity (docs/publora.md, §4); and each part of a boost,
-//! as its advocate's account (docs/advocacy.md, §6; publisher/boosting.rs). Always through a key
-//! of the org's reaching the account, which never leaves the API. Run by the org's Durable Object
+//! settings, every one as the member's identity (docs/publora.md, §4), through a key of the
+//! org's reaching it, which never leaves the API. Run by the org's Durable Object
 //! (src/object.rs): its alarm calls [`Publisher::publish_due`], then sets itself for
 //! [`Publisher::next_wake`].
 //!
@@ -11,9 +10,8 @@
 //! a gap after their last, room under its ceiling; `xsocial_core::limits`), and their daily
 //! limit lets the lead have it today in their time zone (`Schedules::hold_back`), the part due
 //! earliest is sent. One part per member each time: the gap keeps the next at least 10 minutes
-//! away anyway. Then the same for each advocate with a boost's part due. "Post now" sends a
-//! lead's part at once through [`Publisher::send`], past the queue and the gap, but never while
-//! LinkedIn has the account paused.
+//! away anyway. "Post now" sends at once through [`Publisher::send`], past the queue and the
+//! gap, but never while LinkedIn has the account paused.
 //!
 //! A pace is the account's, not the member's (models/paces.rs): LinkedIn limits an account, so
 //! whoever sends as it shares its pause, its gaps and its ceiling, counted from what went out as
@@ -22,22 +20,19 @@
 //! A part goes out in four steps:
 //!
 //! 1. its schedule is claimed (`sending`), so it is sent once, however many senders reach it;
-//! 2. where it goes is read: a lead's activity from its Apify item
-//!    (`xsocial_core::publora::target`), a boosted post from its publication in Publora;
+//! 2. where it goes is read from the Apify item of its activity (`xsocial_core::publora::target`);
 //! 3. Publora makes it on LinkedIn;
-//! 4. it is recorded as an engagement (source `schedule`), its schedule `done` and a clean send
-//!    counted in its account's pace; or, when LinkedIn limited the account (429), it goes back in
-//!    the queue, the pace learns the limit and the queue it is in is re-timed from the end of
-//!    the pause ([`Publisher::limited`]); or, when it failed in passing (Publora unreachable, a
-//!    timeout, its 5xx), back in the queue, tried again 5, 15 then 45 minutes later
-//!    ([`retry_delay_ms`]) before failing; or, when Publora refused it otherwise, its schedule
-//!    `failed`, with why, to retry or cancel.
+//! 4. it is recorded as the member's engagement (source `schedule`), its schedule `done` and a
+//!    clean send counted in its account's pace; or, when LinkedIn limited the account (429), it
+//!    goes back in the queue, the pace learns the limit and the member's whole queue is re-timed
+//!    from the end of the pause ([`Publisher::limited`]); or, when it failed in passing (Publora
+//!    unreachable, a timeout, its 5xx), back in the queue, tried again 5, 15 then 45 minutes
+//!    later ([`retry_delay_ms`]) before failing; or, when Publora refused it otherwise, its
+//!    schedule `failed`, with why, for the member to retry or cancel.
 //!
 //! A sender that stops between 1 and 4 leaves its schedule `sending`: past [`SENDING_FOR`], the
 //! next run queues a reaction again (giving it twice changes nothing) and fails anything else, as
 //! it may or may not be on LinkedIn (`models::schedules::INTERRUPTED`).
-
-mod boosting;
 
 use futures_util::future::{join, try_join, try_join_all, try_join3};
 use serde_json::{Map, Value};
@@ -83,11 +78,6 @@ pub enum NotSent {
     /// It failed in passing, for `reason`, and went back in the queue, to be tried again at
     /// `retry_at` (milliseconds).
     Retrying { retry_at: i64, reason: String },
-    /// A boost's part whose post is not out yet: back in the queue, to look again at
-    /// `recheck_at` (milliseconds).
-    PostNotOut { recheck_at: i64 },
-    /// A boost's part whose post is gone (deleted, back to a draft, failed): cancelled.
-    PostGone,
     /// It could not be made, for this reason, which its schedule records as failed.
     Failed(String),
     /// The database, the bucket or the key failed; the part stays as it was, unless claimed.
@@ -146,17 +136,12 @@ pub struct Senders {
     pub senders: Vec<Sender>,
 }
 
-/// Whose queue a part is in: a member's, of their leads' parts; or an advocate's, of their
-/// boosts' parts. What a limit re-times, and whose last act by hand a gap keeps after.
-#[derive(Debug, Clone, Copy)]
-enum QueueOwner<'a> {
-    Member(&'a str),
-    Advocate(&'a str),
-}
-
-/// Who sends a queue's parts: whose queue it is, and the account it goes out as.
+/// Who sends a queue's parts: the member whose queue it is, and the account it goes out as.
 struct SendingAs<'a> {
-    owner: QueueOwner<'a>,
+    /// The member whose leads' parts the queue holds: what a limit re-times, and whose last act
+    /// by hand a gap keeps after.
+    member: &'a str,
+    /// The LinkedIn account it goes out as ("linkedin-jane"), whose pace it keeps.
     account: &'a str,
 }
 
@@ -184,8 +169,8 @@ struct Retiming<'a> {
     now: i64,
 }
 
-/// A lead's part Publora made: its schedule, the account it went out as ("linkedin-jane"), what
-/// it made on LinkedIn as its URN (none for a reaction), the account's pace before it, and when.
+/// A part Publora made: its schedule, the account it went out as ("linkedin-jane"), what it made
+/// on LinkedIn as its URN (none for a reaction), the account's pace before it, and when.
 struct Sent<'a> {
     schedule: &'a Schedule,
     account: &'a str,
@@ -248,7 +233,7 @@ impl Publisher<'_> {
             .await?
             .ok_or(NotSent::NotSetUp)?;
         let sending_as = SendingAs {
-            owner: QueueOwner::Member(member),
+            member,
             account: &member_senders.platform,
         };
         let pace = self.db.paces().get(org, sending_as.account).await?;
@@ -308,8 +293,7 @@ impl Publisher<'_> {
         }
     }
 
-    /// Records what `refused` came to for `claimed_part`, a lead's or a boost's alike, and
-    /// answers it:
+    /// Records what `refused` came to for `claimed_part`, and answers it:
     ///
     /// | refused          | the part                                     | answer      |
     /// | ---------------- | -------------------------------------------- | ----------- |
@@ -375,9 +359,9 @@ impl Publisher<'_> {
 
     /// The publisher's run at `now`: recovers what was cut short mid-send (a reaction queued
     /// again, anything else failed), then sends, for each of the org's members with a part due,
-    /// the one due earliest, if their account's pace allows it now; then the same for each
-    /// advocate (publisher/boosting.rs). True when anything changed (sent, failed, retried later,
-    /// held back, re-timed after a limit, or cancelled), for the desktops to be told.
+    /// the one due earliest, if their account's pace allows it now. True when anything changed
+    /// (sent, failed, retried later, held back, or re-timed after a limit), for the desktops to
+    /// be told.
     pub async fn publish_due(&self, org: &str, now: i64) -> worker::Result<bool> {
         let schedules = self.db.schedules();
         // Parts claimed over 5 minutes ago (`SENDING_FOR`) were cut short mid-send.
@@ -399,7 +383,7 @@ impl Publisher<'_> {
                 continue;
             };
             let sending_as = SendingAs {
-                owner: QueueOwner::Member(&member),
+                member: &member,
                 account,
             };
             if self.allowed_for(org, &sending_as, now).await? > now {
@@ -420,14 +404,13 @@ impl Publisher<'_> {
             };
             changed |= settled_changed(self.send(org, &next_part.id, now).await)?;
         }
-        changed |= self.publish_due_boost_parts(org, now).await?;
         Ok(changed)
     }
 
     /// When the publisher should run next, after `now`: the earliest of when the next part falls
-    /// due, when a part being sent would be taken to be cut short, and, for each member and each
-    /// advocate who can send and has a part due already, when their account's pace next lets
-    /// them ([`allowed_from`], e.g. 12:05 at 12:00 after one at 11:55, or 14:00 when paused until
+    /// due, when a part being sent would be taken to be cut short, and, for each member who can
+    /// send and has a part due already, when their account's pace next lets them
+    /// ([`allowed_from`], e.g. 12:05 at 12:00 after one at 11:55, or 14:00 when paused until
     /// then). `None` when nothing waits. One who cannot send (scheduling off, no connection, no
     /// key) waits for the change that lets them, which runs the publisher again.
     pub async fn next_wake(&self, org: &str, now: i64) -> worker::Result<Option<i64>> {
@@ -458,14 +441,13 @@ impl Publisher<'_> {
                 return Ok::<_, worker::Error>(None);
             };
             let sending_as = SendingAs {
-                owner: QueueOwner::Member(member),
+                member,
                 account: &member_senders.platform,
             };
             Ok(Some(self.allowed_for(org, &sending_as, now).await?))
         }))
         .await?;
         wakes.extend(member_wakes);
-        wakes.extend(self.boost_wakes(org, now).await?);
         Ok(wakes.into_iter().flatten().min())
     }
 
@@ -588,8 +570,8 @@ impl Publisher<'_> {
     }
 
     /// When `sending_as` may next send in `org`, from `now` on, as [`allowed_from`] reads the
-    /// account's pace, the last act by hand on LinkedIn of a member's queue (an advocate's is not
-    /// known), and what the publisher sent as the account in the last 24 hours.
+    /// account's pace, the member's last act by hand on LinkedIn, and what the publisher sent as
+    /// the account in the last 24 hours.
     async fn allowed_for(
         &self,
         org: &str,
@@ -597,16 +579,10 @@ impl Publisher<'_> {
         now: i64,
     ) -> worker::Result<i64> {
         let schedules = self.db.schedules();
-        let last_acted = async {
-            match sending_as.owner {
-                QueueOwner::Member(member) => schedules.last_acted(org, member).await,
-                QueueOwner::Advocate(_) => Ok(None),
-            }
-        };
         // The three read at once.
         let (pace, last, recent) = try_join3(
             self.db.paces().get(org, sending_as.account),
-            last_acted,
+            schedules.last_acted(org, sending_as.member),
             schedules.sent_since(org, sending_as.account, now - DAY),
         )
         .await?;
@@ -651,10 +627,7 @@ impl Publisher<'_> {
         let schedules = self.db.schedules();
         let account = retiming.sending_as.account;
         let now = retiming.now;
-        let waiting = match retiming.sending_as.owner {
-            QueueOwner::Member(member) => schedules.waiting(org, member).await?,
-            QueueOwner::Advocate(advocate) => schedules.waiting_for_advocate(org, advocate).await?,
-        };
+        let waiting = schedules.waiting(org, retiming.sending_as.member).await?;
         let recent = schedules.sent_since(org, account, now - DAY).await?;
         // One draw for each part's gap, as the planning draws them.
         let mut random_fractions = Vec::with_capacity(waiting.len());
@@ -783,18 +756,13 @@ async fn make(publora: &Publora, part_to_make: &PartToMake<'_>) -> Result<Option
 }
 
 /// Whether a send's outcome changed anything for the desktops to be told (sent, failed,
-/// retried later, re-timed, cancelled, put back to wait for its post), or the database's error.
-/// A part another sender holds, or one not set up, changed nothing.
+/// retried later, re-timed), or the database's error. A part another sender holds, or one not
+/// set up, changed nothing.
 fn settled_changed(outcome: Result<(), NotSent>) -> worker::Result<bool> {
     match outcome {
-        Ok(())
-        | Err(
-            NotSent::Failed(_)
-            | NotSent::Limited { .. }
-            | NotSent::Retrying { .. }
-            | NotSent::PostNotOut { .. }
-            | NotSent::PostGone,
-        ) => Ok(true),
+        Ok(()) | Err(NotSent::Failed(_) | NotSent::Limited { .. } | NotSent::Retrying { .. }) => {
+            Ok(true)
+        }
         Err(NotSent::NotSetUp | NotSent::Taken) => Ok(false),
         Err(NotSent::Broken(error)) => Err(error),
     }

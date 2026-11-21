@@ -140,10 +140,6 @@
 //! POST   /v1/orgs/<org>/publora/keys/<id>/sync read one's accounts from Publora now
 //! GET    /v1/orgs/<org>/publora/accounts      its accounts, across every key (?platform=&key=)
 //! PUT    /v1/orgs/<org>/publora/accounts/<id>/owner  whose one is: the org's, a member's, or nobody's
-//! GET    /v1/orgs/<org>/advocates             its advocates, chosen from its accounts
-//! POST   /v1/orgs/<org>/advocates             choose accounts as advocates      (admins, a member their own)
-//! PUT    /v1/orgs/<org>/advocates/<id>        what one commits to, who they are, paused (admins, a member their own)
-//! DELETE /v1/orgs/<org>/advocates/<id>        remove one                        (admins, a member their own)
 //!
 //! GET    /v1/orgs/<org>/channels              its channels, read from Publora
 //! GET    /v1/orgs/<org>/channels/<id>/stats   one's followers and totals, read from Publora
@@ -230,14 +226,6 @@
 //! POST   /v1/orgs/<org>/publications/<id>/schedule    send it at a time, or another
 //! POST   /v1/orgs/<org>/publications/<id>/publish     send it now
 //! POST   /v1/orgs/<org>/publications/<id>/unschedule  back to a draft
-//! GET    /v1/orgs/<org>/publications/<id>/boost  its advocates' parts, on each LinkedIn post
-//! PUT    /v1/orgs/<org>/publications/<id>/boost  boost it or not, leaving out which parts
-//! GET    /v1/orgs/<org>/publications/<id>/boost/comments  the comments its boost needs
-//! PUT    /v1/orgs/<org>/publications/<id>/boost/comments  keep the writer's comments
-//! PUT    /v1/orgs/<org>/boost-comments/<id>      a comment edited (approved) or revised
-//! POST   /v1/orgs/<org>/boost-comments/approve   approve comments at once
-//! POST   /v1/orgs/<org>/boost-parts/<id>/cancel  take one waiting part off its post
-//! POST   /v1/orgs/<org>/boost-parts/<id>/retry   send a failed part again, now
 //! GET    /v1/orgs/<org>/publications/<id>/metrics     how it did on each channel
 //! GET    /v1/orgs/<org>/insights              what went out in a period says (?after=&before=)
 //!
@@ -721,16 +709,6 @@ pub enum Route<'a> {
         org: &'a str,
         account: &'a str,
     },
-    Advocates(&'a str),
-    AddAdvocates(&'a str),
-    UpdateAdvocate {
-        org: &'a str,
-        advocate: &'a str,
-    },
-    RemoveAdvocate {
-        org: &'a str,
-        advocate: &'a str,
-    },
 
     Channels(&'a str),
     ChannelStats {
@@ -978,35 +956,6 @@ pub enum Route<'a> {
     UnschedulePublication {
         org: &'a str,
         publication: &'a str,
-    },
-    PublicationBoost {
-        org: &'a str,
-        publication: &'a str,
-    },
-    SetPublicationBoost {
-        org: &'a str,
-        publication: &'a str,
-    },
-    PublicationBoostComments {
-        org: &'a str,
-        publication: &'a str,
-    },
-    SavePublicationBoostComments {
-        org: &'a str,
-        publication: &'a str,
-    },
-    EditBoostComment {
-        org: &'a str,
-        comment: &'a str,
-    },
-    ApproveBoostComments(&'a str),
-    CancelBoostPart {
-        org: &'a str,
-        part: &'a str,
-    },
-    RetryBoostPart {
-        org: &'a str,
-        part: &'a str,
     },
     PublicationMetrics {
         org: &'a str,
@@ -1557,14 +1506,6 @@ pub fn route<'a>(method: &Method, path: &'a str) -> Routed<'a> {
         ["v1", "orgs", org, "publora", "accounts", account, "owner"] => {
             to(&[(Method::Put, Route::SetPubloraAccountOwner { org, account })])
         }
-        ["v1", "orgs", org, "advocates"] => to(&[
-            (Method::Get, Route::Advocates(org)),
-            (Method::Post, Route::AddAdvocates(org)),
-        ]),
-        ["v1", "orgs", org, "advocates", advocate] => to(&[
-            (Method::Put, Route::UpdateAdvocate { org, advocate }),
-            (Method::Delete, Route::RemoveAdvocate { org, advocate }),
-        ]),
 
         ["v1", "orgs", org, "channels"] => to(&[(Method::Get, Route::Channels(org))]),
         ["v1", "orgs", org, "channels", channel, "stats"] => {
@@ -1761,41 +1702,6 @@ pub fn route<'a>(method: &Method, path: &'a str) -> Routed<'a> {
             Method::Post,
             Route::UnschedulePublication { org, publication },
         )]),
-        ["v1", "orgs", org, "publications", publication, "boost"] => to(&[
-            (Method::Get, Route::PublicationBoost { org, publication }),
-            (Method::Put, Route::SetPublicationBoost { org, publication }),
-        ]),
-        [
-            "v1",
-            "orgs",
-            org,
-            "publications",
-            publication,
-            "boost",
-            "comments",
-        ] => to(&[
-            (
-                Method::Get,
-                Route::PublicationBoostComments { org, publication },
-            ),
-            (
-                Method::Put,
-                Route::SavePublicationBoostComments { org, publication },
-            ),
-        ]),
-        // Before a comment's own path, which "approve" would read as an id.
-        ["v1", "orgs", org, "boost-comments", "approve"] => {
-            to(&[(Method::Post, Route::ApproveBoostComments(org))])
-        }
-        ["v1", "orgs", org, "boost-comments", comment] => {
-            to(&[(Method::Put, Route::EditBoostComment { org, comment })])
-        }
-        ["v1", "orgs", org, "boost-parts", part, "cancel"] => {
-            to(&[(Method::Post, Route::CancelBoostPart { org, part })])
-        }
-        ["v1", "orgs", org, "boost-parts", part, "retry"] => {
-            to(&[(Method::Post, Route::RetryBoostPart { org, part })])
-        }
         ["v1", "orgs", org, "publications", publication, "metrics"] => {
             to(&[(Method::Get, Route::PublicationMetrics { org, publication })])
         }
@@ -2906,67 +2812,6 @@ mod tests {
                 },
             ),
             (
-                Method::Get,
-                "/v1/orgs/o/publications/p/boost",
-                Route::PublicationBoost {
-                    org: "o",
-                    publication: "p",
-                },
-            ),
-            (
-                Method::Put,
-                "/v1/orgs/o/publications/p/boost",
-                Route::SetPublicationBoost {
-                    org: "o",
-                    publication: "p",
-                },
-            ),
-            (
-                Method::Get,
-                "/v1/orgs/o/publications/p/boost/comments",
-                Route::PublicationBoostComments {
-                    org: "o",
-                    publication: "p",
-                },
-            ),
-            (
-                Method::Put,
-                "/v1/orgs/o/publications/p/boost/comments",
-                Route::SavePublicationBoostComments {
-                    org: "o",
-                    publication: "p",
-                },
-            ),
-            (
-                Method::Put,
-                "/v1/orgs/o/boost-comments/c",
-                Route::EditBoostComment {
-                    org: "o",
-                    comment: "c",
-                },
-            ),
-            (
-                Method::Post,
-                "/v1/orgs/o/boost-comments/approve",
-                Route::ApproveBoostComments("o"),
-            ),
-            (
-                Method::Post,
-                "/v1/orgs/o/boost-parts/b/cancel",
-                Route::CancelBoostPart {
-                    org: "o",
-                    part: "b",
-                },
-            ),
-            (
-                Method::Post,
-                "/v1/orgs/o/boost-parts/b/retry",
-                Route::RetryBoostPart {
-                    org: "o",
-                    part: "b",
-                },
-            ),
-            (
                 Method::Delete,
                 "/v1/orgs/o/assets/a",
                 Route::RemoveAsset {
@@ -3431,28 +3276,6 @@ mod tests {
                 Route::SetPubloraAccountOwner {
                     org: "o",
                     account: "a",
-                },
-            ),
-            (Method::Get, "/v1/orgs/o/advocates", Route::Advocates("o")),
-            (
-                Method::Post,
-                "/v1/orgs/o/advocates",
-                Route::AddAdvocates("o"),
-            ),
-            (
-                Method::Put,
-                "/v1/orgs/o/advocates/a",
-                Route::UpdateAdvocate {
-                    org: "o",
-                    advocate: "a",
-                },
-            ),
-            (
-                Method::Delete,
-                "/v1/orgs/o/advocates/a",
-                Route::RemoveAdvocate {
-                    org: "o",
-                    advocate: "a",
                 },
             ),
             (Method::Get, "/v1/orgs/o/channels", Route::Channels("o")),
