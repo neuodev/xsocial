@@ -1,15 +1,17 @@
 import { type Edited, EditedSchema, type Message, safe } from "@xsocial/common";
-import { cx } from "class-variance-authority";
+import { cva } from "class-variance-authority";
 import { Check, ChevronRight, X } from "lucide-react";
 import { useState } from "react";
 
 import { Diff } from "@/agent/diff";
 import { Json } from "@/json";
 
-// What each of the app's tools does, as the chat says it, in the past tense: `add_issue` shows
-// as "Added an issue". Every tool needs one: the app's `labels_every_tool` test (mcp.rs) fails
-// on a tool missing here.
-const LABELS = new Map([
+/**
+ * What each of the app's tools does, as the chat says it, in the past tense: `add_issue` shows
+ * as "Added an issue". Every tool needs one: the app's `labels_every_tool` test (mcp.rs) fails
+ * on a tool missing here.
+ */
+const LABEL_BY_TOOL = new Map([
 	["get_status", "Checked where things stand"],
 	["list_leads", "Read your leads"],
 	["count_leads", "Counted your leads by tier"],
@@ -254,14 +256,6 @@ const LABELS = new Map([
 	["sync_publora_key", "Refreshed a Publora key"],
 	["list_publora_accounts", "Read the social accounts"],
 	["set_publora_account_owner", "Set whose an account is"],
-	["list_advocates", "Read the advocates"],
-	["add_advocates", "Chose advocates"],
-	["update_advocate", "Changed an advocate"],
-	["remove_advocate", "Removed an advocate"],
-	["get_boost", "Read a post's boost"],
-	["set_boost", "Chose a post's boost"],
-	["cancel_boost_part", "Took a part off a boost"],
-	["retry_boost_part", "Retried a boost part"],
 	["search_pull_requests", "Searched the pull requests"],
 	["list_issue_pull_requests", "Read an issue's pull requests"],
 	["link_pull_request", "Linked a pull request"],
@@ -323,18 +317,28 @@ const LABELS = new Map([
 	["check_text", "Checked the text against the strategy"],
 ]);
 
-// A tool's label; one the app no longer has, and no label kept for, shows by its name.
-function label(tool: string): string {
-	const known = LABELS.get(tool);
-	if (known === undefined) return tool;
-	return known;
+/**
+ * A tool's label, or, for one the app no longer has and no label was kept for, its name:
+ * `add_issue` → "Added an issue"; `list_drafts`, never a tool here → "list_drafts".
+ */
+function labelOf(tool: string): string {
+	const toolLabel = LABEL_BY_TOOL.get(tool);
+	if (toolLabel === undefined) return tool;
+	return toolLabel;
 }
 
-// A tool the agent called, as one quiet line: its status (a pulsing dot while it runs, a check
-// once done, a cross if it failed) and what it did. It opens to what the agent gave it and what
-// it returned, so the user can see exactly what was done on their behalf, and why a call failed.
-// An edit to a text (edit_issue, edit_publication…) shows what it changed under it at once, as
-// a diff (diff.tsx), as Zed's agent shows its edits to a file.
+/** The chevron after a call's label, turned to point down while the call is open. */
+const chevron = cva("size-3.5 transition-transform", {
+	variants: { open: { true: "rotate-90", false: "" } },
+});
+
+/**
+ * A tool the agent called, as one quiet line: its status (a pulsing dot while it runs, a check
+ * once done, a cross if it failed) and what it did. It opens to what the agent gave it and what
+ * it returned, so the user can see exactly what was done on their behalf, and why a call failed.
+ * An edit to a text (edit_issue, edit_publication…) shows what it changed under it at once, as
+ * a diff (diff.tsx), as Zed's agent shows its edits to a file.
+ */
 export function ToolCall({ message }: { message: Message }) {
 	const [open, setOpen] = useState(false);
 	return (
@@ -346,11 +350,8 @@ export function ToolCall({ message }: { message: Message }) {
 				onClick={() => setOpen(!open)}
 			>
 				<Status status={message.toolStatus} />
-				<span>{label(message.text)}</span>
-				<ChevronRight
-					aria-hidden="true"
-					className={cx("size-3.5 transition-transform", { "rotate-90": open })}
-				/>
+				<span>{labelOf(message.text)}</span>
+				<ChevronRight aria-hidden="true" className={chevron({ open })} />
 			</button>
 			<Changes message={message} />
 			<Details open={open} message={message} />
@@ -358,44 +359,52 @@ export function ToolCall({ message }: { message: Message }) {
 	);
 }
 
-// What an edit tool changed, once it is done: its answer's hunks, as a diff; nothing for any
-// other tool, or a call still running or failed.
+/**
+ * What an edit tool changed, once it is done: its answer's hunks, as a diff; nothing for any
+ * other tool, or a call still running or failed.
+ */
 function Changes({ message }: { message: Message }) {
 	const edited = editedOf(message);
 	if (edited === null || edited.hunks.length === 0) return null;
 	return <Diff hunks={edited.hunks} />;
 }
 
-// An edit tool's answer, read: its changes (core's `Edited`); null for any other answer.
-//
-//   '{"hunks":[{"line":2,"lines":[…]}]}' → { hunks: [{ line: 2, … }] };  '{"id":"i1"}' → null
+/**
+ * An edit tool's answer, read: its changes (core's `Edited`); null for any other answer.
+ *
+ *     '{"hunks":[{"line":2,"lines":[…]}]}' → { hunks: [{ line: 2, … }] };  '{"id":"i1"}' → null
+ */
 export function editedOf(message: Pick<Message, "toolOutput" | "toolStatus">): Edited | null {
 	if (message.toolStatus !== "done" || message.toolOutput === null) return null;
-	const read = EditedSchema.safeParse(readOf(message.toolOutput));
-	if (!read.success) return null;
-	return read.data;
+	const parsed = EditedSchema.safeParse(readOf(message.toolOutput));
+	if (!parsed.success) return null;
+	return parsed.data;
 }
 
+/** Where a call stands, as the icon before its label: running, failed or done. */
 function Status({ status }: { status: Message["toolStatus"] }) {
-	if (status === "running") {
-		return (
-			<span className="flex size-3.5 items-center justify-center">
-				<span className="size-2 animate-pulse rounded-full bg-link" />
-				<span className="sr-only">Running</span>
-			</span>
-		);
-	}
-	if (status === "failed") {
-		return <X aria-label="Failed" className="size-3.5 text-error" />;
-	}
+	if (status === "running") return <Running />;
+	if (status === "failed") return <X aria-label="Failed" className="size-3.5 text-error" />;
 	return <Check aria-label="Done" className="size-3.5 text-link" />;
 }
 
-// The call opened: what the agent gave the tool and what it returned, as one tree in the app's
-// JSON viewer (json.tsx), two levels open, scrolling past a screen's worth rather than flooding
-// the chat.
-//
-//   ▾ { input: { status: "published" }, output: { publications: [ ▸ 3 items ], next: null } }
+/** A call still running: a dot pulsing in the icon's square, named for screen readers. */
+function Running() {
+	return (
+		<span className="flex size-3.5 items-center justify-center">
+			<span className="size-2 animate-pulse rounded-full bg-link" />
+			<span className="sr-only">Running</span>
+		</span>
+	);
+}
+
+/**
+ * The call opened: what the agent gave the tool and what it returned, as one tree in the app's
+ * JSON viewer (json.tsx), two levels open, scrolling past a screen's worth rather than flooding
+ * the chat.
+ *
+ *     ▾ { input: { status: "published" }, output: { publications: [ ▸ 3 items ], next: null } }
+ */
 function Details({ open, message }: { open: boolean; message: Message }) {
 	if (!open) return null;
 	return (
@@ -405,16 +414,18 @@ function Details({ open, message }: { open: boolean; message: Message }) {
 	);
 }
 
-// A call as one object: what the agent gave the tool, and what it returned, read as JSON when it
-// is (an error is often plain text), under `output`, or under `error` when the call failed, so
-// what went wrong reads as such; neither while it runs, or for a call recorded before the app
-// kept what tools return.
-//
-// | input                  | status  | returned              | shown                                         |
-// | ---------------------- | ------- | --------------------- | --------------------------------------------- |
-// | `{status: published}`  | done    | `{"publications":[]}` | `{ input: {…}, output: { publications: [] } }` |
-// | `{positioning: {…}}`   | failed  | `The category is at…` | `{ input: {…}, error: "The category is at…" }` |
-// | `{}`                   | running | none yet              | `{ input: {} }`                               |
+/**
+ * A call as one object: what the agent gave the tool, and what it returned, read as JSON when it
+ * is (an error is often plain text), under `output`, or under `error` when the call failed, so
+ * what went wrong reads as such; neither while it runs, or for a call recorded before the app
+ * kept what tools return.
+ *
+ * | input                 | status  | returned              | shown                                          |
+ * | --------------------- | ------- | --------------------- | ---------------------------------------------- |
+ * | `{status: published}` | done    | `{"publications":[]}` | `{ input: {…}, output: { publications: [] } }` |
+ * | `{positioning: {…}}`  | failed  | `The category is at…` | `{ input: {…}, error: "The category is at…" }` |
+ * | `{}`                  | running | none yet              | `{ input: {} }`                                |
+ */
 export function callOf(message: Pick<Message, "toolInput" | "toolOutput" | "toolStatus">): {
 	input: unknown;
 	output?: unknown;
@@ -426,9 +437,11 @@ export function callOf(message: Pick<Message, "toolInput" | "toolOutput" | "tool
 	return { input: message.toolInput, output: returned };
 }
 
-// What a tool returned, as JSON when it is, else as its text.
-//
-//   '{"next":null}' → { next: null }; "no such proposal" → "no such proposal"
+/**
+ * What a tool returned, as JSON when it is, else as its text.
+ *
+ *     '{"next":null}' → { next: null }; "no such proposal" → "no such proposal"
+ */
 function readOf(returned: string): unknown {
 	const parsed = safe(() => JSON.parse(returned));
 	if (parsed.errored()) return returned;
