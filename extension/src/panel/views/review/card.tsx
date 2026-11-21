@@ -14,6 +14,7 @@ import {
 	Avatar,
 	ago,
 	Clamped,
+	CopyButton,
 	IconButton,
 	Labels,
 	REACTION_LOOKS,
@@ -34,7 +35,7 @@ import {
 import { type ReactNode, useOptimistic, useState } from "react";
 
 import { usePanelHost } from "@/panel/views/host";
-import { Compose, CopyButton } from "@/panel/views/review/compose";
+import { Compose } from "@/panel/views/review/compose";
 import type { Acts, Schedule as ScheduleIt, Shelf } from "@/panel/views/review/load";
 import { type Queue, type Queued, queuedStanding, withQueued } from "@/panel/views/review/queued";
 import { Responses } from "@/panel/views/review/responses";
