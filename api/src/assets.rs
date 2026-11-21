@@ -16,8 +16,10 @@
 //! DELETE /v1/orgs/<org>/assets/<id>
 //! ```
 
+pub mod uploads;
+
 use worker::{FixedLengthStream, Headers, HttpMetadata, Range, Request, Response};
-use xsocial_core::assets::{AssetChange, FileLink, MAX_BYTES};
+use xsocial_core::assets::{AssetChange, FileLink, MAX_REQUEST_BYTES};
 use xsocial_core::refs::filled;
 
 use crate::Call;
@@ -103,7 +105,8 @@ fn key_of<'a>(call: &'a Call<'_>) -> Result<&'a str, Refusal> {
 /// `Content-Length`, and what it is for as its `purpose`, never guessed; it came from an upload
 /// unless `source` says otherwise (`url`, with the `sourceUrl` it was fetched from). Its bytes go
 /// to R2, then its row to D1. A 400 for no name or a name over 200 characters, no purpose, no
-/// type, or a `url` source with no address; a 411 with no size, a 413 for over 100 MB.
+/// type, or a `url` source with no address; a 411 with no size, a 413 for over 100 MB, what one
+/// request carries (a bigger file goes in parts: assets/uploads.rs).
 pub async fn add(org: &str, request: &mut Request, call: &Call<'_>) -> Result<Response, Refusal> {
     let entered = orgs::enter(request, call, org).await?;
     let name = named(http::query(request, "name")?)
@@ -124,8 +127,11 @@ pub async fn add(org: &str, request: &mut Request, call: &Call<'_>) -> Result<Re
         .and_then(|header| header.trim().parse::<u64>().ok())
         .filter(|bytes| *bytes > 0)
         .ok_or_else(|| Refusal::new(411, "Give the file's size as its Content-Length."))?;
-    if bytes > MAX_BYTES {
-        return Err(Refusal::new(413, "A file is at most 100 MB."));
+    if bytes > MAX_REQUEST_BYTES {
+        return Err(Refusal::new(
+            413,
+            "A file sent whole is at most 100 MB: send a bigger one in parts.",
+        ));
     }
     let source: Source = http::query_as(request, "source")?.unwrap_or(Source::Upload);
     let source_url = filled(http::query(request, "sourceUrl")?);
