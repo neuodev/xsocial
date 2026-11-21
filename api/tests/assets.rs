@@ -8,8 +8,8 @@
 use xsocial_testing::{self as support, tests};
 
 use hmac::{Hmac, Mac};
-use reqwest::{Method, StatusCode};
 use reqwest::blocking::{Client, Response};
+use reqwest::{Method, StatusCode};
 use serde_json::{Value, json};
 use sha2::Sha256;
 
@@ -325,9 +325,7 @@ fn uploads_a_file_in_parts(test: &Test) {
     let assets = format!("/v1/orgs/{org}/assets");
     let uploads = format!("{assets}/uploads");
     let video = file(MIN_PART_BYTES + 100);
-    let described = |bytes: usize| {
-        json!({ "name": " demo.mp4 ", "mime": "video/mp4", "bytes": bytes, "purpose": "content" })
-    };
+    let described = |bytes: usize| json!({ "name": " demo.mp4 ", "mime": "video/mp4", "bytes": bytes, "purpose": "content" });
 
     // Begun, sent in two parts, then ended.
     let started = test.by(&jane).post(&uploads, described(video.len()));
