@@ -28,10 +28,10 @@ use crate::http::{self, Refusal, sentence};
 use crate::models::assets::{Change, Filter, Kind, NewAsset, Purpose, Source};
 use crate::{orgs, random, signing};
 
-/// The longest name, in characters, as the table's CHECK allows.
+/// The longest name, in characters.
 const MAX_NAME: usize = 200;
 
-/// The longest alt text, and note, in characters, as the table's CHECKs allow.
+/// The longest alt text, and note, in characters.
 const MAX_ALT: usize = 1000;
 const MAX_NOTE: usize = 2000;
 

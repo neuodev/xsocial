@@ -165,7 +165,14 @@ pub async fn end(
         source: Source::Upload,
         source_url: None,
     };
-    let added = call.db.assets().add(upload.org, &new, call.now).await?;
+    // Its row refused, its file goes too, never left in R2 with no asset to reach it.
+    let added = match call.db.assets().add(upload.org, &new, call.now).await {
+        Ok(added) => added,
+        Err(error) => {
+            call.files.delete(upload.key()).await?;
+            return Err(error.into());
+        }
+    };
     Ok(http::json(201, &added)?)
 }
 
