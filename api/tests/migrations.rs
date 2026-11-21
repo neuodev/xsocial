@@ -2219,33 +2219,12 @@ fn add_asset(db: &Connection, id: &str, kind: &str, mime: &str, bytes: i64) -> b
     .is_ok()
 }
 
-#[test]
-fn says_what_each_asset_is_for_and_never_ships_a_reference() {
-    let db = with_jane_at_acme();
-    let add = |id: &str, purpose: &str, shipped_at: Option<i64>| {
-        db.execute(
-            "INSERT INTO assets (id, org_id, created_by, kind, name, mime, bytes, purpose,
-                                 shipped_at, source, created_at, updated_at)
-             VALUES (?1, 'acme', 'jane', 'image', 'a.png', 'image/png', 1, ?2, ?3, 'upload', 1, 1)",
-            params![id, purpose, shipped_at],
-        )
-        .is_ok()
-    };
+/// The bytes of the largest asset: 1 GB, as packages/core's `MAX_BYTES`.
+const ASSET_MAX_BYTES: i64 = 1024 * 1024 * 1024;
 
-    assert!(
-        add("a", "content", Some(5)),
-        "a post of ours went out with it"
-    );
-    assert!(
-        add("b", "design-system", Some(5)),
-        "our logo went out in a post"
-    );
-    assert!(add("c", "reference", None));
-    assert!(
-        !add("d", "reference", Some(5)),
-        "someone else's never ships"
-    );
-    assert!(!add("e", "inspiration", None), "no such purpose");
+#[test]
+fn asks_each_asset_what_it_is_for() {
+    let db = with_jane_at_acme();
     assert!(
         db.execute(
             "INSERT INTO assets (id, org_id, created_by, kind, name, mime, bytes, source,
@@ -2256,41 +2235,19 @@ fn says_what_each_asset_is_for_and_never_ships_a_reference() {
         .is_err(),
         "every asset says what it is for"
     );
-    assert!(
-        db.execute("UPDATE assets SET purpose = 'reference' WHERE id = 'a'", [])
-            .is_err(),
-        "a shipped asset is the org's"
-    );
 }
 
+/// Since 0067, an asset's rules (its kind by its type, its size, its purpose…) are the code's
+/// (src/assets.rs): the table holds a video of 1 GB, and drops an asset's tags with it.
 #[test]
-fn keeps_an_assets_kind_in_step_with_its_type_and_its_size_within_100_mb() {
+fn holds_an_asset_up_to_1_gb_and_drops_its_tags_with_it() {
     let db = with_jane_at_acme();
 
     assert!(add_asset(&db, "a", "image", "image/png", 1));
-    assert!(add_asset(&db, "b", "video", "VIDEO/mp4", 104_857_600));
-    assert!(add_asset(&db, "c", "file", "application/pdf", 10));
+    assert!(add_asset(&db, "b", "video", "video/mp4", ASSET_MAX_BYTES));
     assert!(
-        !add_asset(&db, "d", "image", "application/pdf", 10),
-        "a PDF is a file"
-    );
-    assert!(
-        !add_asset(&db, "e", "file", "image/png", 10),
-        "a PNG is an image"
-    );
-    assert!(!add_asset(&db, "f", "image", "image/png", 0));
-    assert!(!add_asset(&db, "g", "image", "image/png", 104_857_601));
-    assert!(!add_asset(&db, "h", "file", "pdf", 10), "no type/subtype");
-    assert!(
-        db.execute(
-            "INSERT INTO assets (id, org_id, created_by, kind, name, mime, bytes, purpose, source,
-                                 created_at, updated_at)
-             VALUES ('i', 'acme', 'jane', 'image', 'a.png', 'image/png', 1, 'content', 'url', 1,
-                     1)",
-            [],
-        )
-        .is_err(),
-        "fetched from no address"
+        !add_asset(&db, "a", "file", "application/pdf", 10),
+        "an id once"
     );
 
     db.execute(
@@ -2309,6 +2266,71 @@ fn keeps_an_assets_kind_in_step_with_its_type_and_its_size_within_100_mb() {
     db.execute("DELETE FROM orgs WHERE id = 'acme'", [])
         .unwrap();
     assert_eq!(count(&db, "assets"), 0);
+}
+
+/// 0067 rebuilds `assets`: dropping the old one would take with it each row that holds an asset
+/// (its tags, a publication's media, a file ref) and each that holds such a ref (its idea, its
+/// tags, its publication); all are there after, and a text ref, untouched, too.
+#[test]
+fn keeps_what_holds_an_asset_through_0067() {
+    let db = empty();
+    migrate(&db, |name| name < "0067");
+    add_user(&db, "jane", "jane@example.com").unwrap();
+    add_org(&db, "acme", "Acme").unwrap();
+    add_member(&db, "acme", "jane", "admin").unwrap();
+    assert!(add_asset(&db, "a", "video", "video/mp4", 1000));
+    db.execute_batch(
+        "INSERT INTO idea_groups (id, org_id, name, position, created_at, updated_at)
+         VALUES ('new', 'acme', 'New', 0, 1, 1);
+         INSERT INTO ideas (id, org_id, group_id, position, created_by, body, created_at,
+                            updated_at)
+         VALUES ('i', 'acme', 'new', 0, 'jane', 'Hiring', 1, 1);
+         INSERT INTO content_tags (id, org_id, name, created_at, updated_at)
+         VALUES ('t', 'acme', 'Hiring', 1, 1);
+         INSERT INTO asset_tags (org_id, asset_id, tag_id) VALUES ('acme', 'a', 't');
+         INSERT INTO refs (id, org_id, saved_by, kind, asset_id, created_at, updated_at)
+         VALUES ('f', 'acme', 'jane', 'file', 'a', 1, 1);
+         INSERT INTO refs (id, org_id, saved_by, kind, text, created_at, updated_at)
+         VALUES ('r', 'acme', 'jane', 'text', 'Hire slowly', 1, 1);
+         INSERT INTO idea_refs (org_id, idea_id, ref_id) VALUES ('acme', 'i', 'f');
+         INSERT INTO ref_tags (org_id, ref_id, tag_id) VALUES ('acme', 'f', 't');
+         INSERT INTO publication_sources (org_id, publication_id, created_by, idea_id, created_at)
+         VALUES ('acme', 'g1', 'jane', 'i', 1);
+         INSERT INTO publication_refs (org_id, publication_id, ref_id) VALUES ('acme', 'g1', 'f');
+         INSERT INTO publication_assets (org_id, publication_id, media_id, asset_id)
+         VALUES ('acme', 'g1', 'm1', 'a');",
+    )
+    .unwrap();
+
+    migrate(&db, |name| name >= "0067");
+
+    let bytes: i64 = db
+        .query_row("SELECT bytes FROM assets WHERE id = 'a'", [], |row| {
+            row.get(0)
+        })
+        .unwrap();
+    assert_eq!(bytes, 1000, "the asset, as it was");
+    for table in [
+        "asset_tags",
+        "publication_assets",
+        "idea_refs",
+        "ref_tags",
+        "publication_refs",
+    ] {
+        assert_eq!(count(&db, table), 1, "{table} kept");
+    }
+    assert_eq!(count(&db, "refs"), 2, "the file ref and the text ref");
+    assert!(add_asset(&db, "b", "video", "video/mp4", ASSET_MAX_BYTES));
+    db.execute("DELETE FROM assets WHERE id = 'a'", []).unwrap();
+    assert_eq!(
+        count(&db, "refs"),
+        1,
+        "the file ref goes with its asset, as before"
+    );
+    assert_eq!(
+        count(&db, "asset_tags") + count(&db, "publication_assets"),
+        0
+    );
 }
 
 // --- file refs -----------------------------------------------------------------------------
