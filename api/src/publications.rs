@@ -21,7 +21,7 @@
 //! ```
 
 use serde::Deserialize;
-use worker::{Request, Response};
+use worker::{FixedLengthStream, Request, Response};
 use xsocial_core::channels::Platform;
 use xsocial_core::publications::{
     MediumKind, NewPublication, Publication, PublicationChange, PublicationPage, Schedule, Status,
@@ -514,22 +514,22 @@ async fn attach(
         .find(org, asset_id)
         .await?
         .ok_or_else(Refusal::not_found)?;
-    // Its bytes, from R2, as the library keeps them (src/assets.rs).
+    // Its bytes, from R2, as the library keeps them (src/assets.rs): streamed on to Publora,
+    // never read whole, so a video past the Worker's 128 MB goes too.
     let object = call
         .files
         .get(file_key(org, asset_id))
         .execute()
         .await?
         .ok_or_else(|| Refusal::internal(format!("asset {asset_id}'s file is not in R2")))?;
-    let bytes = object
+    let stream = object
         .body()
         .ok_or_else(|| Refusal::internal(format!("asset {asset_id}'s file has no body")))?
-        .bytes()
-        .await?;
+        .stream()?;
     let upload = Upload {
         name: &asset.name,
         mime: &asset.mime,
-        bytes,
+        file: FixedLengthStream::wrap(stream, object.size()),
     };
     let media_id = posts.upload(id, upload, kind.as_str()).await?;
     call.db

@@ -16,7 +16,7 @@ use serde::Deserialize;
 use serde::de::DeserializeOwned;
 use serde_json::{Value, json};
 use wasm_bindgen::JsValue;
-use worker::{Fetch, Headers, Method, Request, RequestInit};
+use worker::{Data, Fetch, FixedLengthStream, Headers, Method, Request, RequestInit};
 use xsocial_core::channels::{Channel, Platform};
 use xsocial_core::engagements::Reaction;
 use xsocial_core::metrics::{
@@ -204,11 +204,12 @@ struct WebhookCreated {
     secret: String,
 }
 
-/// A file to put into a publication: its name, type and bytes.
+/// A file to put into a publication: its name, its type, and its bytes as a stream of a known
+/// length, read from R2 as they are sent, so a 1 GB video never sits whole in the Worker's 128 MB.
 pub struct Upload<'a> {
     pub name: &'a str,
     pub mime: &'a str,
-    pub bytes: Vec<u8>,
+    pub file: FixedLengthStream,
 }
 
 impl Publora {
@@ -457,7 +458,7 @@ impl Publora {
         let url: UploadUrl = live
             .send(Method::Post, "get-upload-url", Some(&asked))
             .await?;
-        put_bytes(&url.upload_url, upload.mime, upload.bytes).await?;
+        put_file(&url.upload_url, upload.mime, upload.file).await?;
         live.send::<Value>(
             Method::Post,
             &format!("complete-media/{}", segment(&url.media_id)),
@@ -589,16 +590,17 @@ fn segment(id: &str) -> String {
         .collect()
 }
 
-/// Puts `bytes` of type `mime` at a pre-signed `url` (Publora's storage), as a file's whole
-/// body; an error status refused as Publora's are.
-async fn put_bytes(url: &str, mime: &str, bytes: Vec<u8>) -> Result<(), Error> {
+/// Puts `file`, of type `mime`, at a pre-signed `url` (Publora's storage) as a request's whole
+/// body, streamed: its known length sent as `Content-Length`, which storage asks for a PUT. An
+/// error status is refused as Publora's are.
+async fn put_file(url: &str, mime: &str, file: FixedLengthStream) -> Result<(), Error> {
     let headers = Headers::new();
     headers.set("Content-Type", mime)?;
-    let body = worker::js_sys::Uint8Array::from(bytes.as_slice());
+    let body = JsValue::from(Data::Stream(file));
     let mut init = RequestInit::new();
     init.with_method(Method::Put)
         .with_headers(headers)
-        .with_body(Some(body.into()));
+        .with_body(Some(body));
     let request = Request::new_with_init(url, &init)?;
     let response = Fetch::Request(request).send().await?;
     refused(response).await.map(|_| ())
