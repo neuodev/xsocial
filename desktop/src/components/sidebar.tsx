@@ -26,7 +26,6 @@ import {
 	Clock,
 	Compass,
 	FilePen,
-	Globe,
 	GraduationCap,
 	History,
 	Images,
@@ -90,57 +89,58 @@ export { TAB_LABELS, TABS, type Tab };
 // The screens listed at the sidebar's top, in order, Settings last among them.
 const SCREENS = TABS;
 
-// Each screen's icon but Agent's, which is the agent's own mark (`TabIcon`).
-const TAB_ICONS: Record<Exclude<Tab, "agent">, LucideIcon> = {
-	browser: Globe,
+/** Each screen's icon but Agent's, which is the agent's own mark (`TabIcon`). */
+const ICON_BY_TAB: Record<Exclude<Tab, "agent">, LucideIcon> = {
 	leads: Users,
 	content: SquarePen,
 	work: ListChecks,
 	settings: Settings,
 };
 
-// The window's sidebar, Linear-style, flat on the canvas beside the screen's panel (frame.tsx):
-// the wordmark, the screens with their counts, and at its foot an update waiting to install,
-// and the org this device works in. The modules (Leads, Content, Work) always show their pages
-// under them, hanging from a guide line, each with its icon and count; Settings, while open. The
-// row of the page open is the one highlighted: a module's own when its row's page is open (Leads'
-// list), else the page's. Where the monitor stands, and Run now, are on Leads › Runs.
-//
-//   ✕ Xsocial
-//   ▢ Agent
-//   ▢ Browser                 ← the web (LinkedIn first), browsed in the app
-//   ▢ Leads          12       ← its row opens the leads' list
-//   │ ▢ Activities    3       ← highlighted: open
-//   │ ▢ Schedules     1
-//   │ ▢ Runs
-//   │ ▢ Analytics
-//   ▢ Content
-//   │ ▢ Ideas
-//   │ …
-//   ▢ Work
-//   │ ▢ My issues
-//   │ …
-//   ▢ Settings
-//
-//   (↻ Update to 1.7.0)
-//   (Acme ▾)
-//
-// A screen opens on its first page (Leads on its list, Content on Ideas); a page, the page.
-//
-// Collapsed (the button at its top, or ⌘B: remembered across launches), it is a rail of icons, Linear-
-// style, freeing the room for the screen: 56px wide (its 12px sides around the 32px column of
-// icons), each icon's name in a tooltip beside it, a count asking for the user a blue dot on its
-// icon. A screen's pages stay in the same flat column, on a soft grey block, so they read as its.
-// It narrows and widens in 200ms, its names fading as it goes (none with reduced motion).
-//
-//   [⇥]
-//   [▢]
-//   [▢]           ← Leads
-//   ┌──┐
-//   │▣•│          ← its pages, on the block; Activities open, the dot: activities to review
-//   │▢ │
-//   └──┘
-//   [▢]
+/**
+ * The window's sidebar, Linear-style, flat on the canvas beside the screen's panel (frame.tsx):
+ * the wordmark, the screens with their counts, and at its foot an update waiting to install,
+ * and the org this device works in. The modules (Leads, Content, Work) always show their pages
+ * under them, hanging from a guide line, each with its icon and count; Settings, while open. The
+ * row of the page open is the one highlighted: a module's own when its row's page is open
+ * (Leads' list), else the page's. Where the monitor stands, and Run now, are on Leads › Runs.
+ *
+ *   ✕ Xsocial
+ *   ▢ Agent
+ *   ▢ Leads          12       ← its row opens the leads' list
+ *   │ ▢ Activities    3       ← highlighted: open
+ *   │ ▢ Schedules     1
+ *   │ ▢ Runs
+ *   │ ▢ Analytics
+ *   ▢ Content
+ *   │ ▢ Ideas
+ *   │ …
+ *   ▢ Work
+ *   │ ▢ My issues
+ *   │ …
+ *   ▢ Settings
+ *
+ *   (↻ Update to 1.7.0)
+ *   (Acme ▾)
+ *
+ * A screen opens on its first page (Leads on its list, Content on Ideas); a page, the page.
+ *
+ * Collapsed (the button at its top, or ⌘B: remembered across launches), it is a rail of icons,
+ * Linear-style, freeing the room for the screen: 56px wide (its 12px sides around the 32px
+ * column of icons), each icon's name in a tooltip beside it, a count asking for the user a blue
+ * dot on its icon. A screen's pages stay in the same flat column, on a soft grey block, so they
+ * read as its. It narrows and widens in 200ms, its names fading as it goes (none with reduced
+ * motion).
+ *
+ *   [⇥]
+ *   [▢]
+ *   [▢]           ← Leads
+ *   ┌──┐
+ *   │▣•│          ← its pages, on the block; Activities open, the dot: activities to review
+ *   │▢ │
+ *   └──┘
+ *   [▢]
+ */
 export function Sidebar({
 	screen,
 	pages,
@@ -148,10 +148,15 @@ export function Sidebar({
 	status,
 	account,
 }: {
+	/** The screen picked. */
 	screen: Tab;
+	/** The page open in each screen made of pages. */
 	pages: Pages;
+	/** Opens a screen, on a page or its first. */
 	onGo: (screen: Tab, page: string | null) => void;
+	/** Where the monitor stands, for the rows' counts. */
 	status: Loaded<Status>;
+	/** Who is signed in on this device, for the org at its foot. */
 	account: AccountStanding;
 }) {
 	const [collapsed, setCollapsed] = useRemembered("sidebar-collapsed", z.boolean(), false);
@@ -582,7 +587,7 @@ function TabLink({
 // as on its button; the others lucide's.
 export function TabIcon({ tab }: { tab: Tab }) {
 	if (tab === "agent") return <AgentIcon className="size-3.5" />;
-	const Icon = TAB_ICONS[tab];
+	const Icon = ICON_BY_TAB[tab];
 	return <Icon aria-hidden="true" className="size-3.5 shrink-0" />;
 }
 

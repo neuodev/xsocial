@@ -1,6 +1,6 @@
 /**
- * What the panel reads from the address of the page beside it (the extension's tab, the window's
- * in-app browser), without touching the page.
+ * What the panel reads from the address of the extension's tab beside it, without touching the
+ * page.
  */
 
 /**

@@ -1,6 +1,5 @@
-// The side panel's views, shared by the extension's side panel and the panel beside the desktop
-// window's in-app browser: To review's cards, and where the page's LinkedIn profile or company
-// stands. Each asks the app through the host its app gives it (host.ts).
+// The extension's side panel's views: To review's cards, and where the tab's LinkedIn profile
+// or company stands. Each asks the app through the host the extension gives it (host.ts).
 export { companyUrl, isLinkedIn, nameFromTitle, profileUrl } from "@/address";
 export { CompanyView } from "@/company";
 export {
