@@ -10,7 +10,6 @@
 	},
 	"dependencies": {
 		"@xsocial/common": "workspace:*",
-		"@xsocial/panel": "workspace:*",
 		"@xsocial/ui": "workspace:*",
 		"class-variance-authority": "0.7.1",
 		"idb": "8.0.4",

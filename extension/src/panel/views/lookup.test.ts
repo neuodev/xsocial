@@ -1,7 +1,7 @@
 import { type Lead, LeadIdSchema, safe, UserIdSchema } from "@xsocial/common";
 import { describe, expect, it } from "vitest";
 
-import { settled, shelved } from "@/lookup";
+import { settled, shelved } from "@/panel/views/lookup";
 
 /** Jane Doe, a lead on the list (not archived), added at 1791000000000. */
 const lead: Lead = {

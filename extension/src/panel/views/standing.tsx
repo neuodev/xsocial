@@ -2,8 +2,8 @@ import type { Lead, Seen } from "@xsocial/common";
 import { Avatar, Button, IconButton, Notice, Skeleton } from "@xsocial/ui";
 import { Archive, ArchiveRestore, Trash2 } from "lucide-react";
 
-import { Employers } from "@/employers";
-import { type Lookup, useLookup } from "@/lookup";
+import { Employers } from "@/panel/views/employers";
+import { type Lookup, useLookup } from "@/panel/views/lookup";
 
 /** Writes a day as the card says it: "Oct 11, 2026" in English. */
 const dayFormat = new Intl.DateTimeFormat(undefined, { dateStyle: "medium" });

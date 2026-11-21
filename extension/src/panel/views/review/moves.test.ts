@@ -1,7 +1,7 @@
 import type { ToReview } from "@xsocial/common";
 import { describe, expect, it } from "vitest";
 
-import { moved } from "@/review/moves";
+import { moved } from "@/panel/views/review/moves";
 
 // 12 waiting (3 high, 5 medium, 4 low), 1 snoozed, 4 archived.
 const COUNTS: ToReview = {

@@ -33,11 +33,11 @@ import {
 } from "lucide-react";
 import { type ReactNode, useOptimistic, useState } from "react";
 
-import { usePanelHost } from "@/host";
-import { Compose, CopyButton } from "@/review/compose";
-import type { Acts, Schedule as ScheduleIt, Shelf } from "@/review/load";
-import { type Queue, type Queued, queuedStanding, withQueued } from "@/review/queued";
-import { Responses } from "@/review/responses";
+import { usePanelHost } from "@/panel/views/host";
+import { Compose, CopyButton } from "@/panel/views/review/compose";
+import type { Acts, Schedule as ScheduleIt, Shelf } from "@/panel/views/review/load";
+import { type Queue, type Queued, queuedStanding, withQueued } from "@/panel/views/review/queued";
+import { Responses } from "@/panel/views/review/responses";
 
 const when = new Intl.DateTimeFormat(undefined, { dateStyle: "medium", timeStyle: "short" });
 

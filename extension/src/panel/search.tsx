@@ -1,8 +1,8 @@
-import { Outdated, Unreachable } from "@xsocial/panel";
 import { Avatar, Button, Notice, Skeleton } from "@xsocial/ui";
 import { useState } from "react";
 
 import { addable, tally, usePeople } from "@/panel/people";
+import { Outdated, Unreachable } from "@/panel/views/standing";
 import type { Person } from "@/search";
 
 // The panel beside a page of LinkedIn's people search: everyone on the page, with those who are

@@ -25,8 +25,9 @@ turbo, which rebuilds its dependencies first: each is a `turbo.json` task and a 
 - `extension`: the Chrome extension (MV3), talking MCP to the app by native messaging (`chrome.rs`).
   - Its side panel (React, `@xsocial/ui`, Vite) adds the tab's LinkedIn profile (or Apollo
     person) as a lead, or each as it opens with auto-add on (`src/visit.ts`); lists the activities
-    to review, to act on by hand and mark done (`src/panel/review/`); and opens the agent's chats,
-    sending the page when a message says `@page` (`src/page.ts`, read by `src-tauri/src/page.rs`).
+    to review, to act on by hand and mark done (`src/panel/views/review/`); and opens the agent's
+    chats, sending the page when a message says `@page` (`src/page.ts`, read by
+    `src-tauri/src/page.rs`).
   - Its service worker sees LinkedIn's requests (`chrome.webRequest`: sent and status, no bodies)
     and each page as rendered (`chrome.scripting`, isolated world; `src/network.ts`,
     `src/snapshot.ts`), never in LinkedIn's scripts or with a debugging bar. It records as

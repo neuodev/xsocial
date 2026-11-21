@@ -1,7 +1,7 @@
 import { safe } from "@xsocial/common";
-import type { Blocked } from "@xsocial/panel";
 
 import { connect, type Desktop } from "@/desktop";
+import type { Blocked } from "@/panel/views/host";
 import { updateAdvice } from "@/versions";
 
 export type { Blocked };

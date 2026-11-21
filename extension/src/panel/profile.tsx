@@ -1,12 +1,12 @@
-import { Standing } from "@xsocial/panel";
 import { Notice } from "@xsocial/ui";
 
 import { seenOn } from "@/header";
 import { nameFromTitle, profileUrl } from "@/linkedin";
 import type { Tab } from "@/panel/tab";
+import { Standing } from "@/panel/views/standing";
 
 /**
- * Where the tab's profile stands with the app (@xsocial/panel's `Standing`), or a hint when the
+ * Where the tab's profile stands with the app (views/standing.tsx's `Standing`), or a hint when the
  * tab is not on a profile. Adding it sends what the profile's header shows (header.ts), read at
  * that moment.
  */

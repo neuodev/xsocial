@@ -1,9 +1,10 @@
-import { BESIDE_THE_PANEL, Open, Outdated, Unreachable } from "@xsocial/panel";
 import { Avatar, ago, Notice, Skeleton } from "@xsocial/ui";
 import { Eye } from "lucide-react";
 
 import type { LeadViews, ProfileView } from "@/desktop";
 import { type Seen, tally, useViewed, whenViewed } from "@/panel/viewed";
+import { BESIDE_THE_PANEL, Open } from "@/panel/views/review/card";
+import { Outdated, Unreachable } from "@/panel/views/standing";
 
 // The panel beside LinkedIn's "Who's viewed your profile" page: the leads among the viewers it
 // lists, in its order, each with every view of the user's profile Xsocial has recorded. It

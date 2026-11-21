@@ -1,10 +1,10 @@
 import { safe } from "@xsocial/common";
-import { companyUrl, isLinkedIn, nameFromTitle, profileUrl } from "@xsocial/panel";
+
+import { companyUrl, isLinkedIn, nameFromTitle, profileUrl } from "@/panel/views/address";
 
 // What the extension reads from a tab's URL and title, without touching the page. Whether it is
-// LinkedIn, the profile or company it is on, and the person's name in its title, are read by
-// @xsocial/panel's address.ts, which the side panel's views read them with, re-exported for the
-// extension's modules. Chrome gives the extension no URL for tabs on sites the manifest doesn't
+// LinkedIn, the profile or company it is on, and the person's name in its title, are read by the
+// side panel's views (panel/views/address.ts), re-exported for the extension's other modules. Chrome gives the extension no URL for tabs on sites the manifest doesn't
 // grant, which are not LinkedIn either.
 export { companyUrl, isLinkedIn, nameFromTitle, profileUrl };
 

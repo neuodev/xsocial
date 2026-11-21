@@ -6,11 +6,10 @@
 @import "tailwindcss";
 
 /* Tailwind writes only the classes it finds in the files it scans. An app's own sources are
-   found on their own; this package reaches apps through node_modules, which is skipped, so its
-   components are named here, relative to this file, as are the side panel's (@xsocial/panel),
-   which both apps show and which builds on this one. */
+   found on their own (the extension's side panel views among them, extension/src/panel/views);
+   this package reaches apps through node_modules, which is skipped, so its components are named
+   here, relative to this file. */
 @source "./";
-@source "../../panel/src";
 
 /* DESIGN.md's tokens, as Tailwind utilities: `bg-canvas`, `text-ink`, `border-hairline`,
    `rounded-sm` (6px), `text-heading-lg`, `font-mono`. Use these, never ad-hoc values. */

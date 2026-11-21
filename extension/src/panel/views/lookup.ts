@@ -2,7 +2,7 @@ import { type Lead, type Result, type Seen, safe } from "@xsocial/common";
 import { toast } from "@xsocial/ui";
 import { useCallback, useEffect, useState } from "react";
 
-import { type Blocked, type PanelClient, type PanelHost, usePanelHost } from "@/host";
+import { type Blocked, type PanelClient, type PanelHost, usePanelHost } from "@/panel/views/host";
 
 /**
  * Where the profile stands with the app:
