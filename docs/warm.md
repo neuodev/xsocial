@@ -1,0 +1,230 @@
+# Warm leads: from the first comment to the first message
+
+Today Xsocial has a member engage with a lead forever: collect their posts, propose a comment,
+again and again, with no point at which it says "enough, connect now", nor "enough, let them go".
+This plan gives each lead a **stage** on one cycle, from new to converted, decided by what the
+member did and what the lead did back; says when a lead is **warm**, ready for an invitation to
+connect, and when it has gone **cold**; reads the real connection from the lead's LinkedIn page,
+which is more authentic than what we stored; and steers collection toward the leads still at the
+start of the cycle. Writing and capturing direct messages come later (§10).
+
+## 1. Terms
+
+| Term | What it is |
+| --- | --- |
+| **stage** | Where a lead stands in the cycle (§2), one per lead, for its owner. Not a **tier**. |
+| **tier** | How often the lead posts (`fresh`, `active`, `quiet`, `dormant`; core's `priority.rs`): unchanged, and apart from the stage. A `dormant`-tier lead can be `warm`. |
+| **signal** | Something the lead did toward the owner: a **reply** or a **reaction** to the owner's comment (`responses`, the lead's own, matched by `by_url` as the analytics does), or a **view** of the owner's profile (`profile_views`). |
+| **effort** | What the owner did on the lead's activities: their comments (and reactions) in `engagements`. |
+| **connection** | How the lead stands to one member's LinkedIn account, as a page last showed it: `connected` (1st degree), `invited` (an invitation pending) or `not-connected`. |
+| **mark** | What only the member can say: `messaged` (they sent the first message) or `converted` (the lead became a customer). |
+
+## 2. The stages
+
+```
+new ──► warming ──► warm ──► invited ──► connected ──► messaged ──► converted
+            │         │         │
+            └────►  cold  ◄─────┘          archived = abandoned, at any stage
+```
+
+| Stage | It is | Xsocial recommends |
+| --- | --- | --- |
+| `new` | the owner never engaged with the lead | engage with their next post |
+| `warming` | the owner engaged; the lead is not warm yet | keep engaging |
+| `warm` | the rule of §3 holds | **connect now**, if their page says not connected |
+| `invited` | the owner's invitation is pending | keep engaging lightly; withdraw after 30 days |
+| `connected` | the page says 1st degree with the owner | **send the first message** |
+| `messaged` | marked so by the member | follow up in LinkedIn's messages |
+| `converted` | marked so by the member | nothing: a customer |
+| `cold` | effort spent with no signal, or an invitation unanswered (§3) | stop; it warms again on its own if they answer |
+| `abandoned` | the lead is archived (`archived_at`, as today) | nothing; unarchive to start again |
+
+Precedence, first match wins: archived → `abandoned`; marked converted → `converted`; the
+owner's connection `connected` → `messaged` if marked so, else `connected`; `invited` →
+`invited`, or `cold` past 30 days; else the signals decide `warm`, `warming`, `cold` or `new`.
+"Abandoned" is the archive the app already has, so no second way to drop a lead exists.
+
+## 3. What "warm" means
+
+**Signals matter more than effort.** In the Xhire org's production data (1,648 leads, 288
+engaged, 39 who answered), more comments barely raise the chance of an answer: 24% of the leads
+commented on once answered, 15% at twice, 27% at three times. When a lead answers, they do it fast
+(1.7 to 5 days after the first engagement), and a second answer almost always includes a reply
+(15 of 17 leads with two). So a count of comments alone ("5 comments and they are warm") would
+mostly call warm the people ignoring us; a reply, and coming back, is what says they know us.
+
+Within the last **30 days** (`warm_window_days`: most leads post once or twice a month, so a week
+holds too few chances), a lead is **`warm`** when either:
+
+1. **they replied and came back**: at least 1 reply and 2 signals in all (`warm_signals`), e.g.
+   a reply and a reaction, or a reply and a view of the owner's profile; or
+2. **they noticed sustained effort**: at least 1 signal and 3 comments by the owner
+   (`warm_comments`), e.g. 3 comments and one reaction back.
+
+A lead is **`cold`** when the owner commented 5 times or more (`cold_comments`) and no signal
+came in the last 45 days (`cold_silence_days`), or when an invitation stayed pending 30 days
+(`invite_days`). A new signal moves a cold lead back to `warming` or `warm`, with no one acting.
+
+Warm lasts while its signals are inside the window: one with no new signal for 30 days and no
+invitation sent drops back to `warming`, so "connect now" never points at an old warmth.
+
+Against today's data, all time (no window), the rule makes 25 leads warm (20 by rule 1, 5 by
+rule 2), 255 warming, 3 cold and 1,345 new: about 1 in 11 engaged leads, which is the shortlist a
+member can act on. With the window, none is warm today, because no engagement was recorded after
+2026-10-27, while the in-app browser was in use; the count fills again as the extension records.
+
+**Every number above is an org setting**, so each org tunes its own cycle: an admin sets them in
+Settings → Leads → Stages, and the defaults are the ones above (core's `StageRule::DEFAULT`):
+
+| Setting | Default | Means |
+| --- | --- | --- |
+| `warm_window_days` | 30 | how far back signals and comments count |
+| `warm_signals` | 2 | signals, with at least one reply, that make a lead warm (rule 1) |
+| `warm_comments` | 3 | the owner's comments that, with one signal, make it warm (rule 2) |
+| `cold_comments` | 5 | comments with no signal after which a lead can go cold |
+| `cold_silence_days` | 45 | days with no signal, after those comments, before it is cold |
+| `invite_days` | 30 | days an invitation may stay pending before the lead is cold |
+
+The rule is one pure function in core (`packages/core/src/stages.rs`), `stage(&LeadFacts,
+&StageRule, now) -> Staged { stage, reason }`, unit-tested with each case above in real values;
+`check_stage_rule` keeps each number sensible (a window of 1 to 365 days, 1 to 20 signals or
+comments). `reason` says why, for the screens: `{ replies: 1, reactions: 1, views: 0, comments:
+2, since }` → "Replied once and reacted once in 30 days". Changing a setting recomputes every
+lead's stage at once (§6), and the screen previews it before saving (§8).
+
+## 4. Whose stage, whose connection
+
+A lead's stage is its **owner's** (`leads.owner_id`): their effort, the lead's signals toward
+them, their connection. Every member's connection is still kept and shown ("Connected to Galal"),
+so an owner sees a colleague is already a 1st-degree contact before inviting.
+
+The connection is read for **the LinkedIn account the extension is operating with**, which is not
+always the signed-in member's. docs/visits.md (§2, "Whose account"), shipped first, already
+teaches the extension which account is signed in and matches it to the member's
+`member_settings.linkedin_url` (asking "Is this you?" once); this plan reuses both. A reading made
+under an account that is not the session member's records nothing, and the panel says so
+("You're signed in to LinkedIn as Mo Kamal, not you: connections aren't recorded").
+
+## 5. Reading the connection from the page (extension)
+
+The page is the truth: when the profile says `not-connected` and we stored `connected`, the page
+wins, and the stage follows. `extension/src/header.ts` already reads the profile's top card; it
+learns to read, in the same `main section`:
+
+- the **degree** beside the name (`· 1st`, `· 2nd`, `· 3rd+`): 1st → `connected`;
+- the **actions**: `Pending` (withdraw an invitation) → `invited`; `Connect`, shown or in `More`,
+  or a 2nd/3rd degree with neither → `not-connected`;
+- nothing it can tell (a page still loading, a layout it does not know) → **no reading**: an
+  unknown never overwrites a known one. The member's own profile is skipped.
+
+LinkedIn's labels change with its language (our users read it in English and Arabic), so the
+parser prefers structure (the degree badge, the actions' links and `aria-*` roles) to words, and
+is tested in vitest on saved pages (`extension/src/fixtures/`: 1st, 2nd with Connect, 2nd with
+Follow first, pending, 3rd+, one's own; English and Arabic). The profile page joins the pages the
+service worker re-reads on change (`background.ts`'s followed pages), so clicking Connect is read
+as `invited` within seconds; the invitation's request (`network.ts`) can confirm it later (§10).
+
+Each reading goes to the app through a new MCP tool, `record_connections` (`[{ leadUrl, account,
+state, seenAt }]`, many at once), only for profiles that are leads; a reading equal to the stored
+one only moves its `seen_at`. Opening a profile to check it is a visit (docs/visits.md), so the
+panel never opens one by itself to read it.
+
+## 6. Data (API)
+
+- **`connections`**: `org_id`, `lead_id`, `member_id`, `state`, `seen_at`, `source` (`page`,
+  `manual`, `claude`), `updated_at`; one row per lead and member, the newest `seen_at` winning.
+- **`marks`**: `org_id`, `lead_id`, `mark` (`messaged`, `converted`), `member_id` (who said so),
+  `created_at`; one row per lead and mark, removed to take it back.
+- **`stages`**: `org_id`, `lead_id` (one row per lead), `stage`, `reason` (JSON), `since` (when it
+  entered this stage), `computed_at`. And **`stage_changes`**: `org_id`, `lead_id`, `from`, `to`,
+  `at`, the history the funnel is drawn from (§8).
+- **`org_settings`** gains the six numbers of §3 and the three cadences of §7, each a column with
+  its default (the table has no `CHECK`s left since 0064, so they are added in place).
+- `Stage`, `ConnectionState` and `Mark` are `text_enum!`s in core. Every table STRICT, no `CHECK`; `leads` itself is not touched (its `CHECK`s stay until
+  a change needs it rebuilt).
+
+**When a stage is computed**: the stage is stored, so lists filter and sort by it in SQL, and its
+changes are kept. The API recomputes a lead's (`stages::refresh(org, &[lead])`, one query for its
+facts, then core's `stage`) after every write that can move it: an engagement or response
+recorded, a profile view, a connection, a mark, archiving or unarchiving, a new owner; and every
+lead's after an admin changes the rule's settings (in batches, on the Org object). What time
+alone moves (a window running out, an invitation turning 30 days old) is caught by a daily sweep
+in the Org object's alarm (`src/object.rs`), which also fills every lead's first stage after the
+release. Each change that moves a stage writes a `stage_changes` row and says "changed" (`stages`).
+
+## 7. Collection: the start of the cycle first
+
+The budget (Xhire's: $1 a run for 1,627 leads) never reaches everyone, so it should go where an
+engagement still moves a lead: before the connection. Two pure rules join core's `stages.rs`, read
+by the desktop's `priority::order` (`desktop/src-tauri/src/priority.rs`), with `stage` added to
+`LeadToCheck` (`api/src/models/runs.rs`) and `Candidate`:
+
+- **Cadence**, how often a stage is checked at most: `new`, `warming`, `warm`, `invited` every run;
+  `connected` and `messaged` every 3 days (the conversation moves to messages); `converted` every
+  7; `cold` every 14; `abandoned` never (archived leads are already left out). A lead not due is
+  left out of the run before it is ordered. The three numbers are org settings beside the rule's
+  (`connected_every_days`, `converted_every_days`, `cold_every_days`), read with the candidates.
+- **Band**, ahead of today's keys: `fresh` tier first as now (a new lead's first look), then the
+  pre-connection stages (`warm`, `warming`, `new`, `invited`) together, then `connected` and
+  `messaged`, then `converted`, then `cold`; inside a band, today's order (tier, last checked,
+  importance, tags) is unchanged. `get_coverage` gains the counts by stage.
+
+The proposals writer is unchanged, except its brief (`brief.rs`) learns the stage, so a comment to
+a `warm` lead can be more personal, and one to an `invited` lead never pitches the invitation.
+
+## 8. Screens (DESIGN.md)
+
+- **The side panel, a lead's page** (`@xsocial/panel`'s `Standing`): the stage as a `Pill`, its
+  reason on one line, and the one recommendation of §2 ("Warm: replied twice this month. Connect
+  with them"); the connection per member; "I sent the first message" and "Converted" as
+  `IconButton`s, optimistic. Xsocial never clicks Connect or sends a message: the member does.
+- **The panel's header** gains a "To connect" chip beside "To review", its count the member's warm
+  leads not connected, opening their list; each row opens the profile (a visit).
+- **The review card** shows the lead's stage pill; a warm lead's card adds "Connect" as a link to
+  their profile.
+- **The window**: Leads gains a Stage column and filter (`warm` first in its menu); the lead's
+  profile shows the stage, its reason, the connections and the history; Analytics' funnel becomes
+  the stages' `Flow` (its Sankey, AGENTS.md → Design), drawn from `stage_changes`.
+- **Settings → Leads → Stages**: the nine numbers of §3 and §7 as fields, each with its default
+  and one line on what it means, for everyone to read and an admin to change. Before saving, a
+  preview counts the leads each stage would hold ("25 warm → 41 warm, 255 → 239 warming"), so an
+  admin sees what a change does; saving is optimistic, and the stages recompute behind a `Spinner`.
+
+## 9. Routes, tools and stages of the work
+
+- Routes: `PUT …/leads/<id>/connections` (many readings), `PUT/DELETE …/leads/<id>/marks/<mark>`,
+  `GET …/leads?stages=warm,warming` (the list's filter), the lead's answers carrying `stage`,
+  `reason`, `since` and `connections`; `POST …/stages/refresh` (an admin's, for a full recompute);
+  `PUT …/settings` (`OrgChange` gains `stageRule`, an admin's) and `POST …/stages/preview` (a
+  rule's counts by stage, changing nothing).
+- MCP tools, beside their window commands: `list_leads` and `count_leads` take `stages`;
+  `get_lead_profile` carries the stage, reason, connections and history; `record_connections`
+  (the extension's, and Claude's when the user says "I connected with Sara"); `set_lead_mark` and
+  `clear_lead_mark`; `get_stage_rule`, `preview_stage_rule` and `set_stage_rule` (an admin's,
+  only when the user asks). Every tool's description says Claude recommends and never connects or
+  sends.
+
+Each stage builds and passes alone; one PR each, merged by rebase.
+
+1. **Core**: `stages.rs` (enums, the rule and its settings, cadence, band) with its unit tests in
+   real values, each setting's edges included.
+2. **API**: the migration, models, routes, the settings, preview and recompute, the refresh on
+   each write and the daily sweep; tests (`tests/stages.rs`: each precedence case, the window's
+   edges, the page overruling the store, a changed setting moving stages).
+3. **Desktop**: remote, `AppState`, commands and tools; collection's cadence and band (tested in
+   `priority.rs`); Leads, profile, Analytics and Settings → Leads → Stages.
+4. **Extension**: the parser and its fixtures (the account comes from docs/visits.md), `record_connections`, the panel's
+   stage, recommendation, marks and "To connect"; bump the extension's and app's versions.
+5. **By hand**: a lead you reply-and-react with turns warm; open its profile to see Connect, click
+   it and see `invited`; accept from another account and see `connected`; remove the connection on
+   LinkedIn, reopen the profile and see it fall back; with another LinkedIn account signed in, see
+   nothing recorded.
+
+## 10. Later, and open questions
+
+- **Later**: capture LinkedIn messages (the extension, on the messaging pages) to set `messaged`
+  and add a `replied` signal on its own; the agent writes the first message (a brief task); read
+  the invitation's request (`network.ts`) and accepted invitations.
+- **Open**: should another member's 1st-degree connection count for the owner's stage? (Today: no,
+  shown only.) Is a profile view a signal as strong as a reaction, or should signals get weights
+  (a setting each) once a month of data shows how warm leads accept invitations?
