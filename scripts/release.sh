@@ -8,9 +8,17 @@
 # The API goes out after every installer built, and before any is published: an app that updates
 # finds the API it expects already there.
 #
-#   ./scripts/release.sh            a new release, or the one that stopped part-way, asked which
-#   ./scripts/release.sh --resume   goes on with the release that stopped, without asking
-#   ./scripts/release.sh --fresh    starts over, whatever a release before did
+#   ./scripts/release.sh              a new release, or the one that stopped part-way, asked which
+#   ./scripts/release.sh --resume     goes on with the release that stopped, without asking
+#   ./scripts/release.sh --fresh      starts over, whatever a release before did
+#   ./scripts/release.sh --parallel   builds the platforms at once, sharing half the Mac's cores
+#   ./scripts/release.sh --sequential builds them one after another, each with every core (the
+#                                     default)
+#
+# `--parallel` or `--sequential` goes with `--resume` or `--fresh`: `--resume --parallel`. Either
+# way, only the builds run at once: what goes over the network (the API's migration and deploy,
+# the GitHub release, each file put on R2) goes one at a time, each whole before the next, so a
+# slow or flaky connection carries one upload at a time.
 #
 # Safe to run again, doing no work twice. The release is small steps, each one piece of work (a
 # platform's build, one object put on R2), noted in
@@ -104,12 +112,18 @@ fail() {
 
 # How it was asked to start: "fresh", "resume", or "" to ask (or resume, with no one to ask).
 asked=""
-case "${1:-}" in
-	--fresh) asked=fresh ;;
-	--resume) asked=resume ;;
-	"") ;;
-	*) fail "usage: scripts/release.sh [--resume | --fresh]" ;;
-esac
+# How the platforms build: "sequential", one after another, each with every core; or "parallel",
+# at once, sharing half of them (`build`, below).
+builds=sequential
+for flag in "$@"; do
+	case "$flag" in
+		--fresh) asked=fresh ;;
+		--resume) asked=resume ;;
+		--parallel) builds=parallel ;;
+		--sequential) builds=sequential ;;
+		*) fail "usage: scripts/release.sh [--resume | --fresh] [--parallel | --sequential]" ;;
+	esac
+done
 
 # The record: the commit the release started from (`commit`), and each step it finished, one a
 # line, in the order done (`done`): "tested the API", "built macos",
@@ -383,11 +397,20 @@ prepare() {
 	pnpm desktop build
 }
 
-# The builds still to make, one after another, so they never compete for the Mac's cores, memory
-# and disk. One that fails does not stop the others: each that succeeded is noted, then the
-# failed are named, "builds failed: windows linux", so running the release again builds only
-# those. Each `build_<platform>` is one command, so `if` reads that command's status.
+# The builds still to make, as asked (`--sequential`, the default, or `--parallel`). One that fails
+# does not stop the others: each that succeeded is noted, then the failed are named, "builds
+# failed: windows linux", so running the release again builds only those. Each
+# `build_<platform>` is one command, so `if` (or `wait`) reads that command's status.
 build() {
+	if [ "$builds" = parallel ] && [ "${#building[@]}" -gt 1 ]; then
+		build_in_parallel
+	else
+		build_in_turn
+	fi
+}
+
+# One after another, so they never compete for the Mac's cores, memory and disk: each has them all.
+build_in_turn() {
 	local failed=() platform
 	for platform in "${building[@]}"; do
 		echo "==> Building $platform $version"
@@ -395,6 +418,55 @@ build() {
 			finished "built $platform"
 		else
 			failed+=("$platform")
+		fi
+	done
+	[ "${#failed[@]}" -eq 0 ] ||
+		fail "builds failed: ${failed[*]}; see their lines above, then run the release again to build only those"
+}
+
+# The cores each build may use when they build at once: half the Mac's, shared among them, at
+# least one each. 18 cores, 3 builds → 18 / 2 / 3 = 3 each; 18 cores, 2 builds → 4 each; 2 cores,
+# 3 builds → 1 each.
+cores_each() {
+	local half=$(($(sysctl -n hw.ncpu) / 2))
+	local each=$((half / ${#building[@]}))
+	[ "$each" -ge 1 ] || each=1
+	echo "$each"
+}
+
+# prefixed <platform>: writes each line it reads with the platform before it, so the builds'
+# interleaved output still says whose each line is: "[windows] Compiling tauri v2.9.1".
+prefixed() {
+	local line
+	while IFS= read -r line; do
+		printf '[%s] %s\n' "$1" "$line"
+	done
+}
+
+# All at once, each in the background with its share of half the cores (`cores_each`), as Cargo's
+# `CARGO_BUILD_JOBS` (passed into the Linux container too: scripts/linux/build.sh), its output
+# prefixed with its platform. Each build's status is its own: `pipefail` makes a pipeline fail
+# when its build does, not only when `prefixed` does. Only this shell notes what finished, once
+# each build has, so two builds never write the record at once.
+build_in_parallel() {
+	local cores pids=() failed=() platform index
+	cores=$(cores_each)
+	echo "==> Building ${building[*]} $version at once, $cores cores each (half of this Mac's $(sysctl -n hw.ncpu))"
+	for platform in "${building[@]}"; do
+		(
+			export CARGO_BUILD_JOBS="$cores"
+			"build_$platform" 2>&1 | prefixed "$platform"
+		) &
+		pids+=("$!")
+	done
+	for index in "${!building[@]}"; do
+		platform="${building[$index]}"
+		if wait "${pids[$index]}"; then
+			finished "built $platform"
+			echo "==> Built $platform"
+		else
+			failed+=("$platform")
+			echo "==> Building $platform failed; see its [$platform] lines above"
 		fi
 	done
 	[ "${#failed[@]}" -eq 0 ] ||

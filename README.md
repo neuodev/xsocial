@@ -42,7 +42,9 @@ The app's version is written once, as the `version` in `desktop/package.json`
 
 1. Bump that `version`, e.g. to `1.2.0`, and the same `version` in `desktop/src-tauri/Cargo.toml`
    (`cargo test` fails while they differ), in a PR, and merge it.
-2. On a Mac, `git switch main && git pull`, then run `./scripts/release.sh`.
+2. On a Mac, `git switch main && git pull`, then run `./scripts/release.sh`. It builds macOS,
+   Windows and Linux one after another, each with every core; `--parallel` builds them at once,
+   sharing half the Mac's cores.
 
 Stopped part-way (a build failed, the network dropped), run it again: it goes on from where it
 was, skipping what it finished (it asks; `--resume` or `--fresh` decide without asking).

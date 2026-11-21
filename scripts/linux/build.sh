@@ -20,7 +20,9 @@
 #   crate's source is the same on every platform), so the build needs no crates.io index;
 # - a Docker volume it keeps between builds and releases, the Linux build folder
 #   (`xsocial-linux-target`), so a build compiles only what changed since the last;
-# - the updater's signing key, from TAURI_SIGNING_PRIVATE_KEY, when set.
+# - the updater's signing key, from TAURI_SIGNING_PRIVATE_KEY, when set;
+# - how many jobs Cargo runs at once, CARGO_BUILD_JOBS, when set: release.sh's `--parallel` sets
+#   it, sharing half the Mac's cores among the builds; unset, Cargo uses every core it sees.
 #
 # The source goes in as a copy, never mounted: building writes into it (Tauri's generated
 # schemas, src-tauri/gen), which would leave Linux's in the Mac's tree. On Apple Silicon the
@@ -113,6 +115,7 @@ source_files | COPYFILE_DISABLE=1 tar --no-mac-metadata --no-xattrs --null -T - 
 	docker run --rm --interactive --platform linux/amd64 \
 		--env TAURI_SIGNING_PRIVATE_KEY \
 		--env TAURI_SIGNING_PRIVATE_KEY_PASSWORD \
+		--env CARGO_BUILD_JOBS \
 		--env CONFIG="$merged" \
 		--env PREBUILT='{"build":{"beforeBuildCommand":""}}' \
 		--env CARGO_NET_OFFLINE=true \
