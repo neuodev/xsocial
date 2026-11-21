@@ -65,10 +65,6 @@ export const ChatIdSchema = ID.brand("ChatId");
 export const PubloraKeyIdSchema = ID.brand("PubloraKeyId");
 /** A social account one of the org's Publora keys reaches, once per org. */
 export const PubloraAccountIdSchema = ID.brand("PubloraAccountId");
-/** One of the org's advocates, an account chosen to engage on its posts. */
-export const AdvocateIdSchema = ID.brand("AdvocateId");
-/** One part of a publication's boost: an advocate's like, repost or comment on one post. */
-export const BoostPartIdSchema = ID.brand("BoostPartId");
 
 export type UserId = z.infer<typeof UserIdSchema>;
 export type OrgId = z.infer<typeof OrgIdSchema>;
@@ -95,5 +91,3 @@ export type RepositoryId = z.infer<typeof RepositoryIdSchema>;
 export type ChatId = z.infer<typeof ChatIdSchema>;
 export type PubloraKeyId = z.infer<typeof PubloraKeyIdSchema>;
 export type PubloraAccountId = z.infer<typeof PubloraAccountIdSchema>;
-export type AdvocateId = z.infer<typeof AdvocateIdSchema>;
-export type BoostPartId = z.infer<typeof BoostPartIdSchema>;
