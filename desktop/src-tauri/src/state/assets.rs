@@ -6,8 +6,9 @@
 //!
 //! A file comes from disk (picked or dropped: read here, natively), from the window as bytes
 //! (pasted), or from a web address (fetched here). Each goes to the API as it is, up to 1 GB
-//! (one fetched, 100 MB), in parts past 100 MB, and comes back the same way: shown in the window through `xsocial://`, or saved into the
-//! user's Downloads folder ([`AppState::download_asset`]).
+//! (one fetched, 100 MB), in parts past 100 MB, and comes back the same way: shown in the
+//! window through `xsocial://`, or saved into the user's Downloads folder
+//! ([`AppState::download_asset`]).
 
 use std::path::{Path, PathBuf};
 use std::time::Duration;

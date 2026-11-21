@@ -109,7 +109,7 @@ export function Refs() {
 	/**
 	 * Each file dropped or pasted saved in turn, a pending row until the app has it; each saved
 	 * opens in the peek as it comes, the last staying open, for the user to write what it is.
-	 * One refused (over 100 MB) only goes, its toast saying why.
+	 * One refused (over 1 GB) only goes, its toast saying why.
 	 */
 	const saveFiles = useCallback(async (files: File[]) => {
 		const uploads = files.map((file) => ({ id: crypto.randomUUID(), file }));
