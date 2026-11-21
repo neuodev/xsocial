@@ -3,32 +3,32 @@ import { FileText, Film, Image } from "lucide-react";
 import { api, type Medium, type Publication } from "@/api";
 import { AskAgent, postReference } from "@/components/content/ask";
 import { CHANNEL_TOPICS } from "@/components/content/channels";
-import { BoostSection } from "@/components/content/drafts/boost";
-import { loadedChannels } from "@/components/content/drafts/channels";
 import { titleOf } from "@/components/content/drafts/draft";
 import { SentProperties } from "@/components/content/drafts/properties";
 import { BarActions } from "@/components/frame";
 import { useCommand } from "@/hooks/command";
 import { useDetail } from "@/hooks/frame";
 
-// A post that went out (or is going out, or failed), on its page: what it said, read-only, as
-// Publora takes no change to it, with its properties beside it, how it did on each channel
-// first (properties.tsx, `SentProperties`), and under it its advocates' boost (boost.tsx). It
-// opens from Published, or from any list showing a post that has gone out since; its first line
-// names it in the bar, "Published" going back.
-//
-//   ┌──────────────────────────────────────────────────┬───────────────────────────┐
-//   │   Hiring is a team sport.                         │ Status    ● Published     │
-//   │                                                  │ Went out  2 days ago      │
-//   │   And most teams play it alone…                  │ Results                   │
-//   │                                                  │ (JM) Jane Mock LinkedIn ↗ │
-//   │   ▣ team.png                                     │   1,240 impressions · …   │
-//   └──────────────────────────────────────────────────┴───────────────────────────┘
+/**
+ * A post that went out (or is going out, or failed), on its page: what it said, read-only, as
+ * Publora takes no change to it, with its properties beside it, how it did on each channel
+ * first (properties.tsx, `SentProperties`). It opens from Published, or from any list showing a
+ * post that has gone out since; its first line names it in the bar, "Published" going back.
+ *
+ *   ┌──────────────────────────────────────────────────┬───────────────────────────┐
+ *   │   Hiring is a team sport.                         │ Status    ● Published     │
+ *   │                                                  │ Went out  2 days ago      │
+ *   │   And most teams play it alone…                  │ Results                   │
+ *   │                                                  │ (JM) Jane Mock LinkedIn ↗ │
+ *   │   ▣ team.png                                     │   1,240 impressions · …   │
+ *   └──────────────────────────────────────────────────┴───────────────────────────┘
+ *
+ * As tall as the panel at the least, as the writer's page is, so the properties' line runs to its
+ * foot however short the post.
+ */
 export function Sent({ publication, onBack }: { publication: Publication; onBack: () => void }) {
 	const [channels] = useCommand(api.channels, "", { topics: CHANNEL_TOPICS });
 	useDetail(titleOf(publication.content), onBack);
-	// As tall as the panel at the least, as the writer's page is, so the properties' line runs
-	// to its foot however short the post.
 	return (
 		<div className="flex min-h-full flex-col">
 			<BarActions>
@@ -45,7 +45,6 @@ export function Sent({ publication, onBack }: { publication: Publication; onBack
 							{publication.content}
 						</p>
 						<Media media={publication.media} />
-						<BoostSection publication={publication.id} channels={loadedChannels(channels)} />
 					</div>
 				</article>
 				<SentProperties publication={publication} channels={channels} />
@@ -54,9 +53,11 @@ export function Sent({ publication, onBack }: { publication: Publication; onBack
 	);
 }
 
-// The files it went out with, each by its kind's icon and its name; nothing for none.
-//
-//   ▣ team.png    ▶ launch.mp4    ▤ deck.pdf
+/**
+ * The files it went out with, each by its kind's icon and its name; nothing for none.
+ *
+ *   ▣ team.png    ▶ launch.mp4    ▤ deck.pdf
+ */
 function Media({ media }: { media: Medium[] }) {
 	if (media.length === 0) return null;
 	return (
@@ -68,6 +69,7 @@ function Media({ media }: { media: Medium[] }) {
 	);
 }
 
+/** One file it went out with, as a chip: its kind's icon and its name. */
 function MediumChip({ medium }: { medium: Medium }) {
 	return (
 		<li className="flex h-7 items-center gap-1.5 rounded-sm border border-hairline px-2 text-body-sm text-body">
@@ -77,14 +79,14 @@ function MediumChip({ medium }: { medium: Medium }) {
 	);
 }
 
-// An image's, a video's, or any other file's icon.
+/** An image's, a video's, or any other file's icon. */
 function KindIcon({ kind }: { kind: Medium["kind"] }) {
 	if (kind === "image") return <Image aria-hidden="true" className="size-3.5 text-mute" />;
 	if (kind === "video") return <Film aria-hidden="true" className="size-3.5 text-mute" />;
 	return <FileText aria-hidden="true" className="size-3.5 text-mute" />;
 }
 
-// A file's name, or "A file" for one Publora kept none of (put in on its app).
+/** A file's name, or "A file" for one Publora kept none of (put in on its app). */
 function nameOf(medium: Medium): string {
 	if (medium.name === null) return "A file";
 	return medium.name;

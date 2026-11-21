@@ -28,8 +28,6 @@ import { Unavailable } from "@/components/common/unavailable";
 import { Viewers } from "@/components/common/viewers";
 import { AskAgent, postReference } from "@/components/content/ask";
 import { byPlatform, CHANNEL_TOPICS, PLATFORM_NAMES } from "@/components/content/channels";
-import { BoostSection } from "@/components/content/drafts/boost";
-import { loadedChannels } from "@/components/content/drafts/channels";
 import { type Checking, useChecking } from "@/components/content/drafts/checking";
 import { askedOf, EMPTY_SEED, type Seed, titleOf } from "@/components/content/drafts/draft";
 import {
@@ -136,7 +134,10 @@ function Opened({ publication, onBack }: { publication: Publication; onBack: () 
 // Where a post stands while Publora takes changes to it.
 const EDITABLE: PublicationStatus[] = ["draft", "scheduled"];
 
-// The draft being written, from what is saved (`start`; null for a new one) or its seed.
+/**
+ * The draft being written, from what is saved (`start`; null for a new one) or its seed: its text
+ * (or its previews) in the main column, its properties beside it, its actions in the bar.
+ */
 function Writer({
 	start,
 	seed,
@@ -146,14 +147,20 @@ function Writer({
 	seed: Seed;
 	onBack: () => void;
 }) {
-	// Written live with its other editors once saved (live.ts): the room, once known, notes the
-	// draft's saves as its own, fills from what is written here, and picks its channels.
-	const noting = useRef<Live | null>(null);
-	const draft = useDraft({ start, seed, onSaving: (change) => noteSaving(noting.current, change) });
+	/**
+	 * The draft's room, written live with its other editors once saved (live.ts): once known, it
+	 * notes the draft's saves as its own, fills from what is written here, and picks its channels.
+	 */
+	const notingRoom = useRef<Live | null>(null);
+	const draft = useDraft({
+		start,
+		seed,
+		onSaving: (change) => noteSaving(notingRoom.current, change),
+	});
 	const writtenNow = useLatest(draft.written);
 	const live = useLive(start, () => writtenNow.current);
 	useEffect(() => {
-		noting.current = live;
+		notingRoom.current = live;
 	});
 	useFollowed(draft, live);
 	const pick = usePick(draft, live);
@@ -161,16 +168,15 @@ function Writer({
 	const [channels] = useCommand(api.channels, "", { topics: CHANNEL_TOPICS });
 	const [tags] = useCommand(api.contentTags, "", { topics: ["content-tags"] });
 	const [mode, setMode] = useState<Mode>("write");
-	const { saved, written, waiting } = draft;
-	const checking = useChecking(askedOf({ saved, written, waiting }), mediaOf(saved));
-	const shown = useShown(draft);
-	useDetail(titleOf(written.content), onBack);
+	const checking = useChecking(askedOf(draft), mediaOf(draft.saved));
+	const shownFiles = useShown(draft);
+	useDetail(titleOf(draft.written.content), onBack);
 
-	// What each preview shows, its platform's limit put in for each.
+	/** What each preview shows, its platform's limit put in for each. */
 	const previewed: Previewed = {
-		content: written.content,
-		firstComment: written.firstComment,
-		files: shown,
+		content: draft.written.content,
+		firstComment: draft.written.firstComment,
+		files: shownFiles,
 		takes: null,
 	};
 
@@ -196,8 +202,8 @@ function Writer({
 				</span>
 				<AskAgent
 					hint="Revise it, shorten it, add a hook: it changes the draft here as you watch."
-					draft={askOf(saved)}
-					about={aboutOf(saved)}
+					draft={askOf(draft.saved)}
+					about={aboutOf(draft.saved)}
 				/>
 				<Delete draft={draft} onBack={onBack} />
 				<SendActions draft={draft} uploading={uploading.going} onBack={onBack} />
@@ -207,17 +213,16 @@ function Writer({
 				title="Drop to add to the draft"
 				note="Files are kept in your library too"
 			>
-				<div className="flex flex-1" {...quoteSource(draftSourceOf(saved))}>
+				<div className="flex flex-1" {...quoteSource(draftSourceOf(draft.saved))}>
 					<div className="min-w-0 flex-1 px-10 py-12">
 						<Body
 							mode={mode}
 							draft={draft}
 							checking={checking}
-							channels={previewableOf(channels, written.channels)}
+							channels={previewableOf(channels, draft.written.channels)}
 							previewed={previewed}
 							live={live}
 						/>
-						<ScheduledBoost saved={saved} channels={channels} />
 					</div>
 					<Properties
 						draft={draft}
@@ -335,23 +340,6 @@ function Body({
 				shared={sharedOf(live, "content")}
 			/>
 			<Limits picked={draft.written.channels.length} checking={checking} />
-		</div>
-	);
-}
-
-// Under a scheduled post's text, its advocates' boost, planned for when it goes out (boost.tsx);
-// nothing for a draft, which has none yet.
-function ScheduledBoost({
-	saved,
-	channels,
-}: {
-	saved: Publication | null;
-	channels: Loaded<Channel[]>;
-}) {
-	if (saved === null || saved.status !== "scheduled") return null;
-	return (
-		<div className="mx-auto mt-12 w-full max-w-2xl">
-			<BoostSection publication={saved.id} channels={loadedChannels(channels)} />
 		</div>
 	);
 }

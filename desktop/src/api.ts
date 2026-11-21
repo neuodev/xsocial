@@ -3,12 +3,8 @@ import {
 	ActivityCardSchema,
 	type ActivityId,
 	ActivitySchema,
-	type AdvocateId,
-	AdvocateIdSchema,
 	type AssetId,
 	AssetIdSchema,
-	type BoostPartId,
-	BoostPartIdSchema,
 	BriefSchema,
 	type ByHand,
 	CardPageSchema,
@@ -22,7 +18,6 @@ import {
 	CompanySchema,
 	type ContentTagId,
 	ContentTagSchema,
-	ENGAGEMENT_PARTS,
 	type Engage,
 	EngagementSchema,
 	FindingSchema,
@@ -67,7 +62,6 @@ import {
 	PubloraAccountIdSchema,
 	type PubloraKeyId,
 	PubloraKeyIdSchema,
-	REACTIONS,
 	type ReferableKind,
 	ReferencePageSchema,
 	type RefId,
@@ -79,7 +73,6 @@ import {
 	type RunId,
 	RunIdSchema,
 	type Said,
-	SCHEDULE_STATUSES,
 	type ScheduleId,
 	SchedulePageSchema,
 	type ScheduleStatus,
@@ -721,104 +714,6 @@ const PubloraAccountSchema = z.strictObject({
 });
 
 export type PubloraAccount = z.infer<typeof PubloraAccountSchema>;
-
-/**
- * One of the org's advocates (`Advocate` in src-tauri/src/models/advocates.rs): an account of
- * the org's people, chosen to engage on its posts, with what they commit to.
- */
-export const AdvocateSchema = z.strictObject({
-	id: AdvocateIdSchema,
-	/** The account they engage as. */
-	accountId: PubloraAccountIdSchema,
-	/** What they commit to on each of the org's posts; one at least. */
-	reacts: z.boolean(),
-	comments: z.boolean(),
-	reposts: z.boolean(),
-	/** Who they are and how they write, for their comments; null when nobody said. */
-	about: z.string().nullable(),
-	/** When they were paused (on leave); null while active. */
-	pausedAt: z.number().nullable(),
-	createdBy: UserIdSchema,
-	updatedBy: UserIdSchema,
-	createdAt: z.number(),
-	updatedAt: z.number(),
-});
-
-export type Advocate = z.infer<typeof AdvocateSchema>;
-
-/** A boost part's fields beside what it sends (`BoostPart` in src-tauri/src/models/boosts.rs). */
-const boostPartFields = {
-	id: BoostPartIdSchema,
-	/** The advocate whose account sends it. */
-	advocateId: AdvocateIdSchema,
-	/** The publication and the channel whose post it engages on: "linkedin-jane". */
-	publicationId: z.string(),
-	channel: z.string(),
-	/** When it goes; for one sent, when it was due. */
-	dueAt: z.number(),
-	status: z.enum(SCHEDULE_STATUSES),
-	/** The account it went out as, once sent. */
-	account: z.string().nullable(),
-	/** Why it failed; null unless it did. */
-	error: z.string().nullable(),
-	createdAt: z.number(),
-	updatedAt: z.number(),
-};
-
-/**
- * One part of a publication's boost: an advocate's like, repost or comment on one of its posts,
- * what it sends beside its other fields, tagged by its part.
- */
-export const BoostPartSchema = z.discriminatedUnion("part", [
-	z.strictObject({ ...boostPartFields, part: z.literal("reaction"), reaction: z.enum(REACTIONS) }),
-	z.strictObject({ ...boostPartFields, part: z.literal("repost") }),
-	z.strictObject({ ...boostPartFields, part: z.literal("comment"), text: z.string() }),
-]);
-
-export type BoostPart = z.infer<typeof BoostPartSchema>;
-
-/** An advocate's part a publication leaves out (`Skip` in src-tauri/src/models/boosts.rs). */
-export const BoostSkipSchema = z.strictObject({
-	advocateId: AdvocateIdSchema,
-	part: z.enum(ENGAGEMENT_PARTS),
-});
-
-export type BoostSkip = z.infer<typeof BoostSkipSchema>;
-
-/**
- * What is chosen of a publication's boost, whole: boosted or not, and the advocates' parts it
- * leaves out (`BoostChoice` in src-tauri/src/models/boosts.rs).
- */
-export const BoostChoiceSchema = z.strictObject({
-	boosted: z.boolean(),
-	skips: z.array(BoostSkipSchema),
-});
-
-export type BoostChoice = z.infer<typeof BoostChoiceSchema>;
-
-/**
- * A publication's boost (`Boost` in src-tauri/src/models/boosts.rs): its choice, and its parts
- * planned on each LinkedIn post, finished ones too; none before it is scheduled.
- */
-export const BoostSchema = z.strictObject({
-	...BoostChoiceSchema.shape,
-	parts: z.array(BoostPartSchema),
-});
-
-export type Boost = z.infer<typeof BoostSchema>;
-
-/** What an advocate commits to, each a part of their engagement on the org's posts. */
-export const ADVOCATE_PARTS = ["reacts", "comments", "reposts"] as const;
-export type AdvocatePart = (typeof ADVOCATE_PARTS)[number];
-
-/**
- * A change to an advocate (`AdvocateChange` in src-tauri/src/models/advocates.rs), each part left
- * out kept; `about: null` forgets it.
- */
-export type AdvocateChange = Partial<Record<AdvocatePart, boolean>> & {
-	about?: string | null;
-	paused?: boolean;
-};
 
 const RefPageSchema = z.strictObject({
 	refs: z.array(RefSchema),
@@ -2380,26 +2275,6 @@ export const api = {
 	/** Makes `owner` whose the account is, or nobody's for null; the account. */
 	setPubloraAccountOwner: (owning: { id: PubloraAccountId; owner: Owner | null }) =>
 		call(PubloraAccountSchema, "set_publora_account_owner", owning),
-	/** The org's advocates, by their account's name. */
-	advocates: () => call(z.array(AdvocateSchema), "advocates"),
-	/** Makes each of the org's LinkedIn accounts an advocate, every part on; their advocates. */
-	addAdvocates: (accountIds: PubloraAccountId[]) =>
-		call(z.array(AdvocateSchema), "add_advocates", { accountIds }),
-	/** Changes what an advocate commits to, who they are, or pauses them; the advocate. */
-	updateAdvocate: (update: { id: AdvocateId; change: AdvocateChange }) =>
-		call(AdvocateSchema, "update_advocate", update),
-	/** Removes an advocate; false when the org had none such. */
-	removeAdvocate: (id: AdvocateId) => call(z.boolean(), "remove_advocate", { id }),
-	/** A publication's boost: its choice, and its advocates' parts on each LinkedIn post. */
-	publicationBoost: (publication: string) =>
-		call(BoostSchema, "publication_boost", { publication }),
-	/** Chooses a publication's boost, whole; its boost then, planned or cancelled by it. */
-	setPublicationBoost: ({ publication, choice }: { publication: string; choice: BoostChoice }) =>
-		call(BoostSchema, "set_publication_boost", { publication, choice }),
-	/** Takes a waiting boost part off its post, left out from then on; the boost then. */
-	cancelBoostPart: (id: BoostPartId) => call(BoostSchema, "cancel_boost_part", { id }),
-	/** Tries a failed boost part again, due now; the publication's boost then. */
-	retryBoostPart: (id: BoostPartId) => call(BoostSchema, "retry_boost_part", { id }),
 	// A page of ideas in a board's order, for `usePages`.
 	ideas: async (filter: IdeaFilter, from: string | null) => {
 		const page = await call(IdeaPageSchema, "ideas", { filter, from });

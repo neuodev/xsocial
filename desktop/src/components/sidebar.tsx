@@ -37,7 +37,6 @@ import {
 	ListOrdered,
 	ListTodo,
 	type LucideIcon,
-	Megaphone,
 	PanelLeftClose,
 	PanelLeftOpen,
 	PenLine,
@@ -291,13 +290,17 @@ function RowLabel({ label }: { label: string }) {
 	);
 }
 
-// A page's icon: a lucide icon, or a brand's mark drawn as one (`GithubIcon`), each hidden from
-// screen readers itself, its row's name saying what it is.
+/**
+ * A page's icon: a lucide icon, or a brand's mark drawn as one (`GithubIcon`), each hidden from
+ * screen readers itself, its row's name saying what it is.
+ */
 type PageGlyph = ComponentType<{ className?: string }>;
 
-// The icon of each page, beside its name under its screen, and of each view, beside its name in
-// the spotlight; a module's own page (Leads' list) has its module's.
-const PAGE_ICONS: Record<
+/**
+ * The icon of each page, beside its name under its screen, and of each view, beside its name in
+ * the spotlight; a module's own page (Leads' list) has its module's.
+ */
+const ICON_BY_PAGE: Record<
 	Exclude<LeadsPage, "leads"> | ActivityView | ScheduleView | ContentPage | WorkPage | SettingsPage,
 	PageGlyph
 > = {
@@ -327,7 +330,6 @@ const PAGE_ICONS: Record<
 	projects: Box,
 	account: UserRound,
 	org: Building2,
-	advocates: Megaphone,
 	collection: Radar,
 	publishing: Send,
 	publora: KeyRound,
@@ -456,12 +458,16 @@ export function PageIcon({ page }: { page: string }) {
 	return <Icon className="size-3.5 shrink-0" />;
 }
 
-// The icon of the page `page`; none for a page the sidebar has no icon for.
-//   "refs" → Bookmark; "drafts" (no such page) → none
+/**
+ * The icon of the page `page`; none for a page the sidebar has no icon for.
+ *
+ *   "refs" → Bookmark; "leads" (a module's own page) → none
+ */
 function pageIconOf(page: string): PageGlyph | null {
-	const found = Object.entries(PAGE_ICONS).find(([name]) => name === page);
-	if (found === undefined) return null;
-	return found[1];
+	const iconEntry = Object.entries(ICON_BY_PAGE).find(([name]) => name === page);
+	if (iconEntry === undefined) return null;
+	const [, icon] = iconEntry;
+	return icon;
 }
 
 // The number a page shows: on Activities, the activities waiting for the user's review; on
