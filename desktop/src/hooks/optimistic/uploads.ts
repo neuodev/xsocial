@@ -232,7 +232,7 @@ function entryOf(
 	};
 }
 
-/** Waiting, or failed at once when over 100 MB. */
+/** Waiting, or failed at once when over 1 GB. */
 function firstStage(bytes: number): Stage {
 	if (bytes > MAX_UPLOAD_BYTES) return { kind: "failed", failure: { reason: "too-large" } };
 	return { kind: "waiting" };

@@ -13,8 +13,8 @@ import type { UploadFailure } from "@/api";
 
 const MB = 1024 * 1024;
 
-/** The library's limit, as packages/core's `MAX_BYTES`. */
-export const MAX_UPLOAD_BYTES = 100 * MB;
+/** The library's limit, 1 GB, as packages/core's `MAX_BYTES`; past 100 MB, the app sends it in parts. */
+export const MAX_UPLOAD_BYTES = 1024 * MB;
 
 /** How many files upload at once. */
 const PARALLEL_UPLOADS = 2;
@@ -72,7 +72,7 @@ export function failureWords(row: UploadRow, failure: RowFailure): FailureWords 
 		case "too-large":
 			return {
 				short: "Too large",
-				why: `It's ${Math.round(row.bytes / MB)} MB; the limit is 100 MB. Trim or compress it, then add it again.`,
+				why: `It's ${Math.round(row.bytes / MB)} MB; the limit is 1 GB. Trim or compress it, then add it again.`,
 				retry: false,
 			};
 		case "unreadable":
