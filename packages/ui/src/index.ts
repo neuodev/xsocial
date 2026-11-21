@@ -77,7 +77,7 @@ export {
 } from "@/highlight";
 export { type ImportanceCounts, ImportanceTabs, type ShelfTab } from "@/importance";
 export { initials } from "@/initials";
-export { CHEVRON, INPUT, INPUT_WITH_END_MARK, SEARCH, SELECT, TEXTAREA } from "@/input";
+export { CHEVRON, INPUT, SEARCH, SELECT, TEXTAREA } from "@/input";
 export { Json } from "@/json";
 export { IMPORTANCE_NAMES, type Importance, ImportanceBars, Labels } from "@/labels";
 export { useLatest } from "@/latest";
@@ -116,7 +116,6 @@ export { Pill } from "@/pill";
 export { VideoPlayer } from "@/player";
 export { Popover } from "@/popover";
 export { countsLine, PostCard, type ShownPost } from "@/post";
-export { type Presence, usePresence } from "@/presence";
 export { ProgressBar, type Share } from "@/progress";
 export { type Choice, Property, type PropertyLook, PropertySet } from "@/property";
 export { REACTION_LOOKS, ReactionPicker } from "@/reaction";

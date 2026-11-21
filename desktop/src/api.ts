@@ -83,7 +83,6 @@ import {
 	type ScheduleId,
 	SchedulePageSchema,
 	type ScheduleStatus,
-	type Seen,
 	type SessionId,
 	SessionIdSchema,
 	type Strategy,
@@ -2270,28 +2269,6 @@ const ManySchema = z.strictObject({
 	skipped: z.array(z.strictObject({ id: z.string(), reason: z.string() })),
 });
 
-/**
- * What the Browser screen's bar and panel show (src-tauri/src/browser/handle.rs, `Navigation`):
- * the page's address and title (each null before the first page has one), whether there is a
- * page to go back and forward to, and whether one is loading. Answered by `showBrowser`, and
- * told as it changes (`browser-changed`).
- */
-export const BrowserNavigationSchema = z.strictObject({
-	address: z.string().nullable(),
-	title: z.string().nullable(),
-	back: z.boolean(),
-	forward: z.boolean(),
-	loading: z.boolean(),
-});
-
-export type BrowserNavigation = z.infer<typeof BrowserNavigationSchema>;
-
-/**
- * Where the browser shows on the window: the Browser screen's panel, in CSS pixels from the
- * window's top left corner (src-tauri/src/browser/view.rs, `PanelArea`).
- */
-export type PanelArea = { x: number; y: number; width: number; height: number };
-
 // Calls a command and parses its answer. A command that fails rejects with its message. An
 // answer that does not fit its schema means the window and the native side are out of step (an
 // update reached one before the other): that rejects with a sentence the user can act on, and the
@@ -2365,13 +2342,6 @@ export const api = {
 	countLeads: (query: { search: string; owner: string | null }) =>
 		call(LeadCountsSchema, "count_leads", { query }),
 	addLeads: (text: string) => call(AddedSchema, "add_leads", { text }),
-	/** The lead of a profile, on the list or archived; null for neither (the Browser screen's panel). */
-	findLead: (profile: string) => call(LeadSchema.nullable(), "find_lead", { profile }),
-	/**
-	 * Adds profiles with what their pages showed; refused when every one is on the blocklist (the
-	 * Browser screen's panel adds the one open).
-	 */
-	addSeenLeads: (people: Seen[]) => call(AddedSchema, "add_seen_leads", { people }),
 	removeLead: (id: LeadId) => call(z.boolean(), "remove_lead", { id }),
 	// How many of the leads were removed (deleted), on the list or archived.
 	removeLeads: (ids: LeadId[]) => call(z.int(), "remove_leads", { ids }),
@@ -2497,8 +2467,6 @@ export const api = {
 		return { items: page.companies, next: page.next, total: page.total };
 	},
 	company: (id: CompanyId) => call(CompanySchema, "company", { id }),
-	/** The company followed at a page (any of its pages); null for none (the Browser screen's panel). */
-	findCompany: (page: string) => call(CompanySchema.nullable(), "find_company", { page }),
 	/** Followed at once; looked up on HarvestAPI behind it (its `lookedUpAt` null meanwhile). */
 	followCompany: (company: NewCompany) => call(FollowedSchema, "follow_company", { company }),
 	/** Asks HarvestAPI again, waiting for its answer (billed to the org's Apify account). */
@@ -2903,28 +2871,6 @@ export const api = {
 	openLinkedin: (url: string) => call(z.null(), "open_linkedin", { url }),
 	// Any web page (http or https), for links in the agent's answers.
 	openLink: (url: string) => call(z.null(), "open_link", { url }),
-	/**
-	 * Shows the in-app browser over `area`, the Browser screen's panel, in the window's CSS pixels
-	 * (src-tauri/src/browser/), building it the first time; answers what its bar shows. Called
-	 * again each time the panel resizes.
-	 */
-	showBrowser: (area: PanelArea) => call(BrowserNavigationSchema, "show_browser", { area }),
-	/** Hides the browser, as the Browser screen leaves or an overlay opens over it. */
-	hideBrowser: () => call(z.null(), "hide_browser"),
-	/** The browser bar's back button. */
-	goBackInBrowser: () => call(z.null(), "go_back_in_browser"),
-	/** The browser bar's forward button. */
-	goForwardInBrowser: () => call(z.null(), "go_forward_in_browser"),
-	/** The browser bar's reload button. */
-	reloadBrowserPage: () => call(z.null(), "reload_browser_page"),
-	/**
-	 * Opens `typed` in the browser, as the address field's Enter: a web address as it is, a host
-	 * over https, words searched (src-tauri/src/browser/address.rs); refused for blank text or
-	 * another scheme's address.
-	 */
-	navigateBrowser: (typed: string) => call(z.null(), "navigate_browser", { typed }),
-	/** The page the browser shows, opened in the system's browser. */
-	openBrowserPageInSystemBrowser: () => call(z.null(), "open_browser_page_in_system_browser"),
 	// A page of the proposals in `status`, oldest first, from the proposal `from` on: the previous
 	// page's `next`, or null for the first page (hooks/pages.ts).
 	proposals: (status: ProposalStatus, from: string | null) =>
@@ -2948,8 +2894,6 @@ export const api = {
 	// null keeps them all.
 	review: (importance: Importance | null, from: string | null) =>
 		call(CardPageSchema, "review", { importance, from }),
-	/** How many activities wait for review, in all and at each level (the Browser screen's panel). */
-	countToReview: () => call(ToReviewSchema, "count_to_review"),
 	// Schedules the engagement the user chose for an activity, paced in the queue, or sent at once
 	// with `now`.
 	scheduleEngagement: (request: { activityId: ActivityId; engage: Engage; now: boolean }) =>

@@ -41,9 +41,9 @@ import { Responses } from "@/review/responses";
 
 const when = new Intl.DateTimeFormat(undefined, { dateStyle: "medium", timeStyle: "short" });
 
-// The words of the button that opens an activity's post (`Open`): beside the panel, the
-// extension's tab or the window's in-app browser.
+/** The words of the button that opens an activity's post (`Open`), in the tab beside the panel. */
 export const TO_POST = "Go to the post";
+/** The hint of a button opening an address in the extension's tab, beside the panel. */
 export const BESIDE_THE_PANEL = "Opens it beside the panel.";
 
 /** What a card takes. */

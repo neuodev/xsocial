@@ -15,9 +15,8 @@ import type {
 import { createContext, useContext } from "react";
 
 /**
- * What the panel asks the app, each answer the very JSON the window and MCP give alike: the
- * extension asks it over MCP (extension/src/desktop.ts), the window through its own commands
- * (desktop/src/components/browser/panel.ts).
+ * What the panel asks the app, over MCP (extension/src/desktop.ts), each answer the very JSON
+ * the window gets from the same actions.
  */
 export type PanelClient = {
 	/** The lead of a profile, on the list or archived (its `archivedAt` set); null for neither. */
@@ -85,16 +84,15 @@ export type PanelClient = {
 export type Blocked = { state: "failed"; error: string } | { state: "outdated"; advice: string };
 
 /**
- * What hosts the panel gives it, the one thing that differs between the extension's side panel
- * and the panel beside the desktop window's browser:
+ * What the extension gives the panel (extension/src/panel/host.ts):
  *
- * | part        | extension                                  | window                                  |
- * | ----------- | ------------------------------------------ | --------------------------------------- |
- * | `client`    | MCP over native messaging, reconnecting    | the window's commands                   |
- * | `blocked`   | the app unreachable, or another version    | never: the window is the app            |
- * | `open`      | the address in the tab beside the panel    | the address in the in-app browser       |
- * | `onChanged` | every 30 s, and each engagement it records | the app's `monitor-changed`             |
- * | `onLeadAdded` | the service worker's auto-add            | the app's `monitor-changed`             |
+ * | part          | the extension's                             |
+ * | ------------- | ------------------------------------------- |
+ * | `client`      | MCP over native messaging, reconnecting     |
+ * | `blocked`     | the app unreachable, or another version     |
+ * | `open`        | the address in the tab beside the panel     |
+ * | `onChanged`   | every 30 s, and each engagement it records  |
+ * | `onLeadAdded` | the service worker's auto-add               |
  */
 export type PanelHost = {
 	/** The app's client, asked anew on each call (the extension's reconnects after the app quit). */

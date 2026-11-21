@@ -4,7 +4,7 @@
 	// checking watcher here read them as its own `@/…`, typed them `any`, and stayed on those
 	// errors. `pnpm panel typecheck` and `build` check it in full.
 	"compilerOptions": {
-		// Run by the desktop window's webview and Chrome, both evergreen.
+		// Run by Chrome, evergreen.
 		"target": "es2022",
 		"lib": ["es2022", "dom", "dom.iterable"],
 		"module": "es2022",
