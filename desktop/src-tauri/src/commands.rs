@@ -15,7 +15,6 @@ pub mod advocates;
 pub mod annotations;
 pub mod assets;
 pub mod boosts;
-pub mod browser;
 pub mod companies;
 pub mod content;
 pub mod github;
@@ -51,7 +50,7 @@ use crate::models::activities::{
 use crate::models::chats::Chat;
 use crate::models::engagements::{ByHand, Engagement, Source as EngagementSource};
 use crate::models::keys::{AddedKey, KeyChange, PubloraKey};
-use crate::models::leads::{Lead, Seen};
+use crate::models::leads::Lead;
 use crate::models::links::Link;
 use crate::models::messages::{AttachmentRef, Message};
 use crate::models::notes::Note;
@@ -72,7 +71,7 @@ use crate::state::references::ReferencePage;
 use crate::state::{
     ActivityCard, Added, Analytics, AppState, BackupView, CardPage, ChatChanges, ChatView,
     CheckPage, Engage, Error, MessageImage, ProposalCard, ProposalPage, RunDetails, RunPage,
-    SchedulePage, Status, ToReview, Usage, Writing,
+    SchedulePage, Status, Usage, Writing,
 };
 use crate::transcript::Transcript;
 use crate::updates::Update;
@@ -340,30 +339,6 @@ pub async fn count_leads(
 #[tauri::command]
 pub async fn add_leads(state: State<'_, Arc<AppState>>, text: String) -> Result<Added> {
     state.add_leads(&text).await
-}
-
-/// The lead of a profile (in any form), on the list or archived; null for neither: the Browser
-/// screen's panel, beside the profile open (MCP's `find_lead`).
-#[tauri::command]
-pub async fn find_lead(state: State<'_, Arc<AppState>>, profile: String) -> Result<Option<Lead>> {
-    state.find_lead(&profile).await
-}
-
-/// Adds profiles with what their pages showed, the Browser screen's panel the one open (MCP's
-/// `add_leads` with `details`); refused, saying so, when every one is on the blocklist.
-#[tauri::command]
-pub async fn add_seen_leads(state: State<'_, Arc<AppState>>, people: Vec<Seen>) -> Result<Added> {
-    // The profiles, one a line, as `add_leads` reads its text: "https://…/in/jane\nhttps://…".
-    let profiles = people
-        .iter()
-        .map(|person| person.profile.as_str())
-        .collect::<Vec<_>>()
-        .join("\n");
-    let added = state.add_seen_leads(&profiles, people).await?;
-    match added.refusal() {
-        Some(refusal) => Err(Error(refusal)),
-        None => Ok(added),
-    }
 }
 
 #[tauri::command]
@@ -701,13 +676,6 @@ pub async fn delete_engagement(state: State<'_, Arc<AppState>>, id: String) -> R
 
 /// How many activities a page of To review holds: each card is tall, so a few screens.
 const REVIEW_PAGE: u32 = 20;
-
-/// How many activities wait for review, in all and at each level, and how many are snoozed and
-/// archived: the Browser screen's panel's To review chip and tabs (MCP's `count_to_review`).
-#[tauri::command]
-pub async fn count_to_review(state: State<'_, Arc<AppState>>) -> Result<ToReview> {
-    state.to_review().await
-}
 
 /// A page of the lead activities waiting for the user's review, the most important first, each
 /// with its proposal, schedules and engagements, from the activity `from` on (the previous page's
