@@ -103,14 +103,16 @@ quick-xml = "0.42.0"
 # `\\?\` when the plain path means the same; std has no way to. Already in the build: Tauri's.
 dunce = "1.0.5"
 
-# The removed in-app browser's cookies on macOS, cleared once at launch: they live in a WebKit
-# data store outside the app's data folder, which only Apple's APIs remove (WKWebsiteDataStore).
-# The crates Tauri itself calls them with, already in the lock, with the few features used. To go
-# once a release has shipped the cleanup.
+# The removed in-app browser's cookies on macOS, cleared once at launch (src/cleanup/webkit.rs):
+# they live in a WebKit data store outside the app's data folder, which only Apple's APIs remove
+# (WKWebsiteDataStore), each calling back once done (a block, block2). The crates Tauri itself
+# calls them with, already in the lock, with the few features used. To go once a release has
+# shipped the cleanup.
 [target.'cfg(target_os = "macos")'.dependencies]
+block2 = "0.6.2"
 objc2 = "0.6.5"
-objc2-foundation = { version = "0.3.2", default-features = false, features = ["std", "NSBundle", "NSString", "NSUUID"] }
-objc2-web-kit = { version = "0.3.2", default-features = false, features = ["std", "WKWebViewConfiguration", "WKWebsiteDataStore"] }
+objc2-foundation = { version = "0.3.2", default-features = false, features = ["std", "NSError", "NSString", "NSUUID"] }
+objc2-web-kit = { version = "0.3.2", default-features = false, features = ["std", "block2", "WKWebsiteDataStore"] }
 
 # Its release profile (the smallest, fastest binary) is in the workspace's Cargo.toml at the
 # root, where cargo reads profiles from.
