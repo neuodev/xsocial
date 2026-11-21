@@ -15,7 +15,7 @@ docs/publora.md's `publishes` (§2, §4).
 | **post** | A post group's post on one account, once Publora made it (LinkedIn's `urn:li:share:…`). |
 
 A publication on the org's page (key "Acme") and the CEO's profile (key "Omar") has two post
-groups, sent together; its boost, metrics and status read each.
+groups, sent together; its metrics and status read each.
 
 ## 2. Who sees which accounts
 
@@ -70,14 +70,12 @@ groups, sent together; its boost, metrics and status read each.
   accounts copied: Xsocial's from then on.
 - **Metrics and insights** read each group through its key (`linkedin-post-statistics` per post),
   merged by account; insights compute over ours as before.
-- **Boosts** (docs/advocacy.md): a part's post is found through the group holding its channel,
-  by that group's key; nothing else changes (its `publication_id` is ours).
 
 ## 6. Moving across
 
 1. Each `publication_sources` row becomes a `publications` row, **its id kept** (the Publora
    group id), with one `publication_groups` row on today's publishing key; its refs, tags,
-   assets, boost, schedules and live room keep pointing at the same id.
+   assets and live room keep pointing at the same id.
 2. Its text, first comment, accounts and time are read from that group the first time it is
    opened (a draft's included), then kept ours; Publora-only groups are adopted at the next sync.
 3. `publora_keys.publishes` goes (the table rebuilt without it and its index); the legacy
@@ -118,12 +116,10 @@ publishing key still publishes, and "Publishes" still shows in Settings → Publ
 3. **Sending per key:** schedule, publish, reschedule, edit, unschedule, delete through each key's
    group; status from groups; media uploaded at sending; the mock per key.
 4. **Reading per key:** opening (groups' `get-post`, the first-open fill), metrics, insights, the
-   webhook on every key, adoption of Publora-made groups; boosts' post lookup by group.
+   webhook on every key, adoption of Publora-made groups.
 5. **No publishing key:** `publishes` dropped, the senders' order, `/channels` as the member's
    own accounts, the legacy routes on the oldest key.
 6. **The desktop:** the composer's own accounts, a publication's groups, Settings → Publora.
-
-Then docs/advocacy.md's stage 7 continues (the Schedules screen, `boost-by-default`).
 
 ## 10. Open questions
 

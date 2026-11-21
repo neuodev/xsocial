@@ -409,9 +409,10 @@ impl Leads<'_> {
             .collect())
     }
 
-    /// Gives `owner` at `now` `org`'s leads on the list whose id is one of `ids` or whose profile
-    /// is one of `urls`; how many changed hands (one already theirs does not). In one batch, so a
-    /// lead's engagements and proposals follow it at once (docs/advocacy.md, stage 3):
+    /// Gives `assignment.owner` at `now` `org`'s leads on the list whose id is one of
+    /// `assignment.ids` or whose profile is one of `assignment.urls`; how many changed hands (one
+    /// already theirs does not). In one batch, so a lead's engagements and proposals follow it at
+    /// once:
     ///
     /// 1. what the previous owner had waiting or failed on its activities is cancelled, never to
     ///    go out as them (one being sent finishes; the new owner's own stay);
@@ -421,17 +422,15 @@ impl Leads<'_> {
     pub async fn assign_leads_to_member(
         &self,
         org: &str,
-        ids: &[String],
-        urls: &[String],
-        owner: &str,
+        assignment: &Assignment<'_>,
         now: i64,
     ) -> worker::Result<usize> {
-        let (ids_json, urls_json) = (json(ids)?, json(urls)?);
+        let (ids_json, urls_json) = (json(assignment.ids)?, json(assignment.urls)?);
         let bound = [
             D1Type::Text(org),
             D1Type::Text(&ids_json),
             D1Type::Text(&urls_json),
-            D1Type::Text(owner),
+            D1Type::Text(assignment.owner),
             ms(now),
         ];
         // The leads changing hands, as each statement before the last reads them: named, on the
@@ -545,6 +544,17 @@ pub struct Named<'a> {
     pub ids: &'a [String],
     pub urls: &'a [String],
     pub owner: Option<&'a str>,
+}
+
+/// Leads given to a member: named by id or by canonical profile, and the member they go to.
+#[derive(Debug, Clone, Copy)]
+pub struct Assignment<'a> {
+    /// The leads' ids.
+    pub ids: &'a [String],
+    /// The leads' canonical profiles: "https://www.linkedin.com/in/jane-doe".
+    pub urls: &'a [String],
+    /// The member they go to.
+    pub owner: &'a str,
 }
 
 /// What a change does to the leads it names, each only to one not removed.
