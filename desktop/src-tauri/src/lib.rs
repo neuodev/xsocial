@@ -18,6 +18,7 @@ mod changes;
 mod channel;
 mod chrome;
 mod claude;
+mod cleanup;
 mod cloud;
 mod commands;
 mod companies;
@@ -582,6 +583,9 @@ fn setup(app: &mut App) -> Result<(), Box<dyn std::error::Error>> {
         "arch": std::env::consts::ARCH,
     });
     logs::record(logs::Level::Info, "started", &started, context);
+    // What the removed in-app browser left in this copy's data folder, its LinkedIn cookies
+    // among them, removed once (src/cleanup.rs); here, on the main thread WebKit needs.
+    cleanup::remove_browser_leftovers(&dir);
     let db = Arc::new(Database::open(dir.join("xsocial.db"))?);
 
     // Tells the window what changed, by topic, so only the screens showing it fetch again:

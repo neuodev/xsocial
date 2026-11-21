@@ -6502,6 +6502,7 @@ name = "xsocial"
 version = "2.10.0"
 dependencies = [
  "base64 0.23.1",
+ "block2",
  "chrono",
  "dunce",
  "futures-util",
