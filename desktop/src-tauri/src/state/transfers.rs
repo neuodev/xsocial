@@ -21,7 +21,7 @@ use xsocial_core::assets::{Asset, MAX_BYTES, Purpose, Source, mime_of};
 use super::assets::Pasted;
 use super::{AppState, Topic};
 use crate::cloud::{OnSent, Refused};
-use crate::remote::assets::NewAsset;
+use crate::remote::assets::{FileBytes, NewAsset, NotUploaded};
 
 /// The most often progress is reported: ten times a second.
 const REPORT_EVERY: Duration = Duration::from_millis(100);
@@ -56,7 +56,7 @@ pub enum Uploaded {
 #[derive(Debug, Clone, PartialEq, Eq, Serialize)]
 #[serde(tag = "reason", rename_all = "kebab-case")]
 pub enum UploadFailure {
-    /// Over 100 MB; never sent.
+    /// Over 1 GB; never sent.
     TooLarge,
     /// Moved, deleted, or not readable.
     Unreadable,
@@ -225,20 +225,18 @@ impl AppState {
         if size > MAX_BYTES {
             return Uploaded::failed(UploadFailure::TooLarge);
         }
-        let Ok(bytes) = tokio::fs::read(&path).await else {
-            return Uploaded::failed(UploadFailure::Unreadable);
-        };
         let name = path
             .file_name()
             .map(|name| name.to_string_lossy().into_owned())
             .unwrap_or_default();
+        // Read as it is sent, a part at a time past 100 MB, never whole into memory.
         let asset = NewAsset {
             mime: mime_of(&name).to_string(),
             name,
             purpose: upload.purpose,
             source: Source::Upload,
             source_url: None,
-            bytes,
+            bytes: FileBytes::Disk { path, size },
         };
         let token = upload.id.clone();
         let uploaded = self.upload_asset(asset, upload, tracking).await;
@@ -261,7 +259,7 @@ impl AppState {
             purpose: upload.purpose,
             source: Source::Upload,
             source_url: None,
-            bytes: pasted.bytes,
+            bytes: FileBytes::Held(pasted.bytes),
         };
         self.upload_asset(asset, upload, tracking).await
     }
@@ -289,7 +287,8 @@ impl AppState {
             Ok(remote) => remote,
             Err(error) => return Uploaded::failed(UploadFailure::Refused { message: error.0 }),
         };
-        let on_sent = progress_of(&upload, asset.bytes.len() as u64);
+        // Told of the whole file, a part after another past 100 MB, so the bar fills once.
+        let on_sent = progress_of(&upload, asset.bytes.size());
         // A stop drops the request, closing its connection.
         tokio::select! {
             added = remote.upload_asset(asset, on_sent) => match added {
@@ -297,7 +296,10 @@ impl AppState {
                     (self.notify)(&[Topic::Assets]);
                     Uploaded::Added { asset: Box::new(asset) }
                 }
-                Err(refused) => Uploaded::failed(UploadFailure::from(&refused)),
+                Err(NotUploaded::Refused(refused)) => {
+                    Uploaded::failed(UploadFailure::from(&refused))
+                }
+                Err(NotUploaded::Unreadable(_)) => Uploaded::failed(UploadFailure::Unreadable),
             },
             _ = &mut tracking.stopped => Uploaded::failed(UploadFailure::Cancelled),
         }

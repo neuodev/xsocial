@@ -4,14 +4,26 @@
 //! what the app asks with is here ([`AssetFilter`], [`NewAsset`]), the shapes the window's
 //! commands and the MCP tools take too.
 
+use std::io::SeekFrom;
+use std::path::PathBuf;
+use std::sync::{Arc, Mutex, PoisonError};
+
+use reqwest::Method;
 use schemars::JsonSchema;
 use serde::{Deserialize, Serialize};
 use serde_json::to_value;
-use xsocial_core::assets::{Asset, AssetChange, AssetPage, FileLink, Kind, Purpose, Source};
+use tokio::io::{AsyncReadExt, AsyncSeekExt};
+use xsocial_core::assets::{
+    Asset, AssetChange, AssetPage, FileLink, Kind, MAX_REQUEST_BYTES, NewUpload, PART_BYTES,
+    Purpose, SentPart, Source, StartedUpload, UploadEnd, parts_of,
+};
 
 use crate::cloud::{Fetched, FileUpload, OnSent, Refused, segment};
 use crate::remote::{Remote, query};
 use crate::state::Error;
+
+/// The type a part of a file is sent as: bytes alone, the file's own type given when it began.
+const PART_MIME: &str = "application/octet-stream";
 
 /// Which assets a page keeps: those that hold every one given.
 #[derive(Debug, Clone, Default, PartialEq, Serialize, Deserialize, JsonSchema)]
@@ -37,7 +49,8 @@ pub struct AssetFilter {
     pub search: Option<String>,
 }
 
-/// A file to add to the library: its name, its type, what it is for, where it came from.
+/// A file to add to the library: its name, its type, what it is for, where it came from. One over
+/// 100 MB goes in parts, as an upload: a file fetched from the web stays under it (state/assets.rs).
 #[derive(Debug, Clone, PartialEq)]
 pub struct NewAsset {
     /// "team.png".
@@ -48,7 +61,68 @@ pub struct NewAsset {
     pub source: Source,
     /// The address it was fetched from, for a `url` source.
     pub source_url: Option<String>,
-    pub bytes: Vec<u8>,
+    pub bytes: FileBytes,
+}
+
+/// Where the bytes of a file to add are.
+#[derive(Debug, Clone, PartialEq)]
+pub enum FileBytes {
+    /// Held already: dropped or pasted in the window, or fetched from the web.
+    Held(Vec<u8>),
+    /// On disk (picked), read a part at a time as it is sent, so a 1 GB video never sits whole
+    /// in memory. Its size as the disk said when it was picked.
+    Disk { path: PathBuf, size: u64 },
+}
+
+impl FileBytes {
+    /// How many bytes the file has.
+    pub fn size(&self) -> u64 {
+        match self {
+            Self::Held(bytes) => bytes.len() as u64,
+            Self::Disk { size, .. } => *size,
+        }
+    }
+
+    /// Up to `length` bytes from byte `start` on: a part. Part 3 of a 144 MB file, from 100 MB,
+    /// asking 50 → the last 44 MB.
+    async fn part(&self, start: u64, length: u64) -> std::io::Result<Vec<u8>> {
+        match self {
+            Self::Held(bytes) => {
+                let end = (start + length).min(bytes.len() as u64);
+                let part = bytes.get(start as usize..end as usize).unwrap_or_default();
+                Ok(part.to_vec())
+            }
+            Self::Disk { path, .. } => {
+                let mut file = tokio::fs::File::open(path).await?;
+                file.seek(SeekFrom::Start(start)).await?;
+                let mut part = Vec::new();
+                file.take(length).read_to_end(&mut part).await?;
+                Ok(part)
+            }
+        }
+    }
+
+    /// The whole file, for one sent in one request.
+    async fn whole(self) -> std::io::Result<Vec<u8>> {
+        match self {
+            Self::Held(bytes) => Ok(bytes),
+            Self::Disk { path, .. } => tokio::fs::read(path).await,
+        }
+    }
+}
+
+/// Why a file wasn't added: the API refused it (or couldn't be reached), or its bytes couldn't
+/// be read from disk (moved, deleted), saying why.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub enum NotUploaded {
+    Refused(Refused),
+    Unreadable(String),
+}
+
+impl From<Refused> for NotUploaded {
+    fn from(refused: Refused) -> Self {
+        Self::Refused(refused)
+    }
 }
 
 /// A link to an asset's file needing no session, which a video player streams and anyone holding
@@ -105,17 +179,126 @@ impl Remote {
 
     /// Adds `asset` to the org's library, its bytes sent as they are; the asset.
     pub async fn add_asset(&self, asset: NewAsset) -> Result<Asset, Error> {
-        let added = self.send_asset(asset, None).await;
-        self.account.checked(added)
+        let name = asset.name.clone();
+        match self.send_asset(asset, None).await {
+            Ok(added) => Ok(added),
+            Err(NotUploaded::Refused(refused)) => self.account.checked(Err(refused)),
+            Err(NotUploaded::Unreadable(why)) => Err(Error(format!("{name} can't be read: {why}"))),
+        }
     }
 
     /// [`Remote::add_asset`] reporting progress, keeping the API's refusal for the window to word.
-    pub async fn upload_asset(&self, asset: NewAsset, on_sent: OnSent) -> Result<Asset, Refused> {
-        let added = self.send_asset(asset, Some(on_sent)).await;
-        self.checked(added)
+    pub async fn upload_asset(
+        &self,
+        asset: NewAsset,
+        on_sent: OnSent,
+    ) -> Result<Asset, NotUploaded> {
+        let sent = self.send_asset(asset, Some(on_sent)).await;
+        // The session ended: forgotten, as every call does (`Remote::checked`).
+        if let Err(NotUploaded::Refused(Refused::SignedOut(_))) = &sent {
+            self.account.forget_session();
+        }
+        sent
     }
 
-    async fn send_asset(&self, asset: NewAsset, on_sent: Option<OnSent>) -> Result<Asset, Refused> {
+    /// Sends `asset` in one request up to 100 MB, else in parts, `on_sent` told the bytes sent
+    /// of the whole file as they go.
+    async fn send_asset(
+        &self,
+        asset: NewAsset,
+        on_sent: Option<OnSent>,
+    ) -> Result<Asset, NotUploaded> {
+        if asset.bytes.size() > MAX_REQUEST_BYTES {
+            return self.send_in_parts(asset, on_sent).await;
+        }
+        self.send_whole(asset, on_sent).await
+    }
+
+    /// Sends `asset` in parts (api/src/assets/uploads.rs): begun, each part of 50 MB sent in
+    /// turn, then ended, adding it. A part failing drops the upload; one stopped midway (the
+    /// window's cancel drops this future) R2 drops itself after 7 days.
+    async fn send_in_parts(
+        &self,
+        asset: NewAsset,
+        on_sent: Option<OnSent>,
+    ) -> Result<Asset, NotUploaded> {
+        let described = NewUpload {
+            name: asset.name,
+            mime: asset.mime,
+            bytes: asset.bytes.size(),
+            purpose: asset.purpose,
+        };
+        let started: StartedUpload = self
+            .call(Method::POST, "/assets/uploads", Some(json_of(&described)?))
+            .await?;
+        let parts = match self.send_parts(&asset.bytes, &started, on_sent).await {
+            Ok(parts) => parts,
+            Err(failure) => {
+                self.drop_upload(&started).await;
+                return Err(failure);
+            }
+        };
+        let end = UploadEnd {
+            upload: started.upload,
+            parts,
+        };
+        let path = format!("/assets/uploads/{}", segment(&started.asset));
+        Ok(self.call(Method::POST, &path, Some(json_of(&end)?)).await?)
+    }
+
+    /// Sends each part of `bytes` to the upload `started`, in order, each read only as it goes;
+    /// R2's tag for each. `on_sent` hears the whole file's bytes sent, never a part's alone.
+    async fn send_parts(
+        &self,
+        bytes: &FileBytes,
+        started: &StartedUpload,
+        on_sent: Option<OnSent>,
+    ) -> Result<Vec<SentPart>, NotUploaded> {
+        // Shared by each part's reporter in turn, so the bar fills once across them all.
+        let on_sent = on_sent.map(|on_sent| Arc::new(Mutex::new(on_sent)));
+        let mut parts = Vec::new();
+        for number in 1..=parts_of(bytes.size()) {
+            let start = (number - 1) * PART_BYTES;
+            let part = bytes
+                .part(start, PART_BYTES)
+                .await
+                .map_err(|error| NotUploaded::Unreadable(error.to_string()))?;
+            let path = self.path(&query(
+                &format!("/assets/uploads/{}/{number}", segment(&started.asset)),
+                &[("upload", Some(started.upload.clone()))],
+            ));
+            let file = FileUpload {
+                method: Method::PUT,
+                path: &path,
+                mime: PART_MIME,
+                bytes: part,
+                on_sent: on_sent.as_ref().map(|on_sent| told_from(on_sent, start)),
+            };
+            parts.push(self.account.cloud().upload(&self.token, file).await?);
+        }
+        Ok(parts)
+    }
+
+    /// Drops the upload `started` and the parts it has. Its own failure goes unsaid: the upload
+    /// failed already, and R2 drops one never ended after 7 days.
+    async fn drop_upload(&self, started: &StartedUpload) {
+        let path = self.path(&query(
+            &format!("/assets/uploads/{}", segment(&started.asset)),
+            &[("upload", Some(started.upload.clone()))],
+        ));
+        let _ = self
+            .account
+            .cloud()
+            .empty(Method::DELETE, &path, &self.token, None)
+            .await;
+    }
+
+    /// Sends `asset` whole, in one request: up to 100 MB.
+    async fn send_whole(
+        &self,
+        asset: NewAsset,
+        on_sent: Option<OnSent>,
+    ) -> Result<Asset, NotUploaded> {
         let path = self.path(&query(
             "/assets",
             &[
@@ -125,14 +308,19 @@ impl Remote {
                 ("sourceUrl", asset.source_url),
             ],
         ));
+        let bytes = asset
+            .bytes
+            .whole()
+            .await
+            .map_err(|error| NotUploaded::Unreadable(error.to_string()))?;
         let file = FileUpload {
-            method: reqwest::Method::POST,
+            method: Method::POST,
             path: &path,
             mime: &asset.mime,
-            bytes: asset.bytes,
+            bytes,
             on_sent,
         };
-        self.account.cloud().upload(&self.token, file).await
+        Ok(self.account.cloud().upload(&self.token, file).await?)
     }
 
     /// Changes what `change` gives of the org's asset `id`; `None` when it has none.
@@ -160,6 +348,23 @@ impl Remote {
     }
 }
 
+/// `value` as a request's JSON body.
+fn json_of(value: &impl Serialize) -> Result<serde_json::Value, NotUploaded> {
+    to_value(value).map_err(|error| {
+        NotUploaded::Refused(Refused::Unavailable(format!("an upload's body: {error}")))
+    })
+}
+
+/// A reporter for one part, from byte `start` of the file on, telling `on_sent` the bytes sent
+/// of the whole file: part 2 (from 50 MB) at 1 MB → 51 MB.
+fn told_from(on_sent: &Arc<Mutex<OnSent>>, start: u64) -> OnSent {
+    let on_sent = Arc::clone(on_sent);
+    Box::new(move |sent| {
+        let mut told = on_sent.lock().unwrap_or_else(PoisonError::into_inner);
+        (*told)(start + sent);
+    })
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -178,8 +383,65 @@ mod tests {
             purpose,
             source: Source::Upload,
             source_url: None,
-            bytes: file(size),
+            bytes: FileBytes::Held(file(size)),
         }
+    }
+
+    /// `bytes` written to a new file in the system's temporary folder; its path.
+    fn on_disk(bytes: &[u8]) -> PathBuf {
+        let path = std::env::temp_dir().join(format!("xsocial-{}", uuid::Uuid::new_v4()));
+        std::fs::write(&path, bytes).unwrap();
+        path
+    }
+
+    // A part from the middle and the shorter last one, alike from memory and from disk.
+    #[tokio::test]
+    async fn reads_a_part_of_a_file_held_or_on_disk() {
+        let held = FileBytes::Held(file(1000));
+        let path = on_disk(&file(1000));
+        let disk = FileBytes::Disk {
+            path: path.clone(),
+            size: 1000,
+        };
+        for bytes in [held, disk] {
+            assert_eq!(bytes.part(100, 50).await.unwrap(), file(1000)[100..150]);
+            assert_eq!(bytes.part(900, 500).await.unwrap(), file(1000)[900..]);
+        }
+        std::fs::remove_file(path).unwrap();
+    }
+
+    // A file of 100 MB and 1000 bytes on disk goes in three parts (50 MB, 50 MB, 1000 bytes),
+    // the progress told rising across them to the whole file, and arrives byte for byte.
+    #[tokio::test]
+    async fn uploads_a_file_over_100_mb_in_parts_telling_the_whole_files_progress() {
+        let test = Test::new();
+        let jane = test.admin("jane").await;
+        let as_jane = jane.remote().unwrap();
+        let told = Arc::new(Mutex::new(Vec::new()));
+        let heard = Arc::clone(&told);
+        let on_sent: OnSent = Box::new(move |sent| heard.lock().unwrap().push(sent));
+        let size = MAX_REQUEST_BYTES as usize + 1000;
+        let path = on_disk(&file(size));
+        let asset = NewAsset {
+            bytes: FileBytes::Disk {
+                path: path.clone(),
+                size: size as u64,
+            },
+            ..new("launch.mp4", "video/mp4", Purpose::Content, 0)
+        };
+
+        let video = as_jane.upload_asset(asset, on_sent).await.unwrap();
+        std::fs::remove_file(path).unwrap();
+
+        // A copy, so the lock isn't held while the file is read back.
+        let told = told.lock().unwrap().clone();
+        assert!(told.is_sorted(), "never back to the start of a part");
+        assert!(told.contains(&PART_BYTES), "the first part ends at 50 MB");
+        assert_eq!(told.last(), Some(&(size as u64)), "ends at the whole file");
+        assert_eq!(video.bytes, size as i64);
+        assert_eq!(video.name, "launch.mp4");
+        let stored = as_jane.asset_file(&video.id, None).await.unwrap();
+        assert!(stored.bytes == file(size), "the same bytes, in order");
     }
 
     // A 1 MB upload in 256 KB pieces reports each, and arrives byte for byte.

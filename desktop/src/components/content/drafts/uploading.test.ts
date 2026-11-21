@@ -49,10 +49,10 @@ describe("barOf", () => {
 
 describe("failureWords", () => {
 	it("says why, and offers Retry only where it can help", () => {
-		const big = row({ kind: "waiting" }, 140 * MB);
+		const big = row({ kind: "waiting" }, 1100 * MB);
 		expect(failureWords(big, { reason: "too-large" })).toEqual({
 			short: "Too large",
-			why: "It's 140 MB; the limit is 100 MB. Trim or compress it, then add it again.",
+			why: "It's 1100 MB; the limit is 1 GB. Trim or compress it, then add it again.",
 			retry: false,
 		});
 		expect(failureWords(big, { reason: "server-failed" }).retry).toBe(true);

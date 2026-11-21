@@ -5,8 +5,8 @@
 //! over them, and the window reads an asset's bytes through `xsocial://` (src/protocol.rs).
 //!
 //! A file comes from disk (picked or dropped: read here, natively), from the window as bytes
-//! (pasted), or from a web address (fetched here). Each goes to the API as it is, up to 100 MB,
-//! and comes back the same way: shown in the window through `xsocial://`, or saved into the
+//! (pasted), or from a web address (fetched here). Each goes to the API as it is, up to 1 GB
+//! (one fetched, 100 MB), in parts past 100 MB, and comes back the same way: shown in the window through `xsocial://`, or saved into the
 //! user's Downloads folder ([`AppState::download_asset`]).
 
 use std::path::{Path, PathBuf};
@@ -15,19 +15,22 @@ use std::time::Duration;
 use base64::Engine;
 use base64::engine::general_purpose::STANDARD;
 use xsocial_core::assets::{
-    Asset, AssetChange, AssetPage, Kind, MAX_BYTES, Purpose, Source, mime_of,
+    Asset, AssetChange, AssetPage, Kind, MAX_BYTES, MAX_REQUEST_BYTES, Purpose, Source, mime_of,
 };
 
 use super::{AppState, Error, Topic};
 use crate::cloud::Fetched;
 use crate::images::{self, Picture};
-use crate::remote::assets::{AssetFilter, AssetLink, NewAsset};
+use crate::remote::assets::{AssetFilter, AssetLink, FileBytes, NewAsset};
 
 /// The most assets a page holds: a screen of the library, or what Claude reads at once.
 pub const MAX_ASSETS_PAGE: u32 = 100;
 
 /// How long fetching a file from the web may take, up to 100 MB.
 const FETCH_TIMEOUT: Duration = Duration::from_secs(300);
+
+/// The bytes in a megabyte, as sizes are told the user.
+const MEGABYTE: u64 = 1024 * 1024;
 
 /// The largest image Claude looks at, in bytes, as the Anthropic API takes it.
 const MAX_VIEWED: usize = 5 * 1024 * 1024;
@@ -82,7 +85,7 @@ impl AppState {
         purpose: Purpose,
         note: Option<String>,
     ) -> Result<Asset, Error> {
-        // Its name, then its size, refused past 100 MB before a byte is read.
+        // Its name, then its size, refused past 1 GB before a byte is read.
         let name = path
             .file_name()
             .and_then(|name| name.to_str())
@@ -92,33 +95,34 @@ impl AppState {
             .await
             .map_err(|error| Error(format!("{name} can't be read: {error}")))?
             .len();
-        within_limit(&name, size)?;
+        within_limit(&name, size, MAX_BYTES)?;
 
-        // Its bytes, sent as they are, typed by its extension ("team.png" → image/png).
-        let bytes = tokio::fs::read(path)
-            .await
-            .map_err(|error| Error(format!("{name} can't be read: {error}")))?;
+        // Its bytes, read from disk as they are sent (a part at a time past 100 MB), typed by its
+        // extension ("team.png" → image/png).
         let asset = NewAsset {
             mime: mime_of(&name).to_string(),
             name,
             purpose,
             source: Source::Upload,
             source_url: None,
-            bytes,
+            bytes: FileBytes::Disk {
+                path: path.to_path_buf(),
+                size,
+            },
         };
         self.add_asset(asset, note).await
     }
 
     /// Adds a file the window sends as bytes (pasted) to the library for `purpose`.
     pub async fn add_asset_bytes(&self, pasted: Pasted, purpose: Purpose) -> Result<Asset, Error> {
-        within_limit(&pasted.name, pasted.bytes.len() as u64)?;
+        within_limit(&pasted.name, pasted.bytes.len() as u64, MAX_BYTES)?;
         let asset = NewAsset {
             name: pasted.name,
             mime: pasted.mime,
             purpose,
             source: Source::Upload,
             source_url: None,
-            bytes: pasted.bytes,
+            bytes: FileBytes::Held(pasted.bytes),
         };
         self.add_asset(asset, None).await
     }
@@ -145,7 +149,7 @@ impl AppState {
             .unwrap_or_else(|| named_after(&address));
 
         // Fetched, refused past 100 MB as soon as the site says its size, and again once read
-        // (a site may say none).
+        // (a site may say none): held whole, and sent in one request, as a fetched file.
         let client = reqwest::Client::builder()
             .timeout(FETCH_TIMEOUT)
             .build()
@@ -157,7 +161,7 @@ impl AppState {
             .and_then(reqwest::Response::error_for_status)
             .map_err(|error| Error(format!("can't fetch {url}: {error}")))?;
         if let Some(size) = response.content_length() {
-            within_limit(&name, size)?;
+            within_limit(&name, size, MAX_REQUEST_BYTES)?;
         }
         // Its type as the site says it, without its parameters ("text/html; charset=utf-8" →
         // "text/html"), else by its name.
@@ -173,14 +177,14 @@ impl AppState {
             .bytes()
             .await
             .map_err(|error| Error(format!("{url} was cut short: {error}")))?;
-        within_limit(&name, bytes.len() as u64)?;
+        within_limit(&name, bytes.len() as u64, MAX_REQUEST_BYTES)?;
         let asset = NewAsset {
             name,
             mime,
             purpose,
             source: Source::Url,
             source_url: Some(address.to_string()),
-            bytes: bytes.to_vec(),
+            bytes: FileBytes::Held(bytes.to_vec()),
         };
         self.add_asset(asset, note).await
     }
@@ -305,12 +309,15 @@ impl AppState {
     }
 }
 
-/// Why a file of `size` bytes named `name` can't be added: over 100 MB.
-fn within_limit(name: &str, size: u64) -> Result<(), Error> {
-    if size > MAX_BYTES {
+/// Why a file of `size` bytes named `name` can't be added: over `limit`, 1 GB for one from disk
+/// or the window ([`MAX_BYTES`]), 100 MB for one fetched from the web, held whole
+/// ([`MAX_REQUEST_BYTES`]): "a.mp4 is 1025 MB: a file is at most 1024 MB".
+fn within_limit(name: &str, size: u64, limit: u64) -> Result<(), Error> {
+    if size > limit {
         return Err(Error(format!(
-            "{name} is {} MB: a file is at most 100 MB",
-            size.div_ceil(1024 * 1024)
+            "{name} is {} MB: a file is at most {} MB",
+            size.div_ceil(MEGABYTE),
+            limit / MEGABYTE
         )));
     }
     Ok(())
@@ -468,10 +475,16 @@ mod tests {
     }
 
     #[test]
-    fn refuses_a_file_over_100_mb() {
-        assert!(within_limit("a.mp4", MAX_BYTES).is_ok());
+    fn refuses_a_file_over_its_limit() {
+        assert!(within_limit("a.mp4", MAX_BYTES, MAX_BYTES).is_ok());
         assert_eq!(
-            within_limit("a.mp4", MAX_BYTES + 1),
+            within_limit("a.mp4", MAX_BYTES + 1, MAX_BYTES),
+            Err(Error(
+                "a.mp4 is 1025 MB: a file is at most 1024 MB".to_string()
+            ))
+        );
+        assert_eq!(
+            within_limit("a.mp4", MAX_REQUEST_BYTES + 1, MAX_REQUEST_BYTES),
             Err(Error(
                 "a.mp4 is 101 MB: a file is at most 100 MB".to_string()
             ))
