@@ -1,8 +1,8 @@
 //! What the desktop app (desktop/src-tauri) and the API (api/) share, so the two can never
 //! disagree on it (see docs/cloud.md): for now the kebab-case enums their data is made of, with
-//! the values the database's `CHECK`s allow and the window's zod schemas parse. The pure rules
-//! (when to run, how to pace, how to rank) move here with the first domain the API takes on
-//! that needs them.
+//! the values their code allows (no `CHECK` holds them) and the window's zod schemas parse. The
+//! pure rules (when to run, how to pace, how to rank) move here with the first domain the API
+//! takes on that needs them.
 //!
 //! It builds for WebAssembly, where the API runs, so it reads no clock, file or network. SQLite
 //! support is the `sqlite` feature, which only the desktop turns on.
@@ -12,7 +12,6 @@
 pub mod activities;
 pub mod annotations;
 pub mod assets;
-pub mod boosting;
 pub mod changes;
 pub mod channels;
 pub mod comments;

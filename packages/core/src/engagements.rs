@@ -9,15 +9,15 @@ use serde::{Deserialize, Serialize};
 
 use crate::text_enum;
 
-/// The longest comment LinkedIn takes (Publora's limit too), in characters: a lead's, a reply,
-/// an advocate's on the org's post. The writer's rules ask for far less (under 400); this is the
-/// line held without trusting Claude's own check.
+/// The longest comment LinkedIn takes (Publora's limit too), in characters: on a lead's post, or
+/// a reply. The writer's rules ask for far less (under 400); this is the line held without
+/// trusting Claude's own check.
 pub const MAX_COMMENT_CHARS: usize = 1_250;
 
 /// One part of an engagement, made on LinkedIn on its own: a reaction, a repost, or a comment
-/// (a reply is a comment too). What a proposal suggests, a schedule sends (a lead's, a boost's)
-/// and an engagement records. Declared in the order they go out when approved together: the
-/// reaction, the repost, then the comment.
+/// (a reply is a comment too). What a proposal suggests, a schedule sends and an engagement
+/// records. Declared in the order they go out when approved together: the reaction, the repost,
+/// then the comment.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum Part {
     Reaction,
@@ -179,8 +179,11 @@ impl Content {
 /// id, its words and its URN on LinkedIn, when known.
 #[derive(Debug, Clone, PartialEq)]
 pub struct Recorded<'a> {
+    /// The engagement's id.
     pub id: &'a str,
+    /// What the comment says.
     pub text: &'a str,
+    /// The comment on LinkedIn, when known.
     pub urn: Option<&'a str>,
 }
 

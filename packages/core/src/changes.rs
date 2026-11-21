@@ -49,8 +49,6 @@ pub enum Topic {
     Assets,
     /// The org's channels on Publora.
     Channels,
-    /// The org's advocates, chosen from its accounts, and what each commits to.
-    Advocates,
     /// The member's chats with the agent and their messages.
     Chats,
     /// What the agent knows of the member: their files and links.
@@ -92,7 +90,6 @@ text_enum!(Topic {
     Refs => "refs",
     Assets => "assets",
     Channels => "channels",
-    Advocates => "advocates",
     Chats => "chats",
     Knowledge => "knowledge",
     Skills => "skills",
@@ -106,7 +103,7 @@ text_enum!(Topic {
 });
 
 /// Every topic, to read one back from its text.
-pub const TOPICS: [Topic; 28] = [
+pub const TOPICS: [Topic; 27] = [
     Topic::Leads,
     Topic::Companies,
     Topic::Tags,
@@ -124,7 +121,6 @@ pub const TOPICS: [Topic; 28] = [
     Topic::Refs,
     Topic::Assets,
     Topic::Channels,
-    Topic::Advocates,
     Topic::Chats,
     Topic::Knowledge,
     Topic::Skills,
@@ -164,10 +160,8 @@ impl Topic {
 /// | `review/a1/settle`              | activities                |
 /// | `me/settings`, `secrets/apify`  | settings                  |
 /// | `publora/keys/k1`               | settings                  |
-/// | `publora/accounts/a1/owner`     | settings, channels, advocates |
-/// | `advocates`, `advocates/a1`     | advocates                 |
-/// | `boost-parts/b1/cancel`         | schedules                 |
-/// | `publications/p1`, `publications/p1/schedule`, `publications/p1/boost/comments`, `boost-comments/c1` | publications, schedules (its boost) |
+/// | `publora/accounts/a1/owner`     | settings, channels        |
+/// | `publications/p1/schedule`      | publications              |
 /// | `repositories/r1`               | settings                  |
 /// | `me/strategy/draft`             | strategy                  |
 /// | `chats/c1/messages`, `messages/m1/tool` | chats             |
@@ -213,24 +207,9 @@ pub fn topics_of(segments: &[&str]) -> Vec<Topic> {
     if let ["repositories", _, "pulls", _, "annotations", ..] = segments {
         return vec![Topic::Annotations];
     }
-    // A publication sent, taken back or deleted, or its boost chosen or its comments written or
-    // approved, plans or cancels its boost's parts: schedules. A delete is the publication's own
-    // path, as its edits are: those change no boost, but a reload of the schedules costs little.
-    if let [
-        "publications",
-        _,
-        "schedule" | "publish" | "unschedule" | "boost",
-        ..,
-    ]
-    | ["publications", _]
-    | ["boost-comments", ..] = segments
-    {
-        return vec![Topic::Publications, Topic::Schedules];
-    }
-    // An account's owner is the composer's channel's too, and says whose advocate it is: all
-    // three lists show it.
+    // An account's owner is the composer's channel's too: both lists show it.
     if let ["publora", "accounts", _, "owner"] = segments {
-        return vec![Topic::Settings, Topic::Channels, Topic::Advocates];
+        return vec![Topic::Settings, Topic::Channels];
     }
     let (first, second) = match segments {
         ["me", second, ..] => ("me", *second),
@@ -261,8 +240,6 @@ pub fn topics_of(segments: &[&str]) -> Vec<Topic> {
         ("refs", _) => Topic::Refs,
         ("assets", _) => Topic::Assets,
         ("channels", _) => Topic::Channels,
-        ("advocates", _) => Topic::Advocates,
-        ("boost-parts", _) => Topic::Schedules,
         ("chats" | "messages", _) => Topic::Chats,
         ("knowledge" | "files" | "links", _) => Topic::Knowledge,
         ("skills", _) => Topic::Skills,
@@ -292,8 +269,8 @@ fn with_shown(topic: Topic) -> Vec<Topic> {
 ///
 ///   [Leads] → "changed:leads"; [Schedules, Publications] → "changed:schedules,publications"
 pub fn message_of(topics: &[Topic]) -> String {
-    let named: Vec<&str> = topics.iter().map(|topic| topic.as_str()).collect();
-    format!("changed:{}", named.join(","))
+    let topic_names: Vec<&str> = topics.iter().map(|topic| topic.as_str()).collect();
+    format!("changed:{}", topic_names.join(","))
 }
 
 /// The topics a message names; none for a message that is no change ("pong"). A topic this
@@ -362,38 +339,12 @@ mod tests {
         assert_eq!(topics_of(&["publora", "keys", "k1"]), [Topic::Settings]);
         assert_eq!(
             topics_of(&["publora", "accounts", "a1", "owner"]),
-            [Topic::Settings, Topic::Channels, Topic::Advocates]
-        );
-        assert_eq!(topics_of(&["advocates"]), [Topic::Advocates]);
-        assert_eq!(
-            topics_of(&["boost-parts", "b1", "cancel"]),
-            [Topic::Schedules]
+            [Topic::Settings, Topic::Channels]
         );
         assert_eq!(
             topics_of(&["publications", "p1", "schedule"]),
-            [Topic::Publications, Topic::Schedules]
-        );
-        assert_eq!(
-            topics_of(&["publications", "p1"]),
-            [Topic::Publications, Topic::Schedules]
-        );
-        assert_eq!(
-            topics_of(&["publications", "p1", "boost"]),
-            [Topic::Publications, Topic::Schedules]
-        );
-        assert_eq!(
-            topics_of(&["publications", "p1", "boost", "comments"]),
-            [Topic::Publications, Topic::Schedules]
-        );
-        assert_eq!(
-            topics_of(&["boost-comments", "approve"]),
-            [Topic::Publications, Topic::Schedules]
-        );
-        assert_eq!(
-            topics_of(&["publications", "p1", "media"]),
             [Topic::Publications]
         );
-        assert_eq!(topics_of(&["advocates", "a1"]), [Topic::Advocates]);
         assert_eq!(topics_of(&["me", "strategy", "draft"]), [Topic::Strategy]);
         assert_eq!(topics_of(&["strategy", "draft"]), [Topic::Strategy]);
         assert_eq!(topics_of(&["chats", "c1", "messages"]), [Topic::Chats]);
@@ -429,11 +380,11 @@ mod tests {
 
     #[test]
     fn writes_and_reads_a_message() {
-        let both = [Topic::Schedules, Topic::Publications];
-        assert_eq!(message_of(&both), "changed:schedules,publications");
+        let two_topics = [Topic::Schedules, Topic::Publications];
+        assert_eq!(message_of(&two_topics), "changed:schedules,publications");
         assert_eq!(
             read_message("changed:schedules,publications"),
-            Some(both.to_vec())
+            Some(two_topics.to_vec())
         );
         assert_eq!(
             read_message("changed:leads,zebras"),

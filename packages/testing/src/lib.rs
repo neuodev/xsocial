@@ -6,9 +6,9 @@
 //! [`Api::start`] does all of that, once per test file; dropping the [`Api`] stops `wrangler dev`
 //! and removes the folder, however the tests ended. The desktop's tests, run by Rust's own
 //! harness, which has no hook to stop anything after the last test, share one instead,
-//! [`shared`], which stops itself when the tests' process ends ([`WATCH`]). Each test then makes its own accounts (its
-//! own emails) and calls from its own IP (`CF-Connecting-IP`), so tests running at once never
-//! share a row or a throttle.
+//! [`shared`], which stops itself when the tests' process ends ([`WATCH`]). Each test then makes
+//! its own accounts (its own emails) and calls from its own IP (`CF-Connecting-IP`), so tests
+//! running at once never share a row or a throttle.
 //!
 //! Only ever a dev-dependency: no app ships it. Needs Node and the API's packages
 //! (`pnpm install`), as `pnpm api dev` does.
@@ -23,7 +23,7 @@ pub const SECRETS_KEY: &str = "dGVzdHMtb25seS1rZXkteHNvY2lhbC1zZWNyZXRzISE=";
 
 use std::net::TcpListener;
 use std::path::{Path, PathBuf};
-use std::process::{Child, ChildStdin, Command, Output, Stdio};
+use std::process::{Child, ChildStdin, Command, Stdio};
 use std::sync::OnceLock;
 use std::sync::atomic::{AtomicU32, Ordering};
 use std::time::{Duration, Instant};
@@ -35,15 +35,19 @@ use serde_json::Value;
 
 /// The API, served by `wrangler dev` until dropped.
 pub struct Api {
+    /// Where it is served: `http://127.0.0.1:<port>`.
     base: String,
+    /// The HTTP client every call goes through.
     client: Client,
     /// The stand-in it sends to instead of Publora.
     pub publora: publora::Publora,
     /// The stand-in it asks instead of GitHub.
     pub github: github::Github,
+    /// `wrangler dev`, run by the watch's shell ([`WATCH`]).
     wrangler: Child,
     /// The watch's end of the pipe ([`WATCH`]): open while this process runs.
     _watched: ChildStdin,
+    /// The test's folder: its local D1 (`state`) and its seed, removed with it.
     folder: PathBuf,
 }
 
@@ -66,6 +70,7 @@ kill -KILL 0"#;
 /// What a call answered.
 #[derive(Debug)]
 pub struct Answer {
+    /// Its HTTP status.
     pub status: StatusCode,
     /// The JSON body; `Value::Null` when it had none (204).
     pub body: Value,
@@ -83,8 +88,11 @@ impl Answer {
 /// What a call answered as bytes: a file's.
 #[derive(Debug)]
 pub struct Bytes {
+    /// Its HTTP status.
     pub status: StatusCode,
+    /// Its headers, read by [`Bytes::header`].
     pub headers: reqwest::header::HeaderMap,
+    /// The file's bytes.
     pub body: Vec<u8>,
 }
 
@@ -101,12 +109,15 @@ impl Api {
     pub fn start(seed: &str) -> Api {
         // The API's folder, beside this crate's: packages/testing → api.
         let crate_folder = &Path::new(env!("CARGO_MANIFEST_DIR")).join("../../api");
+        // A fresh folder for this process, one an earlier run left removed first; its local D1
+        // in `state`.
         let folder = std::env::temp_dir().join(format!("xsocial-api-test-{}", std::process::id()));
         let _ = fs::remove_dir_all(&folder);
         fs::create_dir_all(&folder).expect("the test's folder is made");
         let persist = folder.join("state");
         let persist = persist.to_str().expect("the folder's path is text");
 
+        // The D1 migrated, then seeded from a file of `seed`.
         wrangler(
             crate_folder,
             &[
@@ -136,6 +147,7 @@ impl Api {
             ],
         );
 
+        // The stand-ins it calls, then `wrangler dev` on free ports, watched ([`WATCH`]).
         let publora = publora::Publora::start();
         let github = github::Github::start();
         let port = free_port().to_string();
@@ -191,38 +203,6 @@ impl Api {
     /// Where it is served: `http://127.0.0.1:<port>`.
     pub fn base(&self) -> &str {
         &self.base
-    }
-
-    /// Runs `sql` on the API's own local D1 while it serves, as `wrangler d1 execute` does: for
-    /// what no route can arrange and no test can wait for, such as a boost's part due in 5
-    /// minutes made due now (the Worker's clock is not a test's to move). A change the API should
-    /// act on (its publisher's alarm) still needs a call after it, as any write re-arms it.
-    pub fn execute_sql(&self, sql: &str) {
-        let crate_folder = Path::new(env!("CARGO_MANIFEST_DIR")).join("../../api");
-        let persist = self.folder.join("state");
-        let args = [
-            "d1",
-            "execute",
-            "xsocial",
-            "--local",
-            "--yes",
-            "--persist-to",
-            persist.to_str().expect("the folder's path is text"),
-            "--command",
-            sql,
-        ];
-        // `wrangler dev` writes the same SQLite file while it serves the other tests: a write
-        // landing as it does is refused (SQLITE_BUSY) and tried again, the last try's failure
-        // failing the test.
-        for _ in 1..SQL_TRIES {
-            let output = run_wrangler(&crate_folder, &args);
-            if !is_busy(&output) {
-                assert_ran(&output, &args);
-                return;
-            }
-            thread::sleep(SQL_RETRY_GAP);
-        }
-        wrangler(&crate_folder, &args);
     }
 
     /// Calls `method path`, from `ip`, signed in with `token` if given, with `body` as JSON if
@@ -368,37 +348,15 @@ pub fn number() -> u32 {
     n
 }
 
-/// How many times [`Api::execute_sql`] tries its SQL while `wrangler dev` holds the D1 busy.
-const SQL_TRIES: u32 = 10;
-
-/// How long [`Api::execute_sql`] waits between tries: 10 tries span about 2 seconds.
-const SQL_RETRY_GAP: Duration = Duration::from_millis(200);
-
 /// Runs `wrangler <args>` to the end, failing the tests if it fails.
 fn wrangler(folder: &Path, args: &[&str]) {
-    let output = run_wrangler(folder, args);
-    assert_ran(&output, args);
-}
-
-/// Runs `wrangler <args>` to the end; what it wrote, and how it ended.
-fn run_wrangler(folder: &Path, args: &[&str]) -> Output {
-    pnpm(folder)
+    let output = pnpm(folder)
         .args(["exec", "wrangler"])
         .args(args)
         .stdin(Stdio::null())
         .output()
-        .expect("wrangler runs")
-}
-
-/// Whether wrangler was refused because SQLite was busy (another process writing the file).
-fn is_busy(output: &Output) -> bool {
-    let said = [&output.stdout, &output.stderr];
-    said.iter()
-        .any(|bytes| String::from_utf8_lossy(bytes).contains("SQLITE_BUSY"))
-}
-
-/// Fails the tests, showing what it wrote, unless `wrangler <args>` succeeded.
-fn assert_ran(output: &Output, args: &[&str]) {
+        .expect("wrangler runs");
+    // What it wrote, shown when it failed.
     assert!(
         output.status.success(),
         "wrangler {} failed:\n{}{}",
