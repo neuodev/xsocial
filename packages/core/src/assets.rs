@@ -8,8 +8,30 @@ use serde::{Deserialize, Serialize};
 use crate::ideas::ContentTag;
 use crate::text_enum;
 
-/// The most bytes an asset holds: 100 MB, what a Worker takes in one request.
-pub const MAX_BYTES: u64 = 100 * 1024 * 1024;
+/// The most bytes an asset holds: 1024 MB (1 GB), past [`MAX_REQUEST_BYTES`], so a file that
+/// big is sent in parts ([`PART_BYTES`]).
+pub const MAX_BYTES: u64 = 1024 * 1024 * 1024;
+
+/// The most bytes one request to the API carries: 100 MB, what a Worker takes. A file up to it
+/// may go in one `POST …/assets`; a bigger one goes in parts (`…/assets/uploads`).
+pub const MAX_REQUEST_BYTES: u64 = 100 * 1024 * 1024;
+
+/// The bytes of each part of a file sent in parts, but its last, which holds what is left: 50
+/// MB, well under a request's limit. R2 wants every part but the last the same size, at least 5
+/// MB. A 144 MB video → 50 + 50 + 44 MB.
+pub const PART_BYTES: u64 = 50 * 1024 * 1024;
+
+/// How many parts a file of `bytes` is sent in, each [`PART_BYTES`] but the last.
+///
+/// | bytes   | parts |
+/// | ------- | ----- |
+/// | 144 MB  | 3     |
+/// | 50 MB   | 1     |
+/// | 1024 MB | 21    |
+/// | 0       | 0     |
+pub fn parts_of(bytes: u64) -> u64 {
+    bytes.div_ceil(PART_BYTES)
+}
 
 /// What an asset is, by its type ([`Kind::of`]).
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -191,6 +213,50 @@ pub struct FileLink {
     pub expires: i64,
 }
 
+/// A file of the user's to send in parts (`POST /v1/orgs/<org>/assets/uploads`): what the
+/// library will say of it, checked before a byte is sent. In JSON: `{ "name": "demo.mp4",
+/// "mime": "video/mp4", "bytes": 150994944, "purpose": "content" }`.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, JsonSchema)]
+#[serde(deny_unknown_fields)]
+pub struct NewUpload {
+    /// "demo.mp4".
+    pub name: String,
+    /// "video/mp4".
+    pub mime: String,
+    /// How big the whole file is, at most [`MAX_BYTES`].
+    pub bytes: u64,
+    pub purpose: Purpose,
+}
+
+/// An upload in parts begun, as the API answers it: `{ "asset": "0192f3a1…", "upload":
+/// "AB12…" }`. Its parts go to `PUT …/assets/uploads/<asset>/<part>?upload=<upload>`.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, JsonSchema)]
+pub struct StartedUpload {
+    /// The id the asset will have once the upload ends.
+    pub asset: String,
+    /// R2's id of the upload, which each part and its end name.
+    pub upload: String,
+}
+
+/// A part sent, as the API answers it, which the upload's end lists: `{ "part": 2, "etag":
+/// "6f1e…" }`.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, JsonSchema)]
+pub struct SentPart {
+    /// Its place in the file, from 1.
+    pub part: u16,
+    /// R2's tag for its bytes.
+    pub etag: String,
+}
+
+/// How an upload in parts ends (`POST …/assets/uploads/<asset>`): its id and every part sent,
+/// in order. In JSON: `{ "upload": "AB12…", "parts": [{ "part": 1, "etag": "6f1e…" }] }`.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, JsonSchema)]
+#[serde(deny_unknown_fields)]
+pub struct UploadEnd {
+    pub upload: String,
+    pub parts: Vec<SentPart>,
+}
+
 /// What changes of an asset (`PUT /v1/orgs/<org>/assets/<id>`): each part given, in place of
 /// what it had; `alt: null` or `note: null` takes it off. In JSON: `{ "name": "team.png" }`,
 /// `{ "purpose": "design-system", "note": "Primary logo, for dark backgrounds" }`,
@@ -303,6 +369,16 @@ mod tests {
         assert_eq!(mime_of("notes"), "application/octet-stream");
         assert_eq!(mime_of("a.xyz"), "application/octet-stream");
         assert_eq!(Kind::of(mime_of("clip.webm")), Kind::Video);
+    }
+
+    #[test]
+    fn counts_the_parts_a_file_is_sent_in() {
+        let megabytes = |count: u64| count * 1024 * 1024;
+        assert_eq!(parts_of(megabytes(144)), 3);
+        assert_eq!(parts_of(megabytes(50)), 1);
+        assert_eq!(parts_of(megabytes(50) + 1), 2);
+        assert_eq!(parts_of(MAX_BYTES), 21);
+        assert_eq!(parts_of(0), 0);
     }
 
     #[test]

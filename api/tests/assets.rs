@@ -8,7 +8,7 @@
 use xsocial_testing::{self as support, tests};
 
 use hmac::{Hmac, Mac};
-use reqwest::StatusCode;
+use reqwest::{Method, StatusCode};
 use reqwest::blocking::{Client, Response};
 use serde_json::{Value, json};
 use sha2::Sha256;
@@ -310,6 +310,91 @@ fn says_what_each_asset_is_for_and_what_shipped(test: &Test) {
     );
 }
 
+/// The smallest part R2 takes but a file's last: 5 MB.
+const MIN_PART_BYTES: usize = 5 * 1024 * 1024;
+
+/// A member sends a video in two parts, 5 MB and 100 bytes, and ends the upload: the library
+/// holds it whole, as described when it began, read back byte for byte. Another, begun, is
+/// dropped. A file over 1 GB or empty, a part numbered 0 or naming no upload, and anyone
+/// outside the org are refused.
+fn uploads_a_file_in_parts(test: &Test) {
+    let jane = test.person("jane");
+    let omar = test.person("omar");
+    let org = test.by(&jane).org("Acme");
+    test.by(&omar).org("Elsewhere");
+    let assets = format!("/v1/orgs/{org}/assets");
+    let uploads = format!("{assets}/uploads");
+    let video = file(MIN_PART_BYTES + 100);
+    let described = |bytes: usize| {
+        json!({ "name": " demo.mp4 ", "mime": "video/mp4", "bytes": bytes, "purpose": "content" })
+    };
+
+    // Begun, sent in two parts, then ended.
+    let started = test.by(&jane).post(&uploads, described(video.len()));
+    assert_eq!(started.status, StatusCode::CREATED, "{started:?}");
+    let asset = text(&started.body["asset"]);
+    let upload = text(&started.body["upload"]);
+    let send_part = |number: usize, bytes: &[u8]| {
+        test.by(&jane).send_bytes(
+            Method::PUT,
+            &format!("{uploads}/{asset}/{number}?upload={upload}"),
+            "application/octet-stream",
+            bytes.to_vec(),
+        )
+    };
+    let first = send_part(1, &video[..MIN_PART_BYTES]);
+    assert_eq!(first.status, StatusCode::OK, "{first:?}");
+    assert_eq!(first.body["part"], 1);
+    let second = send_part(2, &video[MIN_PART_BYTES..]);
+    assert_eq!(second.status, StatusCode::OK, "{second:?}");
+    let ended = test.by(&jane).post(
+        &format!("{uploads}/{asset}"),
+        json!({ "upload": upload, "parts": [first.body, second.body] }),
+    );
+    assert_eq!(ended.status, StatusCode::CREATED, "{ended:?}");
+    assert_eq!(ended.body["id"], json!(asset));
+    assert_eq!(ended.body["kind"], "video");
+    assert_eq!(ended.body["name"], "demo.mp4");
+    assert_eq!(ended.body["bytes"], video.len());
+    assert_eq!(ended.body["createdBy"], json!(jane.id));
+
+    // Read back whole, through a link.
+    let link = test.by(&jane).get(&format!("{assets}/{asset}/link"));
+    let url = format!("{}{}", test.api.base(), text(&link.body["path"]));
+    assert_eq!(stream(&url, None).bytes().unwrap().to_vec(), video);
+
+    // Another begun, then dropped.
+    let dropped = test.by(&jane).post(&uploads, described(video.len()));
+    let dropped_path = format!(
+        "{uploads}/{}?upload={}",
+        text(&dropped.body["asset"]),
+        text(&dropped.body["upload"])
+    );
+    assert_eq!(
+        test.by(&jane).delete(&dropped_path).status,
+        StatusCode::NO_CONTENT
+    );
+
+    // Refused.
+    let over_a_gigabyte = 1024 * 1024 * 1024 + 1;
+    for bytes in [over_a_gigabyte, 0] {
+        let refused = test.by(&jane).post(&uploads, described(bytes));
+        assert_eq!(refused.status, StatusCode::PAYLOAD_TOO_LARGE, "{bytes}");
+    }
+    assert_eq!(send_part(0, &video[..10]).status, StatusCode::BAD_REQUEST);
+    let unnamed = test.by(&jane).send_bytes(
+        Method::PUT,
+        &format!("{uploads}/{asset}/1"),
+        "application/octet-stream",
+        file(10),
+    );
+    assert_eq!(unnamed.status, StatusCode::BAD_REQUEST);
+    assert_eq!(
+        test.by(&omar).post(&uploads, described(10)).status,
+        StatusCode::NOT_FOUND
+    );
+}
+
 /// A file with no name, no purpose, no type, nothing in it, or fetched from no address is
 /// refused, as is a change to a blank name or an unknown tag. Outside the org, its assets don't
 /// exist.
@@ -437,6 +522,7 @@ fn main() {
         &tests![
             adds_reads_and_removes_assets,
             streams_a_file_through_a_signed_link,
+            uploads_a_file_in_parts,
             says_what_each_asset_is_for_and_what_shipped,
             refuses_what_is_no_file,
             keeps_an_asset_in_use

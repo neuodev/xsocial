@@ -207,6 +207,10 @@
 //! GET    /v1/orgs/<org>/assets/<id>/link      a signed address of its bytes, needing no session
 //! PUT   /v1/orgs/<org>/assets/<id>           rename it, write its alt text, tag it
 //! DELETE /v1/orgs/<org>/assets/<id>           forget it
+//! POST   /v1/orgs/<org>/assets/uploads        begin a file in parts, over 100 MB, up to 1 GB
+//! PUT    /v1/orgs/<org>/assets/uploads/<id>/<n>  send its part n (?upload=), up to 50 MB
+//! POST   /v1/orgs/<org>/assets/uploads/<id>   end it, adding the asset
+//! DELETE /v1/orgs/<org>/assets/uploads/<id>   drop it (?upload=)
 //!
 //! GET    /v1/orgs/<org>/skills                all its skills, by name
 //! POST   /v1/orgs/<org>/skills                add one (?name=&description=), zipped as the body
@@ -896,6 +900,21 @@ pub enum Route<'a> {
         asset: &'a str,
     },
     RemoveAsset {
+        org: &'a str,
+        asset: &'a str,
+    },
+    StartUpload(&'a str),
+    UploadPart {
+        org: &'a str,
+        asset: &'a str,
+        /// Its number, from 1, as the path gives it: "2".
+        part: &'a str,
+    },
+    EndUpload {
+        org: &'a str,
+        asset: &'a str,
+    },
+    AbortUpload {
         org: &'a str,
         asset: &'a str,
     },
@@ -1645,6 +1664,15 @@ pub fn route<'a>(method: &Method, path: &'a str) -> Routed<'a> {
             (Method::Get, Route::Assets(org)),
             (Method::Post, Route::AddAsset(org)),
         ]),
+        // Before an asset's routes, which would read `uploads` as an asset's id.
+        ["v1", "orgs", org, "assets", "uploads"] => to(&[(Method::Post, Route::StartUpload(org))]),
+        ["v1", "orgs", org, "assets", "uploads", asset] => to(&[
+            (Method::Post, Route::EndUpload { org, asset }),
+            (Method::Delete, Route::AbortUpload { org, asset }),
+        ]),
+        ["v1", "orgs", org, "assets", "uploads", asset, part] => {
+            to(&[(Method::Put, Route::UploadPart { org, asset, part })])
+        }
         ["v1", "orgs", org, "assets", asset] => to(&[
             (Method::Get, Route::Asset { org, asset }),
             (Method::Put, Route::UpdateAsset { org, asset }),
@@ -2815,6 +2843,36 @@ mod tests {
                 Method::Delete,
                 "/v1/orgs/o/assets/a",
                 Route::RemoveAsset {
+                    org: "o",
+                    asset: "a",
+                },
+            ),
+            (
+                Method::Post,
+                "/v1/orgs/o/assets/uploads",
+                Route::StartUpload("o"),
+            ),
+            (
+                Method::Put,
+                "/v1/orgs/o/assets/uploads/a/2",
+                Route::UploadPart {
+                    org: "o",
+                    asset: "a",
+                    part: "2",
+                },
+            ),
+            (
+                Method::Post,
+                "/v1/orgs/o/assets/uploads/a",
+                Route::EndUpload {
+                    org: "o",
+                    asset: "a",
+                },
+            ),
+            (
+                Method::Delete,
+                "/v1/orgs/o/assets/uploads/a",
+                Route::AbortUpload {
                     org: "o",
                     asset: "a",
                 },

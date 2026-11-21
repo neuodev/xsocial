@@ -507,6 +507,22 @@ async fn answer(
         Route::AssetLink { org, asset } => assets::link(org, asset, request, call).await,
         Route::UpdateAsset { org, asset } => assets::update(org, asset, request, call).await,
         Route::RemoveAsset { org, asset } => assets::remove(org, asset, request, call).await,
+        Route::StartUpload(org) => assets::uploads::start(org, request, call).await,
+        Route::UploadPart { org, asset, part } => {
+            let sent = assets::uploads::Part {
+                upload: assets::uploads::Upload { org, asset },
+                number: part,
+            };
+            assets::uploads::part(&sent, request, call).await
+        }
+        Route::EndUpload { org, asset } => {
+            let upload = assets::uploads::Upload { org, asset };
+            assets::uploads::end(&upload, request, call).await
+        }
+        Route::AbortUpload { org, asset } => {
+            let upload = assets::uploads::Upload { org, asset };
+            assets::uploads::abort(&upload, request, call).await
+        }
         Route::Skills(org) => skills::list(org, request, call).await,
         Route::AddSkill(org) => skills::add(org, request, call).await,
         Route::Skill { org, skill } => skills::get(org, skill, request, call).await,
