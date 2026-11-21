@@ -107,7 +107,8 @@ paged by cursor. What is Publora's has routes and tools too, but no tables.
 Publora keeps media only inside a publication, so the library is ours.
 
 - `assets` (0019): `kind` (image, video, file, by type), name, mime, bytes, note, alt, source,
-  tags; bytes in R2, up to 100 MB, served in ranges to members or by a signed 12-hour link
+  tags; bytes in R2, up to 1 GB (50 MB parts past a request's 100 MB: R2 multipart, through
+  the Worker; 0067), streamed on to Publora, served in ranges to members or by a signed 12-hour link
   (what a `<video>` streams: `…/link`); ideas embed them as `![name](asset:<id>)`.
 - Each says its **purpose**, never guessed: `content` (ours, to post), `design-system` (our
   brand, to follow) or `reference` (someone else's, never posted); and `shippedAt`, when it first
@@ -241,8 +242,7 @@ Publora stand-in, `packages/testing/src/publora.rs`), core's rules, the desktop'
 3. **Comments on publications:** Publora only counts them; listing them is a billed Apify
    collection of the user's posts. Counts only, until stage 11.
 4. **Making images:** Claude makes none; it picks, describes and writes alt text for assets.
-5. **Large videos:** a Worker request is at most 100 MB; past it, R2 multipart upload by
-   pre-signed URLs, once someone needs it.
+5. **Large videos:** done (§4.3), up to 1 GB; whether Publora takes one that size is untested.
 6. **Webhooks on the org's Publora plan:** one is registered when allowed.
 7. **Metrics over time:** a growth curve means storing copies of Publora's numbers. Lifetime only.
 8. **Reading Publora live** makes its speed and limits ours; if slow, a short Worker cache, not D1.
