@@ -2,13 +2,13 @@
 # Runs every test of the API for a release (`pnpm api test:release`, scripts/release.sh): the
 # unit tests (src/), and each file of tests/, which serves its own API with `wrangler dev`
 # (packages/testing, `Api::start`: its own ports, folder and D1). Each file is a test program;
-# they run side by side, at most XSOCIAL_API_JOBS at once (4 by default), as every one runs a
-# `wrangler dev` and 30 at once spin a laptop's fans up. A change is checked by its own files'
-# tests alone, through cargo (`pnpm api test -- --test diffs reads_a`; AGENTS.md), never this.
+# they run side by side, half as many at once as the machine has cores (`jobs`, below), as every
+# one runs a `wrangler dev`, and all 37 at once would spin a laptop's fans up. A change is
+# checked by its own files' tests alone, through cargo (`pnpm api test -- --test diffs reads_a`;
+# AGENTS.md), never this.
 #
 #   pnpm api test:release                    every test
 #   pnpm api test:release -- adds_leads      those whose name holds `adds_leads`, in every file
-#   XSOCIAL_API_JOBS=2 pnpm api test:release two at a time at most
 #
 # The Worker is built once, first: every `wrangler dev` runs the build (wrangler.jsonc, `build`),
 # and several at once would write build/ over each other while others read it. XSOCIAL_API_BUILT,
@@ -17,8 +17,10 @@
 set -euo pipefail
 cd "$(dirname "$0")"
 
-# How many test programs run at once.
-jobs="${XSOCIAL_API_JOBS:-4}"
+# How many test programs run at once: half the machine's cores, at least one (18 cores → 9,
+# 8 → 4, 1 → 1). `getconf` answers on macOS and Linux alike.
+jobs=$(($(getconf _NPROCESSORS_ONLN) / 2))
+[ "$jobs" -ge 1 ] || jobs=1
 
 echo "==> Building the Worker"
 pnpm run build
