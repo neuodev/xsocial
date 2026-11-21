@@ -25,7 +25,7 @@ use xsocial_core::leads::{canonical_url, entries};
 use crate::Call;
 use crate::http::{self, Refusal};
 use crate::models::blacklist::Blacklisted;
-use crate::models::leads::{Details, Lead, MAX_WORDS, Named, NewLead};
+use crate::models::leads::{Assignment, Details, Lead, MAX_WORDS, Named, NewLead};
 use crate::models::members::Role;
 use crate::orgs::{self, Entered};
 use crate::random;
@@ -362,10 +362,15 @@ pub async fn assign_leads(
         ));
     }
     let (lead_ids, lead_urls) = named(leads_to_assign.leads);
+    let assignment = Assignment {
+        ids: &lead_ids,
+        urls: &lead_urls,
+        owner: new_owner,
+    };
     let assigned_count = call
         .db
         .leads()
-        .assign_leads_to_member(org, &lead_ids, &lead_urls, new_owner, call.now)
+        .assign_leads_to_member(org, &assignment, call.now)
         .await?;
     Ok(http::json(
         200,

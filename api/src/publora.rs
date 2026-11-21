@@ -123,7 +123,7 @@ impl Error {
         matches!(self, Self::Status { code: 401, .. })
     }
 
-    /// Whether it failed in passing, as a try later may not (docs/advocacy.md, stage 4): Publora
+    /// Whether it failed in passing, as a try later may not (the publisher retries it): Publora
     /// unreachable, a timeout (408), or its own error (5xx); never a refusal of what was asked.
     ///
     /// | error                 | in passing |

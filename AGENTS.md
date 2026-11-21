@@ -23,11 +23,10 @@ turbo, which rebuilds its dependencies first: each is a `turbo.json` task and a 
   through Apify at 8am and 1pm, deduplicated. `pnpm dev` runs it with hot reload beside the
   extension's and API's dev tasks; `pnpm desktop bundle` builds the installers. See Desktop.
 - `extension`: the Chrome extension (MV3), talking MCP to the app by native messaging (`chrome.rs`).
-  - Its side panel (React, `@xsocial/ui`, Vite) adds the tab's LinkedIn profile (or Apollo
-    person) as a lead, or each as it opens with auto-add on (`src/visit.ts`); lists the activities
-    to review, to act on by hand and mark done (`src/panel/views/review/`); and opens the agent's
-    chats, sending the page when a message says `@page` (`src/page.ts`, read by
-    `src-tauri/src/page.rs`).
+  - Its side panel (React, `@xsocial/ui`, Vite) adds the tab's LinkedIn profile (or Apollo person)
+    as a lead, or each as it opens with auto-add on (`src/visit.ts`); lists the activities to
+    review, act on by hand and mark done (`src/panel/views/review/`); and opens the agent's chats,
+    sending the page when a message says `@page` (`src/page.ts`, read by `src-tauri/src/page.rs`).
   - Its service worker sees LinkedIn's requests (`chrome.webRequest`: sent and status, no bodies)
     and each page as rendered (`chrome.scripting`, isolated world; `src/network.ts`,
     `src/snapshot.ts`), never in LinkedIn's scripts or with a debugging bar. It records as
@@ -85,7 +84,7 @@ turbo, which rebuilds its dependencies first: each is a `turbo.json` task and a 
   word when one says it, nesting what shares a word (`{ instructions: { md, html } }`); a map
   (`Record`, `Map`) is `<value>By<key>`, the value singular (`capByStage`; never `caps`).
 - A function takes three parameters at most (`self` aside), in every language: more become one
-  struct or object (`plan_boost(call, &BoostToPlan { … })`), in TypeScript two with a boolean too.
+  struct or object (`retime(org, &Retiming { … })`), in TypeScript two with a boolean too.
 - No magic numbers: one that means something (a threshold, a limit) is a named constant giving
   its unit (`if (gap > MAX_GAP_MONTHS)`); plain arithmetic needs none (`i + 1`).
 - Migrate as you go: much of the code predates these rules (and the TypeScript and React ones).

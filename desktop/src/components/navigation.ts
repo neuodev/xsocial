@@ -96,8 +96,8 @@ const ROOT_PAGE_BY_SCREEN: Partial<Pages> = { leads: "leads" };
 
 /**
  * The pages remembered. Those kept from before the modules (an `activity` and a `schedules`
- * screen), or with Settings on a page since removed (`advocates`), no longer fit, so a window
- * updated opens once on the first pages.
+ * screen), or with Settings on a page since removed, no longer fit, so a window updated opens
+ * once on the first pages.
  */
 export const PagesSchema: z.ZodType<Pages> = z.strictObject({
 	leads: z.enum(LEADS_PAGES),

@@ -1,11 +1,10 @@
 # Publora keys and accounts
 
-Everything the app makes on social networks goes through Publora: the org's posts, each
-member's engagements on their leads' activities, and the advocates' engagements on the org's
-posts (docs/advocacy.md). Today an org has one Publora key, and each member picks their LinkedIn
-connection in it. This plan lets the org hold many keys, and reads them as **one list of
-accounts**: each social account once, however many keys reach it. A member picks one of them as
-their **identity**, the account they engage as.
+Everything the app makes on social networks goes through Publora: the org's posts, and each
+member's engagements on their leads' activities. Today an org has one Publora key, and each
+member picks their LinkedIn connection in it. This plan lets the org hold many keys, and reads
+them as **one list of accounts**: each social account once, however many keys reach it. A member
+picks one of them as their **identity**, the account they engage as.
 
 ## 1. Terms
 
@@ -22,7 +21,7 @@ org Acme
 │                           └─ Sara Ali      owner: Sara ← Sara's identity
 ├─ key "Agency" ────────────┬─ Sara Ali      (the same account, reached twice)
 │                           ├─ Mo Kamal      owner: Mo   ← Mo's identity
-│                           └─ Tom Reed      owner: nobody (an advocate, not a member)
+│                           └─ Tom Reed      owner: nobody (an agency's client, not a member)
 └─ key "Agency" (again) ───── (the same key brought twice: its accounts are still one each)
 ```
 
@@ -63,8 +62,8 @@ one account through two keys to test it.
   "Refresh" is pressed, and when the accounts are listed if its `synced_at` is past
   `SYNC_EVERY_MINUTES` (10), every key in parallel. A sync adds the accounts it finds, updates
   their names and pictures, and replaces the key's `key_accounts`. A key that fails to sync
-  keeps its last list. An account seen by no key is shown `unreached`, never deleted: its owner,
-  its advocate and its pace stay for when a key reaches it again.
+  keeps its last list. An account seen by no key is shown `unreached`, never deleted: its owner
+  and its pace stay for when a key reaches it again.
 - **Owners:** an account is at most one member's. A member takes a free one as theirs (picking
   it as their identity takes it) or lets theirs go; admins set any account's owner, the org's
   pages included, and clear a member's (someone leaving).
@@ -84,18 +83,11 @@ Leads → activities → proposals → schedules, as today, with the sender read
   at once on the next key reaching the account; when it refuses the account (to reconnect), the
   part fails, saying so. No key reaching it, or every one refused: the part waits.
 - **Paced by account,** not member (0059: `paces` keyed by the account's Publora id, each part
-  claimed recording the account it goes out as): LinkedIn limits an account, so a member and an
-  advocate sending as it share its pause, gaps and ceiling, and a pace stays with its account as
-  its owner changes. A member's daily limit per lead stays theirs.
+  claimed recording the account it goes out as): LinkedIn limits an account, so whoever sends as
+  it shares its pause, gaps and ceiling, and a pace stays with its account as its owner changes.
+  A member's daily limit per lead stays theirs.
 
-## 5. Advocates
-
-docs/advocacy.md, §3: the candidates are **every LinkedIn profile among the org's accounts**,
-across every key; an advocate is one account (`advocates.account_id`, unique). One owned by a
-member is that member, in their voice; one owned by nobody is written for by its `about`. Pages
-are never advocates.
-
-## 6. Moving across
+## 5. Moving across
 
 One migration a stage, then a first sync:
 
@@ -109,7 +101,7 @@ One migration a stage, then a first sync:
 
 Nothing a member set is lost, and nothing goes out differently until a second key is added.
 
-## 7. Routes and tools
+## 6. Routes and tools
 
 ```
 GET    /v1/orgs/<org>/publora/keys                 every key: name, hint, status, accounts
@@ -130,7 +122,7 @@ keys: the oldest key's value, replaced or brought as the first, and removed. MCP
 among them (its name kept for the agents using it). A key's value goes in, never out: tools
 answer hints.
 
-## 8. Screens (DESIGN.md)
+## 7. Screens (DESIGN.md)
 
 **Settings → Publora**, two lists, every change in place and optimistic:
 
@@ -154,9 +146,9 @@ Accounts                          [Platform ▾] [Owner ▾] [Key ▾]
 - **Settings → Publishing → Your LinkedIn account** is a picker over the org's LinkedIn
   profiles, free or yours, from every key; the key field it had moved to Settings → Publora.
 
-## 9. Stages
+## 8. Stages
 
-1. **This plan**, with docs/advocacy.md.
+1. **This plan.**
 2. **Keys and accounts on the API:** 2a, the keys (table, migration, routes, the old secret
    routes on the publishing key, the publisher reading it); 2b, the accounts (tables, sync, the
    mock with two keys reaching one account, owners, `/channels` read from them).
@@ -164,12 +156,11 @@ Accounts                          [Platform ▾] [Owner ▾] [Key ▾]
 4. **Sending by account:** 4a, the API (identities claimed as chosen, the key chosen as §4, a
    refused key falling through to the next, no key's change forgetting them); 4b, the desktop's
    identity picker over the org's accounts.
-5. docs/advocacy.md's stages, on top.
 
-## 10. Open questions
+## 9. Open questions
 
 1. **Publications on more than one key:** settled, docs/publishing.md: a publication is ours,
    sent as one post group per key its accounts need; no publishing key.
 2. **A key reaching accounts no one in the org should send as** (an agency's other clients):
-   they show as nobody's and are never used unless someone owns them or makes them advocates.
+   they show as nobody's and are never used unless someone owns them.
    Should a key instead list only accounts chosen at adding it?
