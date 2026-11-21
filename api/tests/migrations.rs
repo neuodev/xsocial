@@ -6,6 +6,7 @@
 use std::fs;
 use std::path::Path;
 
+use rusqlite::types::Value;
 use rusqlite::{Connection, params};
 
 /// A fresh database with every migration applied, in the order of their file names
@@ -1143,42 +1144,6 @@ fn keeps_one_standing_reaction_and_one_repost_per_member() {
     assert!(add_engagement(&db, "e", "jane", "repost", None).is_ok());
     assert!(add_engagement(&db, "f", "jane", "repost", None).is_err());
     assert!(add_engagement(&db, "g", "omar", "repost", None).is_ok());
-}
-
-/// Records advocate `advocate`'s `part` on `channel`'s post of publication `pub1`, as `id`,
-/// through a schedule: an engagement on a post, with no member nor activity.
-fn add_boost_engagement(
-    db: &Connection,
-    id: &str,
-    advocate: &str,
-    part: &str,
-) -> rusqlite::Result<usize> {
-    let reaction = (part == "reaction").then_some("like");
-    let urn = (part != "reaction").then_some("urn:li:share:9");
-    db.execute(
-        "INSERT INTO engagements (id, org_id, advocate_id, publication_id, channel, part,
-                                  reaction, linkedin_urn, source, made_at, created_at)
-         VALUES (?1, 'acme', ?2, 'pub1', 'linkedin-jane', ?3, ?4, ?5, 'schedule', 1, 1)",
-        params![id, advocate, part, reaction, urn],
-    )
-}
-
-#[test]
-fn keeps_one_standing_reaction_and_one_repost_per_advocate_on_a_post() {
-    let db = with_a_post_to_engage();
-    add_account(&db, "a1", "linkedin-tom").unwrap();
-    add_advocate(&db, "v1", "a1").unwrap();
-
-    add_boost_engagement(&db, "a", "v1", "reaction").unwrap();
-    assert!(add_boost_engagement(&db, "b", "v1", "reaction").is_err());
-    add_boost_engagement(&db, "c", "v1", "repost").unwrap();
-    assert!(add_boost_engagement(&db, "d", "v1", "repost").is_err());
-    // Jane's own on her lead's post beside them, as ever.
-    add_engagement(&db, "e", "jane", "reaction", Some("like")).unwrap();
-
-    db.execute("DELETE FROM advocates WHERE id = 'v1'", [])
-        .unwrap();
-    assert_eq!(count(&db, "engagements"), 1, "the advocate's go with them");
 }
 
 #[test]
@@ -4015,168 +3980,175 @@ fn makes_each_members_linkedin_connection_their_own_account_through_0056() {
     assert_eq!(count(&db, "channel_owners"), 2);
 }
 
-// --- advocates -----------------------------------------------------------------------------
+// --- no advocacy (0067) --------------------------------------------------------------------
 
-/// Makes Acme's account `account` an advocate, `id`, chosen by Jane, committing to every part.
-fn add_advocate(db: &Connection, id: &str, account: &str) -> rusqlite::Result<usize> {
+/// Every lead schedule's columns that 0067 keeps, by id.
+const READ_SCHEDULES: &str = "SELECT id, org_id, member_id, proposal_id, part, reaction, text,
+    due_at, status, engagement_id, error, attempts, account, created_at, updated_at
+    FROM schedules ORDER BY id";
+
+/// Every lead engagement's columns that 0067 keeps, by id.
+const READ_ENGAGEMENTS: &str = "SELECT id, org_id, member_id, activity_id, part, reaction, text,
+    linkedin_urn, source, made_at, undone_at, created_at FROM engagements ORDER BY id";
+
+/// Every response, whole, by id.
+const READ_RESPONSES: &str = "SELECT * FROM responses ORDER BY id";
+
+/// Every row `sql` reads, each its columns' values in order: what a table holds, to compare
+/// before and after a migration.
+fn rows_of(db: &Connection, sql: &str) -> Vec<Vec<Value>> {
+    let mut statement = db.prepare(sql).expect("the query prepares");
+    let column_count = statement.column_count();
+    statement
+        .query_map([], |row| {
+            (0..column_count)
+                .map(|index| row.get(index))
+                .collect::<rusqlite::Result<Vec<Value>>>()
+        })
+        .expect("the query runs")
+        .collect::<rusqlite::Result<Vec<_>>>()
+        .expect("each row reads")
+}
+
+/// One number `sql` answers: a count.
+fn number_of(db: &Connection, sql: &str) -> i64 {
+    db.query_row(sql, [], |row| row.get(0))
+        .expect("the number reads")
+}
+
+#[test]
+fn keeps_every_lead_schedule_engagement_and_response_through_0067() {
+    let db = empty();
+    migrate(&db, |name| name < "0067");
+    // Jane's lead's post, her comment on it with a reply and a like in answer, the comment's
+    // schedule done as it (sent as her account, after one try in passing), and a like waiting.
+    add_user(&db, "jane", "jane@example.com").unwrap();
+    add_org(&db, "acme", "Acme").unwrap();
+    add_member(&db, "acme", "jane", "admin").unwrap();
+    add_lead(&db, "lead", "acme", JANE_DOE).unwrap();
+    add_run(&db, "run", "acme", None).unwrap();
+    add_scrape(&db, "scrape", "acme", "run", "lead").unwrap();
+    add_activity(&db, "a", "post", "1", None).unwrap();
+    add_proposal(&db, "p", "acme", "a").unwrap();
+    add_engagement(&db, "comment", "jane", "comment", Some("Well said!")).unwrap();
+    add_response(
+        &db,
+        "reply",
+        "reply",
+        "Omar K",
+        Some("urn:li:comment:(activity:1,2)"),
+    )
+    .unwrap();
+    add_response(&db, "liked", "reaction", "Sami R", None).unwrap();
+    add_schedule(&db, "sent", "comment", "done").unwrap();
+    add_schedule(&db, "waiting", "reaction", "scheduled").unwrap();
     db.execute(
+        "UPDATE schedules SET engagement_id = 'comment', account = 'linkedin-jane', attempts = 1
+         WHERE id = 'sent'",
+        [],
+    )
+    .unwrap();
+    // What the lead rows are before 0067, to find them as they were after it.
+    let schedules = rows_of(&db, READ_SCHEDULES);
+    let engagements = rows_of(&db, READ_ENGAGEMENTS);
+    let responses = rows_of(&db, READ_RESPONSES);
+    // Tom's account an advocate boosting publication `pub1`: a like waiting, a repost done as
+    // its engagement with a like in answer, the boost chosen, a comment left out and one written.
+    add_account(&db, "a1", "linkedin-tom").unwrap();
+    db.execute_batch(
         "INSERT INTO advocates (id, org_id, account_id, created_by, updated_by, created_at,
                                 updated_at)
-         VALUES (?1, 'acme', ?2, 'jane', 'jane', 1, 1)",
-        params![id, account],
-    )
-}
-
-#[test]
-fn keeps_an_account_an_advocate_once_committing_to_every_part_until_it_goes() {
-    let db = with_jane_at_acme();
-    add_account(&db, "a1", "linkedin-jane").unwrap();
-
-    add_advocate(&db, "v1", "a1").unwrap();
-    assert!(add_advocate(&db, "v2", "a1").is_err(), "once per account");
-    assert!(
-        add_advocate(&db, "v3", "a9").is_err(),
-        "an account of the org's"
-    );
-    let parts: (i64, i64, i64) = db
-        .query_row(
-            "SELECT reacts, comments, reposts FROM advocates WHERE id = 'v1'",
-            [],
-            |row| Ok((row.get(0)?, row.get(1)?, row.get(2)?)),
-        )
-        .unwrap();
-    assert_eq!(parts, (1, 1, 1), "every part, unless they opt out");
-
-    db.execute("DELETE FROM publora_accounts WHERE id = 'a1'", [])
-        .unwrap();
-    assert_eq!(count(&db, "advocates"), 0, "goes with its account");
-}
-
-/// Plans advocate `advocate`'s like on `channel`'s post of publication `pub1`, as `id`, in
-/// `status`: a boost's part, with no member nor proposal.
-fn add_boost_part(
-    db: &Connection,
-    id: &str,
-    advocate: &str,
-    channel: &str,
-    status: &str,
-) -> rusqlite::Result<usize> {
-    db.execute(
-        "INSERT INTO schedules (id, org_id, advocate_id, publication_id, channel, part, reaction,
+         VALUES ('v1', 'acme', 'a1', 'jane', 'jane', 1, 1);
+         INSERT INTO engagements (id, org_id, advocate_id, publication_id, channel, part,
+                                  linkedin_urn, source, made_at, created_at)
+         VALUES ('boosted', 'acme', 'v1', 'pub1', 'linkedin-acme', 'repost', 'urn:li:share:9',
+                 'schedule', 1, 1);
+         INSERT INTO responses (id, org_id, engagement_id, part, by_name, made_at, created_at)
+         VALUES ('boost-liked', 'acme', 'boosted', 'reaction', 'Lina M', 1, 1);
+         INSERT INTO schedules (id, org_id, advocate_id, publication_id, channel, part, reaction,
                                 due_at, status, created_at, updated_at)
-         VALUES (?1, 'acme', ?2, 'pub1', ?3, 'reaction', 'like', 5, ?4, 1, 1)",
-        params![id, advocate, channel, status],
-    )
-}
-
-#[test]
-fn keeps_one_waiting_part_an_advocate_on_a_post_until_the_advocate_goes() {
-    let db = with_a_proposal();
-    add_account(&db, "a1", "linkedin-tom").unwrap();
-    add_advocate(&db, "v1", "a1").unwrap();
-
-    add_boost_part(&db, "s1", "v1", "linkedin-jane", "scheduled").unwrap();
-    assert!(
-        add_boost_part(&db, "s2", "v1", "linkedin-jane", "scheduled").is_err(),
-        "one waiting like on a post"
-    );
-    add_boost_part(&db, "s3", "v1", "linkedin-jane", "cancelled").unwrap();
-    add_boost_part(&db, "s4", "v1", "linkedin-acme", "scheduled").unwrap();
-    assert!(
-        add_boost_part(&db, "s5", "v9", "linkedin-jane", "scheduled").is_err(),
-        "an advocate of the org's"
-    );
-    // A lead's part beside them, as ever.
-    add_schedule(&db, "s6", "reaction", "scheduled").unwrap();
-
-    db.execute("DELETE FROM advocates WHERE id = 'v1'", [])
-        .unwrap();
-    assert_eq!(
-        count(&db, "schedules"),
-        1,
-        "the advocate's parts go with them"
-    );
-}
-
-/// Leaves advocate `advocate`'s `part` out of publication `pub1`, as Jane chose.
-fn add_boost_skip(db: &Connection, advocate: &str, part: &str) -> rusqlite::Result<usize> {
-    db.execute(
-        "INSERT INTO boost_skips (org_id, publication_id, advocate_id, part, created_by,
+         VALUES ('boost-like', 'acme', 'v1', 'pub1', 'linkedin-acme', 'reaction', 'like', 5,
+                 'scheduled', 1, 1);
+         INSERT INTO schedules (id, org_id, advocate_id, publication_id, channel, part, due_at,
+                                status, engagement_id, created_at, updated_at)
+         VALUES ('boost-repost', 'acme', 'v1', 'pub1', 'linkedin-acme', 'repost', 5, 'done',
+                 'boosted', 1, 1);
+         INSERT INTO boosts (org_id, publication_id, boosted, updated_by, updated_at)
+         VALUES ('acme', 'pub1', 1, 'jane', 1);
+         INSERT INTO boost_skips (org_id, publication_id, advocate_id, part, created_by,
                                   created_at)
-         VALUES ('acme', 'pub1', ?1, ?2, 'jane', 1)",
-        params![advocate, part],
-    )
-}
-
-#[test]
-fn keeps_one_boost_choice_a_publication_and_each_skip_once_until_the_advocate_goes() {
-    let db = with_jane_at_acme();
-    add_account(&db, "a1", "linkedin-tom").unwrap();
-    add_advocate(&db, "v1", "a1").unwrap();
-    let choose = |boosted: i64| {
-        db.execute(
-            "INSERT INTO boosts (org_id, publication_id, boosted, updated_by, updated_at)
-             VALUES ('acme', 'pub1', ?1, 'jane', 1)",
-            params![boosted],
-        )
-    };
-
-    choose(1).unwrap();
-    assert!(choose(0).is_err(), "one choice a publication");
-    add_boost_skip(&db, "v1", "repost").unwrap();
-    assert!(
-        add_boost_skip(&db, "v1", "repost").is_err(),
-        "each part left out once"
-    );
-    add_boost_skip(&db, "v1", "reaction").unwrap();
-    assert!(
-        add_boost_skip(&db, "v9", "repost").is_err(),
-        "an advocate that is"
-    );
-
-    db.execute("DELETE FROM advocates WHERE id = 'v1'", [])
-        .unwrap();
-    assert_eq!(count(&db, "boost_skips"), 0, "goes with its advocate");
-    assert_eq!(
-        count(&db, "boosts"),
-        1,
-        "the choice stays the publication's"
-    );
-}
-
-/// Writes advocate `advocate`'s comment `id` on `channel`'s post of publication `pub1`.
-fn add_boost_comment(
-    db: &Connection,
-    id: &str,
-    advocate: &str,
-    channel: &str,
-) -> rusqlite::Result<usize> {
-    db.execute(
-        "INSERT INTO boost_comments (id, org_id, publication_id, channel, advocate_id, text,
+         VALUES ('acme', 'pub1', 'v1', 'comment', 'jane', 1);
+         INSERT INTO boost_comments (id, org_id, publication_id, channel, advocate_id, text,
                                      post_text, created_at, updated_at)
-         VALUES (?1, 'acme', 'pub1', ?3, ?2, 'Proud of the team.', 'We shipped it.', 1, 1)",
-        params![id, advocate, channel],
+         VALUES ('c1', 'acme', 'pub1', 'linkedin-acme', 'v1', 'Proud of the team.',
+                 'We shipped it.', 1, 1);",
     )
-}
+    .unwrap();
 
-#[test]
-fn keeps_one_comment_an_advocate_on_a_post_until_the_advocate_goes() {
-    let db = with_jane_at_acme();
-    add_account(&db, "a1", "linkedin-tom").unwrap();
-    add_advocate(&db, "v1", "a1").unwrap();
+    migrate(&db, |name| name >= "0067");
 
-    add_boost_comment(&db, "c1", "v1", "linkedin-acme").unwrap();
-    assert!(
-        add_boost_comment(&db, "c2", "v1", "linkedin-acme").is_err(),
-        "one comment an advocate on a post"
+    assert_eq!(
+        rows_of(&db, READ_SCHEDULES),
+        schedules,
+        "every lead schedule"
     );
-    add_boost_comment(&db, "c3", "v1", "linkedin-jane").unwrap();
-    assert!(
-        add_boost_comment(&db, "c4", "v9", "linkedin-acme").is_err(),
-        "an advocate that is"
+    assert_eq!(
+        rows_of(&db, READ_ENGAGEMENTS),
+        engagements,
+        "every lead engagement"
     );
-
-    db.execute("DELETE FROM advocates WHERE id = 'v1'", [])
+    assert_eq!(
+        rows_of(&db, READ_RESPONSES),
+        responses,
+        "every response to one, alone"
+    );
+    // Neither the advocates' tables nor their columns are left.
+    assert_eq!(
+        number_of(
+            &db,
+            "SELECT count(*) FROM sqlite_master
+             WHERE name IN ('advocates', 'boosts', 'boost_skips', 'boost_comments')"
+        ),
+        0,
+        "the tables"
+    );
+    assert_eq!(
+        number_of(
+            &db,
+            "SELECT count(*) FROM pragma_table_info('schedules')
+             WHERE name IN ('advocate_id', 'publication_id', 'channel')"
+        ) + number_of(
+            &db,
+            "SELECT count(*) FROM pragma_table_info('engagements')
+             WHERE name IN ('advocate_id', 'publication_id', 'channel')"
+        ),
+        0,
+        "the columns"
+    );
+    // A part with no member, and an engagement on no activity, are refused again.
+    assert!(
+        db.execute(
+            "INSERT INTO schedules (id, org_id, proposal_id, part, reaction, due_at, status,
+                                    created_at, updated_at)
+             VALUES ('nobody', 'acme', 'p', 'reaction', 'like', 5, 'cancelled', 1, 1)",
+            [],
+        )
+        .is_err(),
+        "a part with no member"
+    );
+    assert!(
+        db.execute(
+            "INSERT INTO engagements (id, org_id, member_id, part, source, made_at, created_at)
+             VALUES ('nowhere', 'acme', 'jane', 'repost', 'manual', 1, 1)",
+            [],
+        )
+        .is_err(),
+        "an engagement on no activity"
+    );
+    // The keys hold on the tables made anew: everything goes with the activity.
+    db.execute("DELETE FROM activities WHERE id = 'a'", [])
         .unwrap();
-    assert_eq!(count(&db, "boost_comments"), 0, "goes with its advocate");
+    for table in ["schedules", "engagements", "responses"] {
+        assert_eq!(count(&db, table), 0, "{table}");
+    }
 }

@@ -851,19 +851,19 @@ impl Schedules<'_> {
         Ok(changes(&requeued)? == 1)
     }
 
-    /// The members of `org` with a part waiting that is due by `now`; a part with no member is
-    /// left out.
+    /// The members of `org` with a part waiting that is due by `now`.
     pub async fn due_members(&self, org: &str, now: i64) -> worker::Result<Vec<String>> {
+        /// One member, as the query names them.
         #[derive(Deserialize)]
         struct Member {
+            /// Their user id.
             member: String,
         }
         let members: Vec<Member> = self
             .db
             .statement(
                 "SELECT DISTINCT member_id AS member FROM schedules
-                 WHERE org_id = ?1 AND status = 'scheduled' AND due_at <= ?2
-                   AND member_id IS NOT NULL",
+                 WHERE org_id = ?1 AND status = 'scheduled' AND due_at <= ?2",
                 &[D1Type::Text(org), ms(now)],
             )?
             .all()

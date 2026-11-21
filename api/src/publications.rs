@@ -327,7 +327,7 @@ pub async fn schedule(
     // A publication still being written, fitting every platform it goes out on (refused
     // otherwise); then sent, and read again as it is now.
     let posts = posts_of(call, org).await?;
-    find_sendable(call, org, &posts, id).await?;
+    refuse_unsendable(call, &posts, publication_at).await?;
     posts.send(id, Sending::At(time)).await?;
     Ok(http::json(200, &whole(call, org, &posts, id).await?)?)
 }
@@ -343,8 +343,7 @@ pub async fn publish(
     let (org, id) = (publication_at.org, publication_at.id);
     orgs::enter(request, call, org).await?;
     let posts = posts_of(call, org).await?;
-    // Refused unless it is still being written and fits every platform it goes out on.
-    find_sendable(call, org, &posts, id).await?;
+    refuse_unsendable(call, &posts, publication_at).await?;
     posts.send(id, Sending::Now).await?;
     Ok(http::json(200, &whole(call, org, &posts, id).await?)?)
 }
@@ -417,16 +416,16 @@ fn span_of(request: &Request) -> Result<Option<Span>, Refusal> {
     }))
 }
 
-/// The publication `id`, as it is before it is sent, if it is still being written and fits every
-/// one of its platforms: a 404 for none of that id, a 400 for one that went out, or one breaking
-/// a limit, saying which ("It can't go out yet: X takes 280 characters; this is 312.").
-async fn find_sendable(
+/// Refuses to send the publication `publication_at` names unless it is still being written and
+/// fits every one of its platforms: a 404 for none of that id, a 400 for one that went out, or
+/// one breaking a limit, saying which ("It can't go out yet: X takes 280 characters; this is
+/// 312.").
+async fn refuse_unsendable(
     call: &Call<'_>,
-    org: &str,
     posts: &Posts<'_>,
-    id: &str,
-) -> Result<Publication, Refusal> {
-    let publication = whole(call, org, posts, id).await?;
+    publication_at: &PublicationAt<'_>,
+) -> Result<(), Refusal> {
+    let publication = whole(call, publication_at.org, posts, publication_at.id).await?;
     if !publication.status.editable() {
         return Err(Refusal::bad_request(
             "This publication went out, or failed: it can't be sent again.",
@@ -435,7 +434,7 @@ async fn find_sendable(
     if let Some(problem) = unsendable(&publication) {
         return Err(Refusal::bad_request(sentence(&problem)));
     }
-    Ok(publication)
+    Ok(())
 }
 
 /// The publication `id`, whole: Publora's group with what we know of it. A 404 for none of that
