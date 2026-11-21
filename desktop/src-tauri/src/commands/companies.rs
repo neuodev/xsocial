@@ -1,6 +1,7 @@
 //! The window's commands on the org's companies and the leads who work at each: thin wrappers
 //! over `AppState`'s actions (state/companies.rs), which the MCP tools wrap too
-//! (mcp/companies.rs). The window and the extension's panel call them through `api.ts`.
+//! (mcp/companies.rs). The window calls them through `api.ts`; the extension's panel calls the
+//! MCP tools.
 
 use std::sync::Arc;
 
@@ -32,15 +33,6 @@ pub async fn companies(
 #[tauri::command]
 pub async fn company(state: State<'_, Arc<AppState>>, id: String) -> Result<Company> {
     state.company(&id).await
-}
-
-/// The company followed at a page (any of its pages), or null.
-#[tauri::command]
-pub async fn find_company(
-    state: State<'_, Arc<AppState>>,
-    page: String,
-) -> Result<Option<Company>> {
-    state.find_company(&page).await
 }
 
 #[tauri::command]

@@ -103,21 +103,12 @@ quick-xml = "0.42.0"
 # `\\?\` when the plain path means the same; std has no way to. Already in the build: Tauri's.
 dunce = "1.0.5"
 
-# The in-app browser (src/browser/): a bare system webview over the Browser screen, which pages
-# see as the platform's own browser engine and nothing of ours. Tauri's own webviews can't be
-# that: each carries Tauri's scripts (`__TAURI_INTERNALS__`, its IPC), which any page can see.
-# wry is the crate Tauri builds them with, already in the lock, here with Tauri's own features;
-# given no IPC handler and no scripts, it adds none.
-wry = { version = "0.57.0", default-features = false, features = ["os-webview", "linux-body"] }
-
-# The browser on macOS (src/browser/webkit.rs, safari.rs): its own cookies and storage (a
-# WKWebsiteDataStore of its own, macOS 14+), Safari's user agent, set on the WebKit configuration
-# every popup is made from, and its place under the window's title bar (AppKit's views and
-# windows). wry exposes none of these, so they are set through Apple's APIs directly: the crates
-# wry itself calls them with, already in the lock, with the few features used.
+# The removed in-app browser's cookies on macOS, cleared once at launch: they live in a WebKit
+# data store outside the app's data folder, which only Apple's APIs remove (WKWebsiteDataStore).
+# The crates Tauri itself calls them with, already in the lock, with the few features used. To go
+# once a release has shipped the cleanup.
 [target.'cfg(target_os = "macos")'.dependencies]
 objc2 = "0.6.5"
-objc2-app-kit = { version = "0.3.2", default-features = false, features = ["std", "objc2-core-foundation", "NSResponder", "NSView", "NSWindow"] }
 objc2-foundation = { version = "0.3.2", default-features = false, features = ["std", "NSBundle", "NSString", "NSUUID"] }
 objc2-web-kit = { version = "0.3.2", default-features = false, features = ["std", "WKWebViewConfiguration", "WKWebsiteDataStore"] }
 
