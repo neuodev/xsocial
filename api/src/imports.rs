@@ -60,10 +60,11 @@ use crate::Call;
 use crate::chats::image_key;
 use crate::collection::{bundle_key, item_key};
 use crate::http::{self, Refusal};
+use crate::ids::build_membership;
 use crate::keys;
 use crate::knowledge::{file_key, link_key};
 use crate::models::imports::{Import, Landed, api_table};
-use crate::models::settings::{MemberSettings, OrgSettings, Secret};
+use crate::models::settings::{MemberSettings, OrgSettings, Secret, SecretToSave};
 use crate::models::strategies::Whose;
 use crate::orgs::{self, Entered};
 use crate::proposals::transcript_key;
@@ -332,6 +333,7 @@ pub async fn settings(
     let local_settings: Settings = http::body(request).await?;
     let db = call.db;
     let settings_table = db.settings();
+    let membership = build_membership(org, &entered.user)?;
     let mut filled_secrets = Vec::new();
 
     // The org's secrets the org doesn't have yet, saved encrypted, in one batch. A local token
@@ -348,18 +350,26 @@ pub async fn settings(
         let Some(secret_value) = local_value else {
             continue;
         };
-        if settings_table.read_secret(org, secret).await?.is_some() {
+        if settings_table
+            .read_secret(&membership.org, secret)
+            .await?
+            .is_some()
+        {
             continue;
         }
         let sealed_value = cipher(call)?
             .seal(&secret_value, &place(org, secret))
             .map_err(Refusal::internal)?;
-        secret_statements.push(settings_table.prepare_set_secret(
-            org,
+        let secret_hint = hint(&secret_value);
+        let secret_to_save = SecretToSave {
             secret,
-            &sealed_value,
-            &hint(&secret_value),
-            &entered.user,
+            sealed: &sealed_value,
+            hint: &secret_hint,
+            admin: &membership.member,
+        };
+        secret_statements.push(settings_table.prepare_set_secret(
+            &membership.org,
+            &secret_to_save,
             call.now,
         )?);
         filled_secrets.push(secret.as_str());
@@ -378,7 +388,7 @@ pub async fn settings(
         _ => false,
     };
 
-    let is_org_filled = !settings_table.was_org_changed(org).await?;
+    let is_org_filled = !settings_table.was_org_changed(&membership.org).await?;
     if is_org_filled {
         let org_settings = OrgSettings {
             run_budget_cents: Some(local_settings.run_budget_cents)
@@ -389,11 +399,11 @@ pub async fn settings(
             importance: local_settings.importance.clone().trimmed(),
             ..OrgSettings::default()
         };
-        settings_table.set_org(org, &org_settings, call.now).await?;
+        settings_table
+            .set_org(&membership.org, &org_settings, call.now)
+            .await?;
     }
-    let is_member_filled = !settings_table
-        .was_member_changed(org, &entered.user)
-        .await?;
+    let is_member_filled = !settings_table.was_member_changed(&membership).await?;
     if is_member_filled {
         let member_settings = MemberSettings {
             model: local_settings.model,
@@ -410,7 +420,7 @@ pub async fn settings(
             ..MemberSettings::default()
         };
         settings_table
-            .set_member(org, &entered.user, &member_settings, call.now)
+            .set_member(&membership, &member_settings, call.now)
             .await?;
 
         // Their local instructions become their strategy's (src/strategy.rs), while it has no

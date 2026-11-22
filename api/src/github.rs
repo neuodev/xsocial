@@ -27,6 +27,7 @@ use worker::{Fetch, Headers, Method, Request, RequestInit, Response};
 use crate::Call;
 use crate::graphql::read_only_problem;
 use crate::http::{self, Refusal, sentence};
+use crate::ids::parse_org_id;
 use crate::models::settings::Secret;
 use crate::orgs;
 use crate::settings::{cipher, place};
@@ -151,7 +152,7 @@ async fn open_token(call: &Call<'_>, org: &str) -> Result<String, Refusal> {
     let sealed_token = call
         .db
         .settings()
-        .read_secret(org, Secret::GithubToken)
+        .read_secret(&parse_org_id(org)?, Secret::GithubToken)
         .await?
         .ok_or_else(|| {
             Refusal::new(

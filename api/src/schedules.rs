@@ -37,6 +37,7 @@ use xsocial_core::schedules::{Auto, Engage, Status, auto_parts};
 
 use crate::Call;
 use crate::http::{self, Refusal, sentence};
+use crate::ids::build_membership;
 use crate::models::activities::Activity;
 use crate::models::proposals::{Holding, Proposal};
 use crate::models::schedules::{BulkCancel, NewSchedule, Queued, Schedule};
@@ -165,7 +166,8 @@ pub async fn schedule(
     let contents = engage
         .contents(proposal.kind)
         .map_err(|reason| Refusal::bad_request(sentence(reason)))?;
-    let member_settings = call.db.settings().read_member(org, &entered.user).await?;
+    let membership = build_membership(org, &entered.user)?;
+    let member_settings = call.db.settings().read_member(&membership).await?;
     if !member_settings.scheduling {
         return Err(Refusal::new(
             409,
@@ -545,8 +547,9 @@ pub async fn auto(
         return Ok(Vec::new());
     }
     // The member's settings and what they already did on the post, read at the same time.
+    let membership = build_membership(org, member)?;
     let (member_settings, engagements) = try_join(
-        call.db.settings().read_member(org, member),
+        call.db.settings().read_member(&membership),
         call.db
             .engagements()
             .on_activity(org, member, &proposal.activity_id),

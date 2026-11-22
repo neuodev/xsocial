@@ -24,6 +24,7 @@ use xsocial_core::channels::{Owner, Platform};
 use crate::Call;
 use crate::channels::may_set_owner;
 use crate::http::{self, Refusal, sentence};
+use crate::ids::parse_org_id;
 use crate::keys::open_key;
 use crate::mock;
 use crate::models::keys::{Key, KeyStatus, SealedKey};
@@ -205,7 +206,7 @@ pub async fn sync_key(
     sealed_key: &SealedKey,
 ) -> Result<SyncOutcome, Refusal> {
     let key_value = open_key(call, sealed_key)?;
-    let org_settings = call.db.settings().read_org(org).await?;
+    let org_settings = call.db.settings().read_org(&parse_org_id(org)?).await?;
     let channels_answer = if org_settings.mock_publora {
         Ok(mock::connections_for(&key_value).channels())
     } else {

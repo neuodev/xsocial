@@ -32,6 +32,7 @@ mod github;
 mod graphql;
 mod health;
 mod http;
+mod ids;
 mod imports;
 mod insights;
 mod issues;
