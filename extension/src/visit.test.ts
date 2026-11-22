@@ -1,8 +1,8 @@
 import { describe, expect, it } from "vitest";
 
-import { target } from "@/visit";
+import { findLeadTarget } from "@/visit";
 
-describe("target", () => {
+describe("findLeadTarget", () => {
 	it.each([
 		[
 			"https://www.linkedin.com/in/Jane-Doe/recent-activity/all/",
@@ -15,6 +15,6 @@ describe("target", () => {
 		["https://example.com/", null],
 		[undefined, null],
 	])("%s → %j", (url, expected) => {
-		expect(target(url)).toEqual(expected);
+		expect(findLeadTarget(url)).toEqual(expected);
 	});
 });
