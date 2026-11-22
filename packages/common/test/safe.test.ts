@@ -1,6 +1,6 @@
 import { afterEach, describe, expect, it, vi } from "vitest";
 
-import { retryInterval, safe } from "@/safe";
+import { computeRetryInterval, safe } from "@/safe";
 
 afterEach(() => vi.useRealTimers());
 
@@ -105,12 +105,12 @@ describe("safe, given a retry policy", () => {
 	});
 });
 
-describe("retryInterval", () => {
+describe("computeRetryInterval", () => {
 	const policy = { attempts: 9, initial: 500, coefficient: 2, maximum: 5_000 };
 
 	it("grows by the coefficient after each failure, held at the maximum", () => {
-		expect(retryInterval({ policy, attempt: 1 })).toBe(500);
-		expect(retryInterval({ policy, attempt: 3 })).toBe(2_000);
-		expect(retryInterval({ policy, attempt: 5 })).toBe(5_000);
+		expect(computeRetryInterval({ policy, attempt: 1 })).toBe(500);
+		expect(computeRetryInterval({ policy, attempt: 3 })).toBe(2_000);
+		expect(computeRetryInterval({ policy, attempt: 5 })).toBe(5_000);
 	});
 });
