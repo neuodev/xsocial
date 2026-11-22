@@ -12,6 +12,8 @@
  * statements.
  */
 
+import { sleep } from "@/sleep";
+
 /** How a Result turned out: the value, or the error. */
 type Outcome<T> = { ok: true; value: T } | { ok: false; error: Error };
 
@@ -209,20 +211,20 @@ function retry(fn: () => unknown, policy: RetryPolicy): SafePromise<unknown> {
 			for (let attempt = 1; ; attempt += 1) {
 				const result = await safe(fn);
 				if (result.succeeded() || attempt >= policy.attempts) return result.unwrap();
-				await sleep(retryInterval({ policy, attempt }));
+				await sleep(computeRetryInterval({ policy, attempt }));
 			}
 		})(),
 	);
 }
 
 /**
- * How long to wait after the attempt that failed, in milliseconds: the initial wait, times the
- * coefficient once for each failure before, held at the maximum:
+ * Works out how long to wait after the attempt that failed, in milliseconds: the initial wait,
+ * times the coefficient once for each failure before, held at the maximum.
  *
  *   initial 500, coefficient 2, maximum 5,000: after the 1st → 500 × 2⁰ = 500; the 3rd → 500 × 2²
  *   = 2,000; the 5th → 500 × 2⁴ = 8,000, held at 5,000
  */
-export function retryInterval({
+export function computeRetryInterval({
 	policy,
 	attempt,
 }: {
@@ -231,17 +233,6 @@ export function retryInterval({
 	/** The attempt that failed, from 1. */
 	attempt: number;
 }): number {
-	const grown = policy.initial * policy.coefficient ** (attempt - 1);
-	return Math.min(grown, policy.maximum);
-}
-
-/**
- * The timer every runtime this runs in has (browsers, the extension's worker, Workers). Declared
- * here, as common assumes no runtime's globals.
- */
-declare function setTimeout(callback: () => void, ms: number): unknown;
-
-/** Resolves once `ms` milliseconds have passed. */
-function sleep(ms: number): Promise<void> {
-	return new Promise((resolve) => setTimeout(resolve, ms));
+	const grownInterval = policy.initial * policy.coefficient ** (attempt - 1);
+	return Math.min(grownInterval, policy.maximum);
 }
