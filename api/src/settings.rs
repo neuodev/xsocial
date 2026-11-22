@@ -160,15 +160,20 @@ struct Token {
     token: String,
 }
 
-/// `GET /v1/orgs/<org>/settings`: the org's settings, with its secrets' hints.
+/// `GET /v1/orgs/<org>/settings`: answers the org's settings, with its secrets' hints.
 pub async fn org(org: &str, request: &mut Request, call: &Call<'_>) -> Result<Response, Refusal> {
     orgs::enter(request, call, org).await?;
-    org_view(call, org).await
+    answer_org_settings(call, org).await
 }
 
-/// `PUT /v1/orgs/<org>/settings`: changes the org's settings, for its admins. A 400 for a run
-/// budget out of $0.10 to $50.00, posts per lead out of 1 to 30, a level of importance over 1,000
-/// characters, or a default owner who is no member of the org.
+/// `PUT /v1/orgs/<org>/settings`: changes the org's settings. Only its admins may.
+///
+/// Each setting left out of the change keeps its value. It is refused with a 400 for:
+///
+/// - a run budget outside $0.10 to $50.00;
+/// - posts per lead outside 1 to 30;
+/// - a level of importance described in more than 1,000 characters;
+/// - a default owner who isn't a member of the org.
 pub async fn set_org(
     org: &str,
     request: &mut Request,
@@ -177,71 +182,76 @@ pub async fn set_org(
     let entered = orgs::enter(request, call, org).await?;
     admin(&entered)?;
     let change: OrgChange = http::body(request).await?;
-    let mut settings = call.db.settings().org(org).await?;
+    let mut org_settings = call.db.settings().read_org(org).await?;
     if let Some(cents) = change.run_budget_cents {
         if let Some(problem) = check_run_budget(cents) {
             return Err(Refusal::bad_request(sentence(&problem)));
         }
-        settings.run_budget_cents = cents;
+        org_settings.run_budget_cents = cents;
     }
     if let Some(posts) = change.posts_per_lead {
         if let Some(problem) = check_posts_per_lead(posts) {
             return Err(Refusal::bad_request(sentence(&problem)));
         }
-        settings.posts_per_lead = posts;
+        org_settings.posts_per_lead = posts;
     }
-    if let Some(collect) = change.collect_comments {
-        settings.collect_comments = collect;
+    if let Some(collect_comments) = change.collect_comments {
+        org_settings.collect_comments = collect_comments;
     }
-    settings.auto_run_since = match (change.auto_run, settings.auto_run_since) {
+    org_settings.auto_run_since = match (change.auto_run, org_settings.auto_run_since) {
         (Some(false), _) => None,
-        // Turned on as of now, so a slot that passed while they were off is not run; already
-        // on, they stay on since when they were.
+        // Turned on now: they count as on from now, so a run time that passed while they were
+        // off doesn't run late. Already on: they keep the moment they were turned on.
         (Some(true), None) => Some(call.now),
-        (_, since) => since,
+        (_, on_since) => on_since,
     };
     if let Some(levels) = change.importance {
-        let levels = levels.trimmed();
-        let long = [&levels.high, &levels.medium, &levels.low]
-            .into_iter()
-            .flatten()
-            .any(|text| text.chars().count() > MAX_IMPORTANCE);
-        if long {
+        let trimmed_levels = levels.trimmed();
+        let has_long_level = [
+            &trimmed_levels.high,
+            &trimmed_levels.medium,
+            &trimmed_levels.low,
+        ]
+        .into_iter()
+        .flatten()
+        .any(|text| text.chars().count() > MAX_IMPORTANCE);
+        if has_long_level {
             return Err(Refusal::bad_request(format!(
                 "Describe a level in at most {MAX_IMPORTANCE} characters."
             )));
         }
-        settings.importance = levels;
+        org_settings.importance = trimmed_levels;
     }
-    if let Some(owner) = change.default_owner_id {
-        if let Some(owner) = &owner
-            && call.db.members().role(org, owner).await?.is_none()
+    if let Some(chosen_owner) = change.default_owner_id {
+        if let Some(owner_id) = &chosen_owner
+            && call.db.members().role(org, owner_id).await?.is_none()
         {
             return Err(Refusal::bad_request(
                 "New leads can only go to a member of this org.",
             ));
         }
-        settings.default_owner_id = owner;
+        org_settings.default_owner_id = chosen_owner;
     }
-    let switched = match change.mock_publora {
-        Some(mock) => {
-            if let Some(problem) = mock_problem(mock, call.mocks_allowed) {
+    let is_mock_switched = match change.mock_publora {
+        Some(mock_on) => {
+            if let Some(problem) = mock_problem(mock_on, call.mocks_allowed) {
                 return Err(Refusal::bad_request(problem));
             }
-            let switched = mock != settings.mock_publora;
-            settings.mock_publora = mock;
-            switched
+            let is_switching = mock_on != org_settings.mock_publora;
+            org_settings.mock_publora = mock_on;
+            is_switching
         }
         None => false,
     };
-    let store = call.db.settings();
-    let mut statements = vec![store.set_org_statement(org, &settings, call.now)?];
-    // Each member's chosen LinkedIn account was the other Publora's, as with a new key.
-    if switched {
-        statements.push(store.forget_platforms(org)?);
+    let settings_table = call.db.settings();
+    let mut save_statements = vec![settings_table.prepare_set_org(org, &org_settings, call.now)?];
+    // Switching between the real and the pretend Publora means each member's chosen LinkedIn
+    // account belonged to the other one, so their choices are forgotten, as with a new key.
+    if is_mock_switched {
+        save_statements.push(settings_table.prepare_forget_platforms(org)?);
     }
-    call.db.batch(statements).await?;
-    org_view(call, org).await
+    call.db.batch(save_statements).await?;
+    answer_org_settings(call, org).await
 }
 
 /// Why the org can't turn the mocked Publora `on` (src/mock.rs), on an API that `allowed` it or
@@ -260,11 +270,16 @@ fn mock_problem(on: bool, allowed: bool) -> Option<&'static str> {
     )
 }
 
-/// `PUT /v1/orgs/<org>/secrets/<name>`: sets one of the org's secrets, `apify-token` or
-/// `github-token`, for its admins, sealed; answers its hint. Trimmed; a 400 for an empty one (it
-/// is cleared with DELETE), one over 500 characters, or a token that is plainly something else
-/// (a link). `publora-key`, as desktops from before keys still send it, is the org's publishing
-/// key (keys.rs, `save_publishing_key`): its value replaced, or the org's first key brought.
+/// `PUT /v1/orgs/<org>/secrets/<name>`: saves one of the org's secrets, encrypted, and answers
+/// its hint. Only its admins may.
+///
+/// The secrets are `apify-token` and `github-token`. The value is trimmed first. It is refused
+/// with a 400 when it is empty (a secret is cleared with DELETE instead), longer than 500
+/// characters, or plainly something other than a token, such as a link.
+///
+/// Desktops from before Publora keys had their own table still send `publora-key`. That saves
+/// the org's publishing key instead (keys.rs, `save_publishing_key`): its value is replaced, or
+/// it becomes the org's first key.
 pub async fn set_secret(
     org: &str,
     name: &str,
@@ -273,10 +288,11 @@ pub async fn set_secret(
 ) -> Result<Response, Refusal> {
     let entered = orgs::enter(request, call, org).await?;
     admin(&entered)?;
-    // `None` for the Publora key, which is no secret of these any more; a 404 for no secret.
+    // `None` for the Publora key, which isn't one of these secrets any more. A name that is no
+    // secret at all is refused with a 404.
     let named_secret = match name {
         PUBLORA_KEY => None,
-        name => Some(secret(name)?),
+        secret_name => Some(parse_secret(secret_name)?),
     };
     let secret_value: SecretValue = http::body(request).await?;
     let trimmed_value = secret_value.value.trim();
@@ -296,8 +312,9 @@ pub async fn set_secret(
             keys::save_publishing_key(call, org, trimmed_value, &entered.user, &origin).await?;
         return Ok(http::json(200, &Hint { hint: shown_hint })?);
     };
-    // A token plainly something else (a link, words) is refused for what it is; GitHub's own
-    // shape check is lax, as its tokens changed shape over the years (core's `github`).
+    // A value that is plainly not a token (a link, a few words) is refused, saying what it
+    // looks like. The check for GitHub's tokens is loose, because their shape has changed over
+    // the years (core's `github`).
     let token_problem = match secret {
         Secret::ApifyToken => check_apify_token(trimmed_value),
         Secret::GithubToken => check_github_token(trimmed_value),
@@ -311,7 +328,7 @@ pub async fn set_secret(
     let shown_hint = hint(trimmed_value);
     call.db
         .settings()
-        .set_secret(
+        .prepare_set_secret(
             org,
             secret,
             &sealed_value,
@@ -324,9 +341,12 @@ pub async fn set_secret(
     Ok(http::json(200, &Hint { hint: shown_hint })?)
 }
 
-/// `DELETE /v1/orgs/<org>/secrets/<name>`: clears one of the org's secrets, for its admins.
-/// `publora-key`, as desktops from before keys still send it, removes the org's publishing key
-/// (keys.rs, `delete_publishing_key`), its webhook and the members' Publora connections with it.
+/// `DELETE /v1/orgs/<org>/secrets/<name>`: deletes one of the org's secrets. Only its admins
+/// may.
+///
+/// Desktops from before Publora keys had their own table still send `publora-key`. That deletes
+/// the org's publishing key instead (keys.rs, `delete_publishing_key`), and with it its webhook
+/// and the members' chosen Publora connections.
 pub async fn clear_secret(
     org: &str,
     name: &str,
@@ -339,15 +359,21 @@ pub async fn clear_secret(
         keys::delete_publishing_key(call, org).await?;
         return Ok(http::done()?);
     }
-    let secret = secret(name)?;
-    call.db.settings().clear_secret(org, secret)?.run().await?;
+    let secret = parse_secret(name)?;
+    call.db
+        .settings()
+        .prepare_clear_secret(org, secret)?
+        .run()
+        .await?;
     Ok(http::done()?)
 }
 
-/// `GET /v1/orgs/<org>/secrets/apify-token`: the org's whole Apify token, for a member's desktop
-/// to run a collection with, on its native side. A 404 until an admin sets it; a 403 for the
-/// Publora key and the GitHub token, which never leave the API: it publishes, and reads GitHub
-/// (src/github.rs), itself.
+/// `GET /v1/orgs/<org>/secrets/apify-token`: answers the org's whole Apify token, decrypted, so
+/// a member's desktop can run a collection with it on its native side.
+///
+/// - Until an admin sets the token, it is refused with a 404.
+/// - The Publora key and the GitHub token are refused with a 403: they never leave the API,
+///   which publishes and reads GitHub (src/github.rs) itself.
 pub async fn reveal(
     org: &str,
     name: &str,
@@ -358,7 +384,7 @@ pub async fn reveal(
     if name == PUBLORA_KEY {
         return Err(Refusal::new(403, "The Publora key never leaves the API."));
     }
-    let secret = secret(name)?;
+    let secret = parse_secret(name)?;
     match secret {
         Secret::ApifyToken => {}
         Secret::GithubToken => {
@@ -368,50 +394,56 @@ pub async fn reveal(
     let sealed_secret = call
         .db
         .settings()
-        .secret(org, secret)
+        .read_secret(org, secret)
         .await?
         .ok_or_else(Refusal::not_found)?;
-    let token = cipher(call)?
+    let apify_token = cipher(call)?
         .open(&sealed_secret.sealed, &place(org, secret))
         .map_err(Refusal::internal)?;
-    Ok(http::json(200, &Token { token })?)
+    Ok(http::json(200, &Token { token: apify_token })?)
 }
 
-/// `GET /v1/orgs/<org>/me/settings`: the user's settings in the org, with the instructions of
-/// their strategy.
+/// `GET /v1/orgs/<org>/me/settings`: answers the user's settings in the org, with their
+/// strategy's instructions and their account's pace.
 pub async fn member(
     org: &str,
     request: &mut Request,
     call: &Call<'_>,
 ) -> Result<Response, Refusal> {
     let entered = orgs::enter(request, call, org).await?;
-    // Their settings and their strategy (for its instructions), read at once; then the pace of
-    // the account their settings name as their identity.
-    let (settings, own) = try_join(
-        async { Ok::<_, Refusal>(call.db.settings().member(org, &entered.user).await?) },
+    // Their settings and their strategy (for its instructions) are read at the same time. Then
+    // the pace of the LinkedIn account their settings name as theirs.
+    let (member_settings, own_strategy) = try_join(
+        async { Ok::<_, Refusal>(call.db.settings().read_member(org, &entered.user).await?) },
         async {
             let current = strategy::current(call, org, Whose::Member(&entered.user)).await?;
             Ok::<MemberStrategy, Refusal>(current.strategy)
         },
     )
     .await?;
-    let pace = call
+    let account_pace = call
         .db
         .paces()
-        .get_or_base(org, settings.publora_platform.as_deref())
+        .get_or_base(org, member_settings.publora_platform.as_deref())
         .await?;
-    let view = MemberView {
-        instructions: own.instructions,
-        settings,
-        pace: pace.standing(call.now),
+    let member_view = MemberView {
+        instructions: own_strategy.instructions,
+        settings: member_settings,
+        pace: account_pace.standing(call.now),
     };
-    Ok(http::json(200, &view)?)
+    Ok(http::json(200, &member_view)?)
 }
 
-/// `PUT /v1/orgs/<org>/me/settings`: changes the user's settings in the org; their instructions
-/// are saved as their strategy's next version, the rest of it as it was. A 400 for a daily limit
-/// out of 1 to 50, instructions over 10,000 characters, a time zone the IANA database does not
-/// name, or folders `check_folders` refuses.
+/// `PUT /v1/orgs/<org>/me/settings`: changes the user's settings in the org.
+///
+/// Each setting left out of the change keeps its value. Their instructions are saved as the
+/// next version of their strategy, with the rest of the strategy as it was. It is refused with a
+/// 400 for:
+///
+/// - a daily limit outside 1 to 50;
+/// - instructions longer than 10,000 characters;
+/// - a time zone the IANA database doesn't name;
+/// - folders `check_folders` refuses.
 pub async fn set_member(
     org: &str,
     request: &mut Request,
@@ -419,109 +451,116 @@ pub async fn set_member(
 ) -> Result<Response, Refusal> {
     let entered = orgs::enter(request, call, org).await?;
     let change: MemberChange = http::body(request).await?;
-    let mut settings = call.db.settings().member(org, &entered.user).await?;
+    let mut member_settings = call.db.settings().read_member(org, &entered.user).await?;
     let whose = Whose::Member(&entered.user);
-    let mut own: MemberStrategy = strategy::current(call, org, whose).await?.strategy;
-    let mut statements = Vec::new();
+    let mut own_strategy: MemberStrategy = strategy::current(call, org, whose).await?.strategy;
+    let mut save_statements = Vec::new();
 
-    // The instructions, into the strategy: trimmed, blank or `null` clearing them, checked as
-    // the strategy's are ("the instructions' text is at most 10,000 characters").
+    // The instructions go into the strategy: trimmed, with a blank or `null` clearing them, and
+    // checked as the strategy's are ("the instructions' text is at most 10,000 characters").
     if let Some(instructions) = change.instructions {
-        own.instructions = filled(instructions);
-        if let Some(problem) = check_member_strategy(&own) {
+        own_strategy.instructions = filled(instructions);
+        if let Some(problem) = check_member_strategy(&own_strategy) {
             return Err(Refusal::bad_request(sentence(&problem)));
         }
-        statements.extend(strategy::next_version(call, org, whose, &own, &entered.user).await?);
+        save_statements
+            .extend(strategy::next_version(call, org, whose, &own_strategy, &entered.user).await?);
     }
     if let Some(model) = change.model {
-        settings.model = model;
+        member_settings.model = model;
     }
     if let Some(effort) = change.effort {
-        settings.effort = effort;
+        member_settings.effort = effort;
     }
-    if let Some(limit) = change.daily_limit {
-        if let Some(problem) = limit.and_then(check_daily_limit) {
+    if let Some(daily_limit) = change.daily_limit {
+        if let Some(problem) = daily_limit.and_then(check_daily_limit) {
             return Err(Refusal::bad_request(sentence(&problem)));
         }
-        settings.daily_limit = limit;
+        member_settings.daily_limit = daily_limit;
     }
-    if let Some(on) = change.auto_react {
-        settings.auto_react = on;
+    if let Some(auto_react) = change.auto_react {
+        member_settings.auto_react = auto_react;
     }
-    if let Some(on) = change.auto_repost {
-        settings.auto_repost = on;
+    if let Some(auto_repost) = change.auto_repost {
+        member_settings.auto_repost = auto_repost;
     }
-    if let Some(on) = change.scheduling {
-        settings.scheduling = on;
+    if let Some(scheduling) = change.scheduling {
+        member_settings.scheduling = scheduling;
     }
-    if let Some(on) = change.advanced {
-        settings.advanced = on;
+    if let Some(advanced) = change.advanced {
+        member_settings.advanced = advanced;
     }
-    // Their identity (docs/publora.md, §4): an account of the org's that is free or theirs,
-    // which choosing makes theirs; one the org or another member owns is refused.
+    // Their identity (docs/publora.md, §4): they may choose one of the org's accounts that is
+    // free or already theirs, and choosing it makes it theirs. An account the org or another
+    // member owns is refused.
     if let Some(platform) = change.publora_platform {
         let chosen_identity = filled(platform);
         if let Some(identity) = &chosen_identity {
             claim_identity(call, org, &entered.user, identity).await?;
         }
-        settings.publora_platform = chosen_identity;
+        member_settings.publora_platform = chosen_identity;
     }
-    if let Some(name) = change.time_zone {
-        // Stored as the database names it: " africa/cairo " is not a name, "Africa/Cairo" is.
-        let Ok(zone) = name.parse::<Tz>() else {
+    if let Some(zone_name) = change.time_zone {
+        // Saved exactly as the time zone database names it: " africa/cairo " isn't a name,
+        // "Africa/Cairo" is.
+        let Ok(zone) = zone_name.parse::<Tz>() else {
             return Err(Refusal::bad_request(format!(
-                "No time zone is named {name:?}: give its IANA name, such as \"Africa/Cairo\"."
+                "No time zone is named {zone_name:?}: give its IANA name, such as \"Africa/Cairo\"."
             )));
         };
-        settings.time_zone = zone.name().to_string();
+        member_settings.time_zone = zone.name().to_string();
     }
 
-    // Their folders, all at once, as `check_folders` lets in: full paths, each once, at most 20
-    // ("C:\Users\jane\Bio" is; "Notes" and "\\?\C:\Users\jane\Bio" are not).
+    // Their folders, replaced all at once, as `check_folders` allows: full paths, each once, at
+    // most 20. "C:\Users\jane\Bio" is allowed; "Notes" and "\\?\C:\Users\jane\Bio" are not.
     if let Some(folders) = change.folders {
         if let Some(problem) = check_folders(&folders) {
             return Err(Refusal::bad_request(sentence(&problem)));
         }
-        settings.folders = folders;
+        member_settings.folders = folders;
     }
 
-    // The settings and the strategy's new version, if any, land together or not at all.
-    statements.push(call.db.settings().set_member_statement(
+    // The settings and the strategy's new version, if there is one, are saved together: both,
+    // or neither.
+    save_statements.push(call.db.settings().prepare_set_member(
         org,
         &entered.user,
-        &settings,
+        &member_settings,
         call.now,
     )?);
-    call.db.batch(statements).await?;
-    // The pace of their identity as saved: a newly chosen account brings its own.
-    let pace = call
+    call.db.batch(save_statements).await?;
+    // The pace of the account they now have as their identity: a newly chosen account brings
+    // its own pace.
+    let account_pace = call
         .db
         .paces()
-        .get_or_base(org, settings.publora_platform.as_deref())
+        .get_or_base(org, member_settings.publora_platform.as_deref())
         .await?;
-    let view = MemberView {
-        instructions: own.instructions,
-        settings,
-        pace: pace.standing(call.now),
+    let member_view = MemberView {
+        instructions: own_strategy.instructions,
+        settings: member_settings,
+        pace: account_pace.standing(call.now),
     };
-    Ok(http::json(200, &view)?)
+    Ok(http::json(200, &member_view)?)
 }
 
 // --- What the actions share -----------------------------------------------------------------
 
-/// The org's settings with its secrets' hints, as a route answers them: `"secrets": {
-/// "apifyToken": "apify_api_4b…NoP6", "publoraKey": null, "githubToken": "github_pat_1…x9Zq" }`.
-async fn org_view(call: &Call<'_>, org: &str) -> Result<Response, Refusal> {
-    // The settings and each secret's hint, read at once: one round trip's wait, not four. The
-    // Publora key's is the publishing key's (keys.rs), as desktops from before keys read it.
+/// Answers the org's settings with its secrets' hints, as the routes answer them. The hints
+/// look like this: `"secrets": { "apifyToken": "apify_api_4b…NoP6", "publoraKey": null,
+/// "githubToken": "github_pat_1…x9Zq" }`.
+async fn answer_org_settings(call: &Call<'_>, org: &str) -> Result<Response, Refusal> {
+    // The settings and each secret's hint are read at the same time, so the answer waits for
+    // one round trip, not four. The Publora key's hint is the publishing key's (keys.rs), as
+    // desktops from before Publora keys had their own table read it.
     let (org_settings, apify_token, publora_key, github_token) = try_join4(
-        call.db.settings().org(org),
-        secret_hint(call, org, Secret::ApifyToken),
+        call.db.settings().read_org(org),
+        read_secret_hint(call, org, Secret::ApifyToken),
         async {
             let publishing_key = call.db.keys().find_publishing(org).await?;
             Ok::<_, worker::Error>(publishing_key.map(|publishing_key| publishing_key.key.hint))
         },
-        secret_hint(call, org, Secret::GithubToken),
+        read_secret_hint(call, org, Secret::GithubToken),
     )
     .await?;
     let org_view = OrgView {
@@ -535,10 +574,15 @@ async fn org_view(call: &Call<'_>, org: &str) -> Result<Response, Refusal> {
     Ok(http::json(200, &org_view)?)
 }
 
-/// The hint of `org`'s secret `secret`, "apify_api_4b…NoP6"; `None` while it isn't set.
-async fn secret_hint(call: &Call<'_>, org: &str, secret: Secret) -> worker::Result<Option<String>> {
-    let sealed = call.db.settings().secret(org, secret).await?;
-    Ok(sealed.map(|sealed| sealed.hint))
+/// Reads the hint of `org`'s secret `secret`, such as "apify_api_4b…NoP6". `None` while it
+/// isn't set.
+async fn read_secret_hint(
+    call: &Call<'_>,
+    org: &str,
+    secret: Secret,
+) -> worker::Result<Option<String>> {
+    let sealed_secret = call.db.settings().read_secret(org, secret).await?;
+    Ok(sealed_secret.map(|sealed_secret| sealed_secret.hint))
 }
 
 /// Nothing, for one of the org's admins; a 403 for a member. Strategies' too (src/strategy.rs).
@@ -553,8 +597,9 @@ pub fn admin(entered: &Entered) -> Result<(), Refusal> {
 /// from before keys still use: the publishing key's now (keys.rs).
 pub const PUBLORA_KEY: &str = "publora-key";
 
-/// The secret a path names, or a 404: `apify-token` → `Secret::ApifyToken`.
-fn secret(name: &str) -> Result<Secret, Refusal> {
+/// Parses the secret a path names: `apify-token` → `Secret::ApifyToken`. A name that is no
+/// secret is refused with a 404.
+fn parse_secret(name: &str) -> Result<Secret, Refusal> {
     serde_json::from_value(serde_json::Value::String(name.to_string()))
         .map_err(|_| Refusal::not_found())
 }
@@ -660,13 +705,13 @@ mod tests {
 
     #[test]
     fn names_only_the_two_secrets() {
-        assert_eq!(secret("apify-token").unwrap(), Secret::ApifyToken);
+        assert_eq!(parse_secret("apify-token").unwrap(), Secret::ApifyToken);
         assert_eq!(
-            secret(PUBLORA_KEY).unwrap_err().status,
+            parse_secret(PUBLORA_KEY).unwrap_err().status,
             404,
-            "the publishing key's"
+            "the Publora key is the publishing key now, not one of these secrets"
         );
-        assert_eq!(secret("github-token").unwrap(), Secret::GithubToken);
-        assert_eq!(secret("apify_token").unwrap_err().status, 404);
+        assert_eq!(parse_secret("github-token").unwrap(), Secret::GithubToken);
+        assert_eq!(parse_secret("apify_token").unwrap_err().status, 404);
     }
 }

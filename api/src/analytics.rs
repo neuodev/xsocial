@@ -139,52 +139,55 @@ pub async fn lead_cost(
     Ok(http::json(200, &cost)?)
 }
 
-/// `GET /v1/orgs/<org>/analytics/coverage?since=`: how far the run budget went: the org's runs
-/// since a moment that planned by tier, their checks counted by tier and source, and the run
-/// budget as set now.
+/// `GET /v1/orgs/<org>/analytics/coverage?since=`: answers how far the run budget went.
+///
+/// It answers the org's runs since `since` that planned their leads by tier, how many checks
+/// each made in each tier and from each source, and the run budget as it is set now.
 pub async fn coverage(
     org: &str,
     request: &mut Request,
     call: &Call<'_>,
 ) -> Result<Response, Refusal> {
     orgs::enter(request, call, org).await?;
-    let since = since(request)?;
-    // The three read at once.
-    let (settings, runs, checks) = try_join3(
-        call.db.settings().org(org),
-        call.db.runs().planned_since(org, since),
-        call.db.scrapes().checks_since(org, since),
+    let since_ms = since(request)?;
+    // The settings, the runs and their checks, read at the same time.
+    let (org_settings, planned_runs, checks) = try_join3(
+        call.db.settings().read_org(org),
+        call.db.runs().planned_since(org, since_ms),
+        call.db.scrapes().checks_since(org, since_ms),
     )
     .await?;
-    let facts = Coverage {
-        run_budget_cents: settings.run_budget_cents,
-        runs,
+    let coverage = Coverage {
+        run_budget_cents: org_settings.run_budget_cents,
+        runs: planned_runs,
         checks,
     };
-    Ok(http::json(200, &facts)?)
+    Ok(http::json(200, &coverage)?)
 }
 
-/// `GET /v1/orgs/<org>/analytics/usage?since=`: what each of the org's runs since a moment spent
-/// on Apify, against the run budget as set now, the research its members ran, and the
-/// companies they looked up.
+/// `GET /v1/orgs/<org>/analytics/usage?since=`: answers what the org spent on Apify and
+/// HarvestAPI since `since`.
+///
+/// It answers what each run spent, against the run budget as it is set now, the profiles its
+/// members researched, and the companies they looked up.
 pub async fn usage(org: &str, request: &mut Request, call: &Call<'_>) -> Result<Response, Refusal> {
     orgs::enter(request, call, org).await?;
-    let since = since(request)?;
-    // The four read at once.
-    let (settings, runs, researches, lookups) = try_join4(
-        call.db.settings().org(org),
-        call.db.runs().spent_since(org, since),
-        call.db.researches().since(org, since),
-        call.db.lookups().since(org, since),
+    let since_ms = since(request)?;
+    // The settings, the runs, the researches and the look-ups, read at the same time.
+    let (org_settings, spent_runs, researches, lookups) = try_join4(
+        call.db.settings().read_org(org),
+        call.db.runs().spent_since(org, since_ms),
+        call.db.researches().since(org, since_ms),
+        call.db.lookups().since(org, since_ms),
     )
     .await?;
-    let facts = Usage {
-        run_budget_cents: settings.run_budget_cents,
-        runs,
+    let usage = Usage {
+        run_budget_cents: org_settings.run_budget_cents,
+        runs: spent_runs,
         researches,
         lookups,
     };
-    Ok(http::json(200, &facts)?)
+    Ok(http::json(200, &usage)?)
 }
 
 /// `POST /v1/orgs/<org>/researches`: records a research the user ran on their desktop, as it

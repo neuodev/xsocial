@@ -22,27 +22,31 @@ pub enum Posts<'a> {
     Pretend { db: &'a Db, org: &'a str, now: i64 },
 }
 
-/// Where `org`'s publications live: the pretend Publora's when the org develops with it, else its
-/// Publora; a 409 until an admin saves the org's Publora key.
+/// Finds where `org`'s publications live.
+///
+/// - An org developing with the pretend Publora keeps them in the API's own database.
+/// - Any other org keeps them in its Publora, reached with its publishing key.
+/// - An org with no Publora key yet is refused with a 409, until an admin saves one.
 pub async fn posts_of<'a>(call: &'a Call<'a>, org: &'a str) -> Result<Posts<'a>, Refusal> {
-    // Whether it mocks Publora, and its key, read at once; the key, and whether it could be
-    // read, matter only when it doesn't mock.
+    // The org's settings (whether it uses the pretend Publora) and its key are read at the same
+    // time. The key, and any error reading it, only matter when the org uses the real Publora.
     let publisher = call.publisher();
-    let (settings, key) = join(call.db.settings().org(org), publisher.key(org)).await;
-    if settings?.mock_publora {
+    let (org_settings, publishing_key) =
+        join(call.db.settings().read_org(org), publisher.key(org)).await;
+    if org_settings?.mock_publora {
         return Ok(Posts::Pretend {
             db: call.db,
             org,
             now: call.now,
         });
     }
-    let key = key?.ok_or_else(|| {
+    let saved_key = publishing_key?.ok_or_else(|| {
         Refusal::new(
             409,
             "The org has no Publora key yet: an admin saves it in Settings.",
         )
     })?;
-    Ok(Posts::Publora(Publora::new(&call.publora_url, key)))
+    Ok(Posts::Publora(Publora::new(&call.publora_url, saved_key)))
 }
 
 /// A refusal of Publora's about a publication, in words: what it refused as a request (400, 409)
