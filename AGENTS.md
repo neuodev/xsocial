@@ -72,27 +72,27 @@ turbo, which rebuilds its dependencies first: each is a `turbo.json` task and a 
 
 ## Code style
 
-- Write clean, declarative code, documented so someone new to it understands what it does and
-  what to change: each function, type, constant and field, and each group of lines in a body
-  that computes or decides something, directly above it, in JSDoc (`/** … */`) in TypeScript,
-  shown on hover (`//` only for a one-line aside), in Rust `///` (`//` in bodies, where `///`
-  can't sit). Every edge case and calculation gets an example in real values (`4 steps → (1200 −
-  2 × 80 − 3 × 60) / 4 = 215 px`); a body too long to document so is split into named functions.
+- Write clean, declarative code, documented above each function, type, constant and field, and
+  each group of body lines that computes or decides something (JSDoc `/** … */` in TypeScript,
+  `//` for a one-line aside; `///` in Rust, `//` in bodies). Write comments plainly, as is
+  `match_loads` in packages/core/src/visits.rs: whole sentences in everyday words saying what it
+  does and why, its rules as a list, what it takes and returns, and an example in real values
+  (`4 steps → (1200 − 2 × 80 − 3 × 60) / 4 = 215 px`), never shorthand to decode. A body too long
+  to document so is split into named functions.
 - Names say exactly what they are, in every language, never vague (`attempt`, `found`, `data`,
-  `each`) or two things (`runOrToast`): a function's the one thing it does (`toastFailure`), a
-  variable's or constant's what it holds (`publishingKey`); a field, parameter or tool input is one
-  word when one says it, nesting what shares a word (`{ instructions: { md, html } }`); a map
-  (`Record`, `Map`) is `<value>By<key>`, the value singular (`capByStage`; never `caps`).
+  `each`) or two things (`runOrToast`): a function's a verb for the one thing it does
+  (`toastFailure`), a variable's or constant's what it holds (`publishingKey`); a field, parameter
+  or tool input is one word when one says it, nesting what shares a word (`{ instructions: { md,
+  html } }`); a map (`Record`, `Map`) is `<value>By<key>`, the value singular (`capByStage`).
 - A function takes three parameters at most (`self` aside), in every language: more become one
   struct or object (`retime(org, &Retiming { … })`), in TypeScript two with a boolean too.
 - No magic numbers: one that means something (a threshold, a limit) is a named constant giving
   its unit (`if (gap > MAX_GAP_MONTHS)`); plain arithmetic needs none (`i + 1`).
 - Migrate as you go: much of the code predates these rules (and the TypeScript and React ones).
-  A change brings each file it touches up to them in the same change, ahead of the change itself
-  (in a file over 500 lines, only the functions it changes): every name renamed to say what it
-  is, a table touched rebuilt without its `CHECK`s (SQLite drops none), their rules in code first.
-- Enum values are lower kebab-case everywhere (TypeScript unions, Rust's `#[serde(rename_all =
-  "kebab-case")]`, SQL rows, JSON, API parameters): `in-progress`, never `in_progress`.
+  A change brings each file it touches up to them, ahead of the change itself (in a file over 500
+  lines, only the functions it changes): every name renamed to say what it is, every comment
+  rewritten plainly, a table touched rebuilt without its `CHECK`s, their rules in code first.
+- Enum values are lower kebab-case in every language and format: `in-progress`, never `in_progress`.
 - File names are one lower-case word, the folder carrying the context (`auth/session.ts`, not
   `auth-session.ts`), but for names a tool fixes (`vite.config.ts`, `Cargo.toml`, `main.rs`).
 
