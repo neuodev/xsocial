@@ -170,9 +170,10 @@ fn changes_a_members_own_settings(test: &Test) {
     let (jane, omar, org) = jane_and_omar(test);
     let path = format!("/v1/orgs/{org}/me/settings");
 
-    // A member's settings before they change any: the defaults, with the pace LinkedIn's limits
-    // have set as it stands now (core's `limits::PaceNow`), at its default while nothing was
-    // refused: 10 to 20 minutes between engagements, no cap a day, no pause, no strike.
+    // A member's settings before they change any: the defaults, no LinkedIn plan picked yet
+    // (weighed as Free, docs/visits.md), with the pace LinkedIn's limits have set as it stands
+    // now (core's `limits::PaceNow`), at its default while nothing was refused: 10 to 20 minutes
+    // between engagements, no cap a day, no pause, no strike.
     let fresh = test.by(&omar).get(&path);
     assert_eq!(
         fresh.body,
@@ -180,6 +181,7 @@ fn changes_a_members_own_settings(test: &Test) {
             "instructions": null, "model": "claude-sonnet-5-5", "effort": "high",
             "dailyLimit": null, "autoReact": false, "autoRepost": false, "scheduling": true,
             "advanced": false, "publoraPlatform": null, "timeZone": "UTC", "folders": [],
+            "linkedinPlan": null,
             "pace": {
                 "pausedUntil": null, "minGapMinutes": 10, "maxGapMinutes": 20,
                 "mostADay": null, "strikes": 0,
