@@ -141,20 +141,26 @@ pub async fn end(
         .parts
         .into_iter()
         .map(|sent| UploadedPart::new(sent.part, sent.etag));
-    let file = multipart.complete(parts).await?;
+    multipart.complete(parts).await?;
+    // The file read back, as the object `complete` answers holds no custom metadata on R2 itself
+    // (wrangler dev's does): a 144 MB video ended there with a 500, its file left in R2.
+    let file = call
+        .files
+        .head(upload.key())
+        .await?
+        .ok_or_else(|| Refusal::internal(format!("upload {asset} left no file")))?;
     // Each part was checked, but not how many: 22 parts of 50 MB pass them, not the file.
     if file.size() > MAX_BYTES {
         call.files.delete(upload.key()).await?;
         return Err(Refusal::new(413, "A file is at most 1 GB."));
     }
     let metadata = file.custom_metadata()?;
-    let described: NewUpload = metadata
-        .get(DESCRIBED_KEY)
-        .and_then(|json| serde_json::from_str(json).ok())
-        .ok_or_else(|| Refusal::internal(format!("upload {asset} says nothing of its file")))?;
-    let member = metadata
-        .get(MEMBER_KEY)
-        .ok_or_else(|| Refusal::internal(format!("upload {asset} names no member")))?;
+    let Some((described, member)) = told_by(&metadata) else {
+        call.files.delete(upload.key()).await?;
+        return Err(Refusal::internal(format!(
+            "upload {asset} says nothing of its file"
+        )));
+    };
     let new = NewAsset {
         id: asset,
         member,
@@ -200,6 +206,17 @@ fn resumed(
     Ok(call.files.resume_multipart_upload(upload.key(), id)?)
 }
 
+/// What [`start`] kept on an upload's file: what it said of the file, and the member who began
+/// it; `None` when either is missing or unreadable.
+///
+/// `{"upload": "{\"name\":\"final.mp4\",\"mime\":\"video/mp4\",\"bytes\":126152736,\"purpose\":\"content\"}", "member": "e57c…"}`
+/// → `Some((final.mp4's NewUpload, "e57c…"))`; `{}` → `None`.
+fn told_by(metadata: &HashMap<String, String>) -> Option<(NewUpload, &str)> {
+    let described = serde_json::from_str(metadata.get(DESCRIBED_KEY)?).ok()?;
+    let member = metadata.get(MEMBER_KEY)?;
+    Some((described, member))
+}
+
 /// `upload` as the library keeps it: its name trimmed, its type lower-cased without its
 /// parameters; why it can't be: no name or one over 200 characters, or no type.
 fn described(upload: NewUpload) -> Result<NewUpload, String> {
@@ -236,6 +253,26 @@ mod tests {
         for refused in ["0", "22", "x", "-1", ""] {
             assert_eq!(part_number(refused), None, "{refused}");
         }
+    }
+
+    #[test]
+    fn reads_what_an_upload_was_told_from_its_metadata() {
+        let described =
+            r#"{"name":"final.mp4","mime":"video/mp4","bytes":126152736,"purpose":"content"}"#;
+        let metadata = HashMap::from([
+            (DESCRIBED_KEY.to_string(), described.to_string()),
+            (MEMBER_KEY.to_string(), "e57cfda2".to_string()),
+        ]);
+        let (upload, member) = told_by(&metadata).unwrap();
+        assert_eq!(upload.name, "final.mp4");
+        assert_eq!(upload.bytes, 126_152_736);
+        assert_eq!(member, "e57cfda2");
+        assert!(told_by(&HashMap::new()).is_none());
+        let unreadable = HashMap::from([
+            (DESCRIBED_KEY.to_string(), "{".to_string()),
+            (MEMBER_KEY.to_string(), "e57cfda2".to_string()),
+        ]);
+        assert!(told_by(&unreadable).is_none());
     }
 
     #[test]
