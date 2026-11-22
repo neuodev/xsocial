@@ -1,6 +1,6 @@
 import { onEngaged, onLeadAdded } from "@/messages";
-import { openForXsocial } from "@/opening";
 import { blocked, desktop } from "@/panel/connection";
+import { openFromPanel } from "@/panel/opens";
 import type { PanelHost } from "@/panel/views/host";
 
 /**
@@ -15,7 +15,8 @@ const REFRESH_EVERY_MS = 30 * 1000;
  *
  * - the app, over MCP by native messaging, reconnecting after it quit;
  * - a page opened in the tab beside the panel, marked as Xsocial's so its load counts as
- *   Xsocial's visit (opening.ts);
+ *   Xsocial's visit, counted in the visits strip at once and asking first over the day's limit
+ *   (opens.ts);
  * - what the panel shows, read again every REFRESH_EVERY_MS, and as soon as the service worker
  *   records something the user made by hand (record.ts) or adds a lead on its own (auto-add,
  *   visit.ts).
@@ -23,7 +24,7 @@ const REFRESH_EVERY_MS = 30 * 1000;
 export const EXTENSION_HOST: PanelHost = {
 	client: desktop,
 	blocked,
-	open: (url) => void openForXsocial({ url, origin: "panel", placement: "active" }),
+	open: (url) => void openFromPanel({ url, origin: "panel", placement: "active" }),
 	onChanged: (listener) => {
 		const timer = setInterval(listener, REFRESH_EVERY_MS);
 		const stop = onEngaged(listener);

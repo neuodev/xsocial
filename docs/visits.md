@@ -139,8 +139,8 @@ MCP tools alike (AGENTS.md: every action once):
   says to raise limits only when the user asks. **`set_linkedin_plan`**: the member's own.
   Counting one's browsing is turned on or off in the window only: Claude never changes it.
 
-`open_linkedin` and `open_link` record nothing themselves: they hand the address to the extension,
-or, with no extension connected, to the default browser, uncounted (§2). The extension sends
+`open_linkedin` and `open_link` open the default browser, then record the open as `xsocial`,
+merged by the API with the extension's `own` record of that load (§2). The extension sends
 visits in batches (every 10 seconds or 20 visits), queued in `chrome.storage.session` so a
 sleeping service worker loses none, and keeps at most 500 while the app is unreachable, dropping
 the oldest first.

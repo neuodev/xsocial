@@ -2,11 +2,11 @@ import { type AgentSource, type Mention, toast } from "@xsocial/ui";
 import { useMemo } from "react";
 
 import type { Desktop } from "@/desktop";
-import { openForXsocial } from "@/opening";
 import { capture, type Page } from "@/page";
 import { isWebPage } from "@/panel/agent/links";
 import { ProposalInChat } from "@/panel/agent/proposal";
 import { blocked, desktop } from "@/panel/connection";
+import { openFromPanel } from "@/panel/opens";
 import { activeTab, type Tab, useActiveTab } from "@/panel/tab";
 
 /**
@@ -45,11 +45,12 @@ async function reachApp(): Promise<Desktop> {
 
 /**
  * Opens a link from an answer in a new tab. A LinkedIn page is marked as opened by the agent, so
- * its load counts as Xsocial's visit (opening.ts). Anything but a web page is refused, saying so.
+ * its load counts as Xsocial's visit, and a profile asks first over the day's limit (opens.ts).
+ * Anything but a web page is refused, saying so.
  */
 async function openLink(url: string): Promise<void> {
 	if (!isWebPage(url)) throw new Error(`Only web pages open from a chat: ${url}`);
-	await openForXsocial({ url, origin: "agent", placement: "new" });
+	await openFromPanel({ url, origin: "agent", placement: "new" });
 }
 
 /**

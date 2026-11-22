@@ -90,6 +90,7 @@ export { GhostMark, Logo, Mark } from "@/logo";
 export { type Found, Lookup } from "@/lookup";
 export { Markdown, MarkdownLine } from "@/markdown";
 export { Menu, type MenuAction } from "@/menu";
+export { Meter, type MeterLevel } from "@/meter";
 export {
 	dayOf,
 	daysOn,
