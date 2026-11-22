@@ -120,6 +120,7 @@ const LABEL_BY_TOOL = new Map([
 	["add_asset", "Added a file to the library"],
 	["update_asset", "Changed a file's details"],
 	["download_asset", "Downloaded a file"],
+	["get_asset_link", "Made a link to a file"],
 	["remove_asset", "Removed a file"],
 	["list_publications", "Read the posts"],
 	["get_publication", "Opened a post"],
@@ -205,6 +206,7 @@ const LABEL_BY_TOOL = new Map([
 	["list_visit_limits", "Read the profile view limits"],
 	["set_visit_limits", "Changed a plan's profile view limits"],
 	["set_linkedin_plan", "Changed your LinkedIn plan"],
+	["wait_for_page_to_open", "Waited for a page to open"],
 	// Sending on LinkedIn.
 	["set_scheduling", "Changed scheduling"],
 	["set_auto_react", "Changed reacting on its own"],
@@ -309,6 +311,7 @@ const LABEL_BY_TOOL = new Map([
 	["start_chat", "Started a chat"],
 	["list_chats", "Read the chats"],
 	["get_chat", "Opened a chat"],
+	["get_chat_changes", "Read what changed in a chat"],
 	["send_message", "Wrote in a chat"],
 	["delete_chat", "Deleted a chat"],
 	["get_message_image", "Opened an image from a message"],

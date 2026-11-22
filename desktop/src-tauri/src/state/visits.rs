@@ -10,9 +10,23 @@
 use xsocial_core::visits::{LinkedinPlan, MemberVisits, VisitLimits, check_visit_limits};
 
 use super::{AppState, Error, Topic};
+use crate::opens::{PageToOpen, WAIT_FOR_PAGE};
 use crate::remote::visits::{PlanLimitsList, SentVisit};
 
 impl AppState {
+    /// Hands `page` to the Chrome extension to open, and returns whether it took it. When it
+    /// didn't (Chrome is closed, or the extension isn't installed), the caller opens the page in
+    /// the default browser, and the visit isn't counted.
+    pub async fn hand_page_to_extension(&self, page: PageToOpen) -> bool {
+        self.opens.hand_over(page).await
+    }
+
+    /// Waits for a page the extension should open, and returns it; `None` after
+    /// [`WAIT_FOR_PAGE`] with none. The extension asks again at once either way.
+    pub async fn wait_for_page_to_open(&self) -> Option<PageToOpen> {
+        self.opens.wait_for_page(WAIT_FOR_PAGE).await
+    }
+
     /// Records the visits the Chrome extension sends, and returns how many were new. The
     /// window's counts are reloaded only when one was.
     pub async fn record_visits(&self, visits: &[SentVisit]) -> Result<usize, Error> {

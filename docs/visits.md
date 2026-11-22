@@ -50,9 +50,11 @@ itself: it always asks the extension to (an **open**).
    links in the agent's chats (`extension/src/panel/agent/source.ts`).
 2. **The window** sends the address to the extension instead of to the default browser:
    `open_linkedin` (leads, profiles, activities, companies, refs) and `open_link` (links in the
-   agent's chats). The extension's service worker keeps a connection open to the app for this
-   (new, `chrome.rs`). The page opens beside the panel, in the Chrome that is signed in to
-   LinkedIn, even when another browser is the default.
+   agent's chats). The app can only answer the extension, so the service worker keeps one
+   request waiting, `wait_for_page_to_open` (`src/opens.rs`), which the app answers with the
+   page, or with none after 25 seconds, and asks again at once. A page no extension takes within
+   2 seconds opens in the default browser. It opens beside the panel, in the Chrome that is
+   signed in to LinkedIn, even when another browser is the default.
 
 When the extension opens a page for Xsocial, it remembers that tab and where the open came from
 (`chrome.storage.session`). The next LinkedIn load in that tab is recorded as `xsocial`; every
@@ -193,9 +195,9 @@ Each one builds and passes on its own; one PR each, merged by rebase.
    counted apart, a batch sent twice counted once, browsing off dropping only `own`, each plan's
    limits, an admin seeing counts but no URLs).
 2. **Desktop**: `remote/visits.rs`, the `AppState` actions, commands and MCP tools, `get_status`'s
-   block; the connection that lets the app ask the extension to open a page, `open_linkedin` and
-   `open_link` going through it (the default browser without it); Settings → LinkedIn health; the
-   sidebar meter.
+   block; `wait_for_page_to_open`, the extension's waiting request the app hands pages to,
+   `open_linkedin` and `open_link` going through it (the default browser without it); Settings →
+   LinkedIn health; the sidebar meter.
 3. **Extension**: opening pages for the panel and the app, and marking their tabs; recording every
    load as `xsocial` or `own`, batched and queued; the strip, its confirm, the plan question;
    `Meter` in `@xsocial/ui`; bump the extension's version (and the app's).
