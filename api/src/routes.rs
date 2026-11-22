@@ -190,6 +190,11 @@
 //! POST   /v1/orgs/<org>/profile-views         record the views of one's profile a page shows
 //! POST   /v1/orgs/<org>/profile-views/viewers the leads among a page's viewers, with views
 //! GET    /v1/orgs/<org>/profile-views         the leads who viewed one's profile (?since=)
+//! POST   /v1/orgs/<org>/visits                record the LinkedIn pages one's account viewed
+//! GET    /v1/orgs/<org>/me/visits             one's visits: counts, limits, levels, 30 days
+//! GET    /v1/orgs/<org>/members/<user>/visits a member's visits             (admins)
+//! GET    /v1/orgs/<org>/visit-limits          each LinkedIn plan's limits
+//! PUT    /v1/orgs/<org>/visit-limits/<plan>   set one plan's limits         (admins)
 //! GET    /v1/orgs/<org>/refs                  a page of its refs (?kind=&tag=&search=)
 //! POST   /v1/orgs/<org>/refs                  save a post a page shows as a ref
 //! POST   /v1/orgs/<org>/refs/add              save activities, links, texts and files as refs
@@ -854,6 +859,22 @@ pub enum Route<'a> {
     RecordViews(&'a str),
     Viewers(&'a str),
     Views(&'a str),
+    /// `POST /v1/orgs/<org>/visits`: the extension records the pages the user's account viewed.
+    RecordVisits(&'a str),
+    /// `GET /v1/orgs/<org>/me/visits`: the user's own visits.
+    MyVisits(&'a str),
+    /// `GET /v1/orgs/<org>/members/<user>/visits`: an admin reads a member's visits.
+    MemberVisits {
+        org: &'a str,
+        user: &'a str,
+    },
+    /// `GET /v1/orgs/<org>/visit-limits`: every LinkedIn plan's limits.
+    VisitLimits(&'a str),
+    /// `PUT /v1/orgs/<org>/visit-limits/<plan>`: an admin sets one plan's limits.
+    SetVisitLimits {
+        org: &'a str,
+        plan: &'a str,
+    },
     Refs(&'a str),
     SaveRef(&'a str),
     AddRefs(&'a str),
@@ -1639,6 +1660,15 @@ pub fn route<'a>(method: &Method, path: &'a str) -> Routed<'a> {
         ]),
         ["v1", "orgs", org, "profile-views", "viewers"] => {
             to(&[(Method::Post, Route::Viewers(org))])
+        }
+        ["v1", "orgs", org, "visits"] => to(&[(Method::Post, Route::RecordVisits(org))]),
+        ["v1", "orgs", org, "me", "visits"] => to(&[(Method::Get, Route::MyVisits(org))]),
+        ["v1", "orgs", org, "members", user, "visits"] => {
+            to(&[(Method::Get, Route::MemberVisits { org, user })])
+        }
+        ["v1", "orgs", org, "visit-limits"] => to(&[(Method::Get, Route::VisitLimits(org))]),
+        ["v1", "orgs", org, "visit-limits", plan] => {
+            to(&[(Method::Put, Route::SetVisitLimits { org, plan })])
         }
         ["v1", "orgs", org, "refs"] => to(&[
             (Method::Get, Route::Refs(org)),
@@ -2743,6 +2773,29 @@ mod tests {
                 "/v1/orgs/o/profile-views/viewers",
                 Route::Viewers("o"),
             ),
+            (Method::Post, "/v1/orgs/o/visits", Route::RecordVisits("o")),
+            (Method::Get, "/v1/orgs/o/me/visits", Route::MyVisits("o")),
+            (
+                Method::Get,
+                "/v1/orgs/o/members/u/visits",
+                Route::MemberVisits {
+                    org: "o",
+                    user: "u",
+                },
+            ),
+            (
+                Method::Get,
+                "/v1/orgs/o/visit-limits",
+                Route::VisitLimits("o"),
+            ),
+            (
+                Method::Put,
+                "/v1/orgs/o/visit-limits/premium",
+                Route::SetVisitLimits {
+                    org: "o",
+                    plan: "premium",
+                },
+            ),
             (Method::Get, "/v1/orgs/o/refs", Route::Refs("o")),
             (Method::Post, "/v1/orgs/o/refs", Route::SaveRef("o")),
             (Method::Post, "/v1/orgs/o/refs/add", Route::AddRefs("o")),
@@ -3674,6 +3727,14 @@ mod tests {
         assert_eq!(
             topics(Method::Post, "/v1/publora/acme/events"),
             Some(vec![Topic::Schedules, Topic::Publications])
+        );
+        assert_eq!(
+            topics(Method::Post, "/v1/orgs/acme/visits"),
+            Some(vec![Topic::Visits])
+        );
+        assert_eq!(
+            topics(Method::Put, "/v1/orgs/acme/visit-limits/premium"),
+            Some(vec![Topic::Visits])
         );
     }
 

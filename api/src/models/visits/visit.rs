@@ -7,10 +7,10 @@
 
 use serde::{Deserialize, Serialize};
 use worker::{D1PreparedStatement, D1Type};
-use xsocial_core::ids::{LeadId, Membership, OrgId, UserId, VisitId};
+use xsocial_core::ids::{Membership, VisitId};
 use xsocial_core::visits::{VisitKind, VisitOrigin, VisitSource};
 
-use crate::models::{Db, changes, ms, optional};
+use crate::models::{Db, ms, optional};
 
 /// The queries on the `visits` table, reached as `db.visits()`.
 pub struct Visits<'a> {
@@ -28,8 +28,6 @@ pub struct NewVisit<'a> {
     pub kind: VisitKind,
     /// The page's stored address, for profiles, posts and companies only.
     pub url: Option<&'a str>,
-    /// The org's lead whose profile it is, when it is one.
-    pub lead: Option<&'a LeadId>,
     /// When Chrome loaded the page, in milliseconds.
     pub visited_at: i64,
 }
@@ -70,18 +68,6 @@ pub struct KindCount {
     pub month: u32,
 }
 
-/// How many profiles one member viewed from one source in each period, for an admin's list of
-/// every member's counts.
-#[derive(Debug, Clone, PartialEq, Eq, Deserialize, Serialize)]
-#[serde(rename_all = "camelCase")]
-pub struct MemberCount {
-    pub member_id: UserId,
-    pub source: VisitSource,
-    pub day: u32,
-    pub week: u32,
-    pub month: u32,
-}
-
 /// How many profiles a member viewed from one source within one slice of time, for the 30-day
 /// chart. The slice is `bucket` × the slice's length after 1970: with 15-minute slices,
 /// bucket 1,992,616 begins at 1,992,616 × 900,000 = 1,793,354,400,000 ms.
@@ -95,9 +81,13 @@ pub struct BucketCount {
 
 impl Visits<'_> {
     /// Prepares the statement that records `visit`, made by `membership`'s member in its org,
-    /// saved at `now`, for the caller to run in a batch with the others it received. A visit
-    /// with an id already recorded is left as it is, so a batch the extension sends twice
-    /// counts once.
+    /// saved at `now`, for the caller to run in a batch with the others it received.
+    ///
+    /// - A visit with an id already recorded is left as it is, so a batch the extension sends
+    ///   twice counts once.
+    /// - When the page is the profile of one of the org's leads, the visit is linked to that
+    ///   lead, found by its address in the same statement: the visit's address and the lead's
+    ///   are stored in the same form (core's `canonical_url`).
     pub fn prepare_record(
         &self,
         membership: &Membership,
@@ -107,7 +97,10 @@ impl Visits<'_> {
         self.db.statement(
             "INSERT INTO visits (id, org_id, member_id, source, origin, kind, url, lead_id,
                                  visited_at, created_at)
-             VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9, ?10)
+             VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7,
+                     (SELECT id FROM leads
+                      WHERE org_id = ?2 AND linkedin_url = ?7 AND ?6 = 'profile' LIMIT 1),
+                     ?8, ?9)
              ON CONFLICT (id) DO NOTHING",
             &[
                 D1Type::Text(visit.id.as_str()),
@@ -117,9 +110,27 @@ impl Visits<'_> {
                 optional(visit.origin.map(VisitOrigin::as_str)),
                 D1Type::Text(visit.kind.as_str()),
                 optional(visit.url),
-                optional(visit.lead.map(LeadId::as_str)),
                 ms(visit.visited_at),
                 ms(now),
+            ],
+        )
+    }
+
+    /// Prepares the statement that deletes the visits of `membership`'s member in its org from
+    /// before `before`, in milliseconds, for the batch recording their new visits. Recording
+    /// runs it with `before` 90 days ago (core's `VISIT_DAYS_KEPT`), so no visit is kept longer
+    /// than 90 days after the member's latest.
+    pub fn prepare_delete_before(
+        &self,
+        membership: &Membership,
+        before: i64,
+    ) -> worker::Result<D1PreparedStatement> {
+        self.db.statement(
+            "DELETE FROM visits WHERE org_id = ?1 AND member_id = ?2 AND visited_at < ?3",
+            &[
+                D1Type::Text(membership.org.as_str()),
+                D1Type::Text(membership.member.as_str()),
+                ms(before),
             ],
         )
     }
@@ -147,35 +158,6 @@ impl Visits<'_> {
                 &[
                     D1Type::Text(membership.org.as_str()),
                     D1Type::Text(membership.member.as_str()),
-                    ms(starts.day),
-                    ms(starts.week),
-                    ms(starts.month),
-                ],
-            )?
-            .all()
-            .await?
-            .results()
-    }
-
-    /// Counts the profiles each of `org`'s members viewed in each period, by source, for an
-    /// admin's list. Only profiles count against the limits, so only they are counted here.
-    /// Members with no profile viewed in the last month have no row.
-    pub async fn count_profiles_by_member(
-        &self,
-        org: &OrgId,
-        starts: &PeriodStarts,
-    ) -> worker::Result<Vec<MemberCount>> {
-        self.db
-            .statement(
-                "SELECT member_id AS memberId, source,
-                        sum(visited_at >= ?2) AS day, sum(visited_at >= ?3) AS week,
-                        count(*) AS month
-                 FROM visits
-                 WHERE org_id = ?1 AND kind = 'profile' AND visited_at >= ?4
-                 GROUP BY member_id, source
-                 ORDER BY member_id, source",
-                &[
-                    D1Type::Text(org.as_str()),
                     ms(starts.day),
                     ms(starts.week),
                     ms(starts.month),
@@ -216,20 +198,5 @@ impl Visits<'_> {
             .all()
             .await?
             .results()
-    }
-
-    /// Deletes `org`'s visits from before `before`, in milliseconds, and returns how many there
-    /// were. The Org object's alarm runs it with `before` 90 days ago (core's
-    /// `VISIT_DAYS_KEPT`).
-    pub async fn delete_before(&self, org: &OrgId, before: i64) -> worker::Result<usize> {
-        let delete_result = self
-            .db
-            .statement(
-                "DELETE FROM visits WHERE org_id = ?1 AND visited_at < ?2",
-                &[D1Type::Text(org.as_str()), ms(before)],
-            )?
-            .run()
-            .await?;
-        changes(&delete_result)
     }
 }

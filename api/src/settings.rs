@@ -38,6 +38,7 @@ use xsocial_core::settings::{
 };
 use xsocial_core::strategy::check::check_member_strategy;
 use xsocial_core::strategy::member::MemberStrategy;
+use xsocial_core::visits::LinkedinPlan;
 
 use crate::Call;
 use crate::cipher::Cipher;
@@ -111,6 +112,13 @@ struct MemberChange {
     /// All their folders at once, replacing those kept: `["/Users/jane/Notes"]`; `[]` for none.
     #[serde(default)]
     folders: Option<Vec<String>>,
+    /// Their LinkedIn plan, `free`, `premium` or `sales-navigator`; `null` forgets it, which
+    /// weighs their visits against `free`'s limits.
+    #[serde(default, deserialize_with = "change")]
+    linkedin_plan: Change<LinkedinPlan>,
+    /// Whether their own LinkedIn browsing is counted, beside Xsocial's.
+    #[serde(default)]
+    count_browsing: Option<bool>,
 }
 
 /// `PUT /v1/orgs/<org>/secrets/<name>`.
@@ -524,6 +532,12 @@ pub async fn set_member(
             return Err(Refusal::bad_request(sentence(&problem)));
         }
         member_settings.folders = folders;
+    }
+    if let Some(linkedin_plan) = change.linkedin_plan {
+        member_settings.linkedin_plan = linkedin_plan;
+    }
+    if let Some(count_browsing) = change.count_browsing {
+        member_settings.count_browsing = count_browsing;
     }
 
     // The settings and the strategy's new version, if there is one, are saved together: both,
