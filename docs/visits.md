@@ -107,8 +107,8 @@ safest, and the panel asks once ("Which LinkedIn plan are you on?").
   (canonical, for `profile`, `post` and `company`; null otherwise), `lead_id` (null unless a
   lead's profile), `visited_at` (when Chrome loaded it), `created_at`. STRICT, no `CHECK`
   (AGENTS.md). The `id` is the extension's UUID, so a batch sent twice is saved once. Indexes on
-  `(org_id, member_id, visited_at)` for the counts, `(org_id, visited_at)` for the 90-day sweep,
-  and `lead_id`, cleared when its lead is deleted.
+  `(org_id, member_id, visited_at)`, for the counts and the 90-day sweep, and on `lead_id`,
+  cleared when its lead is deleted (the lead is found by its address as the visit is recorded).
 - **`visit_limits`**: `org_id`, `plan`, `day`, `week`, `month` (null for none), `updated_at`; one
   row per org and plan, a plan with no row taking core's defaults.
 - **`member_settings`** gains `linkedin_plan` (null until picked; Publora doesn't know it) and
@@ -118,7 +118,9 @@ safest, and the panel asks once ("Which LinkedIn plan are you on?").
   `classify_page(url)` (`https://www.linkedin.com/in/sara-ali/recent-activity/` → `profile`);
   `canonicalize_page_url(kind, url)`; `weigh_count(count, limit)` (160 of 200 → 80% → `near`);
   `choose_visit_limits(plan, &org_limits)`; `check_visit_limits`; the constants above.
-- Kept 90 days (`VISIT_DAYS_KEPT`), deleted by the Org object's alarm (`src/object.rs`).
+- Kept 90 days (`VISIT_DAYS_KEPT`): each time a member's visits are recorded, their visits older
+  than that are deleted in the same batch. The Org object's alarm rings only while the publisher
+  or a run waits, so it can't be relied on to sweep.
 
 ## 5. Routes and tools
 
@@ -186,7 +188,7 @@ limit, and the week's and month's, quieter:
 Each one builds and passes on its own; one PR each, merged by rebase.
 
 1. **Core and API**: `visits.rs` in core with its tests; the migration; `models/visits.rs`,
-   `src/visits.rs`, the routes; the alarm's sweep; API tests (`tests/visits.rs`: each source
+   `src/visits.rs`, the routes; the 90-day sweep; API tests (`tests/visits.rs`: each source
    counted apart, a batch sent twice counted once, browsing off dropping only `own`, each plan's
    limits, an admin seeing counts but no URLs).
 2. **Desktop**: `remote/visits.rs`, the `AppState` actions, commands and MCP tools, `get_status`'s
