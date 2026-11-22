@@ -24,6 +24,7 @@ use xsocial_core::leads::{canonical_url, entries};
 
 use crate::Call;
 use crate::http::{self, Refusal};
+use crate::ids::parse_org_id;
 use crate::models::blacklist::Blacklisted;
 use crate::models::leads::{Assignment, Details, Lead, MAX_WORDS, Named, NewLead};
 use crate::models::members::Role;
@@ -551,7 +552,12 @@ async fn choose_new_lead_owner(
     org: &str,
     entered: &Entered,
 ) -> Result<String, Refusal> {
-    let default_owner = call.db.settings().read_org(org).await?.default_owner_id;
+    let default_owner = call
+        .db
+        .settings()
+        .read_org(&parse_org_id(org)?)
+        .await?
+        .default_owner_id;
     if let Some(owner_id) = default_owner
         && call.db.members().role(org, &owner_id).await?.is_some()
     {

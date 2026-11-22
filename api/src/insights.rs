@@ -22,6 +22,7 @@ use xsocial_core::publications::{Ours, iso_of};
 
 use crate::Call;
 use crate::http::{self, Refusal};
+use crate::ids::build_membership;
 use crate::metrics;
 use crate::orgs;
 use crate::posts::{Posts, posts_of};
@@ -46,8 +47,9 @@ pub async fn get(org: &str, request: &mut Request, call: &Call<'_>) -> Result<Re
     let (after, before) = period_of(request)?;
     // Where the org's posts live, and the member's settings (their time zone, which the
     // insights' days are counted in), read at the same time.
+    let membership = build_membership(org, &entered.user)?;
     let (posts, member_settings) = try_join(posts_of(call, org), async {
-        Ok::<_, Refusal>(call.db.settings().read_member(org, &entered.user).await?)
+        Ok::<_, Refusal>(call.db.settings().read_member(&membership).await?)
     })
     .await?;
     let published_ids = out_within(&posts, (after, before)).await?;

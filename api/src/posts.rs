@@ -11,6 +11,7 @@ use xsocial_core::publications::{ListedPosts, Pagination, PostGroup};
 
 use crate::Call;
 use crate::http::{Refusal, sentence};
+use crate::ids::parse_org_id;
 use crate::models::Db;
 use crate::models::publications::MockFile;
 use crate::publora::{self, NewPost, PostChange, Publora, Sending, Span, Upload};
@@ -31,8 +32,9 @@ pub async fn posts_of<'a>(call: &'a Call<'a>, org: &'a str) -> Result<Posts<'a>,
     // The org's settings (whether it uses the pretend Publora) and its key are read at the same
     // time. The key, and any error reading it, only matter when the org uses the real Publora.
     let publisher = call.publisher();
+    let org_id = parse_org_id(org)?;
     let (org_settings, publishing_key) =
-        join(call.db.settings().read_org(org), publisher.key(org)).await;
+        join(call.db.settings().read_org(&org_id), publisher.key(org)).await;
     if org_settings?.mock_publora {
         return Ok(Posts::Pretend {
             db: call.db,

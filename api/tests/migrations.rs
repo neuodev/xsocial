@@ -191,6 +191,8 @@ fn applies_every_migration_to_an_empty_database() {
         "publora_keys",
         "publora_accounts",
         "key_accounts",
+        "visits",
+        "visit_limits",
     ] {
         assert_eq!(count(&db, table), 0, "{table}");
     }
@@ -1383,55 +1385,27 @@ fn keeps_the_secrets_through_0035_and_gone_with_their_org() {
     assert_eq!(count(&db, "publora_keys"), 0);
 }
 
+// A member's settings belong to their membership: only a member has them, and they go when the
+// member leaves. What each value may be is the code's to check (0068 dropped the CHECKs).
 #[test]
 fn keeps_a_members_settings_with_their_membership() {
     let db = with_jane_at_acme();
-    let set = |member: &str, model: &str, limit: i64| {
+    let insert_settings = |member: &str| {
         db.execute(
             "INSERT INTO member_settings (org_id, member_id, model, daily_limit, auto_react,
                                           auto_repost, scheduling, advanced, updated_at)
-             VALUES ('acme', ?1, ?2, ?3, 0, 0, 1, 0, 1)",
-            params![member, model, limit],
+             VALUES ('acme', ?1, 'claude-opus-5-5', 3, 0, 0, 1, 0, 1)",
+            params![member],
         )
     };
 
-    assert!(
-        set("jane", "sonnet", 3).is_err(),
-        "a model by its full name"
-    );
-    assert!(set("jane", "claude-opus-5-5", 51).is_err());
-    assert!(set("omar", "claude-opus-5-5", 3).is_err(), "no member");
-    assert!(set("jane", "claude-opus-5-5", 3).is_ok());
+    assert!(insert_settings("omar").is_err(), "omar is no member");
+    assert!(insert_settings("jane").is_ok());
+    assert!(insert_settings("jane").is_err(), "one row per member");
 
     db.execute("DELETE FROM members WHERE user_id = 'jane'", [])
         .unwrap();
     assert_eq!(count(&db, "member_settings"), 0);
-}
-
-// A member's folders are a JSON array of paths, or none: never one bare path, nor JSON that is
-// no array.
-#[test]
-fn keeps_a_members_folders_as_a_json_array() {
-    let db = with_jane_at_acme();
-    let set = |folders: Option<&str>| {
-        db.execute(
-            "INSERT INTO member_settings (org_id, member_id, auto_react, auto_repost, scheduling,
-                                          advanced, folders, updated_at)
-             VALUES ('acme', 'jane', 0, 0, 1, 0, ?1, 1)
-             ON CONFLICT (org_id, member_id) DO UPDATE SET folders = excluded.folders",
-            params![folders],
-        )
-    };
-
-    assert!(set(None).is_ok());
-    assert!(set(Some("[]")).is_ok());
-    assert!(set(Some(r#"["/Users/jane/Notes", "C:\\Users\\jane\\Bio"]"#)).is_ok());
-    assert!(set(Some("/Users/jane/Notes")).is_err(), "a bare path");
-    assert!(set(Some(r#"{"path": "/Users/jane/Notes"}"#)).is_err());
-    assert!(
-        set(Some(r#""/Users/jane/Notes""#)).is_err(),
-        "a JSON string"
-    );
 }
 
 // --- usage and researches ------------------------------------------------------------------
@@ -1586,23 +1560,6 @@ fn removes_an_activitys_schedules_with_it() {
     for table in ["proposals", "schedules", "engagements"] {
         assert_eq!(count(&db, table), 0, "{table}");
     }
-}
-
-#[test]
-fn keeps_a_members_time_zone_as_a_name() {
-    let db = with_jane_at_acme();
-    let set = |zone: Option<&str>| {
-        db.execute(
-            "INSERT OR REPLACE INTO member_settings (org_id, member_id, auto_react, auto_repost,
-                                                     scheduling, advanced, time_zone, updated_at)
-             VALUES ('acme', 'jane', 0, 0, 1, 0, ?1, 1)",
-            [zone],
-        )
-    };
-
-    assert!(set(Some("")).is_err());
-    assert!(set(Some("Africa/Cairo")).is_ok());
-    assert!(set(None).is_ok(), "none set yet");
 }
 
 // --- imports -------------------------------------------------------------------------------
@@ -4173,4 +4130,134 @@ fn keeps_every_lead_schedule_engagement_and_response_through_0067() {
     for table in ["schedules", "engagements", "responses"] {
         assert_eq!(count(&db, table), 0, "{table}");
     }
+}
+
+// --- visits (docs/visits.md, 0068) ------------------------------------------------------------
+
+/// Records a visit by `member` in acme, a profile's when `lead` is given.
+fn add_visit(
+    db: &Connection,
+    id: &str,
+    member: &str,
+    lead: Option<&str>,
+) -> rusqlite::Result<usize> {
+    db.execute(
+        "INSERT INTO visits (id, org_id, member_id, source, origin, kind, url, lead_id,
+                             visited_at, created_at)
+         VALUES (?1, 'acme', ?2, 'xsocial', 'window', 'profile',
+                 'https://www.linkedin.com/in/jane-doe', ?3, 1, 1)",
+        params![id, member, lead],
+    )
+}
+
+// 0068 rebuilds `member_settings` without its CHECKs. Every member's settings come through as
+// they were, with no LinkedIn plan picked yet, and their own browsing counted.
+#[test]
+fn keeps_every_members_settings_through_0068_with_their_browsing_counted() {
+    let db = empty();
+    migrate(&db, |name| name < "0068");
+    add_user(&db, "jane", "jane@example.com").unwrap();
+    add_org(&db, "acme", "Acme").unwrap();
+    add_member(&db, "acme", "jane", "admin").unwrap();
+    db.execute(
+        "INSERT INTO member_settings (org_id, member_id, model, effort, daily_limit, auto_react,
+                                      auto_repost, scheduling, advanced, publora_platform,
+                                      time_zone, folders, updated_at)
+         VALUES ('acme', 'jane', 'claude-opus-5-5', 'max', 3, 1, 0, 1, 0, 'linkedin-jane',
+                 'Africa/Cairo', '[\"/Users/jane/Notes\"]', 7)",
+        [],
+    )
+    .unwrap();
+
+    migrate(&db, |name| name >= "0068");
+
+    let kept_settings = rows_of(
+        &db,
+        "SELECT model, effort, daily_limit, auto_react, auto_repost, scheduling, advanced,
+                publora_platform, time_zone, folders, linkedin_plan, count_browsing,
+                updated_at
+         FROM member_settings",
+    );
+    let text = |value: &str| Value::Text(value.to_string());
+    assert_eq!(
+        kept_settings,
+        [vec![
+            text("claude-opus-5-5"),
+            text("max"),
+            Value::Integer(3),
+            Value::Integer(1),
+            Value::Integer(0),
+            Value::Integer(1),
+            Value::Integer(0),
+            text("linkedin-jane"),
+            text("Africa/Cairo"),
+            text("[\"/Users/jane/Notes\"]"),
+            Value::Null,
+            Value::Integer(1),
+            Value::Integer(7),
+        ]]
+    );
+    // What the old CHECKs refused is the code's to refuse now: a daily limit of 99 is stored.
+    assert!(
+        db.execute(
+            "UPDATE member_settings SET daily_limit = 99, linkedin_plan = 'premium'",
+            [],
+        )
+        .is_ok()
+    );
+}
+
+// A visit is saved once by its id, only for a member of the org, and goes when the member
+// leaves. Deleting a lead keeps their visits, which still count, without the lead.
+#[test]
+fn keeps_a_visit_once_for_a_member_until_they_leave() {
+    let db = with_jane_at_acme();
+    add_lead(&db, "lead", "acme", JANE_DOE).unwrap();
+
+    assert!(add_visit(&db, "v1", "jane", Some("lead")).is_ok());
+    assert!(
+        add_visit(&db, "v1", "jane", None).is_err(),
+        "the same visit twice"
+    );
+    assert!(
+        add_visit(&db, "v2", "omar", None).is_err(),
+        "omar is no member"
+    );
+    assert!(
+        add_visit(&db, "v3", "jane", Some("nobody")).is_err(),
+        "no such lead"
+    );
+
+    db.execute("DELETE FROM leads WHERE id = 'lead'", [])
+        .unwrap();
+    assert_eq!(count(&db, "visits"), 1, "the visit stays");
+    assert_eq!(
+        rows_of(&db, "SELECT lead_id FROM visits"),
+        [vec![Value::Null]]
+    );
+
+    db.execute("DELETE FROM members WHERE user_id = 'jane'", [])
+        .unwrap();
+    assert_eq!(count(&db, "visits"), 0, "gone with jane's membership");
+}
+
+// An org sets one row of limits per plan, gone with the org.
+#[test]
+fn keeps_one_row_of_limits_per_org_and_plan() {
+    let db = with_jane_at_acme();
+    let set_limits = |plan: &str| {
+        db.execute(
+            "INSERT INTO visit_limits (org_id, plan, day, week, month, updated_at)
+             VALUES ('acme', ?1, 300, 1500, NULL, 1)",
+            params![plan],
+        )
+    };
+
+    assert!(set_limits("premium").is_ok());
+    assert!(set_limits("premium").is_err(), "the same plan twice");
+    assert!(set_limits("free").is_ok());
+
+    db.execute("DELETE FROM orgs WHERE id = 'acme'", [])
+        .unwrap();
+    assert_eq!(count(&db, "visit_limits"), 0);
 }

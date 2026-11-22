@@ -11,9 +11,11 @@
 use chrono_tz::Tz;
 use serde::{Deserialize, Serialize};
 use worker::{D1PreparedStatement, D1Type};
+use xsocial_core::ids::{Membership, OrgId, UserId};
 use xsocial_core::settings::{
     DEFAULT_POSTS_PER_LEAD, DEFAULT_RUN_BUDGET_CENTS, Effort, ImportanceLevels, Model,
 };
+use xsocial_core::visits::LinkedinPlan;
 
 use super::{Db, ms, optional};
 
@@ -91,6 +93,11 @@ pub struct MemberSettings {
     /// Their own folders the AI engine reads, each a path on one of their devices and read
     /// only there, such as `["/Users/jane/Notes", "C:\\Users\\jane\\Bio"]`. None by default.
     pub folders: Vec<String>,
+    /// Their LinkedIn subscription, which sets the limits their visits are weighed against
+    /// (docs/visits.md, §3). `None` until they pick one, which weighs them as `free`.
+    pub linkedin_plan: Option<LinkedinPlan>,
+    /// Whether their own LinkedIn browsing is counted, beside Xsocial's. On by default.
+    pub count_browsing: bool,
 }
 
 impl MemberSettings {
@@ -105,7 +112,8 @@ impl MemberSettings {
 
 impl Default for MemberSettings {
     /// Returns a new member's settings: Sonnet at high effort, no daily limit, scheduling on,
-    /// nothing done on its own, and the UTC time zone.
+    /// nothing done on its own, the UTC time zone, no LinkedIn plan picked yet, and their own
+    /// browsing counted.
     fn default() -> Self {
         Self {
             model: Model::default(),
@@ -118,6 +126,8 @@ impl Default for MemberSettings {
             publora_platform: None,
             time_zone: UTC.to_string(),
             folders: Vec::new(),
+            linkedin_plan: None,
+            count_browsing: true,
         }
     }
 }
@@ -157,6 +167,17 @@ pub struct Sealed {
     pub hint: String,
 }
 
+/// A secret to save with [`Settings::prepare_set_secret`].
+pub struct SecretToSave<'a> {
+    pub secret: Secret,
+    /// The secret's value, already encrypted (src/cipher.rs).
+    pub sealed: &'a str,
+    /// What the secret's hint shows: its first 12 and last 4 characters.
+    pub hint: &'a str,
+    /// The admin saving it.
+    pub admin: &'a UserId,
+}
+
 /// An `org_settings` row as D1 returns it, before it becomes [`OrgSettings`].
 #[derive(Deserialize)]
 #[serde(rename_all = "camelCase")]
@@ -193,6 +214,10 @@ struct MemberRow {
     time_zone: Option<String>,
     /// A JSON array of paths, such as `["/Users/jane/Notes"]`, or null for none.
     folders: Option<String>,
+    /// Null until they pick a plan.
+    linkedin_plan: Option<LinkedinPlan>,
+    /// 1 for on, 0 for off.
+    count_browsing: i64,
 }
 
 /// Turns an on/off setting into the value D1 stores for it: `true` → 1, `false` → 0.
@@ -220,7 +245,7 @@ fn decode_folders(stored_folders: Option<&str>) -> serde_json::Result<Vec<String
 impl Settings<'_> {
     /// Reads `org`'s settings. Until one of them changes, it has no row, and every setting has
     /// its default.
-    pub async fn read_org(&self, org: &str) -> worker::Result<OrgSettings> {
+    pub async fn read_org(&self, org: &OrgId) -> worker::Result<OrgSettings> {
         let org_row: Option<OrgRow> = self
             .db
             .statement(
@@ -230,7 +255,7 @@ impl Settings<'_> {
                         importance_low AS importanceLow, default_owner_id AS defaultOwnerId,
                         mock_publora AS mockPublora
                  FROM org_settings WHERE org_id = ?1",
-                &[D1Type::Text(org)],
+                &[D1Type::Text(org.as_str())],
             )?
             .first(None)
             .await?;
@@ -252,7 +277,12 @@ impl Settings<'_> {
     }
 
     /// Saves all of `org`'s settings as `settings`, changed at `now`.
-    pub async fn set_org(&self, org: &str, settings: &OrgSettings, now: i64) -> worker::Result<()> {
+    pub async fn set_org(
+        &self,
+        org: &OrgId,
+        settings: &OrgSettings,
+        now: i64,
+    ) -> worker::Result<()> {
         self.prepare_set_org(org, settings, now)?.run().await?;
         Ok(())
     }
@@ -261,7 +291,7 @@ impl Settings<'_> {
     /// others.
     pub fn prepare_set_org(
         &self,
-        org: &str,
+        org: &OrgId,
         settings: &OrgSettings,
         now: i64,
     ) -> worker::Result<D1PreparedStatement> {
@@ -285,7 +315,7 @@ impl Settings<'_> {
                  mock_publora = excluded.mock_publora,
                  updated_at = excluded.updated_at",
             &[
-                D1Type::Text(org),
+                D1Type::Text(org.as_str()),
                 D1Type::Integer(settings.run_budget_cents as i32),
                 D1Type::Integer(settings.posts_per_lead as i32),
                 bind_flag(settings.collect_comments),
@@ -302,19 +332,23 @@ impl Settings<'_> {
 
     /// Checks whether `org`'s settings were ever changed. An import fills them in only while
     /// they are all still the defaults.
-    pub async fn was_org_changed(&self, org: &str) -> worker::Result<bool> {
+    pub async fn was_org_changed(&self, org: &OrgId) -> worker::Result<bool> {
         self.has_row(
             "SELECT 1 AS found FROM org_settings WHERE org_id = ?1",
-            &[D1Type::Text(org)],
+            &[D1Type::Text(org.as_str())],
         )
         .await
     }
 
-    /// Checks whether `member`'s settings in `org` were ever changed, for the same reason.
-    pub async fn was_member_changed(&self, org: &str, member: &str) -> worker::Result<bool> {
+    /// Checks whether the settings of `membership`'s member in its org were ever changed, for
+    /// the same reason.
+    pub async fn was_member_changed(&self, membership: &Membership) -> worker::Result<bool> {
         self.has_row(
             "SELECT 1 AS found FROM member_settings WHERE org_id = ?1 AND member_id = ?2",
-            &[D1Type::Text(org), D1Type::Text(member)],
+            &[
+                D1Type::Text(membership.org.as_str()),
+                D1Type::Text(membership.member.as_str()),
+            ],
         )
         .await
     }
@@ -326,17 +360,21 @@ impl Settings<'_> {
         Ok(first_row.is_some())
     }
 
-    /// Reads `member`'s settings in `org`. Until one of them changes, they have no row, and
-    /// every setting has its default.
-    pub async fn read_member(&self, org: &str, member: &str) -> worker::Result<MemberSettings> {
+    /// Reads the settings of `membership`'s member in its org. Until one of them changes, they
+    /// have no row, and every setting has its default.
+    pub async fn read_member(&self, membership: &Membership) -> worker::Result<MemberSettings> {
         let member_row: Option<MemberRow> = self
             .db
             .statement(
                 "SELECT model, effort, daily_limit AS dailyLimit,
                         auto_react AS autoReact, auto_repost AS autoRepost, scheduling, advanced,
-                        publora_platform AS publoraPlatform, time_zone AS timeZone, folders
+                        publora_platform AS publoraPlatform, time_zone AS timeZone, folders,
+                        linkedin_plan AS linkedinPlan, count_browsing AS countBrowsing
                  FROM member_settings WHERE org_id = ?1 AND member_id = ?2",
-                &[D1Type::Text(org), D1Type::Text(member)],
+                &[
+                    D1Type::Text(membership.org.as_str()),
+                    D1Type::Text(membership.member.as_str()),
+                ],
             )?
             .first(None)
             .await?;
@@ -360,18 +398,20 @@ impl Settings<'_> {
             publora_platform: member_row.publora_platform,
             time_zone: member_row.time_zone.unwrap_or_else(|| UTC.to_string()),
             folders,
+            linkedin_plan: member_row.linkedin_plan,
+            count_browsing: member_row.count_browsing == 1,
         })
     }
 
-    /// Saves all of `member`'s settings in `org` as `settings`, changed at `now`.
+    /// Saves all the settings of `membership`'s member in its org as `settings`, changed at
+    /// `now`.
     pub async fn set_member(
         &self,
-        org: &str,
-        member: &str,
+        membership: &Membership,
         settings: &MemberSettings,
         now: i64,
     ) -> worker::Result<()> {
-        self.prepare_set_member(org, member, settings, now)?
+        self.prepare_set_member(membership, settings, now)?
             .run()
             .await?;
         Ok(())
@@ -381,8 +421,7 @@ impl Settings<'_> {
     /// with others.
     pub fn prepare_set_member(
         &self,
-        org: &str,
-        member: &str,
+        membership: &Membership,
         settings: &MemberSettings,
         now: i64,
     ) -> worker::Result<D1PreparedStatement> {
@@ -394,8 +433,8 @@ impl Settings<'_> {
             "INSERT INTO member_settings (org_id, member_id, model, effort,
                                           daily_limit, auto_react, auto_repost, scheduling,
                                           advanced, publora_platform, time_zone, folders,
-                                          updated_at)
-             VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9, ?10, ?11, ?12, ?13)
+                                          linkedin_plan, count_browsing, updated_at)
+             VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9, ?10, ?11, ?12, ?13, ?14, ?15)
              ON CONFLICT (org_id, member_id) DO UPDATE SET
                  model = excluded.model,
                  effort = excluded.effort,
@@ -407,10 +446,12 @@ impl Settings<'_> {
                  publora_platform = excluded.publora_platform,
                  time_zone = excluded.time_zone,
                  folders = excluded.folders,
+                 linkedin_plan = excluded.linkedin_plan,
+                 count_browsing = excluded.count_browsing,
                  updated_at = excluded.updated_at",
             &[
-                D1Type::Text(org),
-                D1Type::Text(member),
+                D1Type::Text(membership.org.as_str()),
+                D1Type::Text(membership.member.as_str()),
                 D1Type::Text(settings.model.as_str()),
                 D1Type::Text(settings.effort.as_str()),
                 settings
@@ -423,31 +464,30 @@ impl Settings<'_> {
                 optional(settings.publora_platform.as_deref()),
                 D1Type::Text(&settings.time_zone),
                 optional(encoded_folders.as_deref()),
+                optional(settings.linkedin_plan.map(LinkedinPlan::as_str)),
+                bind_flag(settings.count_browsing),
                 ms(now),
             ],
         )
     }
 
     /// Reads `org`'s secret `secret`, encrypted, with its hint. `None` until an admin sets it.
-    pub async fn read_secret(&self, org: &str, secret: Secret) -> worker::Result<Option<Sealed>> {
+    pub async fn read_secret(&self, org: &OrgId, secret: Secret) -> worker::Result<Option<Sealed>> {
         self.db
             .statement(
                 "SELECT sealed, hint FROM org_secrets WHERE org_id = ?1 AND name = ?2",
-                &[D1Type::Text(org), D1Type::Text(secret.as_str())],
+                &[D1Type::Text(org.as_str()), D1Type::Text(secret.as_str())],
             )?
             .first(None)
             .await
     }
 
-    /// Prepares the statement that saves `sealed` as `org`'s secret `secret`, with its hint,
-    /// set by `admin` at `now`, for the caller to run in a batch with others.
+    /// Prepares the statement that saves `secret_to_save` as one of `org`'s secrets, at `now`,
+    /// replacing the value it had, for the caller to run in a batch with others.
     pub fn prepare_set_secret(
         &self,
-        org: &str,
-        secret: Secret,
-        sealed: &str,
-        hint: &str,
-        admin: &str,
+        org: &OrgId,
+        secret_to_save: &SecretToSave,
         now: i64,
     ) -> worker::Result<D1PreparedStatement> {
         self.db.statement(
@@ -457,11 +497,11 @@ impl Settings<'_> {
                  sealed = excluded.sealed, hint = excluded.hint,
                  updated_by = excluded.updated_by, updated_at = excluded.updated_at",
             &[
-                D1Type::Text(org),
-                D1Type::Text(secret.as_str()),
-                D1Type::Text(sealed),
-                D1Type::Text(hint),
-                D1Type::Text(admin),
+                D1Type::Text(org.as_str()),
+                D1Type::Text(secret_to_save.secret.as_str()),
+                D1Type::Text(secret_to_save.sealed),
+                D1Type::Text(secret_to_save.hint),
+                D1Type::Text(secret_to_save.admin.as_str()),
                 ms(now),
             ],
         )
@@ -471,12 +511,12 @@ impl Settings<'_> {
     /// batch with others.
     pub fn prepare_clear_secret(
         &self,
-        org: &str,
+        org: &OrgId,
         secret: Secret,
     ) -> worker::Result<D1PreparedStatement> {
         self.db.statement(
             "DELETE FROM org_secrets WHERE org_id = ?1 AND name = ?2",
-            &[D1Type::Text(org), D1Type::Text(secret.as_str())],
+            &[D1Type::Text(org.as_str()), D1Type::Text(secret.as_str())],
         )
     }
 
@@ -485,11 +525,11 @@ impl Settings<'_> {
     ///
     /// This runs when the org gets a new Publora key: the key may belong to another Publora
     /// account, whose LinkedIn connections are different. The desktop does the same.
-    pub fn prepare_forget_platforms(&self, org: &str) -> worker::Result<D1PreparedStatement> {
+    pub fn prepare_forget_platforms(&self, org: &OrgId) -> worker::Result<D1PreparedStatement> {
         self.db.statement(
             "UPDATE member_settings SET publora_platform = NULL
              WHERE org_id = ?1 AND publora_platform IS NOT NULL",
-            &[D1Type::Text(org)],
+            &[D1Type::Text(org.as_str())],
         )
     }
 }

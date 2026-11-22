@@ -22,6 +22,7 @@ use xsocial_core::leads::canonical_url;
 
 use crate::Call;
 use crate::http::{self, Refusal};
+use crate::ids::parse_org_id;
 use crate::models::activities::{Collected, LeadDay};
 use crate::models::leads::Standing;
 use crate::models::lookups::Lookup;
@@ -149,10 +150,11 @@ pub async fn coverage(
     call: &Call<'_>,
 ) -> Result<Response, Refusal> {
     orgs::enter(request, call, org).await?;
+    let org_id = parse_org_id(org)?;
     let since_ms = since(request)?;
     // The settings, the runs and their checks, read at the same time.
     let (org_settings, planned_runs, checks) = try_join3(
-        call.db.settings().read_org(org),
+        call.db.settings().read_org(&org_id),
         call.db.runs().planned_since(org, since_ms),
         call.db.scrapes().checks_since(org, since_ms),
     )
@@ -172,10 +174,11 @@ pub async fn coverage(
 /// members researched, and the companies they looked up.
 pub async fn usage(org: &str, request: &mut Request, call: &Call<'_>) -> Result<Response, Refusal> {
     orgs::enter(request, call, org).await?;
+    let org_id = parse_org_id(org)?;
     let since_ms = since(request)?;
     // The settings, the runs, the researches and the look-ups, read at the same time.
     let (org_settings, spent_runs, researches, lookups) = try_join4(
-        call.db.settings().read_org(org),
+        call.db.settings().read_org(&org_id),
         call.db.runs().spent_since(org, since_ms),
         call.db.researches().since(org, since_ms),
         call.db.lookups().since(org, since_ms),

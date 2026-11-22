@@ -44,6 +44,7 @@ use xsocial_core::publora::{Target, target};
 
 use crate::cipher::Cipher;
 use crate::collection::{bundle_key, item_key};
+use crate::ids::{build_membership, parse_org_id};
 use crate::models::Db;
 use crate::models::engagements::Made;
 use crate::models::keys::SealedKey;
@@ -377,7 +378,8 @@ impl Publisher<'_> {
             // off, or they have no identity), or when their account's pace doesn't allow it yet
             // (it is paused, in the gap after its last send, or at its ceiling). The members are
             // handled one after another, each sending one part.
-            let member_settings = self.db.settings().read_member(org, &member_id).await?;
+            let membership = build_membership(org, &member_id)?;
+            let member_settings = self.db.settings().read_member(&membership).await?;
             let Some(account) = member_settings
                 .publora_platform
                 .as_deref()
@@ -442,8 +444,9 @@ impl Publisher<'_> {
         // identity) and has a part overdue: when their account's pace next allows a send. All
         // the members are read at the same time.
         let member_wakes = try_join_all(due_members.iter().map(|member| async move {
+            let membership = build_membership(org, member)?;
             let (member_settings, member_senders) = try_join(
-                self.db.settings().read_member(org, member),
+                self.db.settings().read_member(&membership),
                 self.find_member_senders(org, member, now),
             )
             .await?;
@@ -484,7 +487,8 @@ impl Publisher<'_> {
         member: &str,
         now: i64,
     ) -> worker::Result<Option<Senders>> {
-        let member_settings = self.db.settings().read_member(org, member).await?;
+        let membership = build_membership(org, member)?;
+        let member_settings = self.db.settings().read_member(&membership).await?;
         let Some(platform) = member_settings.publora_platform else {
             return Ok(None);
         };
@@ -511,7 +515,7 @@ impl Publisher<'_> {
         platform: &str,
         now: i64,
     ) -> worker::Result<Option<Senders>> {
-        let org_settings = self.db.settings().read_org(org).await?;
+        let org_settings = self.db.settings().read_org(&parse_org_id(org)?).await?;
         if org_settings.mock_publora {
             let mock_sender = Sender {
                 publora: Publora::mock(now),
@@ -562,8 +566,9 @@ impl Publisher<'_> {
     pub async fn client(&self, org: &str, now: i64) -> worker::Result<Option<Publora>> {
         // The org's settings (whether it uses the pretend Publora) and its key are read at the
         // same time. The key, and any error reading it, only matter for the real Publora.
+        let org_id = parse_org_id(org)?;
         let (org_settings, publishing_key) =
-            join(self.db.settings().read_org(org), self.key(org)).await;
+            join(self.db.settings().read_org(&org_id), self.key(org)).await;
         if org_settings?.mock_publora {
             return Ok(Some(Publora::mock(now)));
         }

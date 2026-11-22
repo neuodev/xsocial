@@ -30,6 +30,7 @@ use serde::{Deserialize, Serialize};
 use worker::{Request, Response};
 use xsocial_core::channels::Owner;
 use xsocial_core::github::check_github_token;
+use xsocial_core::ids::OrgId;
 use xsocial_core::limits::PaceNow;
 use xsocial_core::settings::{
     Effort, ImportanceLevels, Model, check_apify_token, check_daily_limit, check_folders,
@@ -41,9 +42,10 @@ use xsocial_core::strategy::member::MemberStrategy;
 use crate::Call;
 use crate::cipher::Cipher;
 use crate::http::{self, Change, Refusal, change, sentence};
+use crate::ids::{build_membership, parse_org_id};
 use crate::keys;
 use crate::models::members::Role;
-use crate::models::settings::{MemberSettings, OrgSettings, Secret};
+use crate::models::settings::{MemberSettings, OrgSettings, Secret, SecretToSave};
 use crate::models::strategies::Whose;
 use crate::orgs::{self, Entered};
 use crate::strategy;
@@ -182,7 +184,8 @@ pub async fn set_org(
     let entered = orgs::enter(request, call, org).await?;
     admin(&entered)?;
     let change: OrgChange = http::body(request).await?;
-    let mut org_settings = call.db.settings().read_org(org).await?;
+    let org_id = parse_org_id(org)?;
+    let mut org_settings = call.db.settings().read_org(&org_id).await?;
     if let Some(cents) = change.run_budget_cents {
         if let Some(problem) = check_run_budget(cents) {
             return Err(Refusal::bad_request(sentence(&problem)));
@@ -244,11 +247,12 @@ pub async fn set_org(
         None => false,
     };
     let settings_table = call.db.settings();
-    let mut save_statements = vec![settings_table.prepare_set_org(org, &org_settings, call.now)?];
+    let mut save_statements =
+        vec![settings_table.prepare_set_org(&org_id, &org_settings, call.now)?];
     // Switching between the real and the pretend Publora means each member's chosen LinkedIn
     // account belonged to the other one, so their choices are forgotten, as with a new key.
     if is_mock_switched {
-        save_statements.push(settings_table.prepare_forget_platforms(org)?);
+        save_statements.push(settings_table.prepare_forget_platforms(&org_id)?);
     }
     call.db.batch(save_statements).await?;
     answer_org_settings(call, org).await
@@ -326,16 +330,16 @@ pub async fn set_secret(
         .seal(trimmed_value, &place(org, secret))
         .map_err(Refusal::internal)?;
     let shown_hint = hint(trimmed_value);
+    let membership = build_membership(org, &entered.user)?;
+    let secret_to_save = SecretToSave {
+        secret,
+        sealed: &sealed_value,
+        hint: &shown_hint,
+        admin: &membership.member,
+    };
     call.db
         .settings()
-        .prepare_set_secret(
-            org,
-            secret,
-            &sealed_value,
-            &shown_hint,
-            &entered.user,
-            call.now,
-        )?
+        .prepare_set_secret(&membership.org, &secret_to_save, call.now)?
         .run()
         .await?;
     Ok(http::json(200, &Hint { hint: shown_hint })?)
@@ -362,7 +366,7 @@ pub async fn clear_secret(
     let secret = parse_secret(name)?;
     call.db
         .settings()
-        .prepare_clear_secret(org, secret)?
+        .prepare_clear_secret(&parse_org_id(org)?, secret)?
         .run()
         .await?;
     Ok(http::done()?)
@@ -394,7 +398,7 @@ pub async fn reveal(
     let sealed_secret = call
         .db
         .settings()
-        .read_secret(org, secret)
+        .read_secret(&parse_org_id(org)?, secret)
         .await?
         .ok_or_else(Refusal::not_found)?;
     let apify_token = cipher(call)?
@@ -413,8 +417,9 @@ pub async fn member(
     let entered = orgs::enter(request, call, org).await?;
     // Their settings and their strategy (for its instructions) are read at the same time. Then
     // the pace of the LinkedIn account their settings name as theirs.
+    let membership = build_membership(org, &entered.user)?;
     let (member_settings, own_strategy) = try_join(
-        async { Ok::<_, Refusal>(call.db.settings().read_member(org, &entered.user).await?) },
+        async { Ok::<_, Refusal>(call.db.settings().read_member(&membership).await?) },
         async {
             let current = strategy::current(call, org, Whose::Member(&entered.user)).await?;
             Ok::<MemberStrategy, Refusal>(current.strategy)
@@ -451,7 +456,8 @@ pub async fn set_member(
 ) -> Result<Response, Refusal> {
     let entered = orgs::enter(request, call, org).await?;
     let change: MemberChange = http::body(request).await?;
-    let mut member_settings = call.db.settings().read_member(org, &entered.user).await?;
+    let membership = build_membership(org, &entered.user)?;
+    let mut member_settings = call.db.settings().read_member(&membership).await?;
     let whose = Whose::Member(&entered.user);
     let mut own_strategy: MemberStrategy = strategy::current(call, org, whose).await?.strategy;
     let mut save_statements = Vec::new();
@@ -523,8 +529,7 @@ pub async fn set_member(
     // The settings and the strategy's new version, if there is one, are saved together: both,
     // or neither.
     save_statements.push(call.db.settings().prepare_set_member(
-        org,
-        &entered.user,
+        &membership,
         &member_settings,
         call.now,
     )?);
@@ -553,14 +558,15 @@ async fn answer_org_settings(call: &Call<'_>, org: &str) -> Result<Response, Ref
     // The settings and each secret's hint are read at the same time, so the answer waits for
     // one round trip, not four. The Publora key's hint is the publishing key's (keys.rs), as
     // desktops from before Publora keys had their own table read it.
+    let org_id = parse_org_id(org)?;
     let (org_settings, apify_token, publora_key, github_token) = try_join4(
-        call.db.settings().read_org(org),
-        read_secret_hint(call, org, Secret::ApifyToken),
+        call.db.settings().read_org(&org_id),
+        read_secret_hint(call, &org_id, Secret::ApifyToken),
         async {
             let publishing_key = call.db.keys().find_publishing(org).await?;
             Ok::<_, worker::Error>(publishing_key.map(|publishing_key| publishing_key.key.hint))
         },
-        read_secret_hint(call, org, Secret::GithubToken),
+        read_secret_hint(call, &org_id, Secret::GithubToken),
     )
     .await?;
     let org_view = OrgView {
@@ -578,7 +584,7 @@ async fn answer_org_settings(call: &Call<'_>, org: &str) -> Result<Response, Ref
 /// isn't set.
 async fn read_secret_hint(
     call: &Call<'_>,
-    org: &str,
+    org: &OrgId,
     secret: Secret,
 ) -> worker::Result<Option<String>> {
     let sealed_secret = call.db.settings().read_secret(org, secret).await?;

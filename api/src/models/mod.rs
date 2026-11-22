@@ -53,6 +53,7 @@ pub mod throttles;
 pub mod users;
 pub mod viewed;
 pub mod views;
+pub mod visits;
 pub mod webhooks;
 
 use worker::{D1Database, D1PreparedStatement, D1Result, D1Type};
@@ -187,6 +188,17 @@ impl Db {
     /// The leads who viewed each member's own LinkedIn profile.
     pub fn views(&self) -> views::Views<'_> {
         views::Views { db: self }
+    }
+
+    /// The LinkedIn pages each member's account viewed: Xsocial's, and their own browsing.
+    pub fn visits(&self) -> visits::visit::Visits<'_> {
+        visits::visit::Visits { db: self }
+    }
+
+    /// The limits the org set for each LinkedIn plan, which members' visits are weighed
+    /// against.
+    pub fn visit_limits(&self) -> visits::limits::VisitLimitTable<'_> {
+        visits::limits::VisitLimitTable { db: self }
     }
 
     /// What people did in answer to each member's comments: a reaction or a reply.
