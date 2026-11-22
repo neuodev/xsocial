@@ -29,6 +29,7 @@ pub mod skills;
 pub mod strategy;
 pub mod tagging;
 pub mod transfers;
+pub mod visits;
 
 use std::fmt;
 use std::path::{Path, PathBuf};
@@ -105,6 +106,7 @@ use xsocial_core::channels::{Channel, Owner, Platform};
 use xsocial_core::limits::PaceNow;
 use xsocial_core::messages::{AttachmentKind, MAX_ATTACHMENTS};
 use xsocial_core::publora::Connection;
+use xsocial_core::visits::MemberVisits;
 
 /// Tells the window what changed, named (core's `changes::Topic`), for the screens showing it
 /// to fetch again, and only them: `(self.notify)(&[Topic::Strategy])` after a draft is saved.
@@ -401,6 +403,11 @@ pub struct Status {
     pub version: String,
     /// Whether a newer release is out to install, as last checked (src/updates.rs).
     pub update: Update,
+    /// The LinkedIn pages the user's account viewed (docs/visits.md): the profiles of the last
+    /// day, week and month, from Xsocial and from their own browsing, against the limits of
+    /// their LinkedIn plan, each period's level (`calm`, `near` or `over`), and the worst. Check
+    /// it before suggesting the user open more profiles. Null when the API can't answer it.
+    pub visits: Option<MemberVisits>,
 }
 
 /// How many activities wait for the user's review: `total`, the Activity tab's count and To
@@ -1348,14 +1355,29 @@ impl AppState {
         Ok(Some((activity.media, pictures)))
     }
 
-    /// Where the monitor stands, with the latest `recent` runs.
-    pub async fn status(&self, recent: u32) -> Result<Status, Error> {
-        let next = schedule::next_slot(Local::now().naive_local());
+    /// Reads where the monitor stands and how it is set up, with the latest `recent` runs.
+    pub async fn read_status(&self, recent: u32) -> Result<Status, Error> {
+        let next_slot = schedule::next_slot(Local::now().naive_local());
         let remote = self.account.remote()?;
-        // Everything the status shows, asked of the API at once over one connection: the window
-        // reads it again on every change, every 5 seconds during a run, and nine requests one
-        // after another took two to four seconds; at once, one round trip's wait.
-        let (org, runs, member, writing, failed_writing, queued, failed, listing, to_review) = tokio::try_join!(
+        // Everything the status shows is asked of the API at the same time, over one
+        // connection. The window reads it again on every change, and every 5 seconds during a
+        // run: asked one after another, the requests took two to four seconds; at once, one
+        // round trip.
+        //
+        // The visits are read apart from the rest: an API that can't answer them (one older
+        // than the app) leaves them null instead of failing the whole status.
+        let (
+            org_settings,
+            run_page,
+            member_settings,
+            writing,
+            failed_writing,
+            queued,
+            failed,
+            lead_listing,
+            to_review,
+            visits,
+        ) = tokio::try_join!(
             remote.org_settings(),
             remote.runs(None, recent.max(1)),
             remote.member_settings(),
@@ -1365,53 +1387,58 @@ impl AppState {
             remote.count_schedules(&[ScheduleStatus::Failed]),
             self.listing(),
             self.to_review(),
+            async { Ok::<_, Error>(remote.read_my_visits().await.ok()) },
         )?;
-        let runs = runs.runs;
-        let auto_run = org.auto_run_since.is_some();
-        let engine = member.engine();
+        let latest_runs = run_page.runs;
+        let auto_run = org_settings.auto_run_since.is_some();
+        let engine = member_settings.engine();
         Ok(Status {
-            // A run under way is the latest: the org runs one at a time.
-            running: runs
+            // A run under way is the latest one: the org runs one at a time.
+            running: latest_runs
                 .first()
                 .filter(|run| run.status == RunStatus::Running)
                 .cloned(),
-            recent: runs.into_iter().take(recent as usize).collect(),
-            // The next slot is always after now, so after the runs were last turned on: on, it
-            // runs; off, there is none.
-            next_run_at: schedule::to_epoch_ms(next).filter(|_| auto_run),
+            recent: latest_runs.into_iter().take(recent as usize).collect(),
+            // The next slot always comes after now, so after the runs were last turned on.
+            // While they are on, it runs; while they are off, there is none.
+            next_run_at: schedule::to_epoch_ms(next_slot).filter(|_| auto_run),
             auto_run,
             schedule: schedule::TIMES
                 .iter()
                 .map(|(hour, minute)| format!("{hour:02}:{minute:02}"))
                 .collect(),
-            apify_token_hint: org.secrets.apify_token,
-            // Off in a copy that never starts at login (the dev build), whatever is saved.
+            apify_token_hint: org_settings.secrets.apify_token,
+            // Always off in a copy that never starts at login (the dev build), whatever is
+            // saved.
             launch_at_login: channel::CURRENT.starts_at_login()
                 && self.db.settings().launch_at_login()?,
-            collect_comments: org.collect_comments,
-            scheduling: member.scheduling,
-            auto_react: member.auto_react,
-            auto_repost: member.auto_repost,
-            daily_limit: member.daily_limit,
-            pace: member.pace,
-            advanced: member.advanced,
+            collect_comments: org_settings.collect_comments,
+            scheduling: member_settings.scheduling,
+            auto_react: member_settings.auto_react,
+            auto_repost: member_settings.auto_repost,
+            daily_limit: member_settings.daily_limit,
+            pace: member_settings.pace,
+            advanced: member_settings.advanced,
             model: engine.model,
             effort: engine.effort,
-            run_budget_cents: org.run_budget_cents,
-            posts_per_lead: org.posts_per_lead,
-            default_owner_id: org.default_owner_id,
-            publora_key_hint: org.secrets.publora_key,
-            github_token_hint: org.secrets.github_token,
-            publora_platform: member.publora_platform,
-            mock_publora: channel::CURRENT.offers_mocks().then_some(org.mock_publora),
+            run_budget_cents: org_settings.run_budget_cents,
+            posts_per_lead: org_settings.posts_per_lead,
+            default_owner_id: org_settings.default_owner_id,
+            publora_key_hint: org_settings.secrets.publora_key,
+            github_token_hint: org_settings.secrets.github_token,
+            publora_platform: member_settings.publora_platform,
+            mock_publora: channel::CURRENT
+                .offers_mocks()
+                .then_some(org_settings.mock_publora),
             writing,
             failed_writing,
             queued,
             failed,
-            leads: listing.leads.len(),
+            leads: lead_listing.leads.len(),
             to_review,
             version: self.version.clone(),
             update: self.updates.state(),
+            visits,
         })
     }
 
@@ -3449,7 +3476,7 @@ pub mod tests {
 
         assert_eq!(added.leads[0].owner_id, omar_id);
         assert_eq!(assigned, 1, "Sam was Jane's already");
-        let status = app.status(1).await.unwrap();
+        let status = app.read_status(1).await.unwrap();
         assert_eq!(status.default_owner_id, Some(omar_id));
         let owners: Vec<String> = app
             .leads()
@@ -3503,7 +3530,7 @@ pub mod tests {
             .unwrap();
         app.add_leads("linkedin.com/in/jane").await.unwrap();
 
-        let status = app.status(5).await.unwrap();
+        let status = app.read_status(5).await.unwrap();
 
         assert_eq!(
             status.apify_token_hint.as_deref(),
@@ -3519,15 +3546,15 @@ pub mod tests {
     #[tokio::test]
     async fn has_no_next_run_while_the_automatic_runs_are_off() {
         let (app, _) = cloud_app().await;
-        assert!(app.status(5).await.unwrap().auto_run);
+        assert!(app.read_status(5).await.unwrap().auto_run);
 
         app.set_auto_run(false).await.unwrap();
-        let off = app.status(5).await.unwrap();
+        let off = app.read_status(5).await.unwrap();
         assert!(!off.auto_run);
         assert_eq!(off.next_run_at, None);
 
         app.set_auto_run(true).await.unwrap();
-        assert!(app.status(5).await.unwrap().next_run_at.is_some());
+        assert!(app.read_status(5).await.unwrap().next_run_at.is_some());
     }
 
     #[tokio::test]
@@ -3535,7 +3562,7 @@ pub mod tests {
         // `app()` gives "1.1.0", as Tauri would for a copy built from the v1.1.0 release.
         let (app, _) = cloud_app().await;
 
-        let status = serde_json::to_value(app.status(1).await.unwrap()).unwrap();
+        let status = serde_json::to_value(app.read_status(1).await.unwrap()).unwrap();
 
         assert_eq!(status["version"], "1.1.0");
         // `app()` updates nothing, as the dev build.
@@ -3770,10 +3797,10 @@ pub mod tests {
         let (app, refreshes) = cloud_app().await;
 
         assert!(app.set_run_budget(5).await.is_err());
-        assert_eq!(app.status(1).await.unwrap().run_budget_cents, 100);
+        assert_eq!(app.read_status(1).await.unwrap().run_budget_cents, 100);
 
         app.set_run_budget(350).await.unwrap();
-        assert_eq!(app.status(1).await.unwrap().run_budget_cents, 350);
+        assert_eq!(app.read_status(1).await.unwrap().run_budget_cents, 350);
         assert_eq!(*refreshes.lock().unwrap(), 1);
     }
 
@@ -3783,10 +3810,10 @@ pub mod tests {
 
         assert!(app.set_posts_per_lead(0).await.is_err());
         assert!(app.set_posts_per_lead(31).await.is_err());
-        assert_eq!(app.status(1).await.unwrap().posts_per_lead, 2);
+        assert_eq!(app.read_status(1).await.unwrap().posts_per_lead, 2);
 
         app.set_posts_per_lead(5).await.unwrap();
-        assert_eq!(app.status(1).await.unwrap().posts_per_lead, 5);
+        assert_eq!(app.read_status(1).await.unwrap().posts_per_lead, 5);
         assert_eq!(*refreshes.lock().unwrap(), 1);
     }
 
@@ -3914,7 +3941,7 @@ pub mod tests {
         let (app, _) = cloud_app().await;
 
         assert!(app.db.settings().launch_at_login().unwrap());
-        assert!(!app.status(1).await.unwrap().launch_at_login);
+        assert!(!app.read_status(1).await.unwrap().launch_at_login);
         assert_eq!(
             app.set_launch_at_login(true).unwrap_err().0,
             "Xsocial Dev never starts at login; only the installed app does."
@@ -4216,11 +4243,11 @@ pub mod tests {
             app.retry_schedule(&listed.schedule.id).await.is_err(),
             "it did not fail"
         );
-        let status = app.status(5).await.unwrap();
+        let status = app.read_status(5).await.unwrap();
         assert_eq!((status.queued, status.failed), (0, 0));
 
         app.set_scheduling(false).await.unwrap();
-        assert!(!app.status(5).await.unwrap().scheduling);
+        assert!(!app.read_status(5).await.unwrap().scheduling);
         assert!(
             app.schedule_engagement(&first, &engage(None, false, Some("Agreed.")), false)
                 .await

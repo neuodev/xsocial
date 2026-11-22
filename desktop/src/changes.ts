@@ -32,6 +32,7 @@ export const TOPICS = [
 	"projects",
 	"diffs",
 	"annotations",
+	"visits",
 	"update",
 	"everything",
 ] as const;
@@ -82,15 +83,19 @@ export const ACCOUNT_TOPICS: readonly Topic[] = ["members", "settings"];
 /** The topics a change names, as `monitor-changed` carries them. */
 const SaidSchema = z.array(z.string());
 
-/** Every topic the window knows, to tell one from a newer app's. */
-const KNOWN = new Set<string>(TOPICS);
+/** Every topic the window knows, to tell one apart from a newer app's. */
+const KNOWN_TOPICS = new Set<string>(TOPICS);
 
 /**
- * Whether a change concerns a loader showing `shown`: it names one of them, or "everything". A
- * change it can't read (a topic only a newer app knows, none named, not a list) concerns every
- * loader, so a screen is never left out of date; one naming only topics a loader doesn't show
- * leaves it alone. A loader names every topic its answer holds (useCommand's `topics`): one
- * missing leaves its screen stale until the next change it hears.
+ * Decides whether a change concerns a loader that shows the topics `shown`.
+ *
+ * - It does when the change names one of them, or "everything".
+ * - It does when the change can't be read (a topic only a newer app knows, no topic named, or
+ *   not a list), so a screen is never left out of date.
+ * - It doesn't when the change names only topics the loader doesn't show.
+ *
+ * A loader names every topic its answer holds (useCommand's `topics`): one it misses leaves its
+ * screen out of date until the next change it hears.
  *
  * | said                    | shown                 | concerns |
  * | ----------------------- | --------------------- | -------- |
@@ -103,10 +108,10 @@ const KNOWN = new Set<string>(TOPICS);
  * | "chats" (not a list)    | ["ideas"]             | yes      |
  */
 export function concerns(payload: unknown, shown: readonly Topic[]): boolean {
-	const said = SaidSchema.safeParse(payload);
-	if (!said.success || said.data.length === 0) return true;
-	const watched = new Set<string>(shown);
-	return said.data.some(
-		(topic) => topic === "everything" || !KNOWN.has(topic) || watched.has(topic),
+	const saidTopics = SaidSchema.safeParse(payload);
+	if (!saidTopics.success || saidTopics.data.length === 0) return true;
+	const shownTopics = new Set<string>(shown);
+	return saidTopics.data.some(
+		(topic) => topic === "everything" || !KNOWN_TOPICS.has(topic) || shownTopics.has(topic),
 	);
 }

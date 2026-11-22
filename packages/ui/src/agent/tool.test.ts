@@ -1,11 +1,11 @@
 import { describe, expect, it } from "vitest";
 
-import { callOf, editedOf } from "@/agent/tool";
+import { buildCall, parseEdited } from "@/agent/tool";
 
 describe("a tool call, opened", () => {
 	it("shows what it was given and returned as one object, its JSON read", () => {
 		expect(
-			callOf({
+			buildCall({
 				toolInput: { status: "published" },
 				toolOutput: '{"publications":[],"next":null}',
 				toolStatus: "done",
@@ -15,7 +15,7 @@ describe("a tool call, opened", () => {
 
 	it("shows what a failed call returned as its error, its text as it is", () => {
 		expect(
-			callOf({
+			buildCall({
 				toolInput: { positioning: { category: "x".repeat(61) } },
 				toolOutput: "The category is at most 60 characters.",
 				toolStatus: "failed",
@@ -28,12 +28,12 @@ describe("a tool call, opened", () => {
 
 	it("reads a failed call's JSON error too", () => {
 		expect(
-			callOf({ toolInput: {}, toolOutput: '{"error":"Not found."}', toolStatus: "failed" }),
+			buildCall({ toolInput: {}, toolOutput: '{"error":"Not found."}', toolStatus: "failed" }),
 		).toEqual({ input: {}, error: { error: "Not found." } });
 	});
 
 	it("shows neither while the tool runs", () => {
-		expect(callOf({ toolInput: {}, toolOutput: null, toolStatus: "running" })).toEqual({
+		expect(buildCall({ toolInput: {}, toolOutput: null, toolStatus: "running" })).toEqual({
 			input: {},
 		});
 	});
@@ -41,7 +41,7 @@ describe("a tool call, opened", () => {
 
 describe("an edit tool's changes", () => {
 	// edit_issue's answer, as core's `Edited` writes it.
-	const answer = JSON.stringify({
+	const editAnswer = JSON.stringify({
 		hunks: [
 			{
 				line: 2,
@@ -55,7 +55,7 @@ describe("an edit tool's changes", () => {
 	});
 
 	it("reads the hunks of an edit that is done", () => {
-		const edited = editedOf({ toolOutput: answer, toolStatus: "done" });
+		const edited = parseEdited({ toolOutput: editAnswer, toolStatus: "done" });
 		expect(edited?.hunks.at(0)?.lines.map((line) => line.kind)).toEqual([
 			"same",
 			"removed",
@@ -64,10 +64,10 @@ describe("an edit tool's changes", () => {
 	});
 
 	it("reads none from another tool's answer, a failure, or a call running", () => {
-		expect(editedOf({ toolOutput: '{"id":"i1","title":"Hi"}', toolStatus: "done" })).toBeNull();
+		expect(parseEdited({ toolOutput: '{"id":"i1","title":"Hi"}', toolStatus: "done" })).toBeNull();
 		expect(
-			editedOf({ toolOutput: "Edit 1's old text isn't in it", toolStatus: "failed" }),
+			parseEdited({ toolOutput: "Edit 1's old text isn't in it", toolStatus: "failed" }),
 		).toBeNull();
-		expect(editedOf({ toolOutput: null, toolStatus: "running" })).toBeNull();
+		expect(parseEdited({ toolOutput: null, toolStatus: "running" })).toBeNull();
 	});
 });
