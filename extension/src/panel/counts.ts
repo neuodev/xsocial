@@ -74,30 +74,14 @@ function describeKindCount(kind: VisitKind, count: number): string {
 }
 
 /**
- * Chooses the line under the breakdown, or none:
+ * Chooses the warning under the breakdown, near or over a limit, saying for how long to view
+ * fewer, by the shortest period near or over: the day's "until tomorrow", the week's "for a few
+ * days", the month's "for a few weeks"; null while all are calm.
  *
- * - Near or over a limit, the warning, saying for how long to view fewer, by the shortest period
- *   near or over: the day's "until tomorrow", the week's "for a few days", the month's "for a few
- *   weeks".
- * - With the member's own browsing not counted, that it isn't, so the number is never mistaken
- *   for the whole.
- *
- * Both, when both hold, the warning first.
- *
- *     day near                     → "LinkedIn may warn you: view fewer profiles until tomorrow."
- *     all calm, browsing counted   → null
- *     all calm, browsing off       → "Your own browsing isn't counted."
+ *     day near, week over → "LinkedIn may warn you: view fewer profiles until tomorrow."
+ *     all calm            → null
  */
 export function chooseHint(visits: MemberVisits): string | null {
-	const lines = [findWarning(visits), findBrowsingNote(visits)].filter(
-		(line): line is string => line !== null,
-	);
-	if (lines.length === 0) return null;
-	return lines.join(" ");
-}
-
-/** Finds the warning for the shortest period near or over its limit; null when all are calm. */
-function findWarning(visits: MemberVisits): string | null {
 	if (visits.levels.day !== "calm") {
 		return "LinkedIn may warn you: view fewer profiles until tomorrow.";
 	}
@@ -110,22 +94,16 @@ function findWarning(visits: MemberVisits): string | null {
 	return null;
 }
 
-/** Notes that the member's own browsing isn't counted, when it isn't; null when it is. */
-function findBrowsingNote(visits: MemberVisits): string | null {
-	if (visits.countBrowsing) return null;
-	return "Your own browsing isn't counted.";
-}
-
 /**
- * Lists the breakdown's lines: what Xsocial viewed today, then what the member did, while their
- * browsing is counted.
+ * Lists the breakdown's lines: what Xsocial viewed today, then what the member did.
  *
  *     ["Xsocial: 62 profiles, 30 posts", "You: 44 profiles, 12 searches"]
  */
 export function listBreakdown(visits: MemberVisits): string[] {
-	const xsocialLine = `Xsocial: ${describeKinds(visits.byKind, "xsocial")}`;
-	if (!visits.countBrowsing) return [xsocialLine];
-	return [xsocialLine, `You: ${describeKinds(visits.byKind, "own")}`];
+	return [
+		`Xsocial: ${describeKinds(visits.byKind, "xsocial")}`,
+		`You: ${describeKinds(visits.byKind, "own")}`,
+	];
 }
 
 /**

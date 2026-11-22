@@ -116,9 +116,6 @@ struct MemberChange {
     /// weighs their visits against `free`'s limits.
     #[serde(default, deserialize_with = "change")]
     linkedin_plan: Change<LinkedinPlan>,
-    /// Whether their own LinkedIn browsing is counted, beside Xsocial's.
-    #[serde(default)]
-    count_browsing: Option<bool>,
 }
 
 /// `PUT /v1/orgs/<org>/secrets/<name>`.
@@ -535,9 +532,6 @@ pub async fn set_member(
     }
     if let Some(linkedin_plan) = change.linkedin_plan {
         member_settings.linkedin_plan = linkedin_plan;
-    }
-    if let Some(count_browsing) = change.count_browsing {
-        member_settings.count_browsing = count_browsing;
     }
 
     // The settings and the strategy's new version, if there is one, are saved together: both,

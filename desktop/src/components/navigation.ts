@@ -146,6 +146,7 @@ export const PAGE_LABELS: { [S in Paged]: { page: Pages[S]; label: string }[] } 
 		{ page: "account", label: "Account" },
 		{ page: "org", label: "Org" },
 		{ page: "collection", label: "Collection" },
+		{ page: "linkedin", label: "LinkedIn health" },
 		{ page: "publishing", label: "Publishing" },
 		{ page: "publora", label: "Publora" },
 		{ page: "ai", label: "AI" },

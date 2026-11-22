@@ -71,14 +71,13 @@ const DayProfileCountsSchema = z.strictObject({
 export type DayProfileCounts = z.infer<typeof DayProfileCountsSchema>;
 
 /**
- * A member's visits: their plan, whether their own browsing is counted, the profiles of the last
- * day, week and month from each source, their limits, each period's level and the worst, every
+ * A member's visits: their plan, the profiles of the last day, week and month from each source
+ * (their own browsing always counted), their limits, each period's level and the worst, every
  * kind's counts, and the last 30 days, oldest first.
  */
 export const MemberVisitsSchema = z.strictObject({
 	/** The plan they picked; null weighs them against `free`'s limits. */
 	plan: z.enum(LINKEDIN_PLANS).nullable(),
-	countBrowsing: z.boolean(),
 	profiles: z.strictObject({
 		day: SourceCountsSchema,
 		week: SourceCountsSchema,
@@ -95,20 +94,3 @@ export const MemberVisitsSchema = z.strictObject({
 	days: z.array(DayProfileCountsSchema),
 });
 export type MemberVisits = z.infer<typeof MemberVisitsSchema>;
-
-/**
- * Every LinkedIn plan's limits: those in force, whether the org set them, the plan's starting
- * limits, and its daily estimate, shown beside the fields.
- */
-export const PlanLimitsListSchema = z.strictObject({
-	plans: z.array(
-		z.strictObject({
-			plan: z.enum(LINKEDIN_PLANS),
-			limits: VisitLimitsSchema,
-			isSet: z.boolean(),
-			start: VisitLimitsSchema,
-			estimatePerDay: z.int(),
-		}),
-	),
-});
-export type PlanLimitsList = z.infer<typeof PlanLimitsListSchema>;

@@ -290,6 +290,7 @@ const STATUS_TOPICS: readonly Topic[] = [
 	"runs",
 	"settings",
 	"update",
+	"visits",
 ];
 
 /**

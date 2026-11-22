@@ -36,7 +36,7 @@ export {
 	useLoad,
 } from "@/agent/source";
 export { Avatar } from "@/avatar";
-export { Bars, type Column } from "@/bars";
+export { Bars, type Column, type Limit } from "@/bars";
 export { Button, IconButton, ModeButton } from "@/button";
 export { Calendar, type CalendarDay } from "@/calendar";
 export { Chart, type Series } from "@/chart";

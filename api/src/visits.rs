@@ -1,13 +1,11 @@
-//! The routes of visits (docs/visits.md): the LinkedIn pages each member's account viewed, and
-//! the limits the org set for each LinkedIn plan. Every route enters the org first
+//! The routes of visits (docs/visits.md): the LinkedIn pages each member's account viewed,
+//! weighed against their LinkedIn plan's fixed limits. Every route enters the org first
 //! (orgs.rs, `enter`), so anyone outside it gets a 404.
 //!
 //! ```text
 //! POST /v1/orgs/<org>/visits                   { "visits": [{ "id", "url", "source", "origin", "visitedAt" }] }
 //! GET  /v1/orgs/<org>/me/visits                the user's counts, limits, levels and 30 days
 //! GET  /v1/orgs/<org>/members/<user>/visits    the same for another member (admins)
-//! GET  /v1/orgs/<org>/visit-limits             each plan's limits
-//! PUT  /v1/orgs/<org>/visit-limits/<plan>      { "day": 300, "week": 1500, "month": null } (admins)
 //! ```
 //!
 //! The rules that decide something (which visits are kept, how the counts add up, which day a
@@ -21,15 +19,14 @@ use xsocial_core::ids::{Membership, VisitId};
 use xsocial_core::leads::canonical_url;
 use xsocial_core::pacing::{self, Day};
 use xsocial_core::visits::{
-    DayProfileCounts, LINKEDIN_PLANS, LinkedinPlan, MemberVisits, Period, PlanLimits,
-    PlanLimitsSummary, SourceCounts, VISIT_DAYS_KEPT, VisitKind, VisitLimits, VisitOrigin,
-    VisitSource, canonicalize_page_url, check_visit_limits, choose_visit_limits, classify_page,
-    compute_default_limits, estimate_daily_profiles, sum_profiles, weigh_profiles,
+    DayProfileCounts, MemberVisits, Period, SourceCounts, VISIT_DAYS_KEPT, VisitKind, VisitOrigin,
+    VisitSource, canonicalize_page_url, choose_visit_limits, classify_page, sum_profiles,
+    weigh_profiles,
 };
 
 use crate::Call;
-use crate::http::{self, Refusal, sentence};
-use crate::ids::{build_membership, parse_org_id};
+use crate::http::{self, Refusal};
+use crate::ids::build_membership;
 use crate::models::visits::visit::{ChartSpan, NewVisit, PeriodStarts, SliceProfileCount};
 use crate::orgs;
 use crate::settings::admin;
@@ -81,24 +78,10 @@ struct KeptVisit {
     visited_at: i64,
 }
 
-/// What [`keep_visits`] needs to know about the member.
-struct Keeping<'a> {
-    /// Whether their own browsing is counted.
-    count_browsing: bool,
-    /// Their own LinkedIn profile, as leads are stored, when Publora gives it.
-    own_profile: Option<&'a str>,
-}
-
 /// `POST /v1/orgs/<org>/visits`'s answer: how many visits were new.
 #[derive(Serialize)]
 struct Recorded {
     recorded: usize,
-}
-
-/// `GET …/visit-limits`'s answer: every plan, in the order the settings list them.
-#[derive(Serialize)]
-struct PlanLimitsList {
-    plans: Vec<PlanLimitsSummary>,
 }
 
 /// `POST /v1/orgs/<org>/visits`: records the visits the extension sends for the user, and those
@@ -129,11 +112,7 @@ pub async fn record(
     let member_settings = call.db.settings().read_member(&membership).await?;
     let own_profile =
         find_own_profile(call, org, member_settings.publora_platform.as_deref()).await?;
-    let keeping = Keeping {
-        count_browsing: member_settings.count_browsing,
-        own_profile: own_profile.as_deref(),
-    };
-    let kept_visits = keep_visits(sent_visits.visits, &keeping);
+    let kept_visits = keep_visits(sent_visits.visits, own_profile.as_deref());
 
     // Every kept visit, then the member's own loads each of Xsocial's stands for, then the sweep
     // of the user's old visits, in one batch: all of it is saved, or none.
@@ -191,14 +170,6 @@ pub struct MemberAt<'a> {
     pub user: &'a str,
 }
 
-/// The plan a route names: `/v1/orgs/<org>/visit-limits/<plan>`.
-pub struct PlanAt<'a> {
-    /// The org the route is in.
-    pub org: &'a str,
-    /// The plan's text, such as "premium", not checked yet.
-    pub plan: &'a str,
-}
-
 /// `GET /v1/orgs/<org>/members/<user>/visits`: answers another member's visits, for an admin.
 /// It holds counts only, never the pages they viewed. A member who isn't an admin is refused
 /// with a 403, and a user who isn't a member of the org with a 404.
@@ -222,46 +193,6 @@ pub async fn read_member(
     answer_visits(call, &membership).await
 }
 
-/// `GET /v1/orgs/<org>/visit-limits`: answers every plan's limits ([`PlanLimitsList`]).
-pub async fn read_limits(
-    org: &str,
-    request: &mut Request,
-    call: &Call<'_>,
-) -> Result<Response, Refusal> {
-    orgs::enter(request, call, org).await?;
-    answer_limits(call, org).await
-}
-
-/// `PUT /v1/orgs/<org>/visit-limits/<plan>`: sets one plan's three limits, for an admin, and
-/// answers every plan's limits.
-///
-/// Each limit is a whole number from 1, or `null` to stop warning in that period. A limit of 0
-/// is refused with a 400, a plan that doesn't exist with a 404, and a member who isn't an admin
-/// with a 403.
-pub async fn set_limits(
-    plan_at: &PlanAt<'_>,
-    request: &mut Request,
-    call: &Call<'_>,
-) -> Result<Response, Refusal> {
-    let entered = orgs::enter(request, call, plan_at.org).await?;
-    admin(&entered)?;
-    let chosen_plan = parse_plan(plan_at.plan)?;
-    let new_limits: VisitLimits = http::body(request).await?;
-    if let Some(problem) = check_visit_limits(&new_limits) {
-        return Err(Refusal::bad_request(sentence(&problem)));
-    }
-    let plan_limits = PlanLimits {
-        plan: chosen_plan,
-        limits: new_limits,
-    };
-    call.db
-        .visit_limits()
-        .prepare_set(&parse_org_id(plan_at.org)?, &plan_limits, call.now)?
-        .run()
-        .await?;
-    answer_limits(call, plan_at.org).await
-}
-
 // --- What the routes share ------------------------------------------------------------------
 
 /// Answers `membership`'s member's visits: their counts in each period, their limits and
@@ -279,20 +210,18 @@ async fn answer_visits(call: &Call<'_>, membership: &Membership) -> Result<Respo
     };
     let period_starts = find_period_starts(call.now);
 
-    // The org's limits, the counts by kind, and the chart's slices, read at the same time.
+    // The counts by kind and the chart's slices, read at the same time.
     let visits_table = call.db.visits();
-    let (org_limits, visit_counts_of_kinds, slice_counts) = futures_util::future::try_join3(
-        call.db.visit_limits().read_all(&membership.org),
+    let (visit_counts_of_kinds, slice_counts) = futures_util::future::try_join(
         visits_table.count_by_kind(membership, &period_starts),
         visits_table.count_profiles_by_slice(membership, &chart_span),
     )
     .await?;
 
-    let limits = choose_visit_limits(member_settings.linkedin_plan, &org_limits);
+    let limits = choose_visit_limits(member_settings.linkedin_plan);
     let profiles = sum_profiles(&visit_counts_of_kinds);
     let member_visits = MemberVisits {
         plan: member_settings.linkedin_plan,
-        count_browsing: member_settings.count_browsing,
         profiles,
         limits,
         levels: weigh_profiles(&profiles, &limits),
@@ -300,24 +229,6 @@ async fn answer_visits(call: &Call<'_>, membership: &Membership) -> Result<Respo
         days: group_into_days(&slice_counts, &chart_days, &zone),
     };
     Ok(http::json(200, &member_visits)?)
-}
-
-/// Answers every plan's limits: the org's for each plan it set, the starting ones for the rest.
-async fn answer_limits(call: &Call<'_>, org: &str) -> Result<Response, Refusal> {
-    let org_limits = call.db.visit_limits().read_all(&parse_org_id(org)?).await?;
-    let plans = LINKEDIN_PLANS
-        .into_iter()
-        .map(|plan| PlanLimitsSummary {
-            plan,
-            limits: choose_visit_limits(Some(plan), &org_limits),
-            is_set: org_limits
-                .iter()
-                .any(|plan_limits| plan_limits.plan == plan),
-            start: compute_default_limits(plan),
-            estimate_per_day: estimate_daily_profiles(plan),
-        })
-        .collect();
-    Ok(http::json(200, &PlanLimitsList { plans })?)
 }
 
 /// Finds the member's own LinkedIn profile: the profile of their Publora identity, the account
@@ -339,37 +250,26 @@ async fn find_own_profile(
         .and_then(|profile_url| canonical_url(&profile_url)))
 }
 
-/// Parses the plan a path names: "sales-navigator" → `LinkedinPlan::SalesNavigator`. A name
-/// that is no plan is refused with a 404.
-fn parse_plan(plan: &str) -> Result<LinkedinPlan, Refusal> {
-    serde_json::from_value(serde_json::Value::String(plan.to_string()))
-        .map_err(|_| Refusal::not_found())
-}
-
-/// Decides which of the visits the extension sent are recorded, and works out each one's kind
-/// and stored address.
+/// Decides which of the visits sent are recorded, and works out each one's kind and stored
+/// address. The member's own browsing always counts, as LinkedIn counts it too.
 ///
 /// - A page off LinkedIn is left out.
-/// - The member's own visits are left out while they don't count their browsing.
-/// - The member's own profile is left out: viewing it isn't viewing someone else's data.
+/// - The member's own profile (`own_profile`, as leads are stored, when Publora gives it) is left
+///   out: viewing it isn't viewing someone else's data.
 /// - A visit of the member's own has no origin, whatever was sent.
 ///
-/// For example, with browsing counted and their profile `…/in/sara-ali`: Xsocial's visit of
-/// `…/in/Mo-Salah/details/` is kept as a `profile` at `https://www.linkedin.com/in/mo-salah`;
-/// their own visit of `…/in/sara-ali/` is left out; their own people search is kept as a
-/// `search` with no address.
-fn keep_visits(sent_visits: Vec<SentVisit>, keeping: &Keeping) -> Vec<KeptVisit> {
+/// For example, with their profile `…/in/sara-ali`: Xsocial's visit of `…/in/Mo-Salah/details/`
+/// is kept as a `profile` at `https://www.linkedin.com/in/mo-salah`; their own visit of
+/// `…/in/sara-ali/` is left out; their own people search is kept as a `search` with no address.
+fn keep_visits(sent_visits: Vec<SentVisit>, own_profile: Option<&str>) -> Vec<KeptVisit> {
     sent_visits
         .into_iter()
         .filter_map(|sent_visit| {
             let kind = classify_page(&sent_visit.url)?;
-            if sent_visit.source == VisitSource::Own && !keeping.count_browsing {
-                return None;
-            }
             let url = canonicalize_page_url(kind, &sent_visit.url);
             let is_own_profile = kind == VisitKind::Profile
-                && keeping.own_profile.is_some()
-                && url.as_deref() == keeping.own_profile;
+                && own_profile.is_some()
+                && url.as_deref() == own_profile;
             if is_own_profile {
                 return None;
             }
@@ -479,10 +379,6 @@ mod tests {
 
     #[test]
     fn keeps_linkedin_pages_with_their_stored_address() {
-        let keeping = Keeping {
-            count_browsing: true,
-            own_profile: Some("https://www.linkedin.com/in/sara-ali"),
-        };
         let kept_visits = keep_visits(
             vec![
                 send_visit(
@@ -495,7 +391,7 @@ mod tests {
                 ),
                 send_visit("https://example.com/in/mo-salah", VisitSource::Own),
             ],
-            &keeping,
+            Some("https://www.linkedin.com/in/sara-ali"),
         );
 
         assert_eq!(
@@ -520,15 +416,8 @@ mod tests {
     }
 
     #[test]
-    fn leaves_out_the_members_own_profile_and_uncounted_browsing() {
-        let counting = Keeping {
-            count_browsing: true,
-            own_profile: Some("https://www.linkedin.com/in/sara-ali"),
-        };
-        let not_counting = Keeping {
-            count_browsing: false,
-            own_profile: None,
-        };
+    fn leaves_out_the_members_own_profile_and_keeps_their_browsing() {
+        let own_profile = Some("https://www.linkedin.com/in/sara-ali");
 
         assert!(
             keep_visits(
@@ -536,33 +425,22 @@ mod tests {
                     "https://www.linkedin.com/in/sara-ali/",
                     VisitSource::Own
                 )],
-                &counting
+                own_profile
             )
             .is_empty(),
             "their own profile"
         );
-        assert!(
+        assert_eq!(
             keep_visits(
                 vec![send_visit(
                     "https://www.linkedin.com/feed/",
                     VisitSource::Own
                 )],
-                &not_counting
-            )
-            .is_empty(),
-            "their own browsing, not counted"
-        );
-        assert_eq!(
-            keep_visits(
-                vec![send_visit(
-                    "https://www.linkedin.com/in/mo-salah",
-                    VisitSource::Xsocial
-                )],
-                &not_counting
+                own_profile
             )
             .len(),
             1,
-            "Xsocial's visits always count"
+            "their own browsing always counts"
         );
     }
 
@@ -624,14 +502,5 @@ mod tests {
             Some((0, 0)),
             "the day before had none"
         );
-    }
-
-    #[test]
-    fn names_only_the_three_plans() {
-        assert_eq!(
-            parse_plan("sales-navigator").unwrap(),
-            LinkedinPlan::SalesNavigator
-        );
-        assert_eq!(parse_plan("enterprise").unwrap_err().status, 404);
     }
 }

@@ -25,7 +25,6 @@ function countKind(
 function buildSarasVisits(): MemberVisits {
 	return {
 		plan: "premium",
-		countBrowsing: true,
 		profiles: {
 			day: { xsocial: 90, own: 44 },
 			week: { xsocial: 400, own: 212 },
@@ -76,7 +75,7 @@ describe("describeKinds", () => {
 });
 
 describe("chooseHint", () => {
-	it("says nothing while all is calm and browsing counted", () => {
+	it("says nothing while all is calm", () => {
 		expect(chooseHint(buildSarasVisits())).toBeNull();
 	});
 
@@ -86,16 +85,6 @@ describe("chooseHint", () => {
 
 		expect(chooseHint(visits)).toBe("LinkedIn may warn you: view fewer profiles until tomorrow.");
 	});
-
-	it("says browsing isn't counted, after the warning", () => {
-		const visits = buildSarasVisits();
-		visits.countBrowsing = false;
-		visits.levels = { day: "calm", week: "calm", month: "near", worst: "near" };
-
-		expect(chooseHint(visits)).toBe(
-			"LinkedIn may warn you: view fewer profiles for a few weeks. Your own browsing isn't counted.",
-		);
-	});
 });
 
 describe("listBreakdown", () => {
@@ -104,13 +93,6 @@ describe("listBreakdown", () => {
 			"Xsocial: 90 profiles, 1 post",
 			"You: 80 other pages, 44 profiles, 12 searches",
 		]);
-	});
-
-	it("leaves the member's own out while not counted", () => {
-		const visits = buildSarasVisits();
-		visits.countBrowsing = false;
-
-		expect(listBreakdown(visits)).toEqual(["Xsocial: 90 profiles, 1 post"]);
 	});
 });
 

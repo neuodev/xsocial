@@ -500,11 +500,6 @@ async fn answer(
             let member_at = visits::MemberAt { org, user };
             visits::read_member(&member_at, request, call).await
         }
-        Route::VisitLimits(org) => visits::read_limits(org, request, call).await,
-        Route::SetVisitLimits { org, plan } => {
-            let plan_at = visits::PlanAt { org, plan };
-            visits::set_limits(&plan_at, request, call).await
-        }
         Route::Refs(org) => refs::list(org, request, call).await,
         Route::SaveRef(org) => refs::save(org, request, call).await,
         Route::AddRefs(org) => refs::add(org, request, call).await,

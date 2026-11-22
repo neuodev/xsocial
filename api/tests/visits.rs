@@ -1,6 +1,6 @@
 //! The visit routes (src/visits.rs), called over HTTP on the real build (packages/testing): the
 //! LinkedIn pages a member's account viewed, recorded by the extension as Xsocial's or their own
-//! and by the window as Xsocial's, counted against the limits the org set for their LinkedIn plan.
+//! and by the window as Xsocial's, counted against their LinkedIn plan's fixed limits.
 //!
 //! Each test makes its own people and orgs (packages/testing/src/people.rs), so the tests run at
 //! once without meeting.
@@ -203,106 +203,51 @@ fn merges_the_windows_open_with_its_load(test: &Test) {
     assert_eq!(visits["profiles"]["day"], json!({ "xsocial": 2, "own": 1 }));
 }
 
-/// With their browsing not counted, a member's own visits are left out, and Xsocial's still
-/// count.
-fn leaves_out_own_browsing_when_not_counted(test: &Test) {
+/// A member is weighed against their plan's fixed limits, Free's before they pick one; no one,
+/// not even an admin, sets them.
+fn weighs_a_member_against_their_plans_limits(test: &Test) {
     let jane = test.person("jane");
     let org = test.by(&jane).org("Acme");
     let by = test.by(&jane);
-    let changed = by.put(
-        &format!("/v1/orgs/{org}/me/settings"),
-        json!({ "countBrowsing": false }),
-    );
-    assert_eq!(changed.status, StatusCode::OK, "{changed:?}");
-    assert_eq!(changed.body["countBrowsing"], false);
 
-    let recorded = by.record_visits(
-        &org,
-        json!([
-            send_visit("v1", "https://www.linkedin.com/in/mo-salah", "own"),
-            send_visit("v2", "https://www.linkedin.com/in/lina-k", "xsocial"),
-        ]),
-    );
-
-    assert_eq!(recorded, 1);
-    let visits = by.read_visits(&org);
-    assert_eq!(visits["countBrowsing"], false);
-    assert_eq!(visits["profiles"]["day"], json!({ "xsocial": 1, "own": 0 }));
-}
-
-/// A member is weighed against the limits the org set for their plan; only an admin sets them,
-/// each a whole number from 1 or none.
-fn weighs_a_member_against_their_plans_limits(test: &Test) {
-    let jane = test.person("jane");
-    let omar = test.person("omar");
-    let org = test.by(&jane).org("Acme");
-    let code = test.by(&jane).invite(&org, &test.email("omar"), "member");
-    assert_eq!(test.by(&omar).join(&code).status, StatusCode::OK);
-    let limits_path = format!("/v1/orgs/{org}/visit-limits/premium");
-
-    let set_limits = test
-        .by(&jane)
-        .put(&limits_path, json!({ "day": 2, "week": 10, "month": null }));
-    assert_eq!(set_limits.status, StatusCode::OK, "{set_limits:?}");
-    let premium = &set_limits.body["plans"][1];
-    assert_eq!(premium["plan"], "premium");
-    assert_eq!(premium["isSet"], true);
     assert_eq!(
-        premium["limits"],
-        json!({ "day": 2, "week": 10, "month": null })
-    );
-    assert_eq!(
-        premium["start"],
-        json!({ "day": 200, "week": 1000, "month": 3400 })
-    );
-    assert_eq!(
-        set_limits.body["plans"][0]["isSet"], false,
-        "free keeps its starting limits"
+        by.read_visits(&org)["limits"],
+        json!({ "day": 60, "week": 300, "month": 1000 }),
+        "Free's, before a plan is picked"
     );
 
-    let chosen_plan = test.by(&omar).put(
+    let chosen_plan = by.put(
         &format!("/v1/orgs/{org}/me/settings"),
         json!({ "linkedinPlan": "premium" }),
     );
     assert_eq!(chosen_plan.status, StatusCode::OK, "{chosen_plan:?}");
-    test.by(&omar).record_visits(
+    by.record_visits(
         &org,
         json!([
-            send_visit("o1", "https://www.linkedin.com/in/mo-salah", "xsocial"),
-            send_visit("o2", "https://www.linkedin.com/in/lina-k", "own"),
+            send_visit("j1", "https://www.linkedin.com/in/mo-salah", "xsocial"),
+            send_visit("j2", "https://www.linkedin.com/in/lina-k", "own"),
         ]),
     );
-    let visits = test.by(&omar).read_visits(&org);
+    let visits = by.read_visits(&org);
     assert_eq!(visits["plan"], "premium");
     assert_eq!(
+        visits["limits"],
+        json!({ "day": 200, "week": 1000, "month": 3400 })
+    );
+    assert_eq!(
         visits["levels"],
-        json!({ "day": "over", "week": "calm", "month": "calm", "worst": "over" }),
-        "2 of 2 today, 2 of 10 this week, no monthly limit"
+        json!({ "day": "calm", "week": "calm", "month": "calm", "worst": "calm" }),
+        "2 of 200 today"
     );
 
     assert_eq!(
-        test.by(&jane)
-            .put(&limits_path, json!({ "day": 0, "week": 10, "month": null }))
-            .status,
-        StatusCode::BAD_REQUEST,
-        "a limit of 0"
-    );
-    assert_eq!(
-        test.by(&omar)
-            .put(&limits_path, json!({ "day": 5, "week": 10, "month": null }))
-            .status,
-        StatusCode::FORBIDDEN,
-        "omar isn't an admin"
-    );
-    assert_eq!(
-        test.by(&jane)
-            .put(
-                &format!("/v1/orgs/{org}/visit-limits/enterprise"),
-                json!({ "day": 5, "week": 10, "month": null })
-            )
-            .status,
+        by.put(
+            &format!("/v1/orgs/{org}/visit-limits/premium"),
+            json!({ "day": 5, "week": 10, "month": null })
+        )
+        .status,
         StatusCode::NOT_FOUND,
-        "no such plan"
+        "the limits are fixed: there is no route to set them"
     );
 }
 
@@ -365,7 +310,6 @@ fn main() {
         &tests![
             records_each_source_apart_and_once,
             merges_the_windows_open_with_its_load,
-            leaves_out_own_browsing_when_not_counted,
             weighs_a_member_against_their_plans_limits,
             shows_an_admin_counts_but_no_pages,
         ],

@@ -203,8 +203,6 @@ const LABEL_BY_TOOL = new Map([
 	["record_visits", "Recorded the LinkedIn pages you viewed"],
 	["count_visits", "Counted the profiles you viewed"],
 	["count_member_visits", "Counted a member's profile views"],
-	["list_visit_limits", "Read the profile view limits"],
-	["set_visit_limits", "Changed a plan's profile view limits"],
 	["set_linkedin_plan", "Changed your LinkedIn plan"],
 	// Sending on LinkedIn.
 	["set_scheduling", "Changed scheduling"],

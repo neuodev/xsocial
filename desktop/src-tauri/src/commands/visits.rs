@@ -6,10 +6,9 @@
 use std::sync::Arc;
 
 use tauri::State;
-use xsocial_core::visits::{LinkedinPlan, MemberVisits, VisitLimits};
+use xsocial_core::visits::{LinkedinPlan, MemberVisits};
 
 use super::Result;
-use crate::remote::visits::PlanLimitsList;
 use crate::state::AppState;
 
 /// The member's own visits: counts, limits, levels and the last 30 days.
@@ -27,22 +26,6 @@ pub async fn count_member_visits(
     state.count_member_visits(&member_id).await
 }
 
-/// Every LinkedIn plan's limits.
-#[tauri::command]
-pub async fn list_visit_limits(state: State<'_, Arc<AppState>>) -> Result<PlanLimitsList> {
-    state.list_visit_limits().await
-}
-
-/// Sets one plan's three limits, for an admin.
-#[tauri::command]
-pub async fn set_visit_limits(
-    state: State<'_, Arc<AppState>>,
-    plan: LinkedinPlan,
-    limits: VisitLimits,
-) -> Result<PlanLimitsList> {
-    state.set_visit_limits(plan, &limits).await
-}
-
 /// Sets the member's LinkedIn plan; `null` forgets it.
 #[tauri::command]
 pub async fn set_linkedin_plan(
@@ -50,11 +33,4 @@ pub async fn set_linkedin_plan(
     plan: Option<LinkedinPlan>,
 ) -> Result<()> {
     state.set_linkedin_plan(plan).await
-}
-
-/// Turns counting the member's own LinkedIn browsing on or off. The window's alone: Claude has
-/// no tool for it.
-#[tauri::command]
-pub async fn set_count_browsing(state: State<'_, Arc<AppState>>, enabled: bool) -> Result<()> {
-    state.set_count_browsing(enabled).await
 }

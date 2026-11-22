@@ -38,6 +38,7 @@ import {
 	type Kind,
 	type LeadId,
 	LeadIdSchema,
+	type LinkedinPlan,
 	type MemberStrategy,
 	MemberStrategyDraftSchema,
 	MemberStrategySchema,
@@ -2778,6 +2779,13 @@ export const api = {
 	// and how many entries it holds; null when they cancelled (src-tauri/src/logs.rs).
 	exportLogs: () =>
 		call(z.strictObject({ path: z.string(), entries: z.int() }).nullable(), "export_logs"),
+	/**
+	 * Another member's LinkedIn profile views, for an admin (docs/visits.md): counts only, never
+	 * the pages they viewed. The user's own are the status's `visits`.
+	 */
+	memberVisits: (memberId: UserId) => call(MemberVisitsSchema, "count_member_visits", { memberId }),
+	/** Sets the user's LinkedIn plan; null forgets it, which weighs them as Free. */
+	setLinkedinPlan: (plan: LinkedinPlan | null) => call(z.null(), "set_linkedin_plan", { plan }),
 	openLinkedin: (url: string) => call(z.null(), "open_linkedin", { url }),
 	// Any web page (http or https), for links in the agent's answers.
 	openLink: (url: string) => call(z.null(), "open_link", { url }),
