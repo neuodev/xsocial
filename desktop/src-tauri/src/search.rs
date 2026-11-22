@@ -5,18 +5,22 @@
 //!
 //! Every filter is optional, and those given must all hold:
 //!
-//! | filter       | keeps a lead whose…                                                     |
-//! | ------------ | ----------------------------------------------------------------------- |
-//! | `profiles`   | profile is one of these, in any form ("eg.linkedin.com/in/Jane-Doe/")   |
-//! | `search`     | name, headline, location or profile holds every word, whatever the case |
-//! | `regex`      | name, headline, location or profile matches the regular expression      |
-//! | `tier`       | tier is this one: fresh, active, quiet or dormant (src/priority.rs)     |
-//! | `importance` | band within its tier is this one: high, medium or other                 |
-//! | `owner`      | owner (the member it is assigned to) is this user                       |
+//! | filter        | keeps a lead whose…                                                     |
+//! | ------------- | ----------------------------------------------------------------------- |
+//! | `profiles`    | profile is one of these, in any form ("eg.linkedin.com/in/Jane-Doe/")   |
+//! | `search`      | name, headline, location or profile holds every word, whatever the case |
+//! | `regex`       | name, headline, location or profile matches the regular expression      |
+//! | `tiers`       | tier is one of these: fresh, active, quiet, dormant (src/priority.rs)   |
+//! | `importance`  | band within its tier is one of these: high, medium, other               |
+//! | `owners`      | owner (the member it is assigned to) is one of these users              |
+//! | `leadTags`    | own tags hold any of these lead tags                                    |
+//! | `companyTags` | companies' tags (those of the companies it works at) hold any of these  |
 //!
 //! For example, `search: "recruiter cairo"` keeps "Senior Recruiter" in "Cairo, Egypt",
-//! `regex: "(?i)^ahmed"` keeps the leads whose name (or another field) starts with Ahmed, and
-//! `tier: "active", importance: "high"` keeps the active leads with a post of high importance.
+//! `regex: "(?i)^ahmed"` keeps the leads whose name (or another field) starts with Ahmed,
+//! `tiers: ["active", "quiet"], importance: ["high"]` keeps the active and quiet leads with a post
+//! of high importance, and `companyTags: [<Hiring's id>, <Customer's id>]` keeps the leads at a
+//! company tagged Hiring or Customer.
 //!
 //! The leads come oldest first, or with `order: "run"` in the order a run checks them. [`counts`]
 //! tells how many match in each tier and band, the Leads screen's tabs.
@@ -54,16 +58,29 @@ pub struct Query {
     /// and profile URL; a lead is kept when any of them matches. Case-sensitive unless it starts
     /// with (?i): "(?i)^ahmed", "fintech|payments".
     pub regex: Option<String>,
-    /// Only the leads of this tier, by their latest post: "fresh" (never checked), "active"
-    /// (posted in the last 14 days), "quiet" (15 to 60) or "dormant" (longer ago, or never).
-    pub tier: Option<Tier>,
-    /// Only the leads of this importance within their tier, by their posts of the last 60 days
-    /// as Claude judged them: "high" (one of high importance), "medium" (one of medium, none of
-    /// high) or "other". Fresh and dormant leads are all "other".
-    pub importance: Option<Band>,
-    /// Only the leads this member owns (is assigned), by their user id, as `list_org_members`
-    /// names them.
-    pub owner: Option<String>,
+    /// Only the leads of any of these tiers, by their latest post: "fresh" (never checked),
+    /// "active" (posted in the last 14 days), "quiet" (15 to 60) or "dormant" (longer ago, or
+    /// never); every tier when left out or empty.
+    #[serde(default)]
+    pub tiers: Vec<Tier>,
+    /// Only the leads of any of these importances within their tier, by their posts of the last
+    /// 60 days as Claude judged them: "high" (one of high importance), "medium" (one of medium,
+    /// none of high) or "other"; every one when left out or empty. Fresh and dormant leads are
+    /// all "other".
+    #[serde(default)]
+    pub importance: Vec<Band>,
+    /// Only the leads any of these members own (are assigned), by their user ids, as
+    /// `list_org_members` names them; every member's when left out or empty.
+    #[serde(default)]
+    pub owners: Vec<String>,
+    /// Only the leads tagged with any of these lead tags, by their ids, as `list_subject_tags`
+    /// names them; every lead when left out or empty.
+    #[serde(default)]
+    pub lead_tags: Vec<String>,
+    /// Only the leads working at a company tagged with any of these company tags, by their ids,
+    /// as `list_subject_tags` names them; every lead when left out or empty.
+    #[serde(default)]
+    pub company_tags: Vec<String>,
     /// "added" (the oldest lead first) or "run" (the order a run checks them: by tier, then the
     /// day last checked, importance and ranked tags); "added" when left out.
     pub order: Option<Order>,
@@ -88,7 +105,7 @@ text_enum!(Order {
     Run => "run",
 });
 
-/// How many leads match a query's other filters (all but `tier` and `importance`) in each tier,
+/// How many leads match a query's other filters (all but `tiers` and `importance`) in each tier,
 /// and in each band of the active and quiet tiers, whose leads have posts to judge: the Leads
 /// screen's tabs, each with its count.
 #[derive(Debug, Clone, Default, PartialEq, Eq, Serialize, JsonSchema)]
@@ -168,7 +185,7 @@ pub fn select(leads: Vec<Lead>, ranked: &[Ranked], query: &Query) -> Result<Page
     })
 }
 
-/// How many leads match `query` in each tier and band, its own `tier` and `importance` left
+/// How many leads match `query` in each tier and band, its own `tiers` and `importance` left
 /// aside (every tab counts under the same search); or why the query cannot be run.
 ///
 /// For leads Jane (active, high), Omar (active, other), Sara (dormant) and a lead the order does
@@ -176,8 +193,8 @@ pub fn select(leads: Vec<Lead>, ranked: &[Ranked], query: &Query) -> Result<Page
 /// quiet: { all: 0, … }, dormant: 1 }`. The lead not known counts in `all` only.
 pub fn counts(leads: &[Lead], ranked: &[Ranked], query: &Query) -> Result<Counts, String> {
     let across = Query {
-        tier: None,
-        importance: None,
+        tiers: Vec::new(),
+        importance: Vec::new(),
         ..query.clone()
     };
     let matcher = Matcher::new(&across)?;
@@ -229,9 +246,11 @@ struct Matcher {
     profiles: Option<HashSet<String>>,
     words: Vec<String>,
     regex: Option<Regex>,
-    tier: Option<Tier>,
-    band: Option<Band>,
-    owner: Option<String>,
+    tiers: Vec<Tier>,
+    bands: Vec<Band>,
+    owners: Vec<String>,
+    lead_tags: Vec<String>,
+    company_tags: Vec<String>,
 }
 
 impl Matcher {
@@ -258,9 +277,11 @@ impl Matcher {
                 .map(str::to_lowercase)
                 .collect(),
             regex,
-            tier: query.tier,
-            band: query.importance,
-            owner: query.owner.clone(),
+            tiers: query.tiers.clone(),
+            bands: query.importance.clone(),
+            owners: query.owners.clone(),
+            lead_tags: query.lead_tags.clone(),
+            company_tags: query.company_tags.clone(),
         })
     }
 
@@ -268,18 +289,21 @@ impl Matcher {
     // order, `None` for a lead the order does not know of, which no tier or band filter keeps.
     fn keeps(&self, lead: &Lead, place: Option<&(usize, &Ranked)>) -> bool {
         let standing = place.map(|(_, standing)| *standing);
-        let tier = self
-            .tier
-            .is_none_or(|tier| standing.is_some_and(|standing| standing.tier == tier));
-        let band = self
-            .band
-            .is_none_or(|band| standing.is_some_and(|standing| standing.band == band));
-        // Its owner, when one is asked for: "u1" keeps the leads assigned to that member alone.
-        let owner = self
-            .owner
-            .as_ref()
-            .is_none_or(|owner| &lead.owner_id == owner);
-        if !(tier && band && owner) {
+        // Its tier and band, none for a lead the order does not know of.
+        let tier = allows(
+            &self.tiers,
+            standing.map(|standing| standing.tier).as_slice(),
+        );
+        let band = allows(
+            &self.bands,
+            standing.map(|standing| standing.band).as_slice(),
+        );
+        // Its owner: ["u1", "u2"] keeps the leads assigned to either member.
+        let owner = allows(&self.owners, std::slice::from_ref(&lead.owner_id));
+        // Its own tags for the lead tags, its companies' for the company tags.
+        let lead_tags = allows(&self.lead_tags, &lead.tag_ids);
+        let company_tags = allows(&self.company_tags, &lead.company_tag_ids);
+        if !(tier && band && owner && lead_tags && company_tags) {
             return false;
         }
         let fields = fields(lead);
@@ -298,6 +322,17 @@ impl Matcher {
             .is_none_or(|regex| fields.iter().any(|field| regex.is_match(field)));
         profile && words && regex
     }
+}
+
+// Whether a list filter lets a lead through: when it wants nothing (left out or empty), or when
+// any of the values the lead `held` is one it wants.
+//
+//   wanted [],              held [champion] → true
+//   wanted [champion],      held [champion, buyer] → true
+//   wanted [champion, ceo], held [buyer] → false
+//   wanted [active],        held [] (a tier unknown) → false
+fn allows<T: PartialEq>(wanted: &[T], held: &[T]) -> bool {
+    wanted.is_empty() || held.iter().any(|value| wanted.contains(value))
 }
 
 // The fields searched: the name, headline and location the lead has, and its profile.
@@ -331,6 +366,7 @@ mod tests {
             removed_at: None,
             archived_at: None,
             tag_ids: Vec::new(),
+            company_tag_ids: Vec::new(),
         }
     }
 
@@ -345,6 +381,11 @@ mod tests {
             lead("ahmed-ali", "Ahmed Ali", "CTO at Volafolio", "Giza, Egypt"),
             lead("omar", "Omar Kamal", "Talent Acquisition", "Dubai, UAE"),
         ]
+    }
+
+    // Owned texts from a fixture's: &["champion"] → vec!["champion".to_string()].
+    fn texts(texts: &[&str]) -> Vec<String> {
+        texts.iter().map(|text| text.to_string()).collect()
     }
 
     fn ids(page: &Page) -> Vec<&str> {
@@ -378,11 +419,11 @@ mod tests {
     }
 
     #[test]
-    fn keeps_the_leads_of_a_tier_and_band() {
-        let only = |tier: Option<Tier>, importance: Option<Band>| {
+    fn keeps_the_leads_of_any_tier_and_band_given() {
+        let only = |tiers: &[Tier], importance: &[Band]| {
             let query = query(|query| {
-                query.tier = tier;
-                query.importance = importance;
+                query.tiers = tiers.to_vec();
+                query.importance = importance.to_vec();
             });
             ids(&select(list(), &run_order(), &query).unwrap())
                 .into_iter()
@@ -390,16 +431,22 @@ mod tests {
                 .collect::<Vec<_>>()
         };
 
-        assert_eq!(only(Some(Tier::Active), None), ["jane-doe", "omar"]);
-        assert_eq!(only(Some(Tier::Active), Some(Band::High)), ["omar"]);
-        assert_eq!(only(None, Some(Band::Other)), ["jane-doe", "ahmed-ali"]);
-        assert!(only(Some(Tier::Fresh), None).is_empty());
+        assert_eq!(only(&[Tier::Active], &[]), ["jane-doe", "omar"]);
+        assert_eq!(only(&[Tier::Active], &[Band::High]), ["omar"]);
+        assert_eq!(only(&[], &[Band::Other]), ["jane-doe", "ahmed-ali"]);
+        assert!(only(&[Tier::Fresh], &[]).is_empty());
+        // Either of two tiers, or of two bands.
+        assert_eq!(only(&[Tier::Fresh, Tier::Dormant], &[]), ["ahmed-ali"]);
+        assert_eq!(
+            only(&[Tier::Active, Tier::Dormant], &[Band::High, Band::Other]),
+            ["jane-doe", "ahmed-ali", "omar"]
+        );
     }
 
     #[test]
     fn a_lead_the_order_does_not_know_of_passes_no_tier() {
         let order = vec![standing("omar", Tier::Active, Band::High)];
-        let active = query(|query| query.tier = Some(Tier::Active));
+        let active = query(|query| query.tiers = vec![Tier::Active]);
 
         assert_eq!(ids(&select(list(), &order, &active).unwrap()), ["omar"]);
     }
@@ -431,7 +478,7 @@ mod tests {
         // In Egypt: Jane (active, other) and Ahmed (dormant); the tier asked for is left aside.
         let egypt = query(|query| {
             query.search = Some("egypt".to_string());
-            query.tier = Some(Tier::Fresh);
+            query.tiers = vec![Tier::Fresh];
         });
 
         let counted = counts(&list(), &run_order(), &egypt).unwrap();
@@ -522,21 +569,71 @@ mod tests {
     }
 
     #[test]
-    fn keeps_the_leads_a_member_owns_and_counts_theirs_alone() {
+    fn keeps_the_leads_any_member_given_owns_and_counts_theirs_alone() {
         // Every lead of list() is Omar's but Ahmed, given to Sara.
         let mut leads = list();
         if let Some(ahmed) = leads.iter_mut().find(|lead| lead.id == "ahmed-ali") {
             ahmed.owner_id = "sara".to_string();
         }
-        let sara = query(|query| query.owner = Some("sara".to_string()));
+        let owned_by = |owners: &[&str]| query(|query| query.owners = texts(owners));
 
-        let page = select(leads.clone(), &run_order(), &sara).unwrap();
+        let page = select(leads.clone(), &run_order(), &owned_by(&["sara"])).unwrap();
         assert_eq!(ids(&page), vec!["ahmed-ali"]);
         // Ahmed is dormant: Sara's counts hold him alone.
-        let counted = counts(&leads, &run_order(), &sara).unwrap();
+        let counted = counts(&leads, &run_order(), &owned_by(&["sara"])).unwrap();
         assert_eq!(
             (counted.all, counted.dormant, counted.active.all),
             (1, 1, 0)
+        );
+        // Either member's: everyone; a member owning none: no one.
+        let both = select(leads.clone(), &[], &owned_by(&["sara", "omar"])).unwrap();
+        assert_eq!(both.total, 3);
+        assert_eq!(select(leads, &[], &owned_by(&["jane"])).unwrap().total, 0);
+    }
+
+    #[test]
+    fn keeps_the_leads_of_any_tag_given_and_counts_theirs_alone() {
+        // Jane is a Champion at a Hiring and Customer company; Omar is a Champion at a Customer;
+        // Ahmed is a Buyer at no tagged company.
+        let mut leads = list();
+        for lead in &mut leads {
+            let (tags, company_tags): (&[&str], &[&str]) = match lead.id.as_str() {
+                "jane-doe" => (&["champion"], &["hiring", "customer"]),
+                "omar" => (&["champion"], &["customer"]),
+                _ => (&["buyer"], &[]),
+            };
+            lead.tag_ids = texts(tags);
+            lead.company_tag_ids = texts(company_tags);
+        }
+        let tagged = |lead_tags: &[&str], company_tags: &[&str]| {
+            query(|query| {
+                query.lead_tags = texts(lead_tags);
+                query.company_tags = texts(company_tags);
+            })
+        };
+        let listed = |query: &Query| {
+            let page = select(leads.clone(), &run_order(), query).unwrap();
+            ids(&page)
+                .into_iter()
+                .map(str::to_string)
+                .collect::<Vec<_>>()
+        };
+
+        assert_eq!(listed(&tagged(&["champion"], &[])), ["jane-doe", "omar"]);
+        assert_eq!(listed(&tagged(&[], &["hiring"])), ["jane-doe"]);
+        // Any of the tags given: a Champion or a Buyer is every lead.
+        assert_eq!(
+            listed(&tagged(&["champion", "buyer"], &[])),
+            ["jane-doe", "ahmed-ali", "omar"]
+        );
+        // Both filters must hold: a Buyer at a Hiring company is no one.
+        assert!(listed(&tagged(&["buyer"], &["hiring"])).is_empty());
+        assert!(listed(&tagged(&["ceo"], &[])).is_empty());
+        // Customer's leads are Jane (active, other) and Omar (active, high).
+        let counted = counts(&leads, &run_order(), &tagged(&[], &["customer"])).unwrap();
+        assert_eq!(
+            (counted.all, counted.active.high, counted.dormant),
+            (2, 1, 0)
         );
     }
 

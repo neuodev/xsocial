@@ -33,6 +33,11 @@ pub struct Lead {
     /// that tags no leads yet.
     #[serde(default)]
     pub tag_ids: Vec<String>,
+    /// The org's company tags on the companies it works at, by id, each once, in no order: a
+    /// lead at Neuodev (Hiring, Customer) and Globex (Hiring) has Hiring and Customer. None from
+    /// an API that gives leads no company tags yet.
+    #[serde(default)]
+    pub company_tag_ids: Vec<String>,
 }
 
 /// One profile's [`Details`], as `add_leads` takes them alongside its list of profiles: the

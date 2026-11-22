@@ -214,6 +214,9 @@ export const LeadSchema = z.strictObject({
 	archivedAt: z.int().nullable(),
 	// The org's lead tags it has, by id, in no order.
 	tagIds: z.array(SubjectTagIdSchema),
+	// The org's company tags on the companies it works at, by id, each once, in no order: at
+	// Neuodev (Hiring, Customer) and Globex (Hiring), Hiring and Customer.
+	companyTagIds: z.array(SubjectTagIdSchema),
 });
 
 export type Lead = z.infer<typeof LeadSchema>;
@@ -241,6 +244,29 @@ export type LeadsQuery = {
 	// The member whose leads alone are listed, by their user id; every member's when null.
 	owner: string | null;
 };
+
+/**
+ * The Leads screen's filters as list_leads and count_leads take them (src-tauri/src/search.rs,
+ * `Query`), each a list of the values any of which a lead must have: the one picked, or none for
+ * every lead.
+ *
+ *   { search: "cairo", tier: "active", importance: null, owner: "u1" }
+ *     → { search: "cairo", tiers: ["active"], importance: [], owners: ["u1"] }
+ */
+function listFilters(query: LeadsQuery) {
+	return {
+		search: query.search,
+		tiers: listOf(query.tier),
+		importance: listOf(query.importance),
+		owners: listOf(query.owner),
+	};
+}
+
+/** A value picked as a list of it, or none as an empty list: "active" → ["active"], null → []. */
+function listOf<T>(value: T | null): T[] {
+	if (value === null) return [];
+	return [value];
+}
 
 // One tier's leads, all of them and by band.
 const BandCountsSchema = z.strictObject({
@@ -2261,7 +2287,14 @@ export const api = {
 	// previous page's `next`, or null for the first): what the Leads screen scrolls through
 	// (hooks/pages.ts).
 	listLeads: (query: LeadsQuery & { cursor: string | null; limit: number }) =>
-		call(LeadPageSchema, "list_leads", { query: { ...query, order: "run" } }),
+		call(LeadPageSchema, "list_leads", {
+			query: {
+				...listFilters(query),
+				cursor: query.cursor,
+				limit: query.limit,
+				order: "run",
+			},
+		}),
 	// A lead's profile page, removed or not; refused for an unknown id.
 	leadProfile: (id: LeadId) => call(ProfileSchema, "lead_profile", { id }),
 	// A page of a lead's activities, the latest done first, each as the review shows it, from the
@@ -2271,7 +2304,9 @@ export const api = {
 	// How many leads match `search`, and are `owner`'s when given, in each tier and band: the
 	// Leads screen's status filter.
 	countLeads: (query: { search: string; owner: string | null }) =>
-		call(LeadCountsSchema, "count_leads", { query }),
+		call(LeadCountsSchema, "count_leads", {
+			query: listFilters({ ...query, tier: null, importance: null }),
+		}),
 	addLeads: (text: string) => call(AddedSchema, "add_leads", { text }),
 	removeLead: (id: LeadId) => call(z.boolean(), "remove_lead", { id }),
 	// How many of the leads were removed (deleted), on the list or archived.
