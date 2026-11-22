@@ -139,6 +139,10 @@ name = "views"
 harness = false
 
 [[test]]
+name = "visits"
+harness = false
+
+[[test]]
 name = "refs"
 harness = false
 

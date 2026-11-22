@@ -69,6 +69,7 @@ mod tagging;
 mod tags;
 mod throttle;
 mod views;
+mod visits;
 
 /// What every action has to hand: the database, the bucket of large values (R2), the orgs'
 /// Durable Objects, the time the request came in, and the IP it came from, which Cloudflare
@@ -493,6 +494,17 @@ async fn answer(
         Route::RecordViews(org) => views::record(org, request, call).await,
         Route::Viewers(org) => views::viewers(org, request, call).await,
         Route::Views(org) => views::list(org, request, call).await,
+        Route::RecordVisits(org) => visits::record(org, request, call).await,
+        Route::MyVisits(org) => visits::read_mine(org, request, call).await,
+        Route::MemberVisits { org, user } => {
+            let member_at = visits::MemberAt { org, user };
+            visits::read_member(&member_at, request, call).await
+        }
+        Route::VisitLimits(org) => visits::read_limits(org, request, call).await,
+        Route::SetVisitLimits { org, plan } => {
+            let plan_at = visits::PlanAt { org, plan };
+            visits::set_limits(&plan_at, request, call).await
+        }
         Route::Refs(org) => refs::list(org, request, call).await,
         Route::SaveRef(org) => refs::save(org, request, call).await,
         Route::AddRefs(org) => refs::add(org, request, call).await,

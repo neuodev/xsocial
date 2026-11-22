@@ -24,8 +24,9 @@
 -- | own     | null   | profile | https://www.linkedin.com/in/mo-salah  | null    | 1793354440000 |
 -- | own     | null   | search  | null                                  | null    | 1793354500000 |
 --
--- Visits are deleted after 90 days (packages/core's `VISIT_DAYS_KEPT`), and with the member's
--- membership when they leave the org.
+-- A member's visits older than 90 days (packages/core's `VISIT_DAYS_KEPT`) are deleted each
+-- time their new visits are recorded (src/visits.rs), and all of them go with their membership
+-- when they leave the org.
 CREATE TABLE visits (
     -- The UUID the extension gave the visit as it recorded it. Sending the same visit twice
     -- (when an answer was lost and the extension tried again) saves it once.
@@ -45,8 +46,8 @@ CREATE TABLE visits (
     -- profiles, posts and companies only. Null for every other kind, so a search's words or a
     -- conversation's address are never stored.
     url TEXT,
-    -- The org's lead whose profile the page is, when it is one. Deleting the lead keeps the
-    -- visit, which still counts.
+    -- The org's lead whose profile the page is, when it is one, found by its address as the
+    -- visit is recorded. Deleting the lead keeps the visit, which still counts.
     lead_id TEXT REFERENCES leads (id) ON DELETE SET NULL,
     -- When Chrome loaded the page, in milliseconds.
     visited_at INTEGER NOT NULL,
@@ -54,10 +55,9 @@ CREATE TABLE visits (
     FOREIGN KEY (org_id, member_id) REFERENCES members (org_id, user_id) ON DELETE CASCADE
 ) STRICT;
 
--- A member's visits by time: what the counts of the last day, week and month read.
+-- A member's visits by time: what the counts of the last day, week and month read, and what
+-- recording their visits reads to delete their visits older than 90 days.
 CREATE INDEX visits_member ON visits (org_id, member_id, visited_at);
--- An org's visits by time: what the Org object's alarm reads to delete those older than 90 days.
-CREATE INDEX visits_age ON visits (org_id, visited_at);
 -- A lead's visits: what deleting a lead reads to clear their `lead_id`.
 CREATE INDEX visits_lead ON visits (lead_id);
 
