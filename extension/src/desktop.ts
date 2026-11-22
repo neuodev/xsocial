@@ -24,6 +24,9 @@ import {
 	type LeadId,
 	LeadIdSchema,
 	LeadSchema,
+	type LinkedinPlan,
+	type MemberVisits,
+	MemberVisitsSchema,
 	type Message,
 	type MessageImage,
 	MessageImageSchema,
@@ -37,6 +40,8 @@ import {
 	type ToReview,
 	ToReviewSchema,
 	unseen,
+	VISIT_ORIGINS,
+	type VisitOrigin,
 } from "@xsocial/common";
 import type { AttachmentRef, FileToSend } from "@xsocial/ui";
 import { z } from "zod";
@@ -47,6 +52,7 @@ import type { Notified } from "@/notifications";
 import type { Page } from "@/page";
 import type { ShownReply } from "@/seen";
 import type { Viewer } from "@/viewers";
+import type { QueuedVisit } from "@/visits";
 
 // The Xsocial desktop app, reached through Chrome's native messaging: Chrome starts the app's
 // executable as a "host" (src-tauri/src/chrome.rs), which relays to the running app's MCP server
@@ -215,6 +221,17 @@ const LinkedSchema = z.strictObject({ linked: z.int() });
 const UnlinkedSchema = z.strictObject({ unlinked: z.int() });
 // What a tool that only acts answers: what it did, "Opened.".
 const DoneSchema = z.strictObject({ message: z.string() });
+
+/** How many of the visits sent were new, as record_visits answers it. */
+const RecordedVisitsSchema = z.strictObject({ recorded: z.int() });
+
+/** A LinkedIn page the app wants opened, as wait_for_page_to_open answers it: none in time is null. */
+const PageWaitedForSchema = z.strictObject({
+	page: z.strictObject({ url: z.string(), origin: z.enum(VISIT_ORIGINS) }).nullable(),
+});
+
+/** A LinkedIn page the app wants opened, and where in the app it was opened from. */
+export type PageToOpen = { url: string; origin: VisitOrigin };
 
 // JSON-RPC and MCP envelopes, reduced to the fields used here. `z.object`, not strict: the
 // protocol allows fields this client does not use (`_meta`, annotations), and a strict schema
@@ -391,56 +408,78 @@ export type Desktop = {
 		kind: ReferableKind | null;
 		from: string | null;
 	}) => Promise<ReferencePage>;
+	/** Records the LinkedIn pages the user's account viewed (visits.ts); how many were new. */
+	recordVisits: (visits: QueuedVisit[]) => Promise<number>;
+	/**
+	 * Waits up to 25 seconds for a LinkedIn page the app wants opened (handover.ts); null when
+	 * none came in time.
+	 */
+	waitForPageToOpen: () => Promise<PageToOpen | null>;
+	/** The profiles the user's account viewed, against the limits of their LinkedIn plan. */
+	countVisits: () => Promise<MemberVisits>;
+	/** Sets the user's LinkedIn plan; null forgets it, which weighs them as `free`. */
+	setLinkedinPlan: (plan: LinkedinPlan | null) => Promise<void>;
 };
 
 // Opens the connection and returns the app's actions. A failure to connect, or the app going
 // away later, rejects every pending and future call with the reason.
 export function connect(): Desktop {
 	const port = chrome.runtime.connectNative(HOST);
-	const waiting = new Map<number, Waiting>();
+	/** The requests waiting for the app's answer, by their id. */
+	const waitingById = new Map<number, Waiting>();
+	/** The id the next request takes: 1, then 2, 3… */
 	let nextId = 1;
-	let closed: Error | null = null;
+	/** Why the connection is gone, once it is; null while it is open. */
+	let closedError: Error | null = null;
 
+	/** Settles the request an answer is for; an answer to no waiting request is passed over. */
 	port.onMessage.addListener((raw: unknown) => {
-		const response = ResponseSchema.safeParse(raw);
-		if (!response.success) return;
-		const entry = waiting.get(response.data.id);
-		if (!entry) return;
-		waiting.delete(response.data.id);
-		if (response.data.error) entry.reject(new Error(response.data.error.message));
-		else entry.resolve(response.data.result);
+		const answer = ResponseSchema.safeParse(raw);
+		if (!answer.success) return;
+		const waitingRequest = waitingById.get(answer.data.id);
+		if (!waitingRequest) return;
+		waitingById.delete(answer.data.id);
+		if (answer.data.error) waitingRequest.reject(new Error(answer.data.error.message));
+		else waitingRequest.resolve(answer.data.result);
 	});
 
+	/** Fails every waiting request with why the connection went. */
 	port.onDisconnect.addListener(() => {
 		const reason = chrome.runtime.lastError?.message;
-		closed = new Error(explain(reason ?? "The Xsocial app closed the connection."));
-		for (const entry of waiting.values()) entry.reject(closed);
-		waiting.clear();
+		closedError = new Error(explain(reason ?? "The Xsocial app closed the connection."));
+		for (const waitingRequest of waitingById.values()) waitingRequest.reject(closedError);
+		waitingById.clear();
 	});
 
-	function request(method: string, params: object): Promise<unknown> {
-		if (closed) return Promise.reject(closed);
+	/** Sends a JSON-RPC request, and waits for its answer. */
+	function sendRequest(method: string, params: object): Promise<unknown> {
+		if (closedError) return Promise.reject(closedError);
 		const id = nextId++;
 		return new Promise((resolve, reject) => {
-			waiting.set(id, { resolve, reject });
+			waitingById.set(id, { resolve, reject });
 			port.postMessage({ jsonrpc: "2.0", id, method, params });
 		});
 	}
 
-	const ready = request("initialize", {
+	/** MCP's handshake, which every tool call waits for. */
+	const handshake = sendRequest("initialize", {
 		protocolVersion: "2025-06-18",
 		capabilities: {},
 		clientInfo: { name: "xsocial-extension", version: chrome.runtime.getManifest().version },
 	}).then(() => port.postMessage({ jsonrpc: "2.0", method: "notifications/initialized" }));
 	// A failed handshake is reported by the calls that await it; this only keeps it from also
 	// surfacing as an unhandled rejection.
-	ready.catch(() => undefined);
+	handshake.catch(() => undefined);
 
-	// Calls a tool and returns its structured result. A tool that fails answers with
-	// `isError` and the reason as text, which becomes the error here.
-	async function call(name: string, args: object): Promise<unknown> {
-		await ready;
-		const answer = CallResultSchema.parse(await request("tools/call", { name, arguments: args }));
+	/**
+	 * Calls the app's tool `name` and returns its structured result. A tool that fails answers
+	 * with `isError` and the reason as text, which becomes the error here.
+	 */
+	async function callTool(name: string, args: object): Promise<unknown> {
+		await handshake;
+		const answer = CallResultSchema.parse(
+			await sendRequest("tools/call", { name, arguments: args }),
+		);
 		if (answer.isError) {
 			const reason = answer.content?.find((part) => part.text !== undefined)?.text;
 			throw new Error(reason ?? `${name} failed`);
@@ -449,18 +488,18 @@ export function connect(): Desktop {
 	}
 
 	return {
-		closed: () => closed !== null,
+		closed: () => closedError !== null,
 		// Chrome reports no `onDisconnect` to the side that disconnects, so it is marked here.
 		close: () => {
 			port.disconnect();
-			closed = new Error("The connection to the Xsocial app was closed.");
+			closedError = new Error("The connection to the Xsocial app was closed.");
 		},
 		checkVersion: async () => {
 			const version = chrome.runtime.getManifest().version;
-			return VersionsSchema.parse(await call("check_extension", { version }));
+			return VersionsSchema.parse(await callTool("check_extension", { version }));
 		},
-		listLeads: async (query) => PageSchema.parse(await call("list_leads", query)),
-		findLead: async (profile) => FoundSchema.parse(await call("find_lead", { profile })).lead,
+		listLeads: async (query) => PageSchema.parse(await callTool("list_leads", query)),
+		findLead: async (profile) => FoundSchema.parse(await callTool("find_lead", { profile })).lead,
 		addLead: async (person) => {
 			const added = await addLeads([person]);
 			const lead = added.leads.at(0);
@@ -469,87 +508,98 @@ export function connect(): Desktop {
 		},
 		addLeads,
 		archiveLead: async (leadId) =>
-			ArchivedCountSchema.parse(await call("archive_leads", { leads: [leadId] })).archived === 1,
-		unarchiveLead: async (leadId) =>
-			UnarchivedCountSchema.parse(await call("unarchive_leads", { leads: [leadId] })).unarchived ===
+			ArchivedCountSchema.parse(await callTool("archive_leads", { leads: [leadId] })).archived ===
 			1,
+		unarchiveLead: async (leadId) =>
+			UnarchivedCountSchema.parse(await callTool("unarchive_leads", { leads: [leadId] }))
+				.unarchived === 1,
 		removeLead: async (leadId) =>
-			RemovedSchema.parse(await call("remove_lead", { lead: leadId })).removed,
+			RemovedSchema.parse(await callTool("remove_lead", { lead: leadId })).removed,
 		findCompany: async (page) =>
-			FoundCompanySchema.parse(await call("find_company", { page })).company,
-		followCompany: async (page) => FollowedSchema.parse(await call("follow_company", { page })),
+			FoundCompanySchema.parse(await callTool("find_company", { page })).company,
+		followCompany: async (page) => FollowedSchema.parse(await callTool("follow_company", { page })),
 		companies: async (search) =>
 			CompanyPageSchema.parse(
-				await call("list_companies", { filter: { search }, limit: COMPANIES_PAGE }),
+				await callTool("list_companies", { filter: { search }, limit: COMPANIES_PAGE }),
 			).companies,
 		companyLeads: async (companyId, cursor) =>
 			CompanyLeadsSchema.parse(
-				await call("list_company_leads", { id: companyId, cursor, limit: COMPANIES_PAGE }),
+				await callTool("list_company_leads", { id: companyId, cursor, limit: COMPANIES_PAGE }),
 			),
 		linkLeads: async (companyId, leads) =>
-			LinkedSchema.parse(await call("link_leads_to_company", { companyId, leads })).linked,
+			LinkedSchema.parse(await callTool("link_leads_to_company", { companyId, leads })).linked,
 		unlinkLeads: async (companyId, leads) =>
-			UnlinkedSchema.parse(await call("unlink_leads_from_company", { companyId, leads })).unlinked,
+			UnlinkedSchema.parse(await callTool("unlink_leads_from_company", { companyId, leads }))
+				.unlinked,
 		leadCompanies: async (leadId) =>
-			CompanyListSchema.parse(await call("list_lead_companies", { leadId })).companies,
-		listBlocklist: async () => BlocklistSchema.parse(await call("list_blocklist", {})).blocked,
-		block: async (profiles) => BlockedAddedSchema.parse(await call("block_profiles", { profiles })),
+			CompanyListSchema.parse(await callTool("list_lead_companies", { leadId })).companies,
+		listBlocklist: async () => BlocklistSchema.parse(await callTool("list_blocklist", {})).blocked,
+		block: async (profiles) =>
+			BlockedAddedSchema.parse(await callTool("block_profiles", { profiles })),
 		unblock: async (profile) =>
-			RemovedSchema.parse(await call("unblock_profile", { profile })).removed,
+			RemovedSchema.parse(await callTool("unblock_profile", { profile })).removed,
 		review: async (importance, cursor) =>
-			CardPageSchema.parse(await call("review", { importance, cursor, limit: REVIEW_PAGE })),
-		countToReview: async () => ToReviewSchema.parse(await call("count_to_review", {})),
+			CardPageSchema.parse(await callTool("review", { importance, cursor, limit: REVIEW_PAGE })),
+		countToReview: async () => ToReviewSchema.parse(await callTool("count_to_review", {})),
 		snoozed: async (cursor) =>
-			CardPageSchema.parse(await call("list_snoozed", { cursor, limit: REVIEW_PAGE })),
+			CardPageSchema.parse(await callTool("list_snoozed", { cursor, limit: REVIEW_PAGE })),
 		snoozeActivity: async (activityId) =>
-			ActivityCardSchema.parse(await call("snooze_activity", { activityId })),
+			ActivityCardSchema.parse(await callTool("snooze_activity", { activityId })),
 		wakeActivity: async (activityId) =>
-			ActivityCardSchema.parse(await call("wake_activity", { activityId })),
+			ActivityCardSchema.parse(await callTool("wake_activity", { activityId })),
 		settleActivity: async (activityId) =>
-			ActivityCardSchema.parse(await call("settle_activity", { activityId })),
+			ActivityCardSchema.parse(await callTool("settle_activity", { activityId })),
 		scheduleEngagement: async (request) =>
-			ActivityCardSchema.parse(await call("schedule_engagement", request)),
+			ActivityCardSchema.parse(await callTool("schedule_engagement", request)),
 		archived: async (cursor) =>
-			CardPageSchema.parse(await call("list_archived", { cursor, limit: REVIEW_PAGE })),
+			CardPageSchema.parse(await callTool("list_archived", { cursor, limit: REVIEW_PAGE })),
 		archiveActivity: async (activityId) =>
-			ActivityCardSchema.parse(await call("archive_activity", { activityId })),
+			ActivityCardSchema.parse(await callTool("archive_activity", { activityId })),
 		unarchiveActivity: async (activityId) =>
-			ActivityCardSchema.parse(await call("unarchive_activity", { activityId })),
+			ActivityCardSchema.parse(await callTool("unarchive_activity", { activityId })),
 		deleteActivity: async (activityId) =>
-			ActivityCardSchema.parse(await call("delete_activity", { activityId })),
+			ActivityCardSchema.parse(await callTool("delete_activity", { activityId })),
 		recordEngaged: async (engaged) =>
-			RecordedSchema.parse(await call("record_by_hand_on_activity", engaged)).activities,
+			RecordedSchema.parse(await callTool("record_by_hand_on_activity", engaged)).activities,
 		recordResponse: async (notified) =>
-			RecordedSchema.parse(await call("record_response", notified)).activities,
+			RecordedSchema.parse(await callTool("record_response", notified)).activities,
 		recordProfileViews: async (viewers) =>
-			ViewersSchema.parse(await call("record_profile_views", { viewers })).leads,
+			ViewersSchema.parse(await callTool("record_profile_views", { viewers })).leads,
 		profileViewers: async (profiles) =>
-			ViewersSchema.parse(await call("profile_viewers", { profiles })).leads,
+			ViewersSchema.parse(await callTool("profile_viewers", { profiles })).leads,
 		completeReplies: async (replies) =>
-			RecordedSchema.parse(await call("complete_replies", { replies })).activities,
+			RecordedSchema.parse(await callTool("complete_replies", { replies })).activities,
 		activitiesForComments: async (commentUrns) =>
-			ReviewSchema.parse(await call("activities_for_comments", { commentUrns })).activities,
+			ReviewSchema.parse(await callTool("activities_for_comments", { commentUrns })).activities,
 		proposal: async (proposalId) =>
-			ProposalCardSchema.parse(await call("get_proposal", { proposalId })),
-		chats: async () => ChatsSchema.parse(await call("list_chats", {})).chats,
-		startChat: async () => ChatSchema.parse(await call("start_chat", {})),
-		chat: async (chatId) => OpenedSchema.parse(await call("get_chat", { chatId })).chat,
+			ProposalCardSchema.parse(await callTool("get_proposal", { proposalId })),
+		chats: async () => ChatsSchema.parse(await callTool("list_chats", {})).chats,
+		startChat: async () => ChatSchema.parse(await callTool("start_chat", {})),
+		chat: async (chatId) => OpenedSchema.parse(await callTool("get_chat", { chatId })).chat,
 		chatChanges: async (chatId, since) =>
-			ChangesOfChatSchema.parse(await call("get_chat_changes", { chatId, since })).changes,
-		sendMessage: async (message) => MessageSchema.parse(await call("send_message", message)),
+			ChangesOfChatSchema.parse(await callTool("get_chat_changes", { chatId, since })).changes,
+		sendMessage: async (message) => MessageSchema.parse(await callTool("send_message", message)),
 		messageImage: async (imageId) =>
-			MessageImageSchema.parse(await call("get_message_image", { imageId })),
+			MessageImageSchema.parse(await callTool("get_message_image", { imageId })),
 		deleteChat: async (chatId) =>
-			DeletedSchema.parse(await call("delete_chat", { chatId })).deleted,
+			DeletedSchema.parse(await callTool("delete_chat", { chatId })).deleted,
 		openMessageFile: async (file) => {
-			DoneSchema.parse(await call("open_message_file", file));
+			DoneSchema.parse(await callTool("open_message_file", file));
 		},
 		searchReferences: async (search) =>
-			ReferencePageSchema.parse(await call("search_references", search)),
+			ReferencePageSchema.parse(await callTool("search_references", search)),
+		recordVisits: async (visits) =>
+			RecordedVisitsSchema.parse(await callTool("record_visits", { visits })).recorded,
+		waitForPageToOpen: async () =>
+			PageWaitedForSchema.parse(await callTool("wait_for_page_to_open", {})).page,
+		countVisits: async () => MemberVisitsSchema.parse(await callTool("count_visits", {})),
+		setLinkedinPlan: async (plan) => {
+			DoneSchema.parse(await callTool("set_linkedin_plan", { plan }));
+		},
 	};
 
 	async function addLeads(people: Seen[]): Promise<Added> {
 		const profiles = people.map((person) => person.profile);
-		return AddedSchema.parse(await call("add_leads", { profiles, details: people }));
+		return AddedSchema.parse(await callTool("add_leads", { profiles, details: people }));
 	}
 }
