@@ -194,20 +194,22 @@ function Column({
 // is, its top and foot on the panel's (8px from the window's top, on the strip holding the
 // agent's button, which runs under both), 8px from the window's right edge, `width` pixels wide
 // (kept within dock.ts's bounds for the window as it is), with the handle on its left edge that
-// resizes it. Not over anything: the screen beside it narrows to make room.
+// resizes it. Not over anything: the screen beside it narrows to make room. The handle lies over
+// the screen panel's own 8px right margin (the slot's `-ms-2`), so the two panels stand the
+// handle's 8px apart, as Linear's do, not the margin's and the handle's 16px.
 //
 //   ┌ the screen ──────────┐┃┌ the agent ──┐
-//   │                      │┃│             │   ┃ the handle, dragged or keyed (← →)
+//   │                      │┃│             │   ┃ the handle, 8px, dragged or keyed (← →)
 //   └──────────────────────┘┃└─────────────┘
 //                                  (↖ Agent)
 //
-// It comes in from the window's right edge as it opens: its slot widens from nothing to its
-// full width, the handle's 8px, the agent's and the 8px right of it (416 → 8 + 416 + 8 = 432px),
-// clipping the agent, held at its width against the slot's right edge, so it slides in rather
-// than squeezes; closing, the slot narrows back to nothing (styles.css). Resizing it changes
-// the width at once, with no animation.
+// It comes in from the window's right edge as it opens: its slot widens from the handle's 8px,
+// which the margin it lies over leaves taking no room, to its full width, the handle's 8px, the
+// agent's and the 8px right of it (416 → 8 + 416 + 8 = 432px), clipping the agent, held at its
+// width against the slot's right edge, so it slides in rather than squeezes; closing, the slot
+// narrows back to 8px (styles.css). Resizing it changes the width at once, with no animation.
 const slot = cva(
-	"flex shrink-0 justify-end overflow-hidden motion-reduce:[animation-duration:1ms]",
+	"-ms-2 flex shrink-0 justify-end overflow-hidden motion-reduce:[animation-duration:1ms]",
 	{ variants: { presence: { open: "animate-agent-widen", leaving: "animate-agent-narrow" } } },
 );
 
