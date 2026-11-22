@@ -126,6 +126,7 @@ export { Skeleton } from "@/skeleton";
 export { Spinner } from "@/spinner";
 export { Switch } from "@/switch";
 export { type TabItem, Tabs } from "@/tabs";
+export { TagPills } from "@/tags";
 export { ago } from "@/time";
 export { tintColorOf } from "@/tint";
 export { Toasts, toast, toastDone } from "@/toasts";

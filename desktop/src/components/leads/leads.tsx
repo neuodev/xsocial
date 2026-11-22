@@ -19,6 +19,7 @@ import {
 	IconButton,
 	More,
 	Skeleton,
+	TagPills,
 } from "@xsocial/ui";
 import {
 	Archive,
@@ -75,6 +76,7 @@ import {
 import { LeadNotes } from "@/components/leads/notes";
 import { AssignTo, Owner } from "@/components/leads/owner";
 import { LeadProfile } from "@/components/profile/profile";
+import { tagNames } from "@/components/tagging/names";
 import { bareUrl, count, date, leadLabel, shortDate } from "@/format";
 import { type Loaded, useCommand } from "@/hooks/command";
 import { useFrame } from "@/hooks/frame";
@@ -220,6 +222,7 @@ export function Leads({ org }: { org: Org | null }) {
 					query={query}
 					archived={archived}
 					team={team}
+					tags={leadTags}
 					onOpen={open}
 					onMore={more}
 					reload={reload}
@@ -538,6 +541,8 @@ type LeadListProps = {
 	// Whether Archived is ticked: the archived leads, the search alone narrowing them.
 	archived: boolean;
 	team: Team;
+	// The org's lead tags, as they load, to name each row's own.
+	tags: Loaded<SubjectTag[]>;
 	onOpen: (leadId: LeadId) => void;
 	onMore: (cursor: string) => void;
 	// Loads the list again, settling once it has: what a row's change holds out for.
@@ -546,7 +551,7 @@ type LeadListProps = {
 
 // The list's state, then the list; an empty list says what it would hold. Keyed by the search
 // and filters, so new ones start the list afresh, nothing picked.
-function LeadList({ leads, query, archived, team, onOpen, onMore, reload }: LeadListProps) {
+function LeadList({ leads, query, archived, team, tags, onOpen, onMore, reload }: LeadListProps) {
 	if (leads.state === "loading") return <ListSkeleton />;
 	if (leads.state === "failed") return <Unavailable what="the leads" />;
 	if (leads.data.total === 0) return <None text={emptyText(query, archived)} />;
@@ -556,6 +561,7 @@ function LeadList({ leads, query, archived, team, onOpen, onMore, reload }: Lead
 			query={query}
 			archived={archived}
 			team={team}
+			tags={tags}
 			onOpen={onOpen}
 			onMore={onMore}
 			reload={reload}
@@ -585,12 +591,13 @@ type MonitoredProps = {
 	query: LeadsQuery;
 	archived: boolean;
 	team: Team;
+	tags: Loaded<SubjectTag[]>;
 	onOpen: (leadId: LeadId) => void;
 	onMore: (cursor: string) => void;
 	reload: () => Promise<void>;
 };
 
-// The leads matching the search and tab, loaded so far, under their header, with a selection to
+// The leads matching the search and filters, loaded so far, under their header, with a selection to
 // archive (or, under Archived, unarchive) or delete several at once, or for an admin to give to
 // a member, and the next page's skeleton at the end, which asks for it as it scrolls near (More).
 //
@@ -599,7 +606,7 @@ type MonitoredProps = {
 // leads archived, unarchived or deleted leave the list and the selection at once, those assigned
 // show their new owner at once, each held until the list loads again (`reload`), which puts back
 // what the server refused. The leads assigned stay picked.
-function Monitored({ leads, query, archived, team, onOpen, onMore, reload }: MonitoredProps) {
+function Monitored({ leads, query, archived, team, tags, onOpen, onMore, reload }: MonitoredProps) {
 	const [selected, setSelected] = useState<ReadonlySet<LeadId>>(new Set());
 	const [changes, change] = useOptimistic<Changes, Change>(UNCHANGED, changed);
 	const shown = applied(leads.items, changes);
@@ -651,6 +658,7 @@ function Monitored({ leads, query, archived, team, onOpen, onMore, reload }: Mon
 				selected={selected}
 				members={team.members}
 				admin={team.org?.role === "admin"}
+				tags={tags}
 				reload={reload}
 				onOpen={onOpen}
 				onToggle={(id) => setSelected(toggled(selected, id))}
@@ -826,6 +834,8 @@ type RowsProps = {
 	members: Loaded<Member[]>;
 	// Whether the user is one of the org's admins, who give a lead to another member from its row.
 	admin: boolean;
+	// The org's lead tags, as they load, to name each row's own.
+	tags: Loaded<SubjectTag[]>;
 	reload: () => Promise<void>;
 	onOpen: (id: LeadId) => void;
 	onToggle: (id: LeadId) => void;
@@ -833,7 +843,7 @@ type RowsProps = {
 };
 
 // The leads loaded, Linear's rows: no rule between them, inset 8px from the panel's sides as the
-// group header is; `none` once the last of them left the tab.
+// group header is; `none` once the last of them left the list.
 function Rows({
 	shown,
 	none,
@@ -841,6 +851,7 @@ function Rows({
 	selected,
 	members,
 	admin,
+	tags,
 	reload,
 	onOpen,
 	onToggle,
@@ -858,6 +869,7 @@ function Rows({
 					picking={selected.size > 0}
 					members={members}
 					admin={admin}
+					tags={tagNames(lead.tagIds, tags)}
 					reload={reload}
 					onOpen={() => onOpen(lead.id)}
 					onToggle={() => onToggle(lead.id)}
@@ -884,6 +896,8 @@ type LeadRowProps = {
 	// Whether the user is one of the org's admins: their owner's disc then opens a menu to give
 	// the lead to another member (owner.tsx).
 	admin: boolean;
+	// The names of its lead tags, in the order the org added them: "Champion", "Buyer".
+	tags: string[];
 	// Loads the list again: what giving the lead to another holds its new owner's disc out for.
 	reload: () => Promise<void>;
 	onOpen: () => void;
@@ -894,12 +908,14 @@ type LeadRowProps = {
 
 // A lead, as one dense line, washed half the hover grey under the pointer (quieter than the group
 // header) and tinted with the accent once picked: a box to pick them (on hover, or once any is
-// picked), their picture
-// and name, then what they do in grey, which open their profile page; on hover, their LinkedIn
-// profile, their notes (what the user taught Claude about engaging with them, notes.tsx),
-// archiving them (unarchiving, under Archived) and deleting them alone; who owns them
-// (owner.tsx); and the day they were added. Deleting keeps their history, so adding them back
-// later does not show old activity as new.
+// picked), their picture and name, then what they do in grey, which open their profile page;
+// their lead tags, as the Companies list shows a company's (@xsocial/ui's `TagPills`: the first
+// two, then how many more); on hover, their LinkedIn profile, their notes (what the user taught
+// Claude about engaging with them, notes.tsx), archiving them (unarchiving, under Archived) and
+// deleting them alone; who owns them (owner.tsx); and the day they were added. Deleting keeps
+// their history, so adding them back later does not show old activity as new.
+//
+//   ☐ (AS) Ahmed Salah  Senior Recruiter · Giza     (• Champion) (• Buyer) +1  (M)  Oct 11
 function LeadRow({
 	lead,
 	archived,
@@ -907,6 +923,7 @@ function LeadRow({
 	picking,
 	members,
 	admin,
+	tags,
 	reload,
 	onOpen,
 	onToggle,
@@ -937,6 +954,7 @@ function LeadRow({
 					</span>
 					<About lead={lead} />
 				</button>
+				<TagPills names={tags} />
 				<div className="flex shrink-0 items-center opacity-0 transition-opacity focus-within:opacity-100 group-hover:opacity-100">
 					<IconButton
 						label={`${name} on LinkedIn`}
