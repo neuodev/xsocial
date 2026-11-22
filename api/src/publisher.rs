@@ -357,24 +357,27 @@ impl Publisher<'_> {
         Ok(Err(Refused::KeyRejected))
     }
 
-    /// The publisher's run at `now`: recovers what was cut short mid-send (a reaction queued
-    /// again, anything else failed), then sends, for each of the org's members with a part due,
-    /// the one due earliest, if their account's pace allows it now. True when anything changed
-    /// (sent, failed, retried later, held back, or re-timed after a limit), for the desktops to
-    /// be told.
+    /// Runs the publisher at `now`.
+    ///
+    /// First it recovers the parts whose sending was cut short: a reaction goes back in the
+    /// queue, and anything else is marked failed. Then, for each of the org's members with a
+    /// part due, it sends the one due earliest, if their account's pace allows it now.
+    ///
+    /// Returns whether anything changed (a part sent, failed, queued again, held back, or moved
+    /// after a limit), so the desktops can be told.
     pub async fn publish_due(&self, org: &str, now: i64) -> worker::Result<bool> {
-        let schedules = self.db.schedules();
-        // Parts claimed over 5 minutes ago (`SENDING_FOR`) were cut short mid-send.
-        let mut changed = schedules
+        let schedules_table = self.db.schedules();
+        // A part claimed more than 5 minutes ago (`SENDING_FOR`) had its sending cut short.
+        let mut has_changed = schedules_table
             .recover_interrupted_sends(org, now - SENDING_FOR, MOST_ATTEMPTS, now)
             .await?
             > 0;
-        for member in schedules.due_members(org, now).await? {
-            // A member who has not set up sending (scheduling off, no identity), or whose
-            // account's pace does not allow it yet (paused, in the gap after its last, at its
-            // ceiling), is left for a later run. The members go one after another, each send its
-            // own.
-            let member_settings = self.db.settings().member(org, &member).await?;
+        for member_id in schedules_table.due_members(org, now).await? {
+            // A member is left for a later run when they haven't set up sending (scheduling is
+            // off, or they have no identity), or when their account's pace doesn't allow it yet
+            // (it is paused, in the gap after its last send, or at its ceiling). The members are
+            // handled one after another, each sending one part.
+            let member_settings = self.db.settings().read_member(org, &member_id).await?;
             let Some(account) = member_settings
                 .publora_platform
                 .as_deref()
@@ -383,57 +386,64 @@ impl Publisher<'_> {
                 continue;
             };
             let sending_as = SendingAs {
-                member: &member,
+                member: &member_id,
                 account,
             };
             if self.allowed_for(org, &sending_as, now).await? > now {
                 continue;
             }
-            // Parts of leads at their daily limit today, in the member's time zone, move on to
-            // a later day before the next is picked.
+            // The parts of leads that reached their daily limit today, counted in the member's
+            // time zone, move to a later day before the next part is picked.
             if let Some(daily_limit) = member_settings.daily_limit {
-                let today = pacing::day_of(now, &member_settings.zone());
-                changed |= schedules
-                    .hold_back(org, &member, now, daily_limit, today)
+                let today = pacing::day_of(now, &member_settings.parse_zone());
+                has_changed |= schedules_table
+                    .hold_back(org, &member_id, now, daily_limit, today)
                     .await?
                     > 0;
             }
-            // The part due earliest goes; anything else waits for the gap after it.
-            let Some(next_part) = schedules.next_due(org, &member, now).await? else {
+            // The part due earliest is sent; everything else waits for the gap after it.
+            let Some(next_part) = schedules_table.next_due(org, &member_id, now).await? else {
                 continue;
             };
-            changed |= settled_changed(self.send(org, &next_part.id, now).await)?;
+            has_changed |= settled_changed(self.send(org, &next_part.id, now).await)?;
         }
-        Ok(changed)
+        Ok(has_changed)
     }
 
-    /// When the publisher should run next, after `now`: the earliest of when the next part falls
-    /// due, when a part being sent would be taken to be cut short, and, for each member who can
-    /// send and has a part due already, when their account's pace next lets them
-    /// ([`allowed_from`], e.g. 12:05 at 12:00 after one at 11:55, or 14:00 when paused until
-    /// then). `None` when nothing waits. One who cannot send (scheduling off, no connection, no
-    /// key) waits for the change that lets them, which runs the publisher again.
+    /// Works out when the publisher should run next, after `now`. Returns `None` when nothing
+    /// is waiting.
+    ///
+    /// It is the earliest of:
+    ///
+    /// - when the next part falls due;
+    /// - when a part being sent would count as cut short;
+    /// - for each member who can send and already has a part due, when their account's pace
+    ///   next lets them ([`allowed_from`]). For example, 12:05 at 12:00 after a send at 11:55,
+    ///   or 14:00 when the account is paused until then.
+    ///
+    /// A member who can't send (scheduling is off, or they have no connection or no key) waits
+    /// for the change that lets them, and that change runs the publisher again.
     pub async fn next_wake(&self, org: &str, now: i64) -> worker::Result<Option<i64>> {
-        let schedules = self.db.schedules();
-        // The next part to fall due, when the oldest part being sent would be cut short
-        // (claimed at 12:00 → 12:05), and who has a part overdue: read at once, as this runs
-        // after every change to the org's data.
+        let schedules_table = self.db.schedules();
+        // The next part to fall due, when the oldest part being sent would count as cut short
+        // (claimed at 12:00 → 12:05), and the members with a part overdue, read at the same
+        // time, because this runs after every change to the org's data.
         let (next_due, oldest_sending, due_members) = try_join3(
-            schedules.next_due_after(org, now),
-            schedules.oldest_sending(org),
-            schedules.due_members(org, now),
+            schedules_table.next_due_after(org, now),
+            schedules_table.oldest_sending(org),
+            schedules_table.due_members(org, now),
         )
         .await?;
-        let mut wakes = vec![
+        let mut wake_times = vec![
             next_due,
-            oldest_sending.map(|claimed| claimed + SENDING_FOR),
+            oldest_sending.map(|claimed_at| claimed_at + SENDING_FOR),
         ];
-        // For each member who can send (scheduling on, and some key sending as their identity)
-        // and has a part overdue, when their account's pace next allows: every member's read at
-        // once.
+        // For each member who can send (scheduling is on, and some key can send as their
+        // identity) and has a part overdue: when their account's pace next allows a send. All
+        // the members are read at the same time.
         let member_wakes = try_join_all(due_members.iter().map(|member| async move {
             let (member_settings, member_senders) = try_join(
-                self.db.settings().member(org, member),
+                self.db.settings().read_member(org, member),
                 self.find_member_senders(org, member, now),
             )
             .await?;
@@ -447,15 +457,19 @@ impl Publisher<'_> {
             Ok(Some(self.allowed_for(org, &sending_as, now).await?))
         }))
         .await?;
-        wakes.extend(member_wakes);
-        Ok(wakes.into_iter().flatten().min())
+        wake_times.extend(member_wakes);
+        Ok(wake_times.into_iter().flatten().min())
     }
 
-    /// How `member`'s parts go out (docs/publora.md, §4): as their identity, the account they
-    /// chose (`publora_platform`), through each working key of the org's reaching it, the
-    /// publishing key first, then the oldest; the pretend Publora when the org mocks it. An
-    /// account no synced key reaches yet (chosen before keys came) goes through the publishing
-    /// key, as it always did. `None` until they chose an identity and some key can send as it.
+    /// Finds how `member`'s parts are sent (docs/publora.md, §4).
+    ///
+    /// - They go out as the member's identity: the account they chose (`publora_platform`).
+    /// - They are sent through each of the org's working keys that reach that account: the
+    ///   publishing key first, then the oldest. An org using the pretend Publora sends through
+    ///   it instead.
+    /// - An account no synced key reaches yet (chosen before Publora keys had their own table)
+    ///   is sent through the publishing key, as it always was.
+    /// - It returns `None` until the member has chosen an identity and some key can send as it.
     ///
     /// | org mocks it | identity | keys reaching it      | senders                |
     /// | ------------ | -------- | --------------------- | ---------------------- |
@@ -470,7 +484,7 @@ impl Publisher<'_> {
         member: &str,
         now: i64,
     ) -> worker::Result<Option<Senders>> {
-        let member_settings = self.db.settings().member(org, member).await?;
+        let member_settings = self.db.settings().read_member(org, member).await?;
         let Some(platform) = member_settings.publora_platform else {
             return Ok(None);
         };
@@ -486,16 +500,18 @@ impl Publisher<'_> {
         }))
     }
 
-    /// How a part goes out as the account `platform` ("linkedin-jane"): the pretend Publora when
-    /// the org mocks it, else through each working key of the org's reaching it, the publishing
-    /// key first, then the oldest. `None` when no working key reaches it.
+    /// Finds how a part is sent as the account `platform`, such as "linkedin-jane".
+    ///
+    /// An org using the pretend Publora sends through it. Any other org sends through each of
+    /// its working keys that reach the account: the publishing key first, then the oldest. It
+    /// returns `None` when no working key reaches the account.
     async fn find_account_senders(
         &self,
         org: &str,
         platform: &str,
         now: i64,
     ) -> worker::Result<Option<Senders>> {
-        let org_settings = self.db.settings().org(org).await?;
+        let org_settings = self.db.settings().read_org(org).await?;
         if org_settings.mock_publora {
             let mock_sender = Sender {
                 publora: Publora::mock(now),
@@ -532,23 +548,26 @@ impl Publisher<'_> {
         })
     }
 
-    /// The org's Publora account, at `now`: the pretend one when the org mocks it (src/mock.rs;
-    /// only a local API lets it, `mock::allowed_at`), else the real one with the org's key; `None`
-    /// until an admin saves the key.
+    /// Returns the org's Publora client at `now`.
     ///
-    /// | org mocks it | key saved | client   |
-    /// | ------------ | --------- | -------- |
-    /// | yes          | any       | the mock |
-    /// | no           | yes       | Publora  |
-    /// | no           | no        | none     |
+    /// An org using the pretend Publora (src/mock.rs, which only a local API allows,
+    /// `mock::allowed_at`) gets the pretend one. Any other org gets the real one, with its
+    /// publishing key, or `None` until an admin saves a key.
+    ///
+    /// | org uses the pretend Publora | key saved | client      |
+    /// | ---------------------------- | --------- | ----------- |
+    /// | yes                          | either    | the pretend |
+    /// | no                           | yes       | Publora     |
+    /// | no                           | no        | none        |
     pub async fn client(&self, org: &str, now: i64) -> worker::Result<Option<Publora>> {
-        // Whether it mocks Publora, and its key, read at once; the key, and whether it could be
-        // read, matter only when it doesn't mock.
-        let (settings, key) = join(self.db.settings().org(org), self.key(org)).await;
-        if settings?.mock_publora {
+        // The org's settings (whether it uses the pretend Publora) and its key are read at the
+        // same time. The key, and any error reading it, only matter for the real Publora.
+        let (org_settings, publishing_key) =
+            join(self.db.settings().read_org(org), self.key(org)).await;
+        if org_settings?.mock_publora {
             return Ok(Some(Publora::mock(now)));
         }
-        Ok(key?.map(|key| Publora::new(self.publora_url, key)))
+        Ok(publishing_key?.map(|key_value| Publora::new(self.publora_url, key_value)))
     }
 
     /// The org's publishing Publora key (docs/publora.md, §2), unsealed under its own place;

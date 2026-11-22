@@ -36,41 +36,44 @@ const MOST: usize = 100;
 /// Publora's words for a publication that went out, on every channel or on some.
 const OUT: [&str; 2] = ["published", "partially_published"];
 
-/// `GET /v1/orgs/<org>/insights?after=&before=`: the insights of what went out between `after`
-/// and `before` (milliseconds, both ends in), core's `Insights`. A 400 for a period without both
-/// ends, backwards, or over 92 days.
+/// `GET /v1/orgs/<org>/insights?after=&before=`: answers the insights (core's `Insights`) of
+/// the publications that went out between `after` and `before`.
+///
+/// Both are moments in milliseconds, and both ends are included. A period missing either end,
+/// running backwards, or longer than 92 days is refused with a 400.
 pub async fn get(org: &str, request: &mut Request, call: &Call<'_>) -> Result<Response, Refusal> {
     let entered = orgs::enter(request, call, org).await?;
     let (after, before) = period_of(request)?;
-    // Where the posts are, and the member's time zone the insights are counted in, at once.
-    let (posts, settings) = try_join(posts_of(call, org), async {
-        Ok::<_, Refusal>(call.db.settings().member(org, &entered.user).await?)
+    // Where the org's posts live, and the member's settings (their time zone, which the
+    // insights' days are counted in), read at the same time.
+    let (posts, member_settings) = try_join(posts_of(call, org), async {
+        Ok::<_, Refusal>(call.db.settings().read_member(org, &entered.user).await?)
     })
     .await?;
-    let ids = out_within(&posts, (after, before)).await?;
+    let published_ids = out_within(&posts, (after, before)).await?;
 
-    // What D1 knows of them (their tags and refs), in one query; each read whole and measured,
-    // all at once.
-    let ours: BTreeMap<String, Ours> = call
+    // What the database knows of those publications (their tags and refs), in one query. Then
+    // each is read in full from where it lives and measured, all at the same time.
+    let ours_by_id: BTreeMap<String, Ours> = call
         .db
         .publications()
-        .ours(org, &ids)
+        .ours(org, &published_ids)
         .await?
         .into_iter()
         .collect();
-    let read = join_all(ids.iter().map(|id| {
-        let known = ours.get(id).cloned().unwrap_or_default();
+    let measured_answers = join_all(published_ids.iter().map(|id| {
+        let known = ours_by_id.get(id).cloned().unwrap_or_default();
         measured_of(&posts, id, known)
     }))
     .await;
-    let measured: Vec<Measured> = read
+    let measured: Vec<Measured> = measured_answers
         .into_iter()
         .collect::<Result<Vec<_>, Refusal>>()?
         .into_iter()
         .flatten()
         .collect();
 
-    let zone = settings.zone();
+    let zone = member_settings.parse_zone();
     Ok(http::json(
         200,
         &insights(&measured, (after, before), &zone, call.now),

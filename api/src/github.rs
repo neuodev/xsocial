@@ -75,15 +75,20 @@ pub async fn query(org: &str, request: &mut Request, call: &Call<'_>) -> Result<
     Ok(http::json(200, &answer)?)
 }
 
-/// Asks GitHub's GraphQL endpoint `body` (`{ "query", "variables" }`) with `org`'s token: its
-/// answer, `{ "data": { … }, "errors": [ … ] }`, as it came. For the agent's questions here, and
-/// the pull requests' (src/issues/pulls.rs). A 409 while the org has no token; a 502 when GitHub
-/// refused, couldn't be reached, or answered something that isn't JSON.
+/// Sends `body` (`{ "query", "variables" }`) to GitHub's GraphQL endpoint with `org`'s token,
+/// and returns GitHub's answer as it came: `{ "data": { … }, "errors": [ … ] }`.
+///
+/// The agent's questions use it (here), and so do the pull requests (src/issues/pulls.rs).
+///
+/// - While the org has no token, it is refused with a 409.
+/// - When GitHub refuses, can't be reached, or answers something that isn't JSON, it is
+///   refused with a 502.
 pub async fn ask(call: &Call<'_>, org: &str, body: &Value) -> Result<Value, Refusal> {
-    let token = token(call, org).await?;
-    let (status, text) = post(&call.github_url, &token, body).await?;
+    let github_token = open_token(call, org).await?;
+    let (status, text) = post(&call.github_url, &github_token, body).await?;
 
-    // A refusal says GitHub's reason (a bad token, a limit reached); a 2xx must be JSON.
+    // A refusal passes on GitHub's reason (a bad token, a limit reached). Any 2xx answer must
+    // be JSON.
     if !(200..300).contains(&status) {
         return Err(Refusal::new(502, refused(status, &text)));
     }
@@ -91,17 +96,25 @@ pub async fn ask(call: &Call<'_>, org: &str, body: &Value) -> Result<Value, Refu
         .map_err(|_| Refusal::new(502, "GitHub answered something that isn't JSON."))
 }
 
-/// Asks GitHub's REST API for `path` ("/repos/acme/app/pulls/118/files?per_page=100&page=1")
-/// with `org`'s token: its answer as JSON, or `None` when GitHub has nothing there (404, which is
-/// also what it answers for a repository the token can't see). For what GraphQL doesn't give: a
-/// pull request's files with their patches (src/diffs/start.rs). A 409 while the org has no
-/// token; a 502 when GitHub refused otherwise, couldn't be reached, or answered no JSON.
+/// Asks GitHub's REST API for `path`, such as
+/// "/repos/acme/app/pulls/118/files?per_page=100&page=1", with `org`'s token, and returns the
+/// answer as JSON.
+///
+/// It is for what GraphQL doesn't give, such as a pull request's files with their patches
+/// (src/diffs/start.rs).
+///
+/// - When GitHub has nothing there (404), it returns `None`. GitHub also answers 404 for a
+///   repository the token can't see.
+/// - While the org has no token, it is refused with a 409.
+/// - When GitHub refuses otherwise, can't be reached, or answers something that isn't JSON, it
+///   is refused with a 502.
 pub async fn get(call: &Call<'_>, org: &str, path: &str) -> Result<Option<Value>, Refusal> {
-    let token = token(call, org).await?;
+    let github_token = open_token(call, org).await?;
 
-    // The token as a bearer, who asks, and the version of the API the answer is read as.
+    // The token, who is asking (GitHub refuses a request without a User-Agent), and the version
+    // of the API to answer in.
     let headers = Headers::new();
-    headers.set("Authorization", &format!("Bearer {token}"))?;
+    headers.set("Authorization", &format!("Bearer {github_token}"))?;
     headers.set("User-Agent", USER_AGENT)?;
     headers.set("Accept", "application/vnd.github+json")?;
     headers.set("X-GitHub-Api-Version", REST_VERSION)?;
@@ -114,28 +127,31 @@ pub async fn get(call: &Call<'_>, org: &str, path: &str) -> Result<Option<Value>
         .map_err(|error| Refusal::new(502, format!("GitHub couldn't be reached: {error}.")))?;
     let (status, text) = (response.status_code(), response.text().await?);
 
-    // Nothing there; refused; or its answer, which must be JSON.
+    // GitHub has nothing there, or it refused, or it answered, in which case the answer must be
+    // JSON.
     if status == 404 {
         return Ok(None);
     }
     if !(200..300).contains(&status) {
         return Err(Refusal::new(502, refused(status, &text)));
     }
-    let answer = serde_json::from_str(&text)
+    let parsed_answer = serde_json::from_str(&text)
         .map_err(|_| Refusal::new(502, "GitHub answered something that isn't JSON."))?;
-    Ok(Some(answer))
+    Ok(Some(parsed_answer))
 }
 
 /// The version of GitHub's REST API [`get`] reads its answers as.
 const REST_VERSION: &str = "2022-11-28";
 
-/// The org's GitHub token, unsealed; a 409 while an admin hasn't set one.
-async fn token(call: &Call<'_>, org: &str) -> Result<String, Refusal> {
-    // Kept sealed under the org's place (src/settings.rs), opened only for this request.
-    let sealed = call
+/// Reads the org's GitHub token and decrypts it. Refused with a 409 while an admin hasn't set
+/// one.
+async fn open_token(call: &Call<'_>, org: &str) -> Result<String, Refusal> {
+    // The token is stored encrypted under the org's name (src/settings.rs), and decrypted only
+    // for the request that needs it.
+    let sealed_token = call
         .db
         .settings()
-        .secret(org, Secret::GithubToken)
+        .read_secret(org, Secret::GithubToken)
         .await?
         .ok_or_else(|| {
             Refusal::new(
@@ -144,7 +160,7 @@ async fn token(call: &Call<'_>, org: &str) -> Result<String, Refusal> {
             )
         })?;
     cipher(call)?
-        .open(&sealed.sealed, &place(org, Secret::GithubToken))
+        .open(&sealed_token.sealed, &place(org, Secret::GithubToken))
         .map_err(Refusal::internal)
 }
 

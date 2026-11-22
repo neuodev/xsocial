@@ -126,36 +126,47 @@ pub struct ActivityAt<'a> {
     pub id: &'a str,
 }
 
-/// `POST /v1/orgs/<org>/activities/<id>/schedules`: schedules the engagement the user chose for
-/// an activity of a lead they own ([`Engage`]): each part in its own slot of their paced queue,
-/// in the order they go out, on the first day (in their time zone) its lead is under their daily
-/// limit, a random gap after the one before, at any hour (`xsocial_core::pacing`). A part
-/// already waiting keeps its time. Answers the user's schedules of the activity's proposal.
+/// `POST /v1/orgs/<org>/activities/<id>/schedules`: schedules the engagement the user chose
+/// ([`Engage`]) for an activity of one of their leads, and answers the user's schedules for the
+/// activity's proposal.
 ///
-/// With `?now=true` ("Post now"), every part skips the queue and the gap, and
-/// goes out on LinkedIn before this answers, in order, which needs Publora set up (a 409 until
-/// it is). A part Publora refuses fails its schedule, and is a 502 saying why.
+/// Normally, each part of the engagement gets its own place in the user's paced queue
+/// (`xsocial_core::pacing`):
 ///
-/// A 400 for what cannot be sent (a reaction or repost on a lead's comment, an empty comment,
-/// nothing chosen), a 403 for another member's lead, a 404 for no such activity, and a 409 while
-/// the user has scheduling off, for an activity Claude has proposed nothing for yet, or for only
-/// what is waiting already.
+/// - The parts go out in order, each a random gap after the one before, at any hour.
+/// - Each goes out on the first day, in the user's time zone, that its lead is under their
+///   daily limit.
+/// - A part already waiting to go out keeps its time.
+///
+/// With `?now=true` ("Post now"), every part skips the queue and the gap, and goes out on
+/// LinkedIn, in order, before this answers. That needs Publora set up first: until it is, it
+/// is refused with a 409. A part Publora refuses fails its schedule, and is answered with a
+/// 502 saying why.
+///
+/// It is refused with:
+///
+/// - a 400 for what can't be sent: a reaction or a repost on a lead's comment, an empty
+///   comment, or nothing chosen;
+/// - a 403 for another member's lead;
+/// - a 404 for an activity that doesn't exist;
+/// - a 409 while the user has scheduling off, for an activity Claude hasn't proposed anything
+///   for yet, or when every part chosen is already waiting.
 pub async fn schedule(
     activity_at: &ActivityAt<'_>,
     request: &mut Request,
     call: &Call<'_>,
 ) -> Result<Response, Refusal> {
     let org = activity_at.org;
-    // Who asks, what they chose, the proposal it answers (refused for another member's lead,
-    // or before Claude proposed anything), its parts, and the member's settings.
+    // Who is asking, what they chose, the proposal it answers (refused for another member's
+    // lead, or before Claude proposed anything), the parts to send, and the member's settings.
     let entered = orgs::enter(request, call, org).await?;
     let engage: Engage = http::body(request).await?;
     let proposal = proposal_of(call, &entered, org, activity_at.id).await?;
     let contents = engage
         .contents(proposal.kind)
         .map_err(|reason| Refusal::bad_request(sentence(reason)))?;
-    let settings = call.db.settings().member(org, &entered.user).await?;
-    if !settings.scheduling {
+    let member_settings = call.db.settings().read_member(org, &entered.user).await?;
+    if !member_settings.scheduling {
         return Err(Refusal::new(
             409,
             "Scheduling is off: react, repost and comment on LinkedIn yourself, or turn \
@@ -163,9 +174,9 @@ pub async fn schedule(
         ));
     }
     // "Post now" needs a way to send as the member's account before anything is added.
-    let now = http::query(request, "now")?.as_deref() == Some("true");
+    let is_post_now = http::query(request, "now")?.as_deref() == Some("true");
     let publisher = call.publisher();
-    if now
+    if is_post_now
         && publisher
             .find_member_senders(org, &entered.user, call.now)
             .await?
@@ -177,40 +188,52 @@ pub async fn schedule(
              LinkedIn account, in Settings.",
         ));
     }
-    // Each part's time: now, past the queue, for "Post now"; else its slot in the paced queue.
-    let planned = if now {
+    // When each part goes out: right now, skipping the queue, for "Post now"; otherwise at its
+    // place in the paced queue.
+    let planned_parts = if is_post_now {
         at_once(contents, call.now)?
     } else {
-        plan(call, org, &entered.user, &proposal, &settings, contents).await?
+        let parts_to_plan = PartsToPlan {
+            org,
+            member: &entered.user,
+            proposal: &proposal,
+            settings: &member_settings,
+        };
+        plan_parts(call, &parts_to_plan, contents).await?
     };
-    // Added in one batch; a part waiting already adds nothing (`schedules_open`), so only those
-    // added are kept, and none added is a 409.
+    // The parts are added in one batch. A part already waiting adds nothing
+    // (`schedules_open`), so only the parts actually added are kept; if none was, it is
+    // refused with a 409.
     let db = call.db;
-    let statements = planned
+    let add_statements = planned_parts
         .iter()
-        .map(|planned| {
-            let new = planned.for_member(&entered.user, &proposal, call.now);
-            db.schedules().add(org, &new, None)
+        .map(|planned_part| {
+            let new_schedule = planned_part.for_member(&entered.user, &proposal, call.now);
+            db.schedules().add(org, &new_schedule, None)
         })
         .collect::<worker::Result<Vec<_>>>()?;
-    let results = db.batch_results(statements).await?;
-    let mut scheduled = Vec::new();
-    for (planned, result) in planned.iter().zip(&results) {
-        if crate::models::changes(result)? > 0 {
-            scheduled.push(planned.id.as_str());
+    let add_results = db.batch_results(add_statements).await?;
+    let mut scheduled_ids = Vec::new();
+    for (planned_part, add_result) in planned_parts.iter().zip(&add_results) {
+        if crate::models::changes(add_result)? > 0 {
+            scheduled_ids.push(planned_part.id.as_str());
         }
     }
-    if scheduled.is_empty() {
+    if scheduled_ids.is_empty() {
         return Err(Refusal::new(409, "All of it is scheduled already."));
     }
-    if now {
-        // In order, stopping at the first Publora refuses, or at a limit, which re-timed the
-        // rest into the queue. One the publisher took first, being due, is on its way anyway.
-        for id in scheduled {
+    if is_post_now {
+        // The parts are sent in order. Sending stops at the first one Publora refuses, or at a
+        // limit, which moves the rest back into the queue. A part the publisher already took,
+        // because it was due, is on its way anyway.
+        for id in scheduled_ids {
             match publisher.send(org, id, call.now).await {
                 Ok(()) | Err(NotSent::Taken | NotSent::NotSetUp) => {}
                 Err(NotSent::Limited { until }) => {
-                    return Err(Refusal::new(429, paused_until(until, &settings.zone())));
+                    return Err(Refusal::new(
+                        429,
+                        paused_until(until, &member_settings.parse_zone()),
+                    ));
                 }
                 Err(NotSent::Failed(reason)) => {
                     return Err(Refusal::new(
@@ -223,7 +246,7 @@ pub async fn schedule(
                         502,
                         format!(
                             "Could not publish it yet: {reason}. It is tried again at {}.",
-                            clock_in(retry_at, &settings.zone())
+                            clock_in(retry_at, &member_settings.parse_zone())
                         ),
                     ));
                 }
@@ -500,12 +523,16 @@ impl Planned {
     }
 }
 
-/// The parts the app plans on its own for `member`'s post just written for (`proposal`, with
-/// Claude's `suggestion`), as their settings allow ([`Auto`], [`auto_parts`]): the suggested
-/// reaction, and the repost when one is suggested and they have not reposted it yet; each in
-/// the next slot of their paced queue. None for a reply, or with both turned off. For the
-/// writer's batch, which schedules them as it answers (src/proposals.rs, `answer`), under its
-/// lease ([`Holding`]).
+/// Plans the parts the app sends on its own for a post Claude just wrote a proposal for, as
+/// the member's settings allow ([`Auto`], [`auto_parts`]).
+///
+/// - The reaction Claude suggested, when the member lets the app react on its own.
+/// - The repost, when Claude suggested one, the member lets the app repost on its own, and
+///   they haven't reposted the post already.
+///
+/// Each goes in the next place of the member's paced queue. There are none for a reply, or
+/// when both are turned off. The proposal's writer adds them in the same batch as its answer
+/// (src/proposals.rs, `answer`), while it holds the proposal's lease ([`Holding`]).
 pub async fn auto(
     call: &Call<'_>,
     org: &str,
@@ -513,45 +540,51 @@ pub async fn auto(
     proposal: &Proposal,
     suggestion: Option<&Suggestion>,
 ) -> Result<Vec<Planned>, Refusal> {
-    // Nothing suggested, nothing made on its own: nothing to read.
+    // With nothing suggested, the app sends nothing on its own, so there is nothing to read.
     if suggestion.is_none() {
         return Ok(Vec::new());
     }
-    // The member's settings and what they did on the post, read at once.
-    let (settings, engaged) = try_join(
-        call.db.settings().member(org, member),
+    // The member's settings and what they already did on the post, read at the same time.
+    let (member_settings, engagements) = try_join(
+        call.db.settings().read_member(org, member),
         call.db
             .engagements()
             .on_activity(org, member, &proposal.activity_id),
     )
     .await?;
-    let on = Auto::new(
-        settings.scheduling,
-        settings.auto_react,
-        settings.auto_repost,
+    let auto_on = Auto::new(
+        member_settings.scheduling,
+        member_settings.auto_react,
+        member_settings.auto_repost,
     );
-    let parts = auto_parts(suggestion, on);
-    let Some(suggestion) = suggestion.filter(|_| !parts.is_empty()) else {
+    let auto_sent_parts = auto_parts(suggestion, auto_on);
+    let Some(suggestion) = suggestion.filter(|_| !auto_sent_parts.is_empty()) else {
         return Ok(Vec::new());
     };
-    let reposted = parts.contains(&Part::Repost)
-        && engaged
+    let is_reposted = auto_sent_parts.contains(&Part::Repost)
+        && engagements
             .iter()
             .any(|engagement| engagement.content.part() == Part::Repost);
-    let contents: Vec<Content> = parts
+    let contents: Vec<Content> = auto_sent_parts
         .into_iter()
         .filter_map(|part| match part {
             Part::Reaction => Some(Content::Reaction {
                 reaction: suggestion.reaction,
             }),
-            Part::Repost => (!reposted).then_some(Content::Repost),
+            Part::Repost => (!is_reposted).then_some(Content::Repost),
             Part::Comment => None,
         })
         .collect();
     if contents.is_empty() {
         return Ok(Vec::new());
     }
-    plan(call, org, member, proposal, &settings, contents).await
+    let parts_to_plan = PartsToPlan {
+        org,
+        member,
+        proposal,
+        settings: &member_settings,
+    };
+    plan_parts(call, &parts_to_plan, contents).await
 }
 
 /// The writer's guard for what [`auto`] planned: the statements adding them, which land only
@@ -576,31 +609,46 @@ pub fn auto_statements(
         .collect()
 }
 
-/// When each of `contents` of `member`'s `proposal` goes out, in order, each after the one
-/// before in their paced queue, by their pace (`xsocial_core::limits`), as [`Queue::slots`]
-/// says.
-async fn plan(
+/// Whose parts [`plan_parts`] plans, and for which proposal.
+struct PartsToPlan<'a> {
+    org: &'a str,
+    /// The member whose queue the parts join.
+    member: &'a str,
+    /// The proposal the parts answer.
+    proposal: &'a Proposal,
+    /// The member's settings: their time zone, identity and daily limit.
+    settings: &'a MemberSettings,
+}
+
+/// Plans when each of `contents` goes out, in order, each after the one before in the member's
+/// paced queue, at the gaps their pace allows (`xsocial_core::limits`), as [`Queue::slots`]
+/// decides.
+async fn plan_parts(
     call: &Call<'_>,
-    org: &str,
-    member: &str,
-    proposal: &Proposal,
-    settings: &MemberSettings,
+    parts_to_plan: &PartsToPlan<'_>,
     contents: Vec<Content>,
 ) -> Result<Vec<Planned>, Refusal> {
-    // The member's queue as the pacing reads it: what waits, what they made today, what the
-    // publisher sent as their identity in the last 24 hours, and its pace (none sent, and the
-    // base pace, before they chose one).
-    let zone = settings.zone();
+    let org = parts_to_plan.org;
+    let member = parts_to_plan.member;
+    let member_settings = parts_to_plan.settings;
+    // The member's queue as the pacing reads it: what is waiting, what they made today, what
+    // the publisher sent as their identity in the last 24 hours, and its pace. Before they
+    // choose an identity, nothing was sent as it, and it has the starting pace.
+    let zone = member_settings.parse_zone();
     let today = pacing::day_of(call.now, &zone);
-    let schedules = call.db.schedules();
-    let account = settings.publora_platform.as_deref();
-    // The four read at once: one round trip's wait, not four.
+    let schedules_table = call.db.schedules();
+    let account = member_settings.publora_platform.as_deref();
+    // All four are read at the same time, so this waits for one round trip, not four.
     let (waiting, made, recent, pace) = try_join4(
-        schedules.queue(org, member),
-        schedules.made_since(org, member, today.start),
+        schedules_table.queue(org, member),
+        schedules_table.made_since(org, member, today.start),
         async {
             match account {
-                Some(account) => schedules.sent_since(org, account, call.now - DAY).await,
+                Some(account) => {
+                    schedules_table
+                        .sent_since(org, account, call.now - DAY)
+                        .await
+                }
                 None => Ok(Vec::new()),
             }
         },
@@ -612,19 +660,19 @@ async fn plan(
         made,
         recent,
         pace,
-        proposal: &proposal.id,
-        lead: &proposal.lead_id,
-        limit: settings.daily_limit,
+        proposal: &parts_to_plan.proposal.id,
+        lead: &parts_to_plan.proposal.lead_id,
+        limit: member_settings.daily_limit,
     };
-    // One draw for each part's gap, then each part with its time.
-    let mut randoms = Vec::with_capacity(contents.len());
+    // One random draw for each part's gap, then each part paired with its time.
+    let mut gap_draws = Vec::with_capacity(contents.len());
     for _ in &contents {
-        randoms.push(random::fraction()?);
+        gap_draws.push(random::fraction()?);
     }
-    let times = queue.slots(call.now, &randoms, &zone);
+    let due_times = queue.slots(call.now, &gap_draws, &zone);
     contents
         .into_iter()
-        .zip(times)
+        .zip(due_times)
         .map(|(content, due_at)| {
             Ok(Planned {
                 id: random::id()?,

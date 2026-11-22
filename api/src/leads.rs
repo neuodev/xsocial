@@ -209,46 +209,60 @@ pub async fn show(
     Ok(http::json(200, &lead)?)
 }
 
-/// `POST /v1/orgs/<org>/leads`: adds the profiles in `text` as the leads of the org's default
-/// owner, or the user's ([`owner_of_new`]), but those blacklisted, and fills in what the pages
-/// they came from showed of them (`details`). One on the list already stays whoever's it is;
-/// one removed comes back, its owner as it was.
+/// `POST /v1/orgs/<org>/leads`: adds the profiles in `text` as leads, and answers them.
+///
+/// - The new leads go to the org's default owner, or to the user ([`choose_new_lead_owner`]).
+/// - Blacklisted profiles are left out, and answered apart.
+/// - What the pages they came from showed of them (`details`) is filled in.
+/// - A lead already on the list stays with whoever owns it. A removed lead comes back, with
+///   the owner it had.
 pub async fn add(org: &str, request: &mut Request, call: &Call<'_>) -> Result<Response, Refusal> {
     let entered = orgs::enter(request, call, org).await?;
     let body: NewLeads = http::body(request).await?;
     let given = parse(&body.text)?;
 
-    let urls: Vec<String> = given.profiles.iter().map(|(_, url)| url.clone()).collect();
-    let blacklisted_urls = call.db.blacklist().blacklisted_of(org, &urls).await?;
-    let mut new = Vec::new();
-    let mut blacklisted = Vec::new();
+    // Each profile is either blacklisted, or a new lead to add, once however often it was
+    // pasted.
+    let profile_urls: Vec<String> = given.profiles.iter().map(|(_, url)| url.clone()).collect();
+    let blacklisted_urls = call
+        .db
+        .blacklist()
+        .blacklisted_of(org, &profile_urls)
+        .await?;
+    let mut new_leads = Vec::new();
+    let mut blacklisted_entries = Vec::new();
     for (entry, url) in given.profiles {
         if blacklisted_urls.contains(&url) {
-            blacklisted.push(entry);
-        } else if !new.iter().any(|lead: &NewLead| lead.url == url) {
-            new.push(NewLead {
+            blacklisted_entries.push(entry);
+        } else if !new_leads.iter().any(|lead: &NewLead| lead.url == url) {
+            new_leads.push(NewLead {
                 id: random::id()?,
                 url,
             });
         }
     }
 
-    let owner = owner_of_new(call, org, &entered).await?;
-    let db = call.db.leads();
-    let mut leads = db.add_all(org, &owner, &new, call.now).await?;
-    let seen = details(&body.details, &leads);
-    if !seen.is_empty() {
-        db.remember_all(org, &seen, call.now).await?;
-        let ids: Vec<String> = leads.iter().map(|lead| lead.id.clone()).collect();
-        leads = db.all_of(org, &ids).await?;
+    let owner_id = choose_new_lead_owner(call, org, &entered).await?;
+    let leads_table = call.db.leads();
+    let mut added_leads = leads_table
+        .add_all(org, &owner_id, &new_leads, call.now)
+        .await?;
+    // What the pages showed of the leads is saved, and the leads read again to include it.
+    let seen_details = details(&body.details, &added_leads);
+    if !seen_details.is_empty() {
+        leads_table
+            .remember_all(org, &seen_details, call.now)
+            .await?;
+        let added_ids: Vec<String> = added_leads.iter().map(|lead| lead.id.clone()).collect();
+        added_leads = leads_table.all_of(org, &added_ids).await?;
     }
 
     Ok(http::json(
         200,
         &Added {
-            leads,
+            leads: added_leads,
             rejected: given.rejected,
-            blacklisted,
+            blacklisted: blacklisted_entries,
         },
     )?)
 }
@@ -528,14 +542,20 @@ pub(crate) fn named(leads: Vec<String>) -> (Vec<String>, Vec<String>) {
     (ids, urls)
 }
 
-/// Who the leads the user adds go to: the member the org's settings name for new leads, while
-/// they are in the org; else the user.
-async fn owner_of_new(call: &Call<'_>, org: &str, entered: &Entered) -> Result<String, Refusal> {
-    let default = call.db.settings().org(org).await?.default_owner_id;
-    if let Some(owner) = default
-        && call.db.members().role(org, &owner).await?.is_some()
+/// Chooses who the leads the user adds go to.
+///
+/// They go to the member the org's settings name for new leads, while that member is still in
+/// the org. Otherwise they go to the user who adds them.
+async fn choose_new_lead_owner(
+    call: &Call<'_>,
+    org: &str,
+    entered: &Entered,
+) -> Result<String, Refusal> {
+    let default_owner = call.db.settings().read_org(org).await?.default_owner_id;
+    if let Some(owner_id) = default_owner
+        && call.db.members().role(org, &owner_id).await?.is_some()
     {
-        return Ok(owner);
+        return Ok(owner_id);
     }
     Ok(entered.user.clone())
 }

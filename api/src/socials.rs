@@ -189,41 +189,50 @@ pub async fn sync_due_keys(call: &Call<'_>, org: &str) -> Result<(), Refusal> {
     Ok(())
 }
 
-/// Reads `sealed_key`'s accounts from its Publora (the pretend one's when the org mocks Publora)
-/// and keeps them, in one batch: the accounts seen added or updated, the key's reach replaced,
-/// the key `working` as of now. Publora refusing the key (401) marks it `refused`, its reach
-/// kept; Publora not answering keeps both, and waits [`SYNC_EVERY_MS`] before asking again.
+/// Reads from Publora the accounts `sealed_key` reaches, and saves them.
+///
+/// An org using the pretend Publora reads them from the pretend one. What happens next depends
+/// on Publora's answer:
+///
+/// - **It answers:** in one batch, the accounts it lists are added or updated, the key's list of
+///   accounts is replaced, and the key is marked `working` as of now.
+/// - **It refuses the key (401):** the key is marked `refused`, and its accounts are kept.
+/// - **It doesn't answer:** the key and its accounts are kept as they are, and it is asked
+///   again after [`SYNC_EVERY_MS`].
 pub async fn sync_key(
     call: &Call<'_>,
     org: &str,
     sealed_key: &SealedKey,
 ) -> Result<SyncOutcome, Refusal> {
     let key_value = open_key(call, sealed_key)?;
-    let org_settings = call.db.settings().org(org).await?;
-    let read_channels = if org_settings.mock_publora {
+    let org_settings = call.db.settings().read_org(org).await?;
+    let channels_answer = if org_settings.mock_publora {
         Ok(mock::connections_for(&key_value).channels())
     } else {
         Publora::new(&call.publora_url, key_value).channels().await
     };
-    let keys = call.db.keys();
+    let keys_table = call.db.keys();
     let key_id = sealed_key.key.id.as_str();
-    let read_channels = match read_channels {
+    let read_channels = match channels_answer {
         Ok(read_channels) => read_channels,
         Err(error) if error.is_key_refused() => {
-            keys.record_sync(org, key_id, KeyStatus::Refused, call.now)?
+            keys_table
+                .record_sync(org, key_id, KeyStatus::Refused, call.now)?
                 .run()
                 .await?;
             return Ok(SyncOutcome::Refused);
         }
         Err(error) => {
-            keys.record_sync(org, key_id, sealed_key.key.status, call.now)?
+            keys_table
+                .record_sync(org, key_id, sealed_key.key.status, call.now)?
                 .run()
                 .await?;
             return Ok(SyncOutcome::Failed(error.to_string()));
         }
     };
 
-    // An id for each account, taken only by one the org has not seen yet.
+    // A new id for each account. Only an account the org hasn't seen before uses its id; one
+    // already saved keeps the id it has.
     let new_ids = read_channels
         .iter()
         .map(|_| random::id())
@@ -237,12 +246,13 @@ pub async fn sync_key(
             connection: &channel.connection,
         })
         .collect();
-    let mut statements = call
+    // The accounts and the key's new status, saved together: all of it, or none.
+    let mut sync_statements = call
         .db
         .socials()
         .save_seen(org, key_id, &seen_accounts, call.now)?;
-    statements.push(keys.record_sync(org, key_id, KeyStatus::Working, call.now)?);
-    call.db.batch(statements).await?;
+    sync_statements.push(keys_table.record_sync(org, key_id, KeyStatus::Working, call.now)?);
+    call.db.batch(sync_statements).await?;
     Ok(SyncOutcome::Synced)
 }
 

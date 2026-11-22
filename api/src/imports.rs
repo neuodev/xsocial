@@ -311,12 +311,16 @@ pub async fn check(
     Ok(http::json(200, &Missing { missing })?)
 }
 
-/// `PUT /v1/orgs/<org>/imports/<id>/settings`: fills from the importer's local settings what the
-/// org and they have not set yet: the org's settings while none was ever changed, theirs while
-/// none was, and each of the org's secrets while it has none: the Publora key becomes the org's
-/// first key while it publishes through none (keys.rs). Their LinkedIn connection comes only
-/// with the Publora key it belongs to. Settings out of bounds fall back to the defaults.
-/// Answers what was filled.
+/// `PUT /v1/orgs/<org>/imports/<id>/settings`: fills in, from the importer's local settings,
+/// what the org and the importer haven't set yet, and answers what was filled in.
+///
+/// - The org's settings are filled in only while none of them was ever changed.
+/// - The importer's own settings, likewise, only while none of theirs was.
+/// - Each of the org's secrets is filled in only while the org doesn't have it.
+/// - The local Publora key becomes the org's first key, only while the org publishes through
+///   none (keys.rs). The importer's LinkedIn connection comes along only with the Publora key
+///   it belongs to.
+/// - A local setting outside what the API allows falls back to its default.
 pub async fn settings(
     org: &str,
     id: &str,
@@ -325,43 +329,46 @@ pub async fn settings(
 ) -> Result<Response, Refusal> {
     let entered = orgs::enter(request, call, org).await?;
     importing(call, &entered, org, id).await?;
-    let local: Settings = http::body(request).await?;
+    let local_settings: Settings = http::body(request).await?;
     let db = call.db;
-    let settings = db.settings();
+    let settings_table = db.settings();
     let mut filled_secrets = Vec::new();
-    let mut statements = Vec::new();
-    let secrets = [(
+
+    // The org's secrets the org doesn't have yet, saved encrypted, in one batch. A local token
+    // that is plainly not one is left behind.
+    let mut secret_statements = Vec::new();
+    let local_secrets = [(
         Secret::ApifyToken,
-        local
+        local_settings
             .apify_token
             .clone()
             .filter(|token| check_apify_token(token).is_none()),
     )];
-    for (secret, value) in secrets {
-        let Some(value) = value else {
+    for (secret, local_value) in local_secrets {
+        let Some(secret_value) = local_value else {
             continue;
         };
-        if settings.secret(org, secret).await?.is_some() {
+        if settings_table.read_secret(org, secret).await?.is_some() {
             continue;
         }
-        let sealed = cipher(call)?
-            .seal(&value, &place(org, secret))
+        let sealed_value = cipher(call)?
+            .seal(&secret_value, &place(org, secret))
             .map_err(Refusal::internal)?;
-        statements.push(settings.set_secret(
+        secret_statements.push(settings_table.prepare_set_secret(
             org,
             secret,
-            &sealed,
-            &hint(&value),
+            &sealed_value,
+            &hint(&secret_value),
             &entered.user,
             call.now,
         )?);
         filled_secrets.push(secret.as_str());
     }
-    if !statements.is_empty() {
-        db.batch(statements).await?;
+    if !secret_statements.is_empty() {
+        db.batch(secret_statements).await?;
     }
-    // The local Publora key, the org's first key while it publishes through none.
-    let local_key_brought = match filled(local.publora_key.clone()) {
+    // The local Publora key becomes the org's first key, while it publishes through none.
+    let is_local_key_brought = match filled(local_settings.publora_key.clone()) {
         Some(local_key) if db.keys().find_publishing(org).await?.is_none() => {
             let origin = request.url()?.origin().ascii_serialization();
             keys::save_publishing_key(call, org, &local_key, &entered.user, &origin).await?;
@@ -371,57 +378,65 @@ pub async fn settings(
         _ => false,
     };
 
-    let fill_org = !settings.org_changed(org).await?;
-    if fill_org {
+    let is_org_filled = !settings_table.was_org_changed(org).await?;
+    if is_org_filled {
         let org_settings = OrgSettings {
-            run_budget_cents: Some(local.run_budget_cents)
+            run_budget_cents: Some(local_settings.run_budget_cents)
                 .filter(|cents| check_run_budget(*cents).is_none())
                 .unwrap_or(OrgSettings::default().run_budget_cents),
-            collect_comments: local.collect_comments,
-            auto_run_since: local.auto_run_since,
-            importance: local.importance.clone().trimmed(),
+            collect_comments: local_settings.collect_comments,
+            auto_run_since: local_settings.auto_run_since,
+            importance: local_settings.importance.clone().trimmed(),
             ..OrgSettings::default()
         };
-        settings.set_org(org, &org_settings, call.now).await?;
+        settings_table.set_org(org, &org_settings, call.now).await?;
     }
-    let fill_member = !settings.member_changed(org, &entered.user).await?;
-    if fill_member {
+    let is_member_filled = !settings_table
+        .was_member_changed(org, &entered.user)
+        .await?;
+    if is_member_filled {
         let member_settings = MemberSettings {
-            model: local.model,
-            effort: local.effort,
-            daily_limit: local
+            model: local_settings.model,
+            effort: local_settings.effort,
+            daily_limit: local_settings
                 .daily_limit
                 .filter(|limit| check_daily_limit(*limit).is_none()),
-            auto_react: local.auto_react,
-            auto_repost: local.auto_repost,
-            scheduling: local.scheduling,
-            advanced: local.advanced,
-            publora_platform: filled(local.publora_platform).filter(|_| local_key_brought),
+            auto_react: local_settings.auto_react,
+            auto_repost: local_settings.auto_repost,
+            scheduling: local_settings.scheduling,
+            advanced: local_settings.advanced,
+            publora_platform: filled(local_settings.publora_platform)
+                .filter(|_| is_local_key_brought),
             ..MemberSettings::default()
         };
-        settings
+        settings_table
             .set_member(org, &entered.user, &member_settings, call.now)
             .await?;
 
-        // Their instructions become their strategy's (src/strategy.rs), while it has no version
-        // yet; instructions past the strategy's limits stay behind, as settings out of bounds do.
+        // Their local instructions become their strategy's (src/strategy.rs), while it has no
+        // version yet. Instructions past the strategy's limits are left behind, as settings
+        // outside what the API allows are.
         let whose = Whose::Member(&entered.user);
-        let own = MemberStrategy {
-            instructions: filled(local.instructions),
+        let own_strategy = MemberStrategy {
+            instructions: filled(local_settings.instructions),
             ..MemberStrategy::default()
         };
-        let fresh = db.strategies().latest(org, whose).await?.is_none();
-        if fresh && own.instructions.is_some() && check_member_strategy(&own).is_none() {
-            let saved = strategy::next_version(call, org, whose, &own, &entered.user).await?;
-            db.batch(saved.into_iter().collect()).await?;
+        let has_no_version = db.strategies().latest(org, whose).await?.is_none();
+        if has_no_version
+            && own_strategy.instructions.is_some()
+            && check_member_strategy(&own_strategy).is_none()
+        {
+            let version_statements =
+                strategy::next_version(call, org, whose, &own_strategy, &entered.user).await?;
+            db.batch(version_statements.into_iter().collect()).await?;
         }
     }
-    let filled = Filled {
-        org: fill_org,
-        member: fill_member,
+    let filled_answer = Filled {
+        org: is_org_filled,
+        member: is_member_filled,
         secrets: filled_secrets,
     };
-    Ok(http::json(200, &filled)?)
+    Ok(http::json(200, &filled_answer)?)
 }
 
 /// `POST /v1/orgs/<org>/imports/<id>/finish`: the desktop verified every table: the import is
