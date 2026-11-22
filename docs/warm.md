@@ -98,12 +98,9 @@ A lead's stage is its **owner's** (`leads.owner_id`): their effort, the lead's s
 them, their connection. Every member's connection is still kept and shown ("Connected to Galal"),
 so an owner sees a colleague is already a 1st-degree contact before inviting.
 
-The connection is read for **the LinkedIn account the extension is operating with**, which is not
-always the signed-in member's. docs/visits.md (§2, "Whose account"), shipped first, already
-teaches the extension which account is signed in and matches it to the member's
-`member_settings.linkedin_url` (asking "Is this you?" once); this plan reuses both. A reading made
-under an account that is not the session member's records nothing, and the panel says so
-("You're signed in to LinkedIn as Mo Kamal, not you: connections aren't recorded").
+The connection is read for **the LinkedIn account Chrome is signed in to**, which is always the
+member's own: their Publora identity (docs/visits.md, §2, "Whose account"). So every reading is
+recorded as the session member's, and no account is checked.
 
 ## 5. Reading the connection from the page (extension)
 
@@ -213,12 +210,11 @@ Each stage builds and passes alone; one PR each, merged by rebase.
    edges, the page overruling the store, a changed setting moving stages).
 3. **Desktop**: remote, `AppState`, commands and tools; collection's cadence and band (tested in
    `priority.rs`); Leads, profile, Analytics and Settings → Leads → Stages.
-4. **Extension**: the parser and its fixtures (the account comes from docs/visits.md), `record_connections`, the panel's
+4. **Extension**: the parser and its fixtures, `record_connections`, the panel's
    stage, recommendation, marks and "To connect"; bump the extension's and app's versions.
 5. **By hand**: a lead you reply-and-react with turns warm; open its profile to see Connect, click
    it and see `invited`; accept from another account and see `connected`; remove the connection on
-   LinkedIn, reopen the profile and see it fall back; with another LinkedIn account signed in, see
-   nothing recorded.
+   LinkedIn, reopen the profile and see it fall back.
 
 ## 10. Later, and open questions
 
