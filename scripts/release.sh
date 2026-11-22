@@ -2,8 +2,9 @@
 # Releases Xsocial from this Mac: builds the desktop app's installers for macOS, Windows and Linux,
 # one after another, migrates and deploys the API they talk to, tags the release on GitHub with its
 # notes, and uploads the installers to Cloudflare R2, the one place users and the installed apps
-# download them from, then empties the build folders. It runs here rather than on GitHub's runners, whose macOS and
-# Windows minutes cost far more than the build is worth.
+# download them from, keeping the build caches so the next release compiles only what changed.
+# It runs here rather than on GitHub's runners, whose macOS and Windows minutes cost far more than
+# the build is worth.
 #
 # The API goes out after every installer built, and before any is published: an app that updates
 # finds the API it expects already there.
@@ -727,20 +728,17 @@ step "put desktop/latest/update.json on R2" announce
 
 # Reached only once everything above succeeded (`set -e`), the release tagged and its files on R2:
 #
-# - empties turbo's local cache, which keeps a copy of every `bundle` task's output, the
-#   installers again, a few hundred MB a release;
-# - empties the workspace's target/: the release builds of macOS and Windows (a few GB, Windows's
-#   in target/windows), the release's files gathered in $out, and the debug builds that pile up
-#   between releases (see `[profile.dev]` in the root Cargo.toml);
+# - removes the release's files gathered in $out (a few hundred MB), which are on R2 now;
 # - forgets the release's record: it is out, nothing is left to resume.
 #
-# It keeps the Linux build's Docker volume (`xsocial-linux-target`, scripts/linux/build.sh): the
-# next release's Linux build, compiled under emulation, then compiles only what changed. Remove
-# it by hand to reclaim its few GB: `docker volume rm xsocial-linux-target`.
+# It keeps every build cache, so the next release (and `pnpm dev`) compiles only what changed
+# rather than everything again: turbo's local cache (.turbo/cache), the workspace's target/ (the
+# release builds of macOS and Windows, a few GB, Windows's in target/windows) and the Linux
+# build's Docker volume (`xsocial-linux-target`, scripts/linux/build.sh). They grow a few GB
+# between cleanups; to reclaim the room by hand, at the cost of one build from scratch:
 #
-# The next `cargo` or `pnpm dev` builds from scratch, which takes a few minutes, once.
-step "emptied turbo's cache" rm -rf "$root/.turbo/cache"
-step "emptied target/" cargo clean
+#   rm -rf .turbo/cache && cargo clean && docker volume rm xsocial-linux-target
+step "removed the release's files gathered" rm -rf "$out"
 rm -rf "$state"
 rmdir "$root/.releasing" 2> /dev/null || true
 
