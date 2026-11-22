@@ -14,6 +14,7 @@
 #   ./scripts/release.sh --parallel   builds the platforms at once, sharing half the Mac's cores
 #   ./scripts/release.sh --sequential builds them one after another, each with every core (the
 #                                     default)
+#   ./scripts/release.sh --macos      an urgent release for macOS alone (below)
 #
 # `--parallel` or `--sequential` goes with `--resume` or `--fresh`: `--resume --parallel`. Either
 # way, only the builds run at once: what goes over the network (the API's migration and deploy,
@@ -37,6 +38,20 @@
 # file goes out with its own signature. Run from another commit than the one the stopped release
 # started from, it starts over, as resuming would mix two commits' builds. The record goes once
 # the release is out: nothing to resume.
+#
+# `--macos` releases for Macs alone, when a fix cannot wait for the Windows and Linux builds: it
+# builds, gathers and uploads the macOS files only, needs no Docker, NSIS nor cargo-xwin, and
+# still tests and deploys the API and tags the release. What it costs the others:
+#
+# - `latest/Xsocial-setup.exe` and `latest/Xsocial.deb` stay the last full release's.
+# - `latest/update.json`, which every installed app reads, names the Macs alone (its one
+#   `version` is for every platform it names, and the others have no file of it), so until the
+#   next full release a Windows or Linux app's check for updates fails: in its log when it
+#   checks by itself, as a toast when its user asks. Their apps stay on the version they have.
+# - That version is then out for Macs alone: the next full release is a new version.
+#
+# A release started with `--macos` resumes as one, whatever a later run asks: its platforms are
+# in its record.
 #
 # It releases the app's version, the `version` in desktop/package.json, from `main` as pushed:
 # bump the version in a PR, merge it, pull, then run it. A fresh release refuses to start from
@@ -88,24 +103,20 @@ mac="$target/universal-apple-darwin/release/bundle"
 windows="$target/windows/x86_64-pc-windows-msvc/release/bundle/nsis"
 linux="$target/linux/$version"
 
-# The release's files, as gathered into $out and put on R2: the macOS disk
-# image and its update file (the app as a .tar.gz, under the version, as every file of a
-# release is, so versions never overwrite each other once uploaded), the Windows installer,
-# which is its own update file, and the Linux .deb, each update file with its signature.
-files=(
-	"Xsocial_${version}_universal.dmg"
-	"Xsocial_${version}_universal.app.tar.gz"
-	"Xsocial_${version}_universal.app.tar.gz.sig"
-	"Xsocial_${version}_x64-setup.exe"
-	"Xsocial_${version}_x64-setup.exe.sig"
-	"Xsocial_${version}_amd64.deb"
-	"Xsocial_${version}_amd64.deb.sig"
-)
-
 # fail <message>: stops the release with the message.
 fail() {
 	echo "error: $1" >&2
 	exit 1
+}
+
+# Whether a word is among the others: `among macos "${platforms[@]}"`.
+among() {
+	local wanted="$1" word
+	shift
+	for word in "$@"; do
+		[ "$word" = "$wanted" ] && return 0
+	done
+	return 1
 }
 
 # --- The release's record ---------------------------------------------------------------
@@ -115,13 +126,16 @@ asked=""
 # How the platforms build: "sequential", one after another, each with every core; or "parallel",
 # at once, sharing half of them (`build`, below).
 builds=sequential
+# The platforms released: all three, or macOS alone with `--macos`.
+platforms=(macos windows linux)
 for flag in "$@"; do
 	case "$flag" in
 		--fresh) asked=fresh ;;
 		--resume) asked=resume ;;
 		--parallel) builds=parallel ;;
 		--sequential) builds=sequential ;;
-		*) fail "usage: scripts/release.sh [--resume | --fresh] [--parallel | --sequential]" ;;
+		--macos) platforms=(macos) ;;
+		*) fail "usage: scripts/release.sh [--resume | --fresh] [--parallel | --sequential] [--macos]" ;;
 	esac
 done
 
@@ -202,10 +216,17 @@ if [ "$mode" = fresh ]; then
 	rm -rf "$state" "$out"
 	mkdir -p "$state"
 	echo "$head" > "$state/commit"
+	echo "${platforms[*]}" > "$state/platforms"
 	: > "$done_file"
 else
 	echo "==> Resuming the release of $version after $(wc -l < "$done_file" | tr -d ' ') steps"
+	# The platforms it started with, whatever this run asks ("macos", or all three); a record
+	# from before platforms were noted is of all three.
+	if [ -f "$state/platforms" ]; then
+		read -r -a platforms < "$state/platforms"
+	fi
 fi
+echo "==> Releasing $version for ${platforms[*]}"
 
 # --- Checks, before minutes of building ---------------------------------------------------
 
@@ -213,10 +234,17 @@ fi
 # default. The Windows build needs their clang-cl, llvm-rc and lld-link.
 export PATH="$(brew --prefix llvm)/bin:$(brew --prefix lld)/bin:$PATH"
 
-for tool in makensis cargo-xwin clang-cl llvm-rc lld-link gh docker; do
+# The tools of the platforms released: GitHub's for every release, NSIS and the cross-compiling
+# tools for Windows, Docker for Linux.
+tools=(gh)
+if among windows "${platforms[@]}"; then tools+=(makensis cargo-xwin clang-cl llvm-rc lld-link); fi
+if among linux "${platforms[@]}"; then tools+=(docker); fi
+for tool in "${tools[@]}"; do
 	command -v "$tool" > /dev/null || fail "$tool is missing; see the top of scripts/release.sh for what to install"
 done
-docker info > /dev/null 2>&1 || fail "Docker is not running; open Docker Desktop"
+if among linux "${platforms[@]}"; then
+	docker info > /dev/null 2>&1 || fail "Docker is not running; open Docker Desktop"
+fi
 
 # A fresh release starts from main as pushed, of a version not released yet. A resumed one goes
 # on from the commit it started from (HEAD's, checked above), even should main have moved since,
@@ -297,12 +325,25 @@ installers_of() {
 	esac
 }
 
-# The release's files each platform makes, as $out names them: `files_of linux`.
+# The release's files each platform makes, as gathered into $out and put on R2: `files_of linux`.
+# The macOS disk image and its update file (the app as a .tar.gz, under the version, as every
+# file of a release is, so versions never overwrite each other once uploaded), the Windows
+# installer, which is its own update file, and the Linux .deb, each update file with its
+# signature.
 files_of() {
 	case "$1" in
 		macos) echo "Xsocial_${version}_universal.dmg Xsocial_${version}_universal.app.tar.gz Xsocial_${version}_universal.app.tar.gz.sig" ;;
 		windows) echo "Xsocial_${version}_x64-setup.exe Xsocial_${version}_x64-setup.exe.sig" ;;
 		linux) echo "Xsocial_${version}_amd64.deb Xsocial_${version}_amd64.deb.sig" ;;
+	esac
+}
+
+# A platform's installer, as $out names it: `installer_of windows` → Xsocial_2.4.1_x64-setup.exe.
+installer_of() {
+	case "$1" in
+		macos) echo "Xsocial_${version}_universal.dmg" ;;
+		windows) echo "Xsocial_${version}_x64-setup.exe" ;;
+		linux) echo "Xsocial_${version}_amd64.deb" ;;
 	esac
 }
 
@@ -321,16 +362,6 @@ all_there() {
 	for file in "$@"; do
 		[ -f "$file" ] || return 1
 	done
-}
-
-# Whether a word is among the others: `among macos "${restoring[@]}"`.
-among() {
-	local wanted="$1" word
-	shift
-	for word in "$@"; do
-		[ "$word" = "$wanted" ] && return 0
-	done
-	return 1
 }
 
 # Whether all of a platform's files are gathered in $out, or put on R2 under the version.
@@ -373,7 +404,7 @@ remade() {
 # | none of these (a build failed, target/ empty) | built, and uploaded again              |
 restoring=()
 building=()
-for platform in macos windows linux; do
+for platform in "${platforms[@]}"; do
 	# shellcheck disable=SC2046 # the installers' paths hold no spaces
 	if gathered "$platform"; then
 		echo "==> $(titled "$platform")'s files: gathered before"
@@ -546,7 +577,7 @@ sign_deb() {
 # Each platform's missing files: downloaded back from R2, or gathered from its build, the .deb
 # then signed (its signature missing alone: a .deb gathered and signed is never signed twice, nor
 # one downloaded back).
-for platform in macos windows linux; do
+for platform in "${platforms[@]}"; do
 	gathered "$platform" && continue
 	if among "$platform" "${restoring[@]+"${restoring[@]}"}"; then
 		echo "==> Downloading $platform's files back from R2"
@@ -624,48 +655,53 @@ put() {
 		--cache-control "$4"
 }
 
-# A version's files never change; `latest/` changes with every release.
-for file in "${files[@]}"; do
-	step "put desktop/$version/$file on R2" \
-		put "$out/$file" "$version/$file" application/octet-stream "public, max-age=31536000, immutable"
+# A version's files never change; `latest/` changes with every release, each platform released
+# putting its installer there (the others' stay the last release's, with `--macos`).
+for platform in "${platforms[@]}"; do
+	for file in $(files_of "$platform"); do
+		step "put desktop/$version/$file on R2" \
+			put "$out/$file" "$version/$file" application/octet-stream "public, max-age=31536000, immutable"
+	done
 done
-step "put desktop/latest/Xsocial.dmg on R2" \
-	put "$out/Xsocial_${version}_universal.dmg" latest/Xsocial.dmg application/octet-stream no-cache
-step "put desktop/latest/Xsocial-setup.exe on R2" \
-	put "$out/Xsocial_${version}_x64-setup.exe" latest/Xsocial-setup.exe application/octet-stream no-cache
-step "put desktop/latest/Xsocial.deb on R2" \
-	put "$out/Xsocial_${version}_amd64.deb" latest/Xsocial.deb application/octet-stream no-cache
+for platform in "${platforms[@]}"; do
+	step "put desktop/latest/$(latest_of "$platform") on R2" \
+		put "$out/$(installer_of "$platform")" "latest/$(latest_of "$platform")" \
+		application/octet-stream no-cache
+done
 
 # The manifest the installed apps read (Tauri's updater format): the version, the release's
-# notes, and per platform the update file's address and signature. The universal macOS file
-# serves both kinds of Mac. Put last, once every file it points to is up, so no app reads of an
-# update it cannot download yet.
+# notes, and per platform released the update file's address and signature (the Macs alone with
+# `--macos`). The universal macOS file serves both kinds of Mac. Put last, once every file it
+# points to is up, so no app reads of an update it cannot download yet.
 announce() {
 	local manifest
 	manifest="$(mktemp -d)/update.json"
-	VERSION="$version" OUT="$out" NOTES="$(gh release view "$tag" --json body --jq .body)" \
+	VERSION="$version" OUT="$out" PLATFORMS="${platforms[*]}" \
+		NOTES="$(gh release view "$tag" --json body --jq .body)" \
 		node --input-type=module > "$manifest" << 'SCRIPT'
 import { readFileSync } from "node:fs";
-const { VERSION: version, OUT: out, NOTES: notes } = process.env;
+const { VERSION: version, OUT: out, NOTES: notes, PLATFORMS: released } = process.env;
 const update = (file) => ({
   signature: readFileSync(`${out}/${file}.sig`, "utf8").trim(),
   url: `https://xsocial.ahmedghait.com/desktop/${version}/${file}`,
 });
-const mac = update(`Xsocial_${version}_universal.app.tar.gz`);
-const manifest = {
-  version,
-  notes,
-  pub_date: new Date().toISOString(),
-  platforms: {
-    "darwin-aarch64": mac,
-    "darwin-x86_64": mac,
-    "windows-x86_64": update(`Xsocial_${version}_x64-setup.exe`),
-    // Under its bundle's key, which the updater looks up first: an installed .deb asks for
-    // `linux-x86_64-deb`. Not plain `linux-x86_64`, which an AppImage of 2.0.0 falls back to,
-    // and would then install a .deb as itself.
-    "linux-x86_64-deb": update(`Xsocial_${version}_amd64.deb`),
+// Each platform's entries, by the updater's keys, read only for the platforms released.
+const entriesOf = {
+  macos: () => {
+    const mac = update(`Xsocial_${version}_universal.app.tar.gz`);
+    return { "darwin-aarch64": mac, "darwin-x86_64": mac };
   },
+  windows: () => ({ "windows-x86_64": update(`Xsocial_${version}_x64-setup.exe`) }),
+  // Under its bundle's key, which the updater looks up first: an installed .deb asks for
+  // `linux-x86_64-deb`. Not plain `linux-x86_64`, which an AppImage of 2.0.0 falls back to,
+  // and would then install a .deb as itself.
+  linux: () => ({ "linux-x86_64-deb": update(`Xsocial_${version}_amd64.deb`) }),
 };
+const platforms = Object.assign(
+  {},
+  ...released.split(" ").map((platform) => entriesOf[platform]()),
+);
+const manifest = { version, notes, pub_date: new Date().toISOString(), platforms };
 console.log(JSON.stringify(manifest, null, 2));
 SCRIPT
 	cat "$manifest"
