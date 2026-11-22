@@ -1,13 +1,15 @@
-//! What changed in an org, named, so a desktop reloads only what shows it: the API tells the
-//! org's desktops after each write which topic it wrote (api/src/object.rs, over their
-//! WebSocket), the desktop tells its window the same after its own actions (desktop's state.rs),
-//! and each screen of the window reloads for its own topics alone. A message recorded in a chat
-//! reloads that chat, not the ideas, the tags and the settings.
+//! Names what changed in an org, so each desktop reloads only the screens that show it.
+//!
+//! After each write, the API tells the org's desktops which topic it wrote, over their
+//! WebSocket (api/src/object.rs). After its own actions, the desktop tells its window the same
+//! (the desktop's state.rs). Each screen of the window then reloads for its own topics alone: a
+//! message recorded in a chat reloads that chat, not the ideas, the tags and the settings.
 //!
 //! ```text
-//!   POST /v1/orgs/acme/leads            → "changed:leads"          → Leads, the sidebar's count
-//!   PUT  /v1/orgs/acme/strategy/draft   → "changed:strategy"       → the Strategy page
-//!   POST /v1/orgs/acme/chats/c1/messages → "changed:chats"         → the chat
+//!   POST /v1/orgs/acme/leads             → "changed:leads"     → Leads, the sidebar's count
+//!   PUT  /v1/orgs/acme/strategy/draft    → "changed:strategy"  → the Strategy page
+//!   POST /v1/orgs/acme/chats/c1/messages → "changed:chats"     → the chat
+//!   POST /v1/orgs/acme/visits            → "changed:visits"    → the panel's strip, the meter
 //! ```
 
 use crate::text_enum;
@@ -19,7 +21,7 @@ pub enum Topic {
     Leads,
     /// The companies followed, who is assigned each, and the leads who work at each.
     Companies,
-    /// The tags of activities, and how they rank; and those of leads and of companies.
+    /// The tags of activities and how they rank, and the tags of leads and of companies.
     Tags,
     /// The leads' activity: the feed, the review, what was engaged with, who viewed a profile.
     Activities,
@@ -65,10 +67,13 @@ pub enum Topic {
     Diffs,
     /// The highlights and comments on a pull request's lines, and their replies.
     Annotations,
-    /// The desktop app's own update, downloading or ready to install: told by the desktop to its
-    /// window alone, never by the API.
+    /// The LinkedIn pages members' accounts viewed, and the limits they are weighed against
+    /// (docs/visits.md).
+    Visits,
+    /// The desktop app's own update, downloading or ready to install. Only the desktop tells
+    /// its window this one, never the API.
     Update,
-    /// Anything else (the move of a device's data to the cloud): every screen reloads.
+    /// Anything else, such as moving a device's data to the cloud: every screen reloads.
     Everything,
 }
 
@@ -98,12 +103,13 @@ text_enum!(Topic {
     Projects => "projects",
     Diffs => "diffs",
     Annotations => "annotations",
+    Visits => "visits",
     Update => "update",
     Everything => "everything",
 });
 
-/// Every topic, to read one back from its text.
-pub const TOPICS: [Topic; 27] = [
+/// Every topic, so one can be read back from its text.
+pub const TOPICS: [Topic; 28] = [
     Topic::Leads,
     Topic::Companies,
     Topic::Tags,
@@ -129,26 +135,34 @@ pub const TOPICS: [Topic; 27] = [
     Topic::Projects,
     Topic::Diffs,
     Topic::Annotations,
+    Topic::Visits,
     Topic::Update,
     Topic::Everything,
 ];
 
 impl Topic {
-    /// The topic of `text`; none for a text no topic has.
-    ///
-    ///   "content-tags" → ContentTags; "Leads" → none
+    /// Returns the topic whose text is `text`, or `None` when no topic has it. The text must
+    /// match exactly: "content-tags" is `ContentTags`, and "Leads" is none.
     pub fn of(text: &str) -> Option<Topic> {
         TOPICS.into_iter().find(|topic| topic.as_str() == text)
     }
 }
 
-/// What a write to an org's path changed, by the path's segments after `/v1/orgs/<org>/`: its
-/// first segment's topic, a member's own under `me/` by the second's. A path no screen shows
-/// apart (the import of a device's data) changes everything. Taking leads off the list, or
-/// putting them back, changes the review of their activities and their companies' leads too;
-/// linking leads to a company changes both the company and the leads.
+/// Works out what a write changed, from its path's parts after `/v1/orgs/<org>/`.
 ///
-/// | segments                        | topics                       |
+/// Usually it is the topic of the path's first part, or for a member's own data under `me/`,
+/// the topic of the second. A few writes change more than one screen:
+///
+/// - Taking leads off the list, or putting them back, also changes the review of their
+///   activities, and their companies' leads.
+/// - Giving leads to another member also moves their review, their proposals and their
+///   schedules.
+/// - Linking leads to a company changes both the company and the leads.
+/// - A member's settings also change their visits' screens: their LinkedIn plan sets their
+///   limits, and whether their own browsing is counted sets what is counted.
+/// - A path no screen shows on its own, such as importing a device's data, changes everything.
+///
+/// | path parts                      | topics                       |
 /// | ------------------------------- | ---------------------------- |
 /// | `leads`, `notes/n1`             | leads                        |
 /// | `leads/archive`, `leads/remove` | leads, activities, companies |
@@ -158,7 +172,8 @@ impl Topic {
 /// | `lead-tags/t1`, `company-tags`  | tags, and leads or companies |
 /// | `leads/l1/tags`, `companies/c1/tags` | leads, companies     |
 /// | `review/a1/settle`              | activities                |
-/// | `me/settings`, `secrets/apify`  | settings                  |
+/// | `me/settings`                   | settings, visits          |
+/// | `secrets/apify`                 | settings                  |
 /// | `publora/keys/k1`               | settings                  |
 /// | `publora/accounts/a1/owner`     | settings, channels        |
 /// | `publications/p1/schedule`      | publications              |
@@ -171,15 +186,16 @@ impl Topic {
 /// | `projects/p1`                   | projects                  |
 /// | `repositories/r1/pulls/118/diffs`, `diffs/d1/lease` | diffs |
 /// | `repositories/r1/pulls/118/annotations`, `annotations/a1`, `annotation-replies/p1` | annotations |
+/// | `visits`, `visit-limits/premium` | visits                   |
 /// | `imports/i1/rows`               | everything                |
 pub fn topics_of(segments: &[&str]) -> Vec<Topic> {
-    // A lead off the list (or back on it) takes its activities out of the review (or back),
-    // and off its companies' leads (or back).
+    // A lead taken off the list (or put back) takes its activities out of the review (or back
+    // in), and off its companies' leads (or back on).
     if let ["leads", "archive" | "unarchive" | "remove"] = segments {
         return vec![Topic::Leads, Topic::Activities, Topic::Companies];
     }
-    // A lead given to another member takes its review to them, its unsettled proposals back to
-    // be written, and the previous owner's waiting schedules off their queue.
+    // A lead given to another member takes its review to them, sends its unsettled proposals
+    // back to be written, and takes the previous owner's waiting schedules off their queue.
     if let ["leads", "owner"] = segments {
         return vec![
             Topic::Leads,
@@ -188,28 +204,33 @@ pub fn topics_of(segments: &[&str]) -> Vec<Topic> {
             Topic::Schedules,
         ];
     }
-    // A lead linked to a company (or unlinked) shows on both: the company's leads, the lead's
-    // companies.
+    // A lead linked to a company (or unlinked) shows on both: the company's leads, and the
+    // lead's companies.
     if let ["companies", _, "leads", ..] = segments {
         return vec![Topic::Companies, Topic::Leads];
     }
-    // A lead's or company's tag renamed (or removed) shows on each it is on.
+    // A lead's or a company's tag, renamed or removed, shows on everything it is on.
     match segments {
         ["lead-tags", ..] => return vec![Topic::Tags, Topic::Leads],
         ["company-tags", ..] => return vec![Topic::Tags, Topic::Companies],
         _ => {}
     }
-    // A diff started on a repository's pull request is the diffs', not the settings'; an
-    // annotation made on one, the annotations'.
+    // A diff started on a repository's pull request belongs to the diffs, not the settings; an
+    // annotation made on one, to the annotations.
     if let ["repositories", _, "pulls", _, "diffs", ..] = segments {
         return vec![Topic::Diffs];
     }
     if let ["repositories", _, "pulls", _, "annotations", ..] = segments {
         return vec![Topic::Annotations];
     }
-    // An account's owner is the composer's channel's too: both lists show it.
+    // An account's owner is also the owner of the composer's channel: both lists show it.
     if let ["publora", "accounts", _, "owner"] = segments {
         return vec![Topic::Settings, Topic::Channels];
+    }
+    // A member's settings hold their LinkedIn plan and whether their browsing is counted, which
+    // their visits' counts and levels depend on.
+    if let ["me", "settings"] = segments {
+        return vec![Topic::Settings, Topic::Visits];
     }
     let (first, second) = match segments {
         ["me", second, ..] => ("me", *second),
@@ -248,16 +269,18 @@ pub fn topics_of(segments: &[&str]) -> Vec<Topic> {
         ("projects", _) => Topic::Projects,
         ("diffs", _) => Topic::Diffs,
         ("annotations" | "annotation-replies", _) => Topic::Annotations,
+        ("visits" | "visit-limits", _) => Topic::Visits,
         _ => Topic::Everything,
     };
-    with_shown(topic)
+    add_shown_topics(topic)
 }
 
-/// `topic`, and the one that shows it too: an idea's card shows its issues' status and who has
-/// them, and an issue names its ideas, so a write to either changes both.
+/// Adds to `topic` the topic of the screen that also shows it. An idea's card shows its
+/// issues' status and who has them, and an issue names its ideas, so a write to either changes
+/// both.
 ///
-///   Issues → [Issues, Ideas]; Ideas → [Ideas, Issues]; Leads → [Leads]
-fn with_shown(topic: Topic) -> Vec<Topic> {
+/// `Issues` → `[Issues, Ideas]`; `Ideas` → `[Ideas, Issues]`; `Leads` → `[Leads]`.
+fn add_shown_topics(topic: Topic) -> Vec<Topic> {
     match topic {
         Topic::Issues => vec![Topic::Issues, Topic::Ideas],
         Topic::Ideas => vec![Topic::Ideas, Topic::Issues],
@@ -265,20 +288,27 @@ fn with_shown(topic: Topic) -> Vec<Topic> {
     }
 }
 
-/// The message telling a desktop what changed: "changed:" and the topics, comma-separated.
+/// Writes the message that tells a desktop what changed: "changed:" and the topics, separated
+/// by commas.
 ///
-///   [Leads] → "changed:leads"; [Schedules, Publications] → "changed:schedules,publications"
+/// `[Leads]` → "changed:leads"; `[Schedules, Publications]` → "changed:schedules,publications".
 pub fn message_of(topics: &[Topic]) -> String {
     let topic_names: Vec<&str> = topics.iter().map(|topic| topic.as_str()).collect();
     format!("changed:{}", topic_names.join(","))
 }
 
-/// The topics a message names; none for a message that is no change ("pong"). A topic this
-/// build doesn't know (a newer API's) reads as everything, so nothing is missed; so does a bare
-/// "changed", an older API's, which named none.
+/// Reads the topics a message names. Returns `None` for a message that isn't a change, such as
+/// "pong".
 ///
-///   "changed:leads" → [Leads]; "changed:leads,zebras" → [Leads, Everything];
-///   "changed" → [Everything]; "pong" → none
+/// A topic this build doesn't know (a newer API's) reads as `Everything`, so nothing is missed.
+/// So does a bare "changed", which an older API sent without naming any topic.
+///
+/// | message                | topics               |
+/// | ---------------------- | -------------------- |
+/// | "changed:leads"        | `[Leads]`            |
+/// | "changed:leads,zebras" | `[Leads, Everything]`|
+/// | "changed"              | `[Everything]`       |
+/// | "pong"                 | `None`               |
 pub fn read_message(message: &str) -> Option<Vec<Topic>> {
     if message == "changed" {
         return Some(vec![Topic::Everything]);
@@ -334,7 +364,10 @@ mod tests {
         assert_eq!(topics_of(&["companies", "c1", "tags"]), [Topic::Companies]);
         assert_eq!(topics_of(&["notes", "n1"]), [Topic::Leads]);
         assert_eq!(topics_of(&["review", "a1", "settle"]), [Topic::Activities]);
-        assert_eq!(topics_of(&["me", "settings"]), [Topic::Settings]);
+        assert_eq!(
+            topics_of(&["me", "settings"]),
+            [Topic::Settings, Topic::Visits]
+        );
         assert_eq!(topics_of(&["repositories", "r1"]), [Topic::Settings]);
         assert_eq!(topics_of(&["publora", "keys", "k1"]), [Topic::Settings]);
         assert_eq!(
@@ -374,6 +407,8 @@ mod tests {
             topics_of(&["annotation-replies", "p1"]),
             [Topic::Annotations]
         );
+        assert_eq!(topics_of(&["visits"]), [Topic::Visits]);
+        assert_eq!(topics_of(&["visit-limits", "premium"]), [Topic::Visits]);
         assert_eq!(topics_of(&["imports", "i1", "rows"]), [Topic::Everything]);
         assert_eq!(topics_of(&[]), [Topic::Everything]);
     }
