@@ -17,6 +17,7 @@ mod fields;
 mod fit;
 mod github;
 mod issues;
+mod opens;
 mod projects;
 mod publications;
 mod publora;
@@ -209,6 +210,7 @@ const BACK_UP_FIRST: &str = "Xsocial is moving this computer's data to the cloud
 /// | `tagging_router()` | the lead tags and company tags, and tagging (mcp/tagging.rs) |
 /// | `publora_router()` | the org's Publora keys and the accounts they reach (mcp/publora.rs) |
 /// | `visits_router()`  | the LinkedIn pages the user's account viewed, and the limits (mcp/visits.rs) |
+/// | `opens_router()`   | the pages the app hands the extension to open; the extension's alone (mcp/opens.rs) |
 /// | `page_router()`   | reading the page the user shared from Chrome (src/page.rs)  |
 /// | `chat_router()`    | chatting with the Xsocial agent (src/assistant.rs)          |
 ///
@@ -1195,7 +1197,8 @@ impl Server {
                 + Self::publora_router()
                 + Self::visits_router()
                 + Self::page_router()
-                + Self::chat_router(),
+                + Self::chat_router()
+                + Self::opens_router(),
         }
     }
 
@@ -3691,7 +3694,8 @@ mod tests {
             + Server::publora_router()
             + Server::visits_router()
             + Server::page_router()
-            + Server::chat_router();
+            + Server::chat_router()
+            + Server::opens_router();
 
         // The tools with no label, which the chat would show by their bare name (`add_issue`
         // rather than "Added an issue"): none.

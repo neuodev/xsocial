@@ -36,6 +36,7 @@ use tauri::{AppHandle, State};
 use tauri_plugin_autostart::ManagerExt;
 use tauri_plugin_dialog::DialogExt;
 use tauri_plugin_opener::OpenerExt;
+use xsocial_core::visits::{VisitOrigin, classify_page};
 
 use crate::account::{Signed, Standing};
 // A member's role in an org, renamed apart from a chat message's.
@@ -63,6 +64,7 @@ use crate::images::Sent;
 use crate::models::schedules::Status as ScheduleStatus;
 use crate::models::settings::{Effort, ImportanceLevels, Model};
 use crate::models::tags::Tag;
+use crate::opens::PageToOpen;
 use crate::profile::Profile;
 use crate::remote::chats::ChatSince;
 use crate::state::bulk::{Many, Proposals};
@@ -1095,13 +1097,34 @@ pub async fn export_logs(
     }))
 }
 
-/// Opens a LinkedIn page in the default browser. Only LinkedIn links: the window has no reason
-/// to open anything else, so nothing else gets through even if it asked.
+/// Opens a LinkedIn page: a lead, a profile, an activity, a company or a ref.
+///
+/// It is handed to the Chrome extension, which opens it beside the panel and counts it as
+/// Xsocial's visit (docs/visits.md, §2). When no extension takes it (Chrome is closed, or the
+/// extension isn't installed), it opens in the default browser, uncounted. Only LinkedIn links:
+/// the window has no reason to open anything else, so nothing else gets through even if it
+/// asked.
 #[tauri::command]
-pub async fn open_linkedin(app: AppHandle, url: String) -> Result<()> {
+pub async fn open_linkedin(
+    app: AppHandle,
+    state: State<'_, Arc<AppState>>,
+    url: String,
+) -> Result<()> {
     if !is_linkedin_link(&url) {
         return Err(Error(format!("not a LinkedIn link: {url}")));
     }
+    let page = PageToOpen {
+        url: url.clone(),
+        origin: VisitOrigin::Window,
+    };
+    if state.hand_page_to_extension(page).await {
+        return Ok(());
+    }
+    open_in_default_browser(&app, url)
+}
+
+/// Opens `url` in the default browser.
+fn open_in_default_browser(app: &AppHandle, url: String) -> Result<()> {
     app.opener()
         .open_url(url, None::<&str>)
         .map_err(|error| Error(format!("could not open the browser: {error}")))
@@ -1113,16 +1136,27 @@ fn is_linkedin_link(url: &str) -> bool {
     url.starts_with("https://www.linkedin.com/")
 }
 
-/// Opens a web page in the default browser: a link in one of the agent's answers. Web links
-/// only, so a link can never open a local file or run a script.
+/// Opens a web page: a link in one of the agent's answers. Web links only, so a link can never
+/// open a local file or run a script.
+///
+/// A LinkedIn page is handed to the Chrome extension, as `open_linkedin` does, so it counts as
+/// Xsocial's visit, opened by the agent; any other page, or a LinkedIn page no extension takes,
+/// opens in the default browser.
 #[tauri::command]
-pub async fn open_link(app: AppHandle, url: String) -> Result<()> {
+pub async fn open_link(app: AppHandle, state: State<'_, Arc<AppState>>, url: String) -> Result<()> {
     if !is_web_link(&url) {
         return Err(Error(format!("not a web link: {url}")));
     }
-    app.opener()
-        .open_url(url, None::<&str>)
-        .map_err(|error| Error(format!("could not open the browser: {error}")))
+    if classify_page(&url).is_some() {
+        let page = PageToOpen {
+            url: url.clone(),
+            origin: VisitOrigin::Agent,
+        };
+        if state.hand_page_to_extension(page).await {
+            return Ok(());
+        }
+    }
+    open_in_default_browser(&app, url)
 }
 
 /// Whether a link is a web page's: http or https, with a host.
