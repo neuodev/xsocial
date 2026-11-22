@@ -124,6 +124,11 @@ pub struct Lead {
     /// The org's lead tags it has (models/tagging), in no order.
     #[serde(default, deserialize_with = "super::text_list")]
     pub tag_ids: Vec<String>,
+    /// The org's company tags on the companies it works at (models/employees.rs), each once, in
+    /// no order: what the desktop's Leads screen filters by company tag. A lead at Neuodev
+    /// (Hiring, Customer) and Acme (Hiring) has Hiring and Customer.
+    #[serde(default, deserialize_with = "super::text_list")]
+    pub company_tag_ids: Vec<String>,
 }
 
 /// What the page a lead was added from shows of them: its canonical profile, and the rest each
@@ -146,13 +151,17 @@ pub struct Page {
     pub next: Option<String>,
 }
 
-/// The columns of a [`Lead`], as its fields are named; its tags as a JSON list,
-/// `'["t1","t2"]'`, `'[]'` for none.
+/// The columns of a [`Lead`], as its fields are named; its own tags and its companies' tags each
+/// as a JSON list, `'["t1","t2"]'`, `'[]'` for none, a company tag listed once however many of
+/// its companies have it.
 const LEAD: &str = "id, owner_id AS ownerId, linkedin_url AS linkedinUrl, name,
                     picture_url AS pictureUrl, headline, location, created_at AS createdAt,
                     removed_at AS removedAt, archived_at AS archivedAt,
                     (SELECT json_group_array(tag_id) FROM lead_tag_links
-                     WHERE lead_tag_links.lead_id = leads.id) AS tagIds";
+                     WHERE lead_tag_links.lead_id = leads.id) AS tagIds,
+                    (SELECT json_group_array(DISTINCT company_tag_links.tag_id) FROM employees
+                     JOIN company_tag_links ON company_tag_links.company_id = employees.company_id
+                     WHERE employees.lead_id = leads.id) AS companyTagIds";
 
 /// The most words a search matches on, so its statement stays within D1's 100 bound values.
 pub const MAX_WORDS: usize = 20;

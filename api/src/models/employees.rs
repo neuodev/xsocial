@@ -33,13 +33,18 @@ struct Count {
 }
 
 /// The columns of a [`Lead`], as its fields are named, from `leads` (as models/leads.rs reads
-/// them, each named with its table, as these reads join `employees`), its tags as a JSON list.
+/// them, each named with its table, as these reads join `employees`), its own tags and its
+/// companies' tags each as a JSON list. The companies' are read through `links`, another name for
+/// `employees`, so they never mix with the one link these reads join.
 const LEAD: &str = "leads.id, leads.owner_id AS ownerId, leads.linkedin_url AS linkedinUrl,
                     leads.name, leads.picture_url AS pictureUrl, leads.headline, leads.location,
                     leads.created_at AS createdAt, leads.removed_at AS removedAt,
                     leads.archived_at AS archivedAt,
                     (SELECT json_group_array(tag_id) FROM lead_tag_links
-                     WHERE lead_tag_links.lead_id = leads.id) AS tagIds";
+                     WHERE lead_tag_links.lead_id = leads.id) AS tagIds,
+                    (SELECT json_group_array(DISTINCT company_tag_links.tag_id) FROM employees links
+                     JOIN company_tag_links ON company_tag_links.company_id = links.company_id
+                     WHERE links.lead_id = leads.id) AS companyTagIds";
 
 impl Employees<'_> {
     /// Links `org`'s leads `named`, on the list or archived, to its company `company`, as `user`
