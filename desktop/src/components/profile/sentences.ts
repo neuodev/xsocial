@@ -1,5 +1,5 @@
 import type { ProfileSummary, Standing } from "@/api";
-import { tabDetail } from "@/components/leads/tabs";
+import { standingText } from "@/components/leads/criteria";
 import { TIER_LABELS } from "@/components/runs/tiers";
 import { count, date, dollars } from "@/format";
 
@@ -23,7 +23,7 @@ export function ordinal(place: number): string {
 	return `${count(place)}${SUFFIXES[ordinals.select(place)]}`;
 }
 
-// The tiers whose leads are split by the importance of their posts (leads/tabs.ts).
+// The tiers whose leads are split by the importance of their posts (leads/criteria.ts).
 const BANDED: readonly Standing["tier"][] = ["active", "quiet"];
 
 // Where the lead stands, named: its tier and, for an active or quiet lead, its importance.
@@ -39,11 +39,17 @@ export function standingName(standing: Standing): string {
 	return `${tier} · ${standing.band} importance`;
 }
 
-// What its tier and band mean, as the Leads screen's tab says it: "Posted in the last 14 days,
-// with a post of high importance in the last 60 days."
+// What its tier and band mean, as the Leads screen's header says them: "Posted in the last 14
+// days, with a post of high importance in the last 60 days."; its band left out for a fresh or
+// dormant lead, whose posts are not judged.
 export function standingDetail(standing: Standing): string {
-	const importance = BANDED.includes(standing.tier) ? standing.band : null;
-	return tabDetail({ tier: standing.tier, importance });
+	return `${standingText(standing.tier, judgedBand(standing))}.`;
+}
+
+// Its band, for an active or quiet lead; null for a fresh or dormant one.
+function judgedBand(standing: Standing): Standing["band"] | null {
+	if (!BANDED.includes(standing.tier)) return null;
+	return standing.band;
 }
 
 // Its place in the next run: "2nd of 1,332 leads in the next run".

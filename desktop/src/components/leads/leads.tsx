@@ -1,5 +1,14 @@
-import { type LeadId, LeadIdSchema, type UserId } from "@xsocial/common";
 import {
+	type LeadId,
+	LeadIdSchema,
+	type SubjectTag,
+	type SubjectTagId,
+	SubjectTagIdSchema,
+	type UserId,
+	UserIdSchema,
+} from "@xsocial/common";
+import {
+	type AnyOf,
 	Avatar,
 	Button,
 	FilterBar,
@@ -9,21 +18,22 @@ import {
 	HiddenByFilters,
 	IconButton,
 	More,
-	type OneOf,
 	Skeleton,
 } from "@xsocial/ui";
 import {
 	Archive,
 	ArchiveRestore,
+	Building2,
 	ChartNoAxesColumnIncreasing,
 	CircleUserRound,
 	ExternalLink,
 	Gauge,
 	NotebookPen,
 	Plus,
+	Tag,
 	Trash2,
 } from "lucide-react";
-import { startTransition, useEffect, useOptimistic, useRef, useState } from "react";
+import { type ReactNode, startTransition, useEffect, useOptimistic, useRef, useState } from "react";
 import { z } from "zod";
 
 import {
@@ -35,14 +45,23 @@ import {
 	type LeadsQuery,
 	type Member,
 	type Org,
-	TIERS,
-	type Tier,
 	toastFailure,
 } from "@/api";
 import type { Topic } from "@/changes";
 import { Unavailable } from "@/components/common/unavailable";
 import { BarActions } from "@/components/frame";
 import { AddLeads } from "@/components/leads/add";
+import {
+	ARCHIVED,
+	bandChoices,
+	filtersDetail,
+	type LeadFilters,
+	LeadFiltersSchema,
+	NO_FILTERS,
+	noneText,
+	statusOf,
+	tierChoices,
+} from "@/components/leads/criteria";
 import {
 	allToggled,
 	applied,
@@ -55,16 +74,6 @@ import {
 } from "@/components/leads/filter";
 import { LeadNotes } from "@/components/leads/notes";
 import { AssignTo, Owner } from "@/components/leads/owner";
-import {
-	ALL,
-	bandTabs,
-	noneText,
-	type Tab,
-	type TabData,
-	TabSchema,
-	tabDetail,
-	tierTabs,
-} from "@/components/leads/tabs";
 import { LeadProfile } from "@/components/profile/profile";
 import { bareUrl, count, date, leadLabel, shortDate } from "@/format";
 import { type Loaded, useCommand } from "@/hooks/command";
@@ -82,38 +91,44 @@ const SETTLE_MS = 300;
 
 /**
  * What the leads listed and counted by tier and band hold, as topics: the leads themselves, their
- * owners and tags ("leads"); and the order a run checks them in, which their tiers and bands
- * follow: the tags' ranks ("tags"), when each was last checked and what it posted ("runs"), and
- * how important its posts were judged, as their proposals were written or by hand ("proposals",
- * "activities"). Their companies, and what is scheduled or done on their posts, show nowhere on
- * the list.
+ * owners and tags ("leads"); their companies, whose tags the company tag filter keeps them by
+ * ("companies"); and the order a run checks them in, which their tiers and bands follow: the
+ * tags' ranks ("tags"), when each was last checked and what it posted ("runs"), and how
+ * important its posts were judged, as their proposals were written or by hand ("proposals",
+ * "activities"). What is scheduled or done on their posts shows nowhere on the list.
  */
-const LEAD_LIST_TOPICS: readonly Topic[] = ["leads", "tags", "runs", "proposals", "activities"];
+const LEAD_LIST_TOPICS: readonly Topic[] = [
+	"leads",
+	"companies",
+	"tags",
+	"runs",
+	"proposals",
+	"activities",
+];
 
 // Leads, the module's own page, as a Linear list view: in the bar, the find (on ⌘F), the filter
-// button (F), holding the status (a tier, or Archived), the band of importance within Active
-// and Quiet and the assignee (`leadFilters`), and Add leads; under it, while any filter is
-// applied, Linear's filter bar (@xsocial/ui's `FilterBar`); then one dense row per lead under a
-// group header saying how many the tab holds and what it is, which picks them all, and under
-// them how many the filters hide (`hiddenOf`). The list shows the leads in the order a run
-// checks them, a page at a time as it scrolls, paged by cursor (hooks/pages.ts), and loaded
-// again, with the filters' counts, whenever the app says something changed. Add leads opens a
-// dialog to paste LinkedIn profiles into (add.tsx).
+// button (F), holding the status (tiers, or Archived), the bands of importance, the assignees,
+// the lead tags and the company tags, several of each ticked at once (`leadFilters`), and Add
+// leads; under it, while any filter is applied, Linear's filter bar (@xsocial/ui's `FilterBar`);
+// then one dense row per lead under a group header saying how many the filters keep and what
+// they are, which picks them all, and under them how many the filters hide (`hiddenOf`). The
+// list shows the leads in the order a run checks them, a page at a time as it scrolls, paged by
+// cursor (hooks/pages.ts), and loaded again, with the filters' counts, whenever the app says
+// something changed. Add leads opens a dialog to paste LinkedIn profiles into (add.tsx).
 //
 //   Leads                             ╭ 🔍 Find in view… ╮ (≡) (+ Add leads)   ← the find on ⌘F
 //   ──────────────────────────────────────────────────────────────────────────────────────
-//   ╭ [◔ Status │ is │ Active │ ✕] +                                            Clear ╮
-//   ╭ ☐  167 leads   Posted in the last 14 days. In the order a run checks them.       ╮
+//   ╭ [◔ Status │ is any of │ Active, Quiet │ ✕] [# Lead tag │ is │ Champion │ ✕] +  Clear ╮
+//   ╭ ☐  12 leads   Matching the filters. In the order a run checks them.              ╮
 //      (AS) Ahmed Salah   Senior Technical Recruiter · Giza                  (M)   Oct 11
-//                     1,165 leads hidden by filters   Clear Filters ✕
-//      (KD) karim-dimitry  linkedin.com/in/karim-dimitry                     (M)   Oct 11
+//                     1,320 leads hidden by filters   Clear Filters ✕
 //
 // A row opens the lead's profile (profile/profile.tsx) in the screen's place; its box, shown on
 // hover or once any is picked, picks it, to remove several at once, or for an admin to give to a
 // member. The list stays mounted beneath a profile, only hidden, so Back finds it as it was
-// left: the same search, tab, pages loaded and selection, scrolled back to where it was. The tab
-// is remembered, so the app reopens on it (hooks/remembered.ts); a profile is not: Leads, from the
-// sidebar or as the app reopens, always opens on the list.
+// left: the same search, filters, pages loaded and selection, scrolled back to where it was. The
+// filters but Archived are remembered, so the app reopens on them (hooks/remembered.ts); a
+// profile is not: Leads, from the sidebar or as the app reopens, always opens on the list.
 //
 // `org` is null while the server is out of reach and the org unknown: no owners show then.
 export function Leads({ org }: { org: Org | null }) {
@@ -122,18 +137,16 @@ export function Leads({ org }: { org: Org | null }) {
 	});
 	const team: Team = { org, members };
 	const [text, setText] = useState("");
-	const [tab, setTab] = useRemembered("leads", TabSchema, ALL);
-	// The member whose leads alone are listed, by their user id; every member's when null.
-	const [owner, setOwner] = useRemembered("leads-owner", z.string().nullable(), null);
-	// Whether the Archived tab is open, in the tier tabs' place; not remembered, as a profile is
-	// not: Leads always reopens on the list.
+	const [filters, setFilters] = useRemembered("lead-filters", LeadFiltersSchema, NO_FILTERS);
+	// Whether Archived is ticked, listing the archived leads in place of the filters'; not
+	// remembered, as a profile is not: Leads always reopens on the list.
 	const [archived, setArchived] = useState(false);
 	const [opened, setOpened] = useState<LeadId | null>(null);
 	// Whether the dialog adding leads is open, opened by Add leads in the bar (add.tsx).
 	const [adding, setAdding] = useState(false);
 	const returnTo = useRef(0);
 	const search = useSettled(text.trim(), SETTLE_MS);
-	const query: LeadsQuery = { search, ...tab, owner };
+	const query: LeadsQuery = { search, ...filters };
 	const key = JSON.stringify({ ...query, archived });
 	const [leads, more, reload] = usePages(
 		async (cursor) => {
@@ -143,15 +156,21 @@ export function Leads({ org }: { org: Org | null }) {
 		key,
 		{ id: (lead) => lead.id, topics: LEAD_LIST_TOPICS },
 	);
-	const [counts] = useCommand(
-		() => api.countLeads({ search, owner }),
-		JSON.stringify({ search, owner }),
-		{ topics: LEAD_LIST_TOPICS },
-	);
+	// The status and importance counts: under the search and the other filters, their own left
+	// aside (the native side ignores them), so ticking a tier asks for none again.
+	const counted: LeadsQuery = { ...query, tiers: [], importance: [] };
+	const [counts] = useCommand(() => api.countLeads(counted), JSON.stringify(counted), {
+		topics: LEAD_LIST_TOPICS,
+	});
 	const [stored] = useCommand(() => archivedTotal(search), search, { topics: ["leads"] });
 	// The leads matching the search, no filter applied: what the filters hide is counted from it.
-	const [everyone] = useCommand(() => api.countLeads({ search, owner: null }), search, {
+	const [everyone] = useCommand(() => api.countLeads({ search, ...NO_FILTERS }), search, {
 		topics: LEAD_LIST_TOPICS,
+	});
+	// The org's lead tags and company tags, the tag filters' choices.
+	const [leadTags] = useCommand(() => api.subjectTags("lead"), "lead-tags", { topics: ["tags"] });
+	const [companyTags] = useCommand(() => api.subjectTags("company"), "company-tags", {
+		topics: ["tags"],
 	});
 	const { scroller } = useFrame();
 
@@ -170,16 +189,17 @@ export function Leads({ org }: { org: Org | null }) {
 	// id comes on a window event as a plain string, so branded here.
 	useShowing("leads", (id) => open(LeadIdSchema.parse(id)));
 
-	// The list's filters: its status (a tier, or Archived), the band within a tier, and the
-	// assignee.
-	const filters = leadFilters({
+	// The filter menu's groups: the status (tiers, or Archived), the bands, the assignees and the
+	// two sets of tags.
+	const groups = leadFilters({
 		counts: countsOf(counts),
 		stored: storedCount(stored),
-		tab,
+		filters,
 		archived,
-		onTab: setTab,
+		onFilters: setFilters,
 		onArchived: setArchived,
-		assignee: { owner, members, onOwner: setOwner },
+		members,
+		tags: { lead: leadTags, company: companyTags },
 	});
 
 	return (
@@ -189,10 +209,10 @@ export function Leads({ org }: { org: Org | null }) {
 					shown={opened === null}
 					text={text}
 					onText={setText}
-					filters={filters}
+					groups={groups}
 					onAdd={() => setAdding(true)}
 				/>
-				<FilterBar groups={filters} />
+				<FilterBar groups={groups} />
 				<AddLeads open={adding} onClose={() => setAdding(false)} />
 				<LeadList
 					key={key}
@@ -204,7 +224,7 @@ export function Leads({ org }: { org: Org | null }) {
 					onMore={more}
 					reload={reload}
 				/>
-				<HiddenByFilters hidden={hiddenOf({ everyone, leads, archived })} groups={filters} />
+				<HiddenByFilters hidden={hiddenOf({ everyone, leads, archived })} groups={groups} />
 			</div>
 			<Opened leadId={opened} onBack={() => setOpened(null)} />
 		</>
@@ -212,7 +232,7 @@ export function Leads({ org }: { org: Org | null }) {
 }
 
 // A page of the leads the screen lists, from the lead `cursor` on: those on the list matching
-// the search and tab, in the order a run checks them; or, under Archived, the archived ones
+// the search and filters, in the order a run checks them; or, under Archived, the archived ones
 // matching the search, oldest added first.
 function pageOf({
 	query,
@@ -240,172 +260,200 @@ function Opened({ leadId, onBack }: { leadId: LeadId | null; onBack: () => void 
 	return <LeadProfile leadId={leadId} onBack={onBack} />;
 }
 
-// A tier's value in the filter: the tier, or "all".
-//
-//   { tier: "active", … } → "active"; { tier: null, … } → "all"
-function tierValue(tab: Tab): string {
-	if (tab.tier === null) return "all";
-	return tab.tier;
-}
+/** The org's lead tags and company tags, as they load: the tag filters' choices. */
+type TagSets = { lead: Loaded<SubjectTag[]>; company: Loaded<SubjectTag[]> };
 
-// The tier a filter's value names; null for "all".
-function tierOf(value: string): Tier | null {
-	const parsed = z.enum(TIERS).safeParse(value);
-	if (!parsed.success) return null;
-	return parsed.data;
-}
-
-// The assignee filter's state: the member picked (null for every member), the org's members,
-// and what picking one does.
-type Assignee = {
-	owner: string | null;
-	members: Loaded<Member[]>;
-	onOwner: (owner: string | null) => void;
+/** The filters as they stand, and what changing them does. */
+type Filtering = {
+	filters: LeadFilters;
+	onFilters: (filters: LeadFilters) => void;
 };
 
-// The list's filters, Linear's (@xsocial/ui's `FilterMenu`, and its bar `FilterBar`): the
-// status (`statusGroup`); within Active and Quiet, the band of importance (`bandGroup`); and the
-// assignee (`assigneeGroup`). Archived lists every tier's archived leads, of every member, as
-// the API keeps them: no band nor assignee filter shows under it.
-//
-//   Active   → Status, Importance, Assignee
-//   Fresh    → Status, Assignee
-//   Archived → Status
+/**
+ * The list's filters, Linear's (@xsocial/ui's `FilterMenu`, and its bar `FilterBar`), each
+ * ticking several choices, a lead kept when it has any of them: the status (`statusGroup`), the
+ * band of importance (`bandGroup`), the assignee (`assigneeGroup`) and the lead and company tags
+ * (`tagGroup`), these last three once their choices load. Archived lists every archived lead, of
+ * every member, as the API keeps them: no other filter shows under it.
+ *
+ *   on the list → Status, Importance, Assignee, Lead tag, Company tag
+ *   Archived    → Status
+ */
 function leadFilters({
 	counts,
 	stored,
-	tab,
+	filters,
 	archived,
-	onTab,
+	onFilters,
 	onArchived,
-	assignee,
-}: {
+	members,
+	tags,
+}: Filtering & {
 	counts: LeadCounts | null;
 	stored: number | null;
-	tab: Tab;
 	archived: boolean;
-	onTab: (tab: Tab) => void;
 	onArchived: (archived: boolean) => void;
-	assignee: Assignee;
+	members: Loaded<Member[]>;
+	tags: TagSets;
 }): FilterGroup[] {
-	const status = statusGroup({ counts, stored, tab, archived, onTab, onArchived });
+	const status = statusGroup({ counts, stored, filters, archived, onFilters, onArchived });
 	if (archived) return [status];
-	const band = bandGroup(counts, tab, onTab);
-	const owner = assigneeGroup(assignee);
-	return [status, band, owner].filter((group) => group !== null);
+	// The filters with one of them changed, the others as they stand.
+	const setFilter = (changed: Partial<LeadFilters>) => onFilters({ ...filters, ...changed });
+	return [
+		status,
+		bandGroup({ counts, filters, onFilters }),
+		assigneeGroup({
+			owners: filters.owners,
+			members,
+			onOwners: (owners) => setFilter({ owners }),
+		}),
+		tagGroup({
+			label: "Lead tag",
+			icon: <Tag />,
+			tags: tags.lead,
+			ticked: filters.leadTags,
+			onTick: (leadTags) => setFilter({ leadTags }),
+		}),
+		tagGroup({
+			label: "Company tag",
+			icon: <Building2 />,
+			tags: tags.company,
+			ticked: filters.companyTags,
+			onTick: (companyTags) => setFilter({ companyTags }),
+		}),
+	].filter((group) => group !== null);
 }
 
-// The status filter, with its counts: a lead's tier (tabs.ts, `tierTabs`) in the order a run
-// checks them, or Archived (the leads put aside, left out of runs), with how many archived leads
-// match the search (`stored`).
-//
-//   Status: Any status 1,332, Fresh 1,165, Active 167 ✓, Quiet 5, Dormant 0, Archived 4
+/**
+ * The status filter, with its counts: the tiers (criteria.ts, `tierChoices`) in the order a run
+ * checks them, or Archived (the leads put aside, left out of runs), with how many archived leads
+ * match the search (`stored`). Archived never stands with a tier: ticking either unticks the
+ * other (criteria.ts, `statusOf`).
+ *
+ *   Status: Fresh 1,165, Active 167 ✓, Quiet 5 ✓, Dormant 0, Archived 4
+ */
 function statusGroup({
 	counts,
 	stored,
-	tab,
+	filters,
 	archived,
-	onTab,
+	onFilters,
 	onArchived,
-}: {
+}: Filtering & {
 	counts: LeadCounts | null;
 	stored: number | null;
-	tab: Tab;
 	archived: boolean;
-	onTab: (tab: Tab) => void;
 	onArchived: (archived: boolean) => void;
-}): OneOf {
+}): AnyOf {
 	return {
 		label: "Status",
 		icon: <Gauge />,
-		all: "all",
-		value: archived ? ARCHIVED : tierValue(tab),
-		options: [
-			...tierTabs(counts).map((each) => ({
-				value: tierValue(each.tab),
-				label: tierLabel(each),
-				count: each.count,
-			})),
-			{ value: ARCHIVED, label: "Archived", count: stored },
-		],
-		// Archived picked lists the archived leads; a tier, it whole among the monitored ones, its
-		// band a filter apart.
-		onChange: (value) => {
-			if (value === ARCHIVED) return onArchived(true);
-			onTab({ tier: tierOf(value), importance: null });
-			onArchived(false);
+		multiple: true,
+		values: statusValues(filters, archived),
+		options: [...tierChoices(counts), { value: ARCHIVED, label: "Archived", count: stored }],
+		onChange: (ticked) => {
+			const status = statusOf(ticked, archived);
+			onArchived(status.archived);
+			onFilters({ ...filters, tiers: status.tiers });
 		},
 	};
 }
 
-// The band of importance within the tier picked, with its counts; none for a tier without
-// bands (Fresh, Dormant) or none picked.
-//
-//   Active → Importance: Every band 167, High 10, Medium 49, Other 108
-function bandGroup(counts: LeadCounts | null, tab: Tab, onTab: (tab: Tab) => void): OneOf | null {
-	const bands = bandTabs(counts, tab.tier);
-	if (bands.length === 0) return null;
+/** The statuses ticked: Archived alone while it is, else the tiers. */
+function statusValues(filters: LeadFilters, archived: boolean): string[] {
+	if (archived) return [ARCHIVED];
+	return filters.tiers;
+}
+
+/**
+ * The band of importance filter, each band counted within the tiers ticked, or every tier when
+ * none is (criteria.ts, `bandChoices`).
+ *
+ *   Active ✓ → Importance: High 10, Medium 49 ✓, Other 108
+ */
+function bandGroup({
+	counts,
+	filters,
+	onFilters,
+}: Filtering & { counts: LeadCounts | null }): AnyOf {
 	return {
 		label: "Importance",
 		icon: <ChartNoAxesColumnIncreasing />,
-		all: "all",
-		value: tab.importance ?? "all",
-		options: bands.map((each) => ({
-			value: each.tab.importance ?? "all",
-			label: bandLabel(each),
-			count: each.count,
-		})),
-		onChange: (value) => onTab({ ...tab, importance: bandOf(value) }),
+		multiple: true,
+		values: filters.importance,
+		options: bandChoices(counts, filters.tiers),
+		onChange: (ticked) => onFilters({ ...filters, importance: ticked.flatMap(bandOf) }),
 	};
 }
 
-// The assignee filter, Linear's: any member, or one, by their name (as their disc names them,
-// owner.tsx), the leads they own alone listed (and counted in the status filter); none until the
-// members load.
-//
-//   Assignee: Any assignee, Jane Doe, Omar Kamal ✓
-function assigneeGroup({ owner, members, onOwner }: Assignee): OneOf | null {
+/** The band a filter's value names, as a list of it: "high" → ["high"]; none for another. */
+function bandOf(value: string): Band[] {
+	const parsed = z.enum(BANDS).safeParse(value);
+	if (!parsed.success) return [];
+	return [parsed.data];
+}
+
+/**
+ * The assignee filter, Linear's: the members, by their names (as their discs name them,
+ * owner.tsx), the leads any of those ticked own listed (and counted in the status filter); none
+ * until the members load.
+ *
+ *   Assignee: Jane Doe ✓, Omar Kamal ✓
+ */
+function assigneeGroup({
+	owners,
+	members,
+	onOwners,
+}: {
+	owners: UserId[];
+	members: Loaded<Member[]>;
+	onOwners: (owners: UserId[]) => void;
+}): AnyOf | null {
 	if (members.state !== "ready") return null;
 	return {
 		label: "Assignee",
 		icon: <CircleUserRound />,
-		all: ANYONE,
-		value: owner ?? ANYONE,
-		options: [
-			{ value: ANYONE, label: "Any assignee", count: null },
-			...members.data.map((member) => ({
-				value: member.userId,
-				label: member.name,
-				count: null,
-			})),
-		],
-		onChange: (value) => onOwner(value === ANYONE ? null : value),
+		multiple: true,
+		values: owners,
+		options: members.data.map((member) => ({
+			value: member.userId,
+			label: member.name,
+			count: null,
+		})),
+		onChange: (ticked) => onOwners(ticked.map((id) => UserIdSchema.parse(id))),
 	};
 }
 
-// The assignee filter's value for every member, beside their user ids.
-const ANYONE = "anyone";
-
-// The status filter's value for the archived leads, beside the tiers'.
-const ARCHIVED = "archived";
-
-// A tier's name in the status filter: its own, or "Any status" for every monitored lead.
-function tierLabel(each: TabData): string {
-	if (each.tab.tier === null) return "Any status";
-	return each.label;
-}
-
-// A band's name in the filter: its own, or "Every band" for its tier whole.
-function bandLabel(each: TabData): string {
-	if (each.tab.importance === null) return "Every band";
-	return each.label;
-}
-
-// The band a filter's value names; null for "all".
-function bandOf(value: string): Band | null {
-	const parsed = z.enum(BANDS).safeParse(value);
-	if (!parsed.success) return null;
-	return parsed.data;
+/**
+ * A tag filter, the lead tags' or the company tags': the org's tags of that set by name, the
+ * leads having any of those ticked listed (on themselves, or on a company they work at); none
+ * until the tags load, or while the org has none.
+ *
+ *   Lead tag: Champion ✓, Buyer, Decision maker ✓
+ */
+function tagGroup({
+	label,
+	icon,
+	tags,
+	ticked,
+	onTick,
+}: {
+	label: string;
+	icon: ReactNode;
+	tags: Loaded<SubjectTag[]>;
+	ticked: SubjectTagId[];
+	onTick: (ticked: SubjectTagId[]) => void;
+}): AnyOf | null {
+	if (tags.state !== "ready" || tags.data.length === 0) return null;
+	return {
+		label,
+		icon,
+		multiple: true,
+		values: ticked,
+		options: tags.data.map((tag) => ({ value: tag.id, label: tag.name, count: null })),
+		onChange: (values) => onTick(values.map((id) => SubjectTagIdSchema.parse(id))),
+	};
 }
 
 // The Archived filter's count once read; none while it loads, or when reading it failed.
@@ -431,20 +479,20 @@ function ListActions({
 	shown,
 	text,
 	onText,
-	filters,
+	groups,
 	onAdd,
 }: {
 	shown: boolean;
 	text: string;
 	onText: (text: string) => void;
-	filters: FilterGroup[];
+	groups: FilterGroup[];
 	onAdd: () => void;
 }) {
 	if (!shown) return null;
 	return (
 		<BarActions>
 			<Find text={text} onChange={onText} />
-			<FilterMenu groups={filters} />
+			<FilterMenu groups={groups} />
 			<Button variant="primary" icon={<Plus aria-hidden="true" />} onClick={onAdd}>
 				Add leads
 			</Button>
@@ -487,7 +535,7 @@ async function membersOf(org: Org | null): Promise<Member[]> {
 type LeadListProps = {
 	leads: Loaded<Pages<Lead>>;
 	query: LeadsQuery;
-	// Whether the Archived tab is open: the archived leads, the search alone narrowing them.
+	// Whether Archived is ticked: the archived leads, the search alone narrowing them.
 	archived: boolean;
 	team: Team;
 	onOpen: (leadId: LeadId) => void;
@@ -496,8 +544,8 @@ type LeadListProps = {
 	reload: () => Promise<void>;
 };
 
-// The list's state, then the list; an empty tab says what it would hold. Keyed by the search and
-// tab, so a new one starts the list afresh, nothing picked.
+// The list's state, then the list; an empty list says what it would hold. Keyed by the search
+// and filters, so new ones start the list afresh, nothing picked.
 function LeadList({ leads, query, archived, team, onOpen, onMore, reload }: LeadListProps) {
 	if (leads.state === "loading") return <ListSkeleton />;
 	if (leads.state === "failed") return <Unavailable what="the leads" />;
@@ -515,13 +563,13 @@ function LeadList({ leads, query, archived, team, onOpen, onMore, reload }: Lead
 	);
 }
 
-// What an empty tab says: the tier tab's text (tabs.ts, `noneText`), or Archived's.
+// What an empty list says: the filters' text (criteria.ts, `noneText`), or Archived's.
 //
-// | search, tab       | text                                 |
+// | search, filters   | text                                 |
 // | ----------------- | ------------------------------------ |
 // | "", archived      | "No archived leads."                 |
 // | "omar", archived  | "No archived leads match “omar”."    |
-// | "", all           | "No leads yet."                      |
+// | "", none          | "No leads yet."                      |
 function emptyText(query: LeadsQuery, archived: boolean): string {
 	if (!archived) return noneText(query.search, query);
 	if (query.search === "") return "No archived leads.";
@@ -707,13 +755,14 @@ function Counted({
 	);
 }
 
-// What the list open holds, as its header says it.
+// What the list holds, as its header says it (criteria.ts, `filtersDetail`).
 //
-//   archived     → "Left out of runs and the review until unarchived. Oldest added first."
-//   tier tab all → "Every lead. In the order a run checks them."
+//   archived    → "Left out of runs and the review until unarchived. Oldest added first."
+//   no filter   → "Every lead. In the order a run checks them."
+//   a lead tag  → "Matching the filters. In the order a run checks them."
 function listDetail(query: LeadsQuery, archived: boolean): string {
 	if (archived) return "Left out of runs and the review until unarchived. Oldest added first.";
-	return `${tabDetail(query)} In the order a run checks them.`;
+	return `${filtersDetail(query)} In the order a run checks them.`;
 }
 
 function Total({ total }: { total: number | null }) {

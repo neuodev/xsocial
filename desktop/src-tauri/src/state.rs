@@ -811,14 +811,16 @@ impl AppState {
     }
 
     /// Something of the org changed on the API (changes.rs), named by `topics`: the window
-    /// fetches again what shows it; the leads are read again only when they or their tags
-    /// changed, the writer looks for proposals to write only when activities or proposals did,
-    /// and the differ for diffs to build only when diffs did.
+    /// fetches again what shows it; the leads are read again only when they, their tags or their
+    /// companies (whose tags each lead carries) changed, the writer looks for proposals to write
+    /// only when activities or proposals did, and the differ for diffs to build only when diffs
+    /// did.
     ///
     /// | topics             | leads read again | writer woken | differ woken | window told  |
     /// | ------------------ | ---------------- | ------------ | ------------ | ------------ |
     /// | chats              | no               | no           | no           | chats        |
     /// | leads              | yes              | no           | no           | leads        |
+    /// | companies          | yes              | no           | no           | companies    |
     /// | activities         | no               | yes          | no           | activities   |
     /// | diffs              | no               | no           | yes          | diffs        |
     /// | everything         | yes              | yes          | yes          | everything   |
@@ -828,7 +830,7 @@ impl AppState {
                 .iter()
                 .any(|topic| *topic == Topic::Everything || wanted.contains(topic))
         };
-        if any(&[Topic::Leads, Topic::Tags]) {
+        if any(&[Topic::Leads, Topic::Tags, Topic::Companies]) {
             *self.lock_listing() = None;
         }
         (self.notify)(topics);

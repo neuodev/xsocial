@@ -2,8 +2,9 @@
 //! tagged with: each lives once, here, on `AppState`; the window's commands
 //! (commands/tagging.rs) and the MCP tools (mcp/tagging.rs) are thin wrappers over them.
 //!
-//! A change to a lead's tags, or to a lead tag, forgets the leads read for searching
-//! (`changed_leads`), as their tags show on the Leads screen; a company's, the companies.
+//! Any change here forgets the leads read for searching (`changed_leads`), as each lead carries
+//! its own tags and its companies' (`Lead::company_tag_ids`), which the Leads screen filters by;
+//! a change to a company's tags, or to a company tag, also tells the window the companies did.
 
 use super::{AppState, Error, Topic};
 use crate::models::companies::Company;
@@ -92,6 +93,8 @@ impl AppState {
             .tag_company(id, tag_ids)
             .await?
             .ok_or_else(|| Error("no such company".to_string()))?;
+        // Its leads carry its tags (`Lead::company_tag_ids`): read again for searching.
+        self.changed_leads();
         (self.notify)(&[Topic::Companies]);
         Ok(tagged)
     }
@@ -107,14 +110,13 @@ impl AppState {
         resolve(subject, &tags, names).map_err(Error)
     }
 
-    /// Tells the window a set changed: the tags, and what shows them (the leads, read again for
-    /// searching, or the companies).
+    /// Tells the window a set changed: the tags, and what shows them (the companies, for a
+    /// company tag). Either set changes the leads read for searching, which carry their own tags
+    /// and their companies', so they are read again.
     fn changed_tags(&self, subject: Subject) {
+        self.changed_leads();
         match subject {
-            Subject::Lead => {
-                self.changed_leads();
-                (self.notify)(&[Topic::Tags]);
-            }
+            Subject::Lead => (self.notify)(&[Topic::Tags]),
             Subject::Company => (self.notify)(&[Topic::Tags, Topic::Companies]),
         }
     }
