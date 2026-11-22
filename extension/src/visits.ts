@@ -11,7 +11,8 @@ import { takeMark } from "@/marks";
  * Records each LinkedIn page the member's account views (docs/visits.md, §2): every page a
  * LinkedIn tab loads, as Xsocial's visit when the extension opened that tab for Xsocial
  * (marks.ts), and as the member's own otherwise. The app counts them against the limits of
- * their LinkedIn plan.
+ * their LinkedIn plan. A page the app's window opened in the browser is recorded here as the
+ * member's own too: the app records it as Xsocial's, and the API keeps that one in its place.
  *
  * Visits wait in a queue in `chrome.storage.session`, so a service worker that sleeps loses
  * none, and go to the app in batches: as soon as [`BATCH_SIZE`] wait, or [`BATCH_EVERY_MS`]

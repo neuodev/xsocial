@@ -1,6 +1,5 @@
 import { channelFor } from "@/channel";
 import { sduiIdOf } from "@/engaged";
-import { listenForPagesToOpen } from "@/handover";
 import { isLinkedIn, isNotifications, isPostPage, isProfileViews } from "@/linkedin";
 import { type Context, log, serveFlush } from "@/log";
 import { forgetMark } from "@/marks";
@@ -22,7 +21,7 @@ import { forgetTab, recordLoad, sendQueue } from "@/visits";
  * - It adds the person of each LinkedIn profile or Apollo person page you open, when auto-add is
  *   on (visit.ts).
  * - It records each LinkedIn page the account views, as Xsocial's or the member's own
- *   (visits.ts), and opens the pages the app hands it (handover.ts).
+ *   (visits.ts).
  * - It opens the side panel (src/panel) when you click the toolbar icon.
  *
  * Nothing runs in LinkedIn's or Apollo's own scripts. Everything it does is logged (log.ts), kept
@@ -53,9 +52,7 @@ serveFlush();
 const reloadPort = channelFor(import.meta.env.MODE).reloadPort;
 if (reloadPort !== null) reloadOnRebuild(reloadPort);
 
-// Opens the pages the app's window and agent hand over, for as long as the worker runs, and
-// sends the visits a worker that slept left queued.
-void listenForPagesToOpen();
+// Sends the visits a worker that slept left queued.
 void sendQueue();
 
 /** Keeps each request a tab makes, follows the pages that load more, and records what it shows. */

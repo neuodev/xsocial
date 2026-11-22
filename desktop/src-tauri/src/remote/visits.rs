@@ -2,7 +2,8 @@
 //! member's account viewed, and the limits the org set for each LinkedIn plan.
 //!
 //! The Chrome extension records each LinkedIn page that loads, and sends the visits through
-//! the app (mcp/visits.rs), which sends them on here. The window and Claude read the counts
+//! the app (mcp/visits.rs), which sends them on here; the window records the pages it opens in
+//! the browser the same way (state/visits.rs, `record_open`). The window and Claude read the counts
 //! back the same way, as core's [`MemberVisits`].
 
 use schemars::JsonSchema;
@@ -20,7 +21,8 @@ use crate::state::Error;
 /// The most visits the API records in one request (api/src/visits.rs, `MAX_VISITS`).
 pub const MAX_VISITS_SENT: usize = 100;
 
-/// A visit as the extension records it, passed on to the API as it is.
+/// A visit as the extension records it, passed on to the API as it is; or one the window
+/// opened, as `record_open` makes it.
 ///
 /// ```json
 /// { "id": "6f1c3a2e-…", "url": "https://www.linkedin.com/in/sara-ali/", "source": "xsocial",
@@ -29,17 +31,18 @@ pub const MAX_VISITS_SENT: usize = 100;
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, JsonSchema)]
 #[serde(rename_all = "camelCase", deny_unknown_fields)]
 pub struct SentVisit {
-    /// The UUID the extension made for it, so sending it twice records it once.
+    /// The UUID made for it, so sending it twice records it once.
     pub id: VisitId,
     /// The page's address, as Chrome loaded it.
     pub url: String,
-    /// `xsocial` for a page the extension opened for Xsocial, `own` for the member's browsing.
+    /// `xsocial` for a page the extension or the window opened for Xsocial, `own` for the
+    /// member's browsing.
     pub source: VisitSource,
     /// Where in Xsocial the page was opened from: `panel`, `window` or `agent`; null for the
     /// member's own visits.
     #[serde(default)]
     pub origin: Option<VisitOrigin>,
-    /// When Chrome loaded the page, in milliseconds since 1970.
+    /// When Chrome loaded the page, or the window opened it, in milliseconds since 1970.
     pub visited_at: i64,
 }
 

@@ -40,8 +40,6 @@ import {
 	type ToReview,
 	ToReviewSchema,
 	unseen,
-	VISIT_ORIGINS,
-	type VisitOrigin,
 } from "@xsocial/common";
 import type { AttachmentRef, FileToSend } from "@xsocial/ui";
 import { z } from "zod";
@@ -225,14 +223,6 @@ const DoneSchema = z.strictObject({ message: z.string() });
 /** How many of the visits sent were new, as record_visits answers it. */
 const RecordedVisitsSchema = z.strictObject({ recorded: z.int() });
 
-/** A LinkedIn page the app wants opened, as wait_for_page_to_open answers it: none in time is null. */
-const PageWaitedForSchema = z.strictObject({
-	page: z.strictObject({ url: z.string(), origin: z.enum(VISIT_ORIGINS) }).nullable(),
-});
-
-/** A LinkedIn page the app wants opened, and where in the app it was opened from. */
-export type PageToOpen = { url: string; origin: VisitOrigin };
-
 // JSON-RPC and MCP envelopes, reduced to the fields used here. `z.object`, not strict: the
 // protocol allows fields this client does not use (`_meta`, annotations), and a strict schema
 // would reject every answer that has them. The tools' own results above are strict.
@@ -410,11 +400,6 @@ export type Desktop = {
 	}) => Promise<ReferencePage>;
 	/** Records the LinkedIn pages the user's account viewed (visits.ts); how many were new. */
 	recordVisits: (visits: QueuedVisit[]) => Promise<number>;
-	/**
-	 * Waits up to 25 seconds for a LinkedIn page the app wants opened (handover.ts); null when
-	 * none came in time.
-	 */
-	waitForPageToOpen: () => Promise<PageToOpen | null>;
 	/** The profiles the user's account viewed, against the limits of their LinkedIn plan. */
 	countVisits: () => Promise<MemberVisits>;
 	/** Sets the user's LinkedIn plan; null forgets it, which weighs them as `free`. */
@@ -590,8 +575,6 @@ export function connect(): Desktop {
 			ReferencePageSchema.parse(await callTool("search_references", search)),
 		recordVisits: async (visits) =>
 			RecordedVisitsSchema.parse(await callTool("record_visits", { visits })).recorded,
-		waitForPageToOpen: async () =>
-			PageWaitedForSchema.parse(await callTool("wait_for_page_to_open", {})).page,
 		countVisits: async () => MemberVisitsSchema.parse(await callTool("count_visits", {})),
 		setLinkedinPlan: async (plan) => {
 			DoneSchema.parse(await callTool("set_linkedin_plan", { plan }));

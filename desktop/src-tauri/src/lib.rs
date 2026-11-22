@@ -41,7 +41,6 @@ use xsocial_core::media;
 mod models;
 mod monitor;
 mod office;
-mod opens;
 mod page;
 mod pictures;
 mod priority;
