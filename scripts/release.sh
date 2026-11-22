@@ -15,6 +15,9 @@
 #   ./scripts/release.sh --sequential builds them one after another, each with every core (the
 #                                     default)
 #   ./scripts/release.sh --macos      an urgent release for macOS alone (below)
+#   ./scripts/release.sh --skip-tests skips the API's tests, when one failed for a reason that
+#                                     is not the release's (a flaky timing): the API still
+#                                     deploys, untested by this run
 #
 # `--parallel` or `--sequential` goes with `--resume` or `--fresh`: `--resume --parallel`. Either
 # way, only the builds run at once: what goes over the network (the API's migration and deploy,
@@ -128,6 +131,8 @@ asked=""
 builds=sequential
 # The platforms released: all three, or macOS alone with `--macos`.
 platforms=(macos windows linux)
+# Whether the API's tests run first: "run", or "skip" with `--skip-tests`.
+tests=run
 for flag in "$@"; do
 	case "$flag" in
 		--fresh) asked=fresh ;;
@@ -135,7 +140,8 @@ for flag in "$@"; do
 		--parallel) builds=parallel ;;
 		--sequential) builds=sequential ;;
 		--macos) platforms=(macos) ;;
-		*) fail "usage: scripts/release.sh [--resume | --fresh] [--parallel | --sequential] [--macos]" ;;
+		--skip-tests) tests=skip ;;
+		*) fail "usage: scripts/release.sh [--resume | --fresh] [--parallel | --sequential] [--macos] [--skip-tests]" ;;
 	esac
 done
 
@@ -278,8 +284,13 @@ export TAURI_SIGNING_PRIVATE_KEY_PASSWORD=""
 # --- The API's tests --------------------------------------------------------------------
 
 # Every test of the API, its files side by side, 4 at a time (api/tests.sh): first, so a
-# failing one stops the release before minutes of building, and before anything goes out.
-step "tested the API" pnpm api test:release
+# failing one stops the release before minutes of building, and before anything goes out. With
+# `--skip-tests`, skipped, and not noted done: a later run without it tests then.
+if [ "$tests" = skip ]; then
+	echo "==> Skipped the API's tests (--skip-tests): the API deploys untested by this release"
+else
+	step "tested the API" pnpm api test:release
+fi
 
 # --- Build ------------------------------------------------------------------------------
 
