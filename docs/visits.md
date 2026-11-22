@@ -68,12 +68,10 @@ loads it: one view, Xsocial's. At 10:00:40 the member clicks from Sara's profile
 same tab. That tab's open was used up by Sara's profile, so this is one view, their own. At 10:05
 they open Sara's profile again themselves: one more view, their own.
 
-**Whose account.** Own browsing is counted only while Chrome is signed in to the member's own
-LinkedIn account. The extension reads the signed-in profile from LinkedIn's navigation (the "Me"
-menu's link to `/in/<vanity>/`) and sends it with each load; the API keeps the load only when it
-is the member's `member_settings.linkedin_url` (new here, used by docs/warm.md too): their Publora
-identity's `profile_url` at first, else asked once by the panel ("Is this you? Sara Ali"). Loads
-of another account are dropped, and the member's own profile is never a visit.
+**Whose account.** Members always sign Chrome in to their own LinkedIn account, the one their
+Publora identity is (`publora_platform`, docs/publora.md §4). So every load the extension sees is
+the member's, and no account is checked or asked about. Their own profile (their identity's
+`profile_url`, as Publora gives it) is never a visit.
 
 **Privacy.** Own browsing is the member's: a toggle in Settings → LinkedIn health, "Count my own
 LinkedIn browsing" (`count_browsing`, on by default), stops it being recorded. Addresses are kept
@@ -108,10 +106,12 @@ safest, and the panel asks once ("Which LinkedIn plan are you on?").
 - **`visits`**: `id`, `org_id`, `member_id`, `source`, `origin` (null for `own`), `kind`, `url`
   (canonical, for `profile`, `post` and `company`; null otherwise), `lead_id` (null unless a
   lead's profile), `visited_at` (when Chrome loaded it), `created_at`. STRICT, no `CHECK`
-  (AGENTS.md). One index, on `(org_id, member_id, visited_at)`, for the counts.
+  (AGENTS.md). The `id` is the extension's UUID, so a batch sent twice is saved once. Indexes on
+  `(org_id, member_id, visited_at)` for the counts, `(org_id, visited_at)` for the 90-day sweep,
+  and `lead_id`, cleared when its lead is deleted.
 - **`visit_limits`**: `org_id`, `plan`, `day`, `week`, `month` (null for none), `updated_at`; one
   row per org and plan, a plan with no row taking core's defaults.
-- **`member_settings`** gains `linkedin_plan` (null until picked), `linkedin_url` and
+- **`member_settings`** gains `linkedin_plan` (null until picked; Publora doesn't know it) and
   `count_browsing`.
 - **Core** (`packages/core/src/visits.rs`), pure and unit-tested in real values: the `text_enum!`s
   `VisitSource`, `VisitOrigin`, `VisitKind`, `LinkedinPlan`, `Level`, `Period`;
@@ -124,12 +124,12 @@ safest, and the panel asks once ("Which LinkedIn plan are you on?").
 
 | Route | Who | What |
 | --- | --- | --- |
-| `POST /v1/orgs/<org>/visits` | the member | `{ account, visits: [{ url, source, origin, visitedAt }] }`, many at once. Records each, except: all of them when `account` isn't theirs, and the `own` ones when `count_browsing` is off |
+| `POST /v1/orgs/<org>/visits` | the member | `{ visits: [{ id, url, source, origin, visitedAt }] }`, many at once. Records each, except the `own` ones when `count_browsing` is off |
 | `GET /v1/orgs/<org>/me/visits` | the member | `{ plan, profiles, limits, levels, byKind, days }`: each period's profiles as `{ xsocial, own }`, and 30 days in their zone |
 | `GET /v1/orgs/<org>/members/<id>/visits` | an admin | the same counts for another member |
 | `GET /v1/orgs/<org>/visit-limits` | a member | each plan's `{ day, week, month }`, defaults filled in |
 | `PUT /v1/orgs/<org>/visit-limits/<plan>` | an admin | sets one plan's three limits |
-| `PUT /v1/orgs/<org>/me/settings` | the member | `MemberChange` gains `linkedinPlan`, `linkedinUrl`, `countBrowsing` |
+| `PUT /v1/orgs/<org>/me/settings` | the member | `MemberChange` gains `linkedinPlan`, `countBrowsing` |
 
 Each write says "changed" (topic `visits`), so every surface showing the count re-reads it. The
 desktop wraps each route once, on `AppState`, over `remote/visits.rs`, with window commands and
@@ -187,21 +187,19 @@ Each one builds and passes on its own; one PR each, merged by rebase.
 
 1. **Core and API**: `visits.rs` in core with its tests; the migration; `models/visits.rs`,
    `src/visits.rs`, the routes; the alarm's sweep; API tests (`tests/visits.rs`: each source
-   counted apart, another account's visits dropped, browsing off dropping only `own`, each plan's
+   counted apart, a batch sent twice counted once, browsing off dropping only `own`, each plan's
    limits, an admin seeing counts but no URLs).
 2. **Desktop**: `remote/visits.rs`, the `AppState` actions, commands and MCP tools, `get_status`'s
    block; the connection that lets the app ask the extension to open a page, `open_linkedin` and
    `open_link` going through it (the default browser without it); Settings → LinkedIn health; the
    sidebar meter.
-3. **Extension**: the signed-in account; opening pages for the panel and the app, and marking
-   their tabs; recording every load as `xsocial` or `own`, batched and queued; the strip, its
-   confirm, the plan and "Is this you?" questions; `Meter` in `@xsocial/ui`; bump the extension's
-   version (and the app's).
+3. **Extension**: opening pages for the panel and the app, and marking their tabs; recording every
+   load as `xsocial` or `own`, batched and queued; the strip, its confirm, the plan question;
+   `Meter` in `@xsocial/ui`; bump the extension's version (and the app's).
 4. **By hand**: open 10 profiles from the panel and 5 from the window and see 15 Xsocial's; click
    on to 3 more profiles and see 3 yours; reload one and see nothing added; set your plan's day
    limit to 15 and see `near` at 12 and `over` at 15 in the strip, the sidebar and `get_status`;
-   sign Chrome in to another LinkedIn account and see nothing counted; turn browsing off and see
-   only Xsocial's.
+   turn browsing off and see only Xsocial's.
 
 ## 8. Later
 
