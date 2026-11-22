@@ -207,8 +207,10 @@
 	/* The agent's panel coming and going (agent/panel.tsx): floating, it rises 8px into place from
 	   its corner as it fades in, and sinks back as it fades out; docked, its column widens from
 	   nothing to its width, the screen beside narrowing with it, and narrows back to nothing.
-	   Each keyframe names one end only: the other is the panel as it stands. Leaving holds its
-	   end (`forwards`) until the panel is taken away, so it never flashes back. */
+	   "Nothing" is the handle's 8px: the column lies 8px over the screen's right margin (its
+	   `-ms-2`), so at 8px it takes no room and the screen stands where it does without it. Each
+	   keyframe names one end only: the other is the panel as it stands. Leaving holds its end
+	   (`forwards`) until the panel is taken away, so it never flashes back. */
 	--animate-agent-rise: agent-rise 160ms cubic-bezier(0.2, 0, 0, 1);
 	--animate-agent-sink: agent-sink 120ms ease-in forwards;
 	--animate-agent-widen: agent-widen 200ms cubic-bezier(0.2, 0, 0, 1);
@@ -228,12 +230,12 @@
 	}
 	@keyframes agent-widen {
 		from {
-			width: 0;
+			width: 8px;
 		}
 	}
 	@keyframes agent-narrow {
 		to {
-			width: 0;
+			width: 8px;
 		}
 	}
 }
