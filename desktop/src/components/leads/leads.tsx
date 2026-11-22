@@ -9,6 +9,7 @@ import {
 	HiddenByFilters,
 	IconButton,
 	More,
+	type OneOf,
 	Skeleton,
 } from "@xsocial/ui";
 import {
@@ -313,7 +314,7 @@ function statusGroup({
 	archived: boolean;
 	onTab: (tab: Tab) => void;
 	onArchived: (archived: boolean) => void;
-}): FilterGroup {
+}): OneOf {
 	return {
 		label: "Status",
 		icon: <Gauge />,
@@ -341,11 +342,7 @@ function statusGroup({
 // bands (Fresh, Dormant) or none picked.
 //
 //   Active → Importance: Every band 167, High 10, Medium 49, Other 108
-function bandGroup(
-	counts: LeadCounts | null,
-	tab: Tab,
-	onTab: (tab: Tab) => void,
-): FilterGroup | null {
+function bandGroup(counts: LeadCounts | null, tab: Tab, onTab: (tab: Tab) => void): OneOf | null {
 	const bands = bandTabs(counts, tab.tier);
 	if (bands.length === 0) return null;
 	return {
@@ -367,7 +364,7 @@ function bandGroup(
 // members load.
 //
 //   Assignee: Any assignee, Jane Doe, Omar Kamal ✓
-function assigneeGroup({ owner, members, onOwner }: Assignee): FilterGroup | null {
+function assigneeGroup({ owner, members, onOwner }: Assignee): OneOf | null {
 	if (members.state !== "ready") return null;
 	return {
 		label: "Assignee",

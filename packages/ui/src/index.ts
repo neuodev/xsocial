@@ -57,13 +57,7 @@ export { type Format, fillShared, replaceShared, TextEditor } from "@/editor/fie
 export { Picker } from "@/editor/picker";
 export type { Shared, Writer } from "@/editor/shared";
 export { EmptyState } from "@/empty";
-export {
-	FilterBar,
-	type FilterGroup,
-	FilterMenu,
-	type FilterOption,
-	HiddenByFilters,
-} from "@/filter";
+export { FilterBar, FilterMenu, HiddenByFilters } from "@/filter";
 export { Find } from "@/find";
 export { Flow, type FlowLink, type FlowNode } from "@/flow";
 export { GithubIcon } from "@/github";
@@ -102,6 +96,7 @@ export {
 	weeksOf,
 } from "@/moments";
 export { More } from "@/more";
+export type { AnyOf, FilterGroup, FilterOption, OneOf } from "@/narrowing";
 export { Notice } from "@/notice";
 export { type OverflowAction, OverflowMenu } from "@/overflow";
 export { Page } from "@/page";
