@@ -1,5 +1,6 @@
 //! The org's lead tags and company tags on the API (api/src/tagging.rs), and what each lead and
-//! company is tagged with, read into the app's types (models/tagging.rs).
+//! company is tagged with, one at a time or many at once, read into the app's types
+//! (models/tagging.rs).
 
 use serde::Deserialize;
 use serde_json::json;
@@ -7,7 +8,7 @@ use serde_json::json;
 use crate::cloud::segment;
 use crate::models::companies::Company;
 use crate::models::leads::Lead;
-use crate::models::tagging::{Subject, SubjectTag};
+use crate::models::tagging::{Retagged, Retagging, Subject, SubjectTag};
 use crate::remote::Remote;
 use crate::state::Error;
 
@@ -63,6 +64,28 @@ impl Remote {
         let path = format!("/leads/{}/tags", segment(id));
         self.put_or_missing(&path, json!({ "tagIds": tag_ids }))
             .await
+    }
+
+    /// Changes the tags of the org's leads or companies `ids` at once, by tag id (the API's
+    /// `retag`): set whole, or some added and some taken off. What it did: how many were
+    /// retagged, and the ids that were none of the org's.
+    ///
+    ///   Edit { add: [champion], remove: [] } → POST /leads/tags { ids, add: [champion], remove: [] }
+    pub async fn retag(
+        &self,
+        subject: Subject,
+        ids: &[String],
+        change: &Retagging,
+    ) -> Result<Retagged, Error> {
+        let path = match subject {
+            Subject::Lead => "/leads/tags",
+            Subject::Company => "/companies/tags",
+        };
+        let body = match change {
+            Retagging::Set(tag_ids) => json!({ "ids": ids, "set": tag_ids }),
+            Retagging::Edit { add, remove } => json!({ "ids": ids, "add": add, "remove": remove }),
+        };
+        self.post(path, body).await
     }
 
     /// Sets the company `id`'s tags to exactly `tag_ids`; `None` when there is no such company.

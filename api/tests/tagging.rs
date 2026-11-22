@@ -15,6 +15,7 @@ use support::people::{As, Test, text};
 const NEUODEV: &str = "https://www.linkedin.com/company/neuodev";
 const GLOBEX: &str = "https://www.linkedin.com/company/globex";
 const JANE_DOE: &str = "https://www.linkedin.com/in/jane-doe";
+const OMAR_KAMAL: &str = "https://www.linkedin.com/in/omar-kamal";
 
 /// What these tests ask the API, as one person (an extension of `As`, which lives in
 /// xsocial-testing).
@@ -223,6 +224,115 @@ fn tags_a_company_with_the_orgs_company_tags_only(test: &Test) {
     assert_eq!(listed.body["companies"][0]["tagIds"], json!([hiring]));
 }
 
+/// Many leads retagged in one call: a tag added to two, one of which had it already, kept once;
+/// another taken off; then every tag set whole; the ids that are no lead of the org's named
+/// back; and each change that won't do refused.
+fn retags_many_leads_at_once(test: &Test) {
+    let jane = test.person("jane");
+    let org = test.by(&jane).org("Acme");
+    let added = test.by(&jane).post(
+        &format!("/v1/orgs/{org}/leads"),
+        json!({ "text": format!("{JANE_DOE} {OMAR_KAMAL}") }),
+    );
+    let leads: Vec<String> = added.body["leads"]
+        .as_array()
+        .expect("the leads added")
+        .iter()
+        .map(|lead| text(&lead["id"]))
+        .collect();
+    let champion = test.by(&jane).tag(&org, "lead-tags", "Champion");
+    let buyer = test.by(&jane).tag(&org, "lead-tags", "Buyer");
+    let hiring = test.by(&jane).tag(&org, "company-tags", "Hiring");
+    let first = leads.first().expect("Jane").clone();
+    test.by(&jane).put(
+        &format!("/v1/orgs/{org}/leads/{first}/tags"),
+        json!({ "tagIds": [champion, buyer] }),
+    );
+    let retag = |body: Value| {
+        test.by(&jane)
+            .post(&format!("/v1/orgs/{org}/leads/tags"), body)
+    };
+    // Each lead's tags, sorted, in the order of `leads`.
+    let tags_of = || -> Vec<Vec<String>> {
+        let page = test.by(&jane).get(&format!("/v1/orgs/{org}/leads"));
+        let listed = page.body["leads"].as_array().expect("the leads").clone();
+        leads
+            .iter()
+            .map(|id| {
+                let lead = listed
+                    .iter()
+                    .find(|lead| &text(&lead["id"]) == id)
+                    .expect("each lead listed");
+                let mut ids: Vec<String> = lead["tagIds"]
+                    .as_array()
+                    .expect("its tags")
+                    .iter()
+                    .map(text)
+                    .collect();
+                ids.sort();
+                ids
+            })
+            .collect()
+    };
+    let sorted = |ids: &[&String]| {
+        let mut ids: Vec<String> = ids.iter().map(|id| id.to_string()).collect();
+        ids.sort();
+        ids
+    };
+
+    let mut ids = leads.clone();
+    ids.push("gone".to_string());
+    let both = retag(json!({ "ids": ids, "add": [champion], "remove": [buyer] }));
+    assert_eq!(both.status, StatusCode::OK, "{both:?}");
+    assert_eq!(both.body, json!({ "tagged": 2, "missing": ["gone"] }));
+    assert_eq!(tags_of(), [sorted(&[&champion]), sorted(&[&champion])]);
+
+    let set = retag(json!({ "ids": [first], "set": [buyer] }));
+    assert_eq!(set.body["tagged"], 1, "{set:?}");
+    assert_eq!(tags_of(), [sorted(&[&buyer]), sorted(&[&champion])]);
+
+    let refusals = [
+        json!({ "ids": leads, "set": [buyer], "add": [champion] }),
+        json!({ "ids": leads }),
+        json!({ "ids": leads, "add": [champion], "remove": [champion] }),
+        json!({ "ids": leads, "add": [hiring] }),
+        json!({ "ids": [], "add": [champion] }),
+    ];
+    for body in refusals {
+        let refused = retag(body.clone());
+        assert_eq!(
+            refused.status,
+            StatusCode::BAD_REQUEST,
+            "{body}: {refused:?}"
+        );
+    }
+    assert_eq!(tags_of(), [sorted(&[&buyer]), sorted(&[&champion])]);
+}
+
+/// Many companies retagged in one call, as leads are.
+fn retags_many_companies_at_once(test: &Test) {
+    let jane = test.person("jane");
+    let org = test.by(&jane).org("Acme");
+    let neuodev = test.by(&jane).company(&org, NEUODEV);
+    let globex = test.by(&jane).company(&org, GLOBEX);
+    let hiring = test.by(&jane).tag(&org, "company-tags", "Hiring");
+
+    let retagged = test.by(&jane).post(
+        &format!("/v1/orgs/{org}/companies/tags"),
+        json!({ "ids": [neuodev, globex], "add": [hiring] }),
+    );
+
+    assert_eq!(
+        retagged.body,
+        json!({ "tagged": 2, "missing": [] }),
+        "{retagged:?}"
+    );
+    let listed = test.by(&jane).get(&format!("/v1/orgs/{org}/companies"));
+    for company in listed.body["companies"].as_array().expect("the companies") {
+        assert_eq!(company["tagIds"], json!([hiring]));
+    }
+}
+
 /// A lead carries its companies' tags, each once: Jane works at Neuodev (Hiring, Customer) and
 /// at Globex (Hiring), so she has Hiring and Customer, read alike from the org's leads and from
 /// a company's.
@@ -299,6 +409,8 @@ fn main() {
             tags_a_lead_with_the_orgs_lead_tags_only,
             tags_a_company_with_the_orgs_company_tags_only,
             gives_a_lead_its_companies_tags_each_once,
+            retags_many_leads_at_once,
+            retags_many_companies_at_once,
             keeps_each_orgs_tags_apart,
         ],
     );

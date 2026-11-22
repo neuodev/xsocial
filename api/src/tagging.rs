@@ -10,10 +10,14 @@
 //!                                          "createdBy": "…", "createdAt": …, "updatedAt": … }
 //! PUT  /v1/orgs/<org>/leads/<id>/tags    { "tagIds": ["<decision maker>"] }
 //! 200                                    { "id": "…", "linkedinUrl": "…", …, "tagIds": ["…"] }
+//! POST /v1/orgs/<org>/leads/tags         { "ids": ["<l1>", "<l2>", "<gone>"],
+//!                                          "add": ["<champion>"], "remove": ["<buyer>"] }
+//! 200                                    { "tagged": 2, "missing": ["<gone>"] }
 //! ```
 
 use serde::{Deserialize, Serialize};
 use worker::{Request, Response};
+use xsocial_core::retagging::{Retagging, retagging};
 use xsocial_core::tagging::{Subject, check};
 
 use crate::Call;
@@ -23,6 +27,9 @@ use crate::{orgs, random};
 
 /// The most tags one lead or company may be given at once.
 const MAX_TAGS: usize = 100;
+
+/// The most leads or companies one batch retags: 500 ids of 36 characters are about 20 KB.
+const MAX_TAGGED: usize = 500;
 
 /// `POST /v1/orgs/<org>/lead-tags` (or `company-tags`) and `PUT …/<id>`.
 #[derive(Deserialize)]
@@ -38,6 +45,27 @@ struct TagText {
 struct ToSet {
     /// Every tag it has from now on: none takes them all off.
     tag_ids: Vec<String>,
+}
+
+/// `POST /v1/orgs/<org>/leads/tags` and `…/companies/tags`: the leads or companies, and how
+/// their tags change (packages/core, `retagging`): `set` whole, or `add` and `remove`.
+#[derive(Deserialize)]
+#[serde(deny_unknown_fields)]
+struct ToRetag {
+    ids: Vec<String>,
+    set: Option<Vec<String>>,
+    #[serde(default)]
+    add: Vec<String>,
+    #[serde(default)]
+    remove: Vec<String>,
+}
+
+/// What a batch changed: how many of the ids given were the org's and so retagged, and those
+/// that were not (unknown, another org's, or a lead removed).
+#[derive(Serialize)]
+struct Retagged {
+    tagged: usize,
+    missing: Vec<String>,
 }
 
 #[derive(Serialize)]
@@ -161,6 +189,50 @@ pub async fn set_on_company(
     Ok(http::json(200, &company)?)
 }
 
+/// `POST /v1/orgs/<org>/leads/tags` (or `companies/tags`): changes the tags of many of the org's
+/// leads or companies at once, all in one batch, as the body says (`ToRetag`): their tags set
+/// whole, or some added and some taken off, each one's others kept. Answers how many were
+/// retagged and the ids that were none of the org's; a 400 for a change that won't do
+/// (packages/core, `retagging`), a tag that is none of the org's of this set, no ids, or more
+/// than 500 ids or 100 tags.
+pub async fn retag(
+    subject: Subject,
+    org: &str,
+    request: &mut Request,
+    call: &Call<'_>,
+) -> Result<Response, Refusal> {
+    orgs::enter(request, call, org).await?;
+    let body: ToRetag = http::body(request).await?;
+    if body.ids.is_empty() || body.ids.len() > MAX_TAGGED {
+        return Err(Refusal::bad_request(format!(
+            "Name 1 to {MAX_TAGGED} {}s to tag.",
+            subject.as_str()
+        )));
+    }
+    let change = retagging(body.set, body.add, body.remove)
+        .map_err(|problem| Refusal::bad_request(sentence(&problem)))?;
+    let links = call.db.subject_tag_links(subject);
+    known(subject, org, &change, call).await?;
+
+    let existing = links.existing(org, &body.ids).await?;
+    let missing: Vec<String> = body
+        .ids
+        .iter()
+        .filter(|id| !existing.contains(id))
+        .cloned()
+        .collect();
+    if !existing.is_empty() {
+        call.db
+            .batch(links.change(org, &existing, &change)?.into())
+            .await?;
+    }
+    let retagged = Retagged {
+        tagged: existing.len(),
+        missing,
+    };
+    Ok(http::json(200, &retagged)?)
+}
+
 // --- What the actions share -----------------------------------------------------------------
 
 /// Sets the tags `org`'s lead or company `tagged` has to the body's, after checking each is one
@@ -174,27 +246,41 @@ async fn set(
     call: &Call<'_>,
 ) -> Result<(), Refusal> {
     let body: ToSet = http::body(request).await?;
-    if body.tag_ids.len() > MAX_TAGS {
-        return Err(Refusal::bad_request(format!(
-            "At most {MAX_TAGS} tags at a time."
-        )));
-    }
-
+    let change = Retagging::Set(body.tag_ids);
     let links = call.db.subject_tag_links(subject);
     if !links.exists(org, tagged).await? {
         return Err(Refusal::not_found());
     }
-    // An id that is none of this set's: "No lead tag of the org's has the id nope."
-    if let Some(unknown) = links.unknown(org, &body.tag_ids).await?.first() {
+    known(subject, org, &change, call).await?;
+
+    let tagged = [tagged.to_string()];
+    call.db
+        .batch(links.change(org, &tagged, &change)?.into())
+        .await?;
+    Ok(())
+}
+
+/// Checks the tags a change names are at most 100 and each one of the org's tags of `subject`:
+/// a 400 otherwise, "No lead tag of the org's has the id nope."
+async fn known(
+    subject: Subject,
+    org: &str,
+    change: &Retagging,
+    call: &Call<'_>,
+) -> Result<(), Refusal> {
+    let named: Vec<String> = change.named().into_iter().cloned().collect();
+    if named.len() > MAX_TAGS {
+        return Err(Refusal::bad_request(format!(
+            "At most {MAX_TAGS} tags at a time."
+        )));
+    }
+    let links = call.db.subject_tag_links(subject);
+    if let Some(unknown) = links.unknown(org, &named).await?.first() {
         return Err(Refusal::bad_request(format!(
             "No {} tag of the org's has the id {unknown}.",
             subject.as_str()
         )));
     }
-
-    let db = call.db;
-    db.batch(links.set(org, tagged, &body.tag_ids)?.into())
-        .await?;
     Ok(())
 }
 

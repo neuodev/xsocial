@@ -48,6 +48,7 @@ pub mod publications;
 pub mod publora;
 pub mod pulls;
 pub mod refs;
+pub mod retagging;
 pub mod runs;
 pub mod schedules;
 pub mod scrapes;

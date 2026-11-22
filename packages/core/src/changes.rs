@@ -362,6 +362,9 @@ mod tests {
         );
         assert_eq!(topics_of(&["leads", "l1", "tags"]), [Topic::Leads]);
         assert_eq!(topics_of(&["companies", "c1", "tags"]), [Topic::Companies]);
+        // Many retagged at once: the same as one.
+        assert_eq!(topics_of(&["leads", "tags"]), [Topic::Leads]);
+        assert_eq!(topics_of(&["companies", "tags"]), [Topic::Companies]);
         assert_eq!(topics_of(&["notes", "n1"]), [Topic::Leads]);
         assert_eq!(topics_of(&["review", "a1", "settle"]), [Topic::Activities]);
         assert_eq!(

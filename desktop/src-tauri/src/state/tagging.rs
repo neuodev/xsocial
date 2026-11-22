@@ -9,7 +9,7 @@
 use super::{AppState, Error, Topic};
 use crate::models::companies::Company;
 use crate::models::leads::Lead;
-use crate::models::tagging::{Subject, SubjectTag, check, resolve};
+use crate::models::tagging::{Retagged, Retagging, Subject, SubjectTag, check, resolve};
 
 impl AppState {
     /// The org's tags of `subject`, in the order they were added.
@@ -99,15 +99,35 @@ impl AppState {
         Ok(tagged)
     }
 
-    /// The ids of the org's tags of `subject` named `names` (whatever their case), for the agent,
-    /// which names tags; or why not, naming the set's tags.
-    pub async fn subject_tag_ids(
+    /// Changes the tags of many of the org's leads or companies at once (up to 500), the tags
+    /// named as the agent names them, whatever their case (models/tagging.rs, `Retagging`): set
+    /// whole, or some added and some taken off, each one's others kept. Refused, naming the
+    /// set's tags, for a name that is none of them. Answers how many were retagged and the ids
+    /// that were none of the org's.
+    ///
+    ///   leads [l1, l2], Edit { add: ["champion"], remove: [] } → both Champions, others kept
+    pub async fn retag(
         &self,
         subject: Subject,
-        names: &[String],
-    ) -> Result<Vec<String>, Error> {
+        ids: &[String],
+        named: &Retagging,
+    ) -> Result<Retagged, Error> {
         let tags = self.subject_tags(subject).await?;
-        resolve(subject, &tags, names).map_err(Error)
+        let by_id = |names: &[String]| resolve(subject, &tags, names).map_err(Error);
+        let change = match named {
+            Retagging::Set(names) => Retagging::Set(by_id(names)?),
+            Retagging::Edit { add, remove } => Retagging::Edit {
+                add: by_id(add)?,
+                remove: by_id(remove)?,
+            },
+        };
+        let retagged = self.account.remote()?.retag(subject, ids, &change).await?;
+        // The leads read for searching carry their own tags and their companies'.
+        self.changed_leads();
+        if subject == Subject::Company {
+            (self.notify)(&[Topic::Companies]);
+        }
+        Ok(retagged)
     }
 
     /// Tells the window a set changed: the tags, and what shows them (the companies, for a
@@ -128,5 +148,96 @@ fn checked(subject: Subject, name: &str, description: &str) -> Result<(), Error>
     match check(subject, name, description) {
         Some(problem) => Err(Error(problem)),
         None => Ok(()),
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::search::Query;
+    use crate::state::companies::NewCompany;
+    use crate::state::tests::cloud_app;
+
+    // Two leads made Champions by name in one call, one of them a Buyer no more, a missing id
+    // named back; then a company retagged, its lead found under its tag at once, the leads read
+    // for searching being read again.
+    #[tokio::test]
+    async fn retags_many_leads_and_companies_by_tag_name() {
+        let (app, _) = cloud_app().await;
+        let added = app
+            .add_leads("linkedin.com/in/jane-doe linkedin.com/in/omar-kamal")
+            .await
+            .unwrap();
+        let ids: Vec<String> = added.leads.iter().map(|lead| lead.id.clone()).collect();
+        let champion = app
+            .add_subject_tag(Subject::Lead, "Champion", "Pushes for us inside.")
+            .await
+            .unwrap();
+        let buyer = app
+            .add_subject_tag(Subject::Lead, "Buyer", "Signs off on what they buy.")
+            .await
+            .unwrap();
+        let jane = ids.first().unwrap().clone();
+        app.tag_lead(&jane, std::slice::from_ref(&buyer.id))
+            .await
+            .unwrap();
+
+        let mut named = ids.clone();
+        named.push("gone".to_string());
+        let change = Retagging::Edit {
+            add: vec!["champion".to_string()],
+            remove: vec!["BUYER".to_string()],
+        };
+        let retagged = app.retag(Subject::Lead, &named, &change).await.unwrap();
+
+        assert_eq!(
+            retagged,
+            Retagged {
+                tagged: 2,
+                missing: vec!["gone".to_string()],
+            }
+        );
+        for lead in app.leads().await.unwrap() {
+            assert_eq!(
+                lead.tag_ids,
+                std::slice::from_ref(&champion.id),
+                "{}",
+                lead.id
+            );
+        }
+        let unknown = Retagging::Set(vec!["Nobody".to_string()]);
+        let refused = app.retag(Subject::Lead, &ids, &unknown).await.unwrap_err();
+        assert!(refused.0.contains("Champion"), "{}", refused.0);
+
+        let hiring = app
+            .add_subject_tag(Subject::Company, "Hiring", "Has open roles.")
+            .await
+            .unwrap();
+        let neuodev = NewCompany {
+            page: "linkedin.com/company/neuodev".to_string(),
+            name: None,
+            logo_url: None,
+        };
+        let company = app.follow_company(&neuodev).await.unwrap().company.id;
+        app.link_leads(&company, std::slice::from_ref(&jane))
+            .await
+            .unwrap();
+        let hiring_leads = Query {
+            company_tags: vec![hiring.id.clone()],
+            ..Query::default()
+        };
+        assert_eq!(app.list_leads(&hiring_leads).await.unwrap().total, 0);
+        let set = Retagging::Set(vec!["Hiring".to_string()]);
+        app.retag(Subject::Company, std::slice::from_ref(&company), &set)
+            .await
+            .unwrap();
+        let page = app.list_leads(&hiring_leads).await.unwrap();
+        assert_eq!(
+            page.leads
+                .iter()
+                .map(|lead| lead.id.as_str())
+                .collect::<Vec<_>>(),
+            [jane.as_str()]
+        );
     }
 }
