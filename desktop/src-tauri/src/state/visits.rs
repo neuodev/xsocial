@@ -1,6 +1,5 @@
 //! The actions on the LinkedIn pages the member's account viewed (docs/visits.md): recording
-//! them, counting them against the limits of their LinkedIn plan, and setting the limits and
-//! the plan.
+//! them, counting them against their LinkedIn plan's fixed limits, and setting the plan.
 //!
 //! Each lives once, here, on `AppState`. The window's commands (commands/visits.rs) and the MCP
 //! tools (mcp/visits.rs) are thin wrappers over them, as remote/visits.rs holds their routes.
@@ -8,13 +7,11 @@
 //! org once it lands.
 
 use xsocial_core::ids::VisitId;
-use xsocial_core::visits::{
-    LinkedinPlan, MemberVisits, VisitLimits, VisitOrigin, VisitSource, check_visit_limits,
-};
+use xsocial_core::visits::{LinkedinPlan, MemberVisits, VisitOrigin, VisitSource};
 
 use super::{AppState, Error, Topic};
 use crate::db;
-use crate::remote::visits::{PlanLimitsList, SentVisit};
+use crate::remote::visits::SentVisit;
 
 impl AppState {
     /// Records that the window or its agent (`origin`) just opened `url` in the default
@@ -59,44 +56,10 @@ impl AppState {
         self.account.remote()?.read_member_visits(user).await
     }
 
-    /// Lists every LinkedIn plan's limits: the org's for each plan it set, the starting ones for
-    /// the rest.
-    pub async fn list_visit_limits(&self) -> Result<PlanLimitsList, Error> {
-        self.account.remote()?.read_visit_limits().await
-    }
-
-    /// Sets `plan`'s three limits (admins only), and returns every plan's. A limit of 0 is
-    /// refused here, with why, before the API is asked.
-    pub async fn set_visit_limits(
-        &self,
-        plan: LinkedinPlan,
-        limits: &VisitLimits,
-    ) -> Result<PlanLimitsList, Error> {
-        if let Some(problem) = check_visit_limits(limits) {
-            return Err(Error(problem));
-        }
-        let plan_limits = self
-            .account
-            .remote()?
-            .set_visit_limits(plan, limits)
-            .await?;
-        (self.notify)(&[Topic::Visits]);
-        Ok(plan_limits)
-    }
-
     /// Sets the member's LinkedIn plan, which sets the limits their visits are weighed
     /// against; `None` forgets it, which weighs them as `free`.
     pub async fn set_linkedin_plan(&self, plan: Option<LinkedinPlan>) -> Result<(), Error> {
         self.change_member_settings(serde_json::json!({ "linkedinPlan": plan }))
-            .await?;
-        (self.notify)(&[Topic::Visits]);
-        Ok(())
-    }
-
-    /// Turns counting the member's own LinkedIn browsing on or off. Only the window does this:
-    /// Claude never changes it.
-    pub async fn set_count_browsing(&self, on: bool) -> Result<(), Error> {
-        self.change_member_settings(serde_json::json!({ "countBrowsing": on }))
             .await?;
         (self.notify)(&[Topic::Visits]);
         Ok(())

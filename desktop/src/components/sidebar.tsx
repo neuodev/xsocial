@@ -27,6 +27,7 @@ import {
 	Compass,
 	FilePen,
 	GraduationCap,
+	HeartPulse,
 	History,
 	Images,
 	Inbox,
@@ -64,6 +65,7 @@ import {
 import { z } from "zod";
 
 import { type AccountStanding, api, type Status, toastFailure } from "@/api";
+import { ProfilesMeter } from "@/components/meter";
 import {
 	type ActivityView,
 	type ContentPage,
@@ -119,6 +121,7 @@ const ICON_BY_TAB: Record<Exclude<Tab, "agent">, LucideIcon> = {
  *   │ …
  *   ▢ Settings
  *
+ *   ◔ 134 / 200 profiles today      ← the LinkedIn account's views (meter.tsx)
  *   (↻ Update to 1.7.0)
  *   (Acme ▾)
  *
@@ -170,6 +173,11 @@ export function Sidebar({
 					))}
 				</nav>
 				<div className="mt-auto flex flex-col gap-2">
+					<ProfilesMeter
+						status={status}
+						collapsed={collapsed}
+						onOpen={() => onGo("settings", "linkedin")}
+					/>
 					<UpdateNow status={status} />
 					<div className="overflow-hidden">
 						<OrgSwitcher account={account} />
@@ -331,6 +339,7 @@ const ICON_BY_PAGE: Record<
 	account: UserRound,
 	org: Building2,
 	collection: Radar,
+	linkedin: HeartPulse,
 	publishing: Send,
 	publora: KeyRound,
 	ai: Sparkles,

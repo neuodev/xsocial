@@ -1,13 +1,13 @@
 -- Visits (docs/visits.md, §4): the LinkedIn pages each member's account views, so the side
--- panel can show how close they are to the limits the org set for their LinkedIn plan.
+-- panel can show how close they are to their LinkedIn plan's limits, fixed by plan in core
+-- (`compute_plan_limits`), so no table holds them.
 --
--- This migration does three things:
+-- This migration does two things:
 --
 -- 1. It creates `visits`, one row for each LinkedIn page a member's account viewed.
--- 2. It creates `visit_limits`, the limits an org set for each LinkedIn plan.
--- 3. It rebuilds `member_settings` with two new columns: the member's LinkedIn plan, and whether
---    their own browsing is counted. Their LinkedIn account is their Publora identity
---    (`publora_platform`), whose profile Publora gives, so it needs no column of its own.
+-- 2. It rebuilds `member_settings` with a new column: the member's LinkedIn plan. Their LinkedIn
+--    account is their Publora identity (`publora_platform`), whose profile Publora gives, so it
+--    needs no column of its own.
 --
 -- No table here has a CHECK (AGENTS.md): the code decides what each value may be. D1 runs the
 -- whole file in one transaction, so if any step fails, none of it is applied.
@@ -15,8 +15,9 @@
 
 -- --- 1. Visits ----------------------------------------------------------------------------------
 --
--- Only the Chrome extension records visits, as each LinkedIn page loads. It tells Xsocial's
--- visits (pages it opened for Xsocial) from the member's own browsing. For example:
+-- The Chrome extension records each LinkedIn page as it loads, and the window each it opens. Each
+-- is Xsocial's (a page opened for Xsocial) or the member's own browsing, always counted, as
+-- LinkedIn counts it too. For example:
 --
 -- | source  | origin | kind    | url                                   | lead_id | visited_at    |
 -- | ------- | ------ | ------- | ------------------------------------- | ------- | ------------- |
@@ -64,30 +65,7 @@ CREATE INDEX visits_member ON visits (org_id, member_id, visited_at);
 CREATE INDEX visits_lead ON visits (lead_id);
 
 
--- --- 2. Visit limits ----------------------------------------------------------------------------
---
--- The most profiles a member may view before Xsocial warns them, set by an org's admins for
--- each LinkedIn plan: `free`, `premium` or `sales-navigator`. A plan with no row here uses
--- core's starting limits (`compute_default_limits`). A null limit means no warning in that
--- period. For example:
---
--- | plan    | day | week  | month |
--- | ------- | --- | ----- | ----- |
--- | premium | 300 | 1,500 | null  |
-CREATE TABLE visit_limits (
-    org_id TEXT NOT NULL REFERENCES orgs (id) ON DELETE CASCADE,
-    -- `free`, `premium` or `sales-navigator`.
-    plan TEXT NOT NULL,
-    -- The most profiles in the last 24 hours, 7 days and 30 days; null for no warning.
-    day INTEGER,
-    week INTEGER,
-    month INTEGER,
-    updated_at INTEGER NOT NULL,
-    PRIMARY KEY (org_id, plan)
-) STRICT;
-
-
--- --- 3. Member settings, rebuilt with two new columns ---------------------------------------------
+-- --- 2. Member settings, rebuilt with a new column ------------------------------------------------
 --
 -- SQLite can't drop a CHECK, so the table is made anew under another name, every row copied, the
 -- old one dropped, and the new one renamed to the old name. No table points at it, so the old
@@ -129,8 +107,6 @@ CREATE TABLE member_settings_next (
     -- New: their LinkedIn plan, `free`, `premium` or `sales-navigator`; null until they pick
     -- one, which weighs them against `free`'s limits. Publora doesn't know it.
     linkedin_plan TEXT,
-    -- New: whether their own browsing is counted, 1 or 0. On for everyone at first.
-    count_browsing INTEGER NOT NULL DEFAULT 1,
     updated_at INTEGER NOT NULL,
     PRIMARY KEY (org_id, member_id),
     FOREIGN KEY (org_id, member_id) REFERENCES members (org_id, user_id) ON DELETE CASCADE

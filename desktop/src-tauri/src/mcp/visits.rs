@@ -1,18 +1,18 @@
 //! The MCP tools on the LinkedIn pages the member's account viewed (docs/visits.md): one tool
 //! per `AppState` action (state/visits.rs), as the window's commands are (commands/visits.rs),
 //! so Claude sees how close the user is to LinkedIn's limits as the window does. The Chrome
-//! extension records the visits through `record_visits`. Counting the user's own browsing is
-//! turned on and off in the window only, so it has no tool. A table of tools of its own,
-//! `visits_router()`, which mcp.rs joins to the app's.
+//! extension records the visits through `record_visits`; the user's own browsing always counts,
+//! as LinkedIn counts it too. A table of tools of its own, `visits_router()`, which mcp.rs joins
+//! to the app's.
 
 use rmcp::handler::server::wrapper::Parameters;
 use rmcp::{Json, tool, tool_router};
 use schemars::JsonSchema;
 use serde::{Deserialize, Serialize};
-use xsocial_core::visits::{LinkedinPlan, MemberVisits, VisitLimits};
+use xsocial_core::visits::{LinkedinPlan, MemberVisits};
 
 use super::{Done, Server, done, message};
-use crate::remote::visits::{PlanLimitsList, SentVisit};
+use crate::remote::visits::SentVisit;
 
 #[derive(Debug, Deserialize, JsonSchema)]
 #[serde(rename_all = "camelCase", deny_unknown_fields)]
@@ -26,16 +26,6 @@ pub struct VisitsArgs {
 pub struct MemberArgs {
     /// The member's user id, as list_org_members gives it.
     pub member_id: String,
-}
-
-#[derive(Debug, Deserialize, JsonSchema)]
-#[serde(rename_all = "camelCase", deny_unknown_fields)]
-pub struct VisitLimitsArgs {
-    /// The LinkedIn plan whose limits these are.
-    pub plan: LinkedinPlan,
-    /// The most profiles in the last day, week and month before the user is warned: each a
-    /// whole number from 1, or null for no warning in that period.
-    pub limits: VisitLimits,
 }
 
 #[derive(Debug, Deserialize, JsonSchema)]
@@ -75,7 +65,7 @@ impl Server {
     }
 
     #[tool(
-        description = "How many LinkedIn profiles the user's account viewed in the last day, week and month (`profiles`: from `xsocial`, the pages Xsocial opened, and `own`, their browsing), against the limits of their LinkedIn plan (`plan`, null for none picked, which counts as `free`; `limits`, null in a period for no warning), with each period's `levels` (`calm`, `near` from 80%, `over` from 100%) and the `worst`; `byKind`, every kind of page (profiles, posts, companies, people searches, the feed, messages, other) by source; `days`, the last 30 days' profiles in the user's time zone; and `countBrowsing`, whether their own browsing is counted. LinkedIn warns accounts that view too many profiles: check this before suggesting the user open more."
+        description = "How many LinkedIn profiles the user's account viewed in the last day, week and month (`profiles`: from `xsocial`, the pages Xsocial opened, and `own`, their browsing), against the limits of their LinkedIn plan (`plan`, null for none picked, which counts as `free`; `limits`, fixed by plan: free 60, 300, 1,000; premium 200, 1,000, 3,400; sales-navigator 400, 2,000, 6,800), with each period's `levels` (`calm`, `near` from 80%, `over` from 100%) and the `worst`; `byKind`, every kind of page (profiles, posts, companies, people searches, the feed, messages, other) by source; and `days`, the last 30 days' profiles in the user's time zone. LinkedIn warns accounts that view too many profiles: check this before suggesting the user open more."
     )]
     async fn count_visits(&self) -> Result<Json<MemberVisits>, String> {
         self.state.count_visits().await.map(Json).map_err(message)
@@ -90,31 +80,6 @@ impl Server {
     ) -> Result<Json<MemberVisits>, String> {
         self.state
             .count_member_visits(&args.member_id)
-            .await
-            .map(Json)
-            .map_err(message)
-    }
-
-    #[tool(
-        description = "Every LinkedIn plan's profile view limits (`free`, `premium`, `sales-navigator`): the `limits` in force for the last day, week and month (null for no warning), `isSet` (whether the org set them, or they are the plan's starting ones), `start` (the starting limits) and `estimatePerDay` (about how many profiles a day the plan tolerates, as published by tools that view profiles: 150, 500 and 1,000)."
-    )]
-    async fn list_visit_limits(&self) -> Result<Json<PlanLimitsList>, String> {
-        self.state
-            .list_visit_limits()
-            .await
-            .map(Json)
-            .map_err(message)
-    }
-
-    #[tool(
-        description = "Sets one LinkedIn plan's profile view limits for the whole org: the most profiles a member on that plan views in the last day, week and month before Xsocial warns them (each a whole number from 1, or null for no warning). Only an org's admins can. The starting limits are 40% of the plan's daily estimate a day, 5 such days a week, 3.4 such weeks a month: free 60, 300, 1,000; premium 200, 1,000, 3,400; sales-navigator 400, 2,000, 6,800. Raise them only when the user asks, for example by 20% every two weeks without a warning from LinkedIn. Returns every plan's limits."
-    )]
-    async fn set_visit_limits(
-        &self,
-        Parameters(args): Parameters<VisitLimitsArgs>,
-    ) -> Result<Json<PlanLimitsList>, String> {
-        self.state
-            .set_visit_limits(args.plan, &args.limits)
             .await
             .map(Json)
             .map_err(message)

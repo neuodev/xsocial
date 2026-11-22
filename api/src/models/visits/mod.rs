@@ -1,6 +1,5 @@
-//! The LinkedIn pages each member's account viewed, and the limits they are weighed against
-//! (docs/visits.md, §4; migrations/0068_visits.sql): the visits themselves (visit.rs), and the
-//! limits an org set for each LinkedIn plan (limits.rs).
+//! The LinkedIn pages each member's account viewed (docs/visits.md, §4;
+//! migrations/0068_visits.sql): the visits themselves (visit.rs). The limits they are weighed
+//! against are fixed by plan, in core, so no table holds them.
 
-pub mod limits;
 pub mod visit;

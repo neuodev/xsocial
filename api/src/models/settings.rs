@@ -96,8 +96,6 @@ pub struct MemberSettings {
     /// Their LinkedIn subscription, which sets the limits their visits are weighed against
     /// (docs/visits.md, §3). `None` until they pick one, which weighs them as `free`.
     pub linkedin_plan: Option<LinkedinPlan>,
-    /// Whether their own LinkedIn browsing is counted, beside Xsocial's. On by default.
-    pub count_browsing: bool,
 }
 
 impl MemberSettings {
@@ -112,8 +110,7 @@ impl MemberSettings {
 
 impl Default for MemberSettings {
     /// Returns a new member's settings: Sonnet at high effort, no daily limit, scheduling on,
-    /// nothing done on its own, the UTC time zone, no LinkedIn plan picked yet, and their own
-    /// browsing counted.
+    /// nothing done on its own, the UTC time zone, and no LinkedIn plan picked yet.
     fn default() -> Self {
         Self {
             model: Model::default(),
@@ -127,7 +124,6 @@ impl Default for MemberSettings {
             time_zone: UTC.to_string(),
             folders: Vec::new(),
             linkedin_plan: None,
-            count_browsing: true,
         }
     }
 }
@@ -216,8 +212,6 @@ struct MemberRow {
     folders: Option<String>,
     /// Null until they pick a plan.
     linkedin_plan: Option<LinkedinPlan>,
-    /// 1 for on, 0 for off.
-    count_browsing: i64,
 }
 
 /// Turns an on/off setting into the value D1 stores for it: `true` → 1, `false` → 0.
@@ -369,7 +363,7 @@ impl Settings<'_> {
                 "SELECT model, effort, daily_limit AS dailyLimit,
                         auto_react AS autoReact, auto_repost AS autoRepost, scheduling, advanced,
                         publora_platform AS publoraPlatform, time_zone AS timeZone, folders,
-                        linkedin_plan AS linkedinPlan, count_browsing AS countBrowsing
+                        linkedin_plan AS linkedinPlan
                  FROM member_settings WHERE org_id = ?1 AND member_id = ?2",
                 &[
                     D1Type::Text(membership.org.as_str()),
@@ -399,7 +393,6 @@ impl Settings<'_> {
             time_zone: member_row.time_zone.unwrap_or_else(|| UTC.to_string()),
             folders,
             linkedin_plan: member_row.linkedin_plan,
-            count_browsing: member_row.count_browsing == 1,
         })
     }
 
@@ -433,8 +426,8 @@ impl Settings<'_> {
             "INSERT INTO member_settings (org_id, member_id, model, effort,
                                           daily_limit, auto_react, auto_repost, scheduling,
                                           advanced, publora_platform, time_zone, folders,
-                                          linkedin_plan, count_browsing, updated_at)
-             VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9, ?10, ?11, ?12, ?13, ?14, ?15)
+                                          linkedin_plan, updated_at)
+             VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9, ?10, ?11, ?12, ?13, ?14)
              ON CONFLICT (org_id, member_id) DO UPDATE SET
                  model = excluded.model,
                  effort = excluded.effort,
@@ -447,7 +440,6 @@ impl Settings<'_> {
                  time_zone = excluded.time_zone,
                  folders = excluded.folders,
                  linkedin_plan = excluded.linkedin_plan,
-                 count_browsing = excluded.count_browsing,
                  updated_at = excluded.updated_at",
             &[
                 D1Type::Text(membership.org.as_str()),
@@ -465,7 +457,6 @@ impl Settings<'_> {
                 D1Type::Text(&settings.time_zone),
                 optional(encoded_folders.as_deref()),
                 optional(settings.linkedin_plan.map(LinkedinPlan::as_str)),
-                bind_flag(settings.count_browsing),
                 ms(now),
             ],
         )

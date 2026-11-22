@@ -1,5 +1,5 @@
 //! Reaches the API's visit routes (api/src/visits.rs; docs/visits.md): the LinkedIn pages the
-//! member's account viewed, and the limits the org set for each LinkedIn plan.
+//! member's account viewed, weighed against their LinkedIn plan's fixed limits.
 //!
 //! The Chrome extension records each LinkedIn page that loads, and sends the visits through
 //! the app (mcp/visits.rs), which sends them on here; the window records the pages it opens in
@@ -10,9 +10,7 @@ use schemars::JsonSchema;
 use serde::{Deserialize, Serialize};
 use serde_json::json;
 use xsocial_core::ids::VisitId;
-use xsocial_core::visits::{
-    LinkedinPlan, MemberVisits, PlanLimitsSummary, VisitLimits, VisitOrigin, VisitSource,
-};
+use xsocial_core::visits::{MemberVisits, VisitOrigin, VisitSource};
 
 use crate::cloud::segment;
 use crate::remote::Remote;
@@ -46,13 +44,6 @@ pub struct SentVisit {
     pub visited_at: i64,
 }
 
-/// Every LinkedIn plan's limits, as the API answers them, in the order the settings list them.
-#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, JsonSchema)]
-#[serde(rename_all = "camelCase")]
-pub struct PlanLimitsList {
-    pub plans: Vec<PlanLimitsSummary>,
-}
-
 /// `POST /visits`'s answer: how many of the visits were new.
 #[derive(Deserialize)]
 struct Recorded {
@@ -81,23 +72,6 @@ impl Remote {
     /// Reads another member's visits, for an admin: counts only, never the pages they viewed.
     pub async fn read_member_visits(&self, user: &str) -> Result<MemberVisits, Error> {
         self.get(&format!("/members/{}/visits", segment(user)))
-            .await
-    }
-
-    /// Reads every LinkedIn plan's limits.
-    pub async fn read_visit_limits(&self) -> Result<PlanLimitsList, Error> {
-        self.get("/visit-limits").await
-    }
-
-    /// Sets `plan`'s three limits (admins only), and returns every plan's.
-    pub async fn set_visit_limits(
-        &self,
-        plan: LinkedinPlan,
-        limits: &VisitLimits,
-    ) -> Result<PlanLimitsList, Error> {
-        let limits_body = serde_json::to_value(limits)
-            .map_err(|error| Error(format!("the limits can't be sent: {error}")))?;
-        self.put(&format!("/visit-limits/{}", plan.as_str()), limits_body)
             .await
     }
 }

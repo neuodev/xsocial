@@ -192,7 +192,6 @@ fn applies_every_migration_to_an_empty_database() {
         "publora_accounts",
         "key_accounts",
         "visits",
-        "visit_limits",
     ] {
         assert_eq!(count(&db, table), 0, "{table}");
     }
@@ -4151,9 +4150,9 @@ fn add_visit(
 }
 
 // 0068 rebuilds `member_settings` without its CHECKs. Every member's settings come through as
-// they were, with no LinkedIn plan picked yet, and their own browsing counted.
+// they were, with no LinkedIn plan picked yet.
 #[test]
-fn keeps_every_members_settings_through_0068_with_their_browsing_counted() {
+fn keeps_every_members_settings_through_0068() {
     let db = empty();
     migrate(&db, |name| name < "0068");
     add_user(&db, "jane", "jane@example.com").unwrap();
@@ -4174,8 +4173,7 @@ fn keeps_every_members_settings_through_0068_with_their_browsing_counted() {
     let kept_settings = rows_of(
         &db,
         "SELECT model, effort, daily_limit, auto_react, auto_repost, scheduling, advanced,
-                publora_platform, time_zone, folders, linkedin_plan, count_browsing,
-                updated_at
+                publora_platform, time_zone, folders, linkedin_plan, updated_at
          FROM member_settings",
     );
     let text = |value: &str| Value::Text(value.to_string());
@@ -4193,7 +4191,6 @@ fn keeps_every_members_settings_through_0068_with_their_browsing_counted() {
             text("Africa/Cairo"),
             text("[\"/Users/jane/Notes\"]"),
             Value::Null,
-            Value::Integer(1),
             Value::Integer(7),
         ]]
     );
@@ -4248,25 +4245,4 @@ fn keeps_a_visit_once_for_a_member_until_they_leave() {
     db.execute("DELETE FROM members WHERE user_id = 'jane'", [])
         .unwrap();
     assert_eq!(count(&db, "visits"), 0, "gone with jane's membership");
-}
-
-// An org sets one row of limits per plan, gone with the org.
-#[test]
-fn keeps_one_row_of_limits_per_org_and_plan() {
-    let db = with_jane_at_acme();
-    let set_limits = |plan: &str| {
-        db.execute(
-            "INSERT INTO visit_limits (org_id, plan, day, week, month, updated_at)
-             VALUES ('acme', ?1, 300, 1500, NULL, 1)",
-            params![plan],
-        )
-    };
-
-    assert!(set_limits("premium").is_ok());
-    assert!(set_limits("premium").is_err(), "the same plan twice");
-    assert!(set_limits("free").is_ok());
-
-    db.execute("DELETE FROM orgs WHERE id = 'acme'", [])
-        .unwrap();
-    assert_eq!(count(&db, "visit_limits"), 0);
 }

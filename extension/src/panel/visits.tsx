@@ -145,12 +145,9 @@ function Strip({ visits }: { visits: MemberVisits }) {
 	);
 }
 
-/** Today's profiles by source: "· 90 Xsocial · 44 yours"; Xsocial's alone while browsing isn't counted. */
+/** Today's profiles by source: "· 90 Xsocial · 44 yours". */
 function Sources({ visits }: { visits: MemberVisits }) {
 	const today = visits.profiles.day;
-	if (!visits.countBrowsing) {
-		return <span className="shrink-0 text-mute">· {formatCount(today.xsocial)} Xsocial</span>;
-	}
 	return (
 		<span className="shrink-0 truncate text-mute">
 			· {formatCount(today.xsocial)} Xsocial · {formatCount(today.own)} yours

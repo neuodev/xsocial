@@ -21,6 +21,7 @@ import { CollectComments, PostsPerLead, RunBudget } from "@/components/settings/
 import { Block, Column, Group, Row } from "@/components/settings/card";
 import { ChromeExtension } from "@/components/settings/extension";
 import { Github } from "@/components/settings/github";
+import { LinkedinHealth } from "@/components/settings/health";
 import { Importance } from "@/components/settings/importance";
 import { Instructions } from "@/components/settings/instructions";
 import { Knowledge } from "@/components/settings/knowledge";
@@ -43,6 +44,8 @@ import { useSaved } from "@/hooks/optimistic/saved";
  *   Account     the user's account: who is signed in, their password, their sessions
  *   Org         the org: its members, who its new leads go to, its invitations
  *   Collection  the Apify token, whether runs happen at the scheduled times, what they may spend
+ *   LinkedIn health  the profiles the member's LinkedIn account viewed against their plan's
+ *               limits, and for an admin, each plan's limits and every member's counts
  *   Publishing  publishing through Publora, reacting and reposting on their own
  *   Publora     the org's Publora keys and the social accounts they reach, whose each is
  *   AI          what the AI engine knows about the user (their instructions, what makes an
@@ -88,6 +91,13 @@ export function Settings({
 			<Section section="collection" open={open}>
 				<WithStatus status={status}>
 					{(loaded) => <Collection status={loaded} onChanged={onChanged} />}
+				</WithStatus>
+			</Section>
+			<Section section="linkedin" open={open}>
+				<WithStatus status={status}>
+					{(loaded) => (
+						<LinkedinHealth visits={loaded.visits} account={account} onChanged={onChanged} />
+					)}
 				</WithStatus>
 			</Section>
 			<Section section="publishing" open={open}>

@@ -195,12 +195,6 @@ impl Db {
         visits::visit::Visits { db: self }
     }
 
-    /// The limits the org set for each LinkedIn plan, which members' visits are weighed
-    /// against.
-    pub fn visit_limits(&self) -> visits::limits::VisitLimitTable<'_> {
-        visits::limits::VisitLimitTable { db: self }
-    }
-
     /// What people did in answer to each member's comments: a reaction or a reply.
     pub fn responses(&self) -> responses::Responses<'_> {
         responses::Responses { db: self }

@@ -159,7 +159,7 @@ impl Topic {
 ///   schedules.
 /// - Linking leads to a company changes both the company and the leads.
 /// - A member's settings also change their visits' screens: their LinkedIn plan sets their
-///   limits, and whether their own browsing is counted sets what is counted.
+///   limits.
 /// - A path no screen shows on its own, such as importing a device's data, changes everything.
 ///
 /// | path parts                      | topics                       |
@@ -186,7 +186,7 @@ impl Topic {
 /// | `projects/p1`                   | projects                  |
 /// | `repositories/r1/pulls/118/diffs`, `diffs/d1/lease` | diffs |
 /// | `repositories/r1/pulls/118/annotations`, `annotations/a1`, `annotation-replies/p1` | annotations |
-/// | `visits`, `visit-limits/premium` | visits                   |
+/// | `visits`                        | visits                    |
 /// | `imports/i1/rows`               | everything                |
 pub fn topics_of(segments: &[&str]) -> Vec<Topic> {
     // A lead taken off the list (or put back) takes its activities out of the review (or back
@@ -269,7 +269,7 @@ pub fn topics_of(segments: &[&str]) -> Vec<Topic> {
         ("projects", _) => Topic::Projects,
         ("diffs", _) => Topic::Diffs,
         ("annotations" | "annotation-replies", _) => Topic::Annotations,
-        ("visits" | "visit-limits", _) => Topic::Visits,
+        ("visits", _) => Topic::Visits,
         _ => Topic::Everything,
     };
     add_shown_topics(topic)
@@ -408,7 +408,6 @@ mod tests {
             [Topic::Annotations]
         );
         assert_eq!(topics_of(&["visits"]), [Topic::Visits]);
-        assert_eq!(topics_of(&["visit-limits", "premium"]), [Topic::Visits]);
         assert_eq!(topics_of(&["imports", "i1", "rows"]), [Topic::Everything]);
         assert_eq!(topics_of(&[]), [Topic::Everything]);
     }

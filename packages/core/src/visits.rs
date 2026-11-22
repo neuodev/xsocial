@@ -4,17 +4,18 @@
 //! LinkedIn warns accounts that view "a lot of profile data". A member's account views pages for
 //! two reasons: Xsocial opened them (from the side panel, the window or an agent's link), or the
 //! member browsed to them on LinkedIn. Each page viewed is a "visit", and both sources count,
-//! because LinkedIn sees one account. The org sets a healthy limit per LinkedIn plan, and the
-//! member's count is compared to it over the last day, week and month.
+//! because LinkedIn sees one account. Each LinkedIn plan has fixed, healthy limits, and the
+//! member's count is compared to their plan's over the last day, week and month.
 //!
-//! Only the Chrome extension records visits, as each LinkedIn page loads. Xsocial never opens a
-//! LinkedIn page itself: it asks the extension to, so the extension knows which tabs it opened
-//! for Xsocial, and records each visit once, as Xsocial's or the member's own.
+//! The Chrome extension records each LinkedIn page as it loads: Xsocial's when it opened the tab
+//! for the side panel, the member's own otherwise. The window opens its pages in the browser and
+//! records each open as Xsocial's itself, and the API merges it with the extension's record of
+//! that load.
 //!
 //! This module holds the rules, shared by the API and the desktop:
 //!
 //! - what kind of page an address is, and the one address it is stored under;
-//! - each plan's starting limits, and how close a count is to its limit.
+//! - each plan's limits, and how close a count is to its limit.
 //!
 //! It reads no clock, file or network: every time and count is passed in.
 //!
@@ -175,16 +176,12 @@ impl Period {
     }
 }
 
-/// All the periods, shortest first.
-pub const PERIODS: [Period; 3] = [Period::Day, Period::Week, Period::Month];
-
 /// How many days visits are kept before they are deleted. The month's count and the chart only
 /// need the last 30; the rest lets the member look back at what led to a warning.
 pub const VISIT_DAYS_KEPT: i64 = 90;
 
-/// How much of a plan's published daily figure a new org's limit starts at, in percent. Our
-/// users have already been warned, so they start well below it and raise it over time if no
-/// warning comes back.
+/// How much of a plan's published daily figure its daily limit is, in percent. Our users have
+/// already been warned, so they are held well below it.
 pub const START_SHARE_PERCENT: u32 = 40;
 
 /// How many days of the daily limit make up the weekly limit: 5 working days.
@@ -245,7 +242,7 @@ impl VisitLimits {
     }
 }
 
-/// Works out the limits a new org starts with for `plan`.
+/// Works out the limits every member on `plan` is held to. They are fixed: no one sets them.
 ///
 /// - The daily limit is 40% of the plan's daily estimate.
 /// - The weekly limit is 5 days of the daily limit.
@@ -256,7 +253,7 @@ impl VisitLimits {
 /// | `free`            | 150      | 150 × 40% = 60    | 60 × 5 = 300    | 300 × 3.4 = 1,020 → 1,000 |
 /// | `premium`         | 500      | 500 × 40% = 200   | 200 × 5 = 1,000 | 1,000 × 3.4 = 3,400       |
 /// | `sales-navigator` | 1,000    | 1,000 × 40% = 400 | 400 × 5 = 2,000 | 2,000 × 3.4 = 6,800       |
-pub const fn compute_default_limits(plan: LinkedinPlan) -> VisitLimits {
+pub const fn compute_plan_limits(plan: LinkedinPlan) -> VisitLimits {
     let day = estimate_daily_profiles(plan) * START_SHARE_PERCENT / 100;
     let week = day * WORKING_DAYS_PER_WEEK;
     let unrounded_month = week * WEEKS_PER_MONTH_TENTHS / 10;
@@ -271,56 +268,15 @@ pub const fn compute_default_limits(plan: LinkedinPlan) -> VisitLimits {
     }
 }
 
-/// The limits an org set for one plan. The database keeps one of these per org and plan.
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
-pub struct PlanLimits {
-    pub plan: LinkedinPlan,
-    pub limits: VisitLimits,
-}
-
-/// Chooses the limits a member is held to.
+/// Chooses the limits a member is held to: their plan's (`compute_plan_limits`). A member who
+/// hasn't said which plan they are on is held to `free`'s, the safest.
 ///
-/// - If the org set limits for the member's plan, those are used.
-/// - Otherwise the plan's starting limits are used.
-/// - A member who hasn't said which plan they are on is treated as `free`, the safest choice.
-///
-/// `org_limits` holds the limits the org set, one entry per plan it changed.
-///
-/// | member's plan | the org set               | result                       |
-/// | ------------- | ------------------------- | ---------------------------- |
-/// | `premium`     | premium: 300, 1,500, none | 300, 1,500, none             |
-/// | `premium`     | free only                 | 200, 1,000, 3,400 (starting) |
-/// | none          | nothing                   | 60, 300, 1,000 (free's)      |
-pub fn choose_visit_limits(plan: Option<LinkedinPlan>, org_limits: &[PlanLimits]) -> VisitLimits {
-    let weighed_plan = plan.unwrap_or(LinkedinPlan::Free);
-    org_limits
-        .iter()
-        .find(|plan_limits| plan_limits.plan == weighed_plan)
-        .map_or_else(
-            || compute_default_limits(weighed_plan),
-            |plan_limits| plan_limits.limits,
-        )
-}
-
-/// Checks limits an admin wants to set. Returns why they can't be set, or `None` if they can.
-///
-/// Each limit must be at least 1 profile, or empty to stop warning in that period. A limit of 0
-/// would warn all the time, so it is refused.
-///
-/// | limits           | result                                                            |
-/// | ---------------- | ----------------------------------------------------------------- |
-/// | 200, 1,000, none | `None`                                                            |
-/// | 0, 1,000, 3,400  | "the day's limit is at least 1 profile; leave it empty to stop…"  |
-pub fn check_visit_limits(limits: &VisitLimits) -> Option<String> {
-    PERIODS
-        .into_iter()
-        .find(|period| limits.read_limit(*period) == Some(0))
-        .map(|period| {
-            format!(
-                "the {}'s limit is at least 1 profile; leave it empty to stop warning",
-                period.as_str()
-            )
-        })
+/// | member's plan | limits                   |
+/// | ------------- | ------------------------ |
+/// | `premium`     | 200, 1,000, 3,400        |
+/// | none          | 60, 300, 1,000 (free's)  |
+pub fn choose_visit_limits(plan: Option<LinkedinPlan>) -> VisitLimits {
+    compute_plan_limits(plan.unwrap_or(LinkedinPlan::Free))
 }
 
 /// Works out how close `count` profiles are to `limit`.
@@ -421,7 +377,7 @@ pub struct DayProfileCounts {
 /// and the app passes them on to its window and to Claude.
 ///
 /// ```json
-/// { "plan": "premium", "countBrowsing": true,
+/// { "plan": "premium",
 ///   "profiles": { "day": { "xsocial": 90, "own": 44 }, "week": { … }, "month": { … } },
 ///   "limits": { "day": 200, "week": 1000, "month": 3400 },
 ///   "levels": { "day": "near", "week": "calm", "month": "calm", "worst": "near" },
@@ -433,8 +389,6 @@ pub struct DayProfileCounts {
 pub struct MemberVisits {
     /// The plan they picked; null weighs them against `free`'s limits.
     pub plan: Option<LinkedinPlan>,
-    /// Whether their own browsing is counted beside Xsocial's.
-    pub count_browsing: bool,
     pub profiles: ProfileCounts,
     pub limits: VisitLimits,
     pub levels: VisitLevels,
@@ -442,20 +396,6 @@ pub struct MemberVisits {
     pub by_kind: Vec<VisitCountsOfKind>,
     /// The last 30 days, oldest first, today last.
     pub days: Vec<DayProfileCounts>,
-}
-
-/// One plan's limits, as the settings show them: the limits in force (the org's, or the plan's
-/// starting ones when it set none), whether the org set them, the starting limits, and the
-/// plan's daily estimate, shown beside the fields.
-#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, JsonSchema)]
-#[serde(rename_all = "camelCase")]
-pub struct PlanLimitsSummary {
-    pub plan: LinkedinPlan,
-    pub limits: VisitLimits,
-    /// Whether the org set these limits, rather than taking the plan's starting ones.
-    pub is_set: bool,
-    pub start: VisitLimits,
-    pub estimate_per_day: u32,
 }
 
 /// Adds up the profiles viewed in each period from each source, from the counts by kind. Only
@@ -738,60 +678,29 @@ mod tests {
         };
 
         assert_eq!(
-            compute_default_limits(LinkedinPlan::Free),
+            compute_plan_limits(LinkedinPlan::Free),
             limit_each_period(60, 300, 1_000)
         );
         assert_eq!(
-            compute_default_limits(LinkedinPlan::Premium),
+            compute_plan_limits(LinkedinPlan::Premium),
             limit_each_period(200, 1_000, 3_400)
         );
         assert_eq!(
-            compute_default_limits(LinkedinPlan::SalesNavigator),
+            compute_plan_limits(LinkedinPlan::SalesNavigator),
             limit_each_period(400, 2_000, 6_800)
         );
     }
 
     #[test]
     fn weighs_a_member_against_their_plans_limits() {
-        let premium_limits = VisitLimits {
-            day: Some(300),
-            week: Some(1_500),
-            month: None,
-        };
-        let org_limits = [PlanLimits {
-            plan: LinkedinPlan::Premium,
-            limits: premium_limits,
-        }];
-
         assert_eq!(
-            choose_visit_limits(Some(LinkedinPlan::Premium), &org_limits),
-            premium_limits
+            choose_visit_limits(Some(LinkedinPlan::Premium)),
+            compute_plan_limits(LinkedinPlan::Premium)
         );
         assert_eq!(
-            choose_visit_limits(Some(LinkedinPlan::SalesNavigator), &org_limits),
-            compute_default_limits(LinkedinPlan::SalesNavigator),
-            "a plan the org didn't change keeps its starting limits"
-        );
-        assert_eq!(
-            choose_visit_limits(None, &[]),
-            compute_default_limits(LinkedinPlan::Free),
+            choose_visit_limits(None),
+            compute_plan_limits(LinkedinPlan::Free),
             "with no plan picked, free's limits apply, the safest"
-        );
-    }
-
-    #[test]
-    fn lets_in_limits_from_one_or_none() {
-        let limit_the_day = |day| VisitLimits {
-            day,
-            week: Some(1_000),
-            month: None,
-        };
-
-        assert_eq!(check_visit_limits(&limit_the_day(Some(1))), None);
-        assert_eq!(check_visit_limits(&limit_the_day(None)), None);
-        assert!(
-            check_visit_limits(&limit_the_day(Some(0)))
-                .is_some_and(|problem| problem.contains("day"))
         );
     }
 
@@ -882,7 +791,7 @@ mod tests {
             },
         };
 
-        let levels = weigh_profiles(&profiles, &compute_default_limits(LinkedinPlan::Premium));
+        let levels = weigh_profiles(&profiles, &compute_plan_limits(LinkedinPlan::Premium));
 
         assert_eq!(
             levels,
