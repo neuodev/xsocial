@@ -30,6 +30,7 @@ pub mod github;
 pub mod given;
 pub mod graphql;
 pub mod ideas;
+pub mod ids;
 pub mod imports;
 pub mod insights;
 pub mod issues;
