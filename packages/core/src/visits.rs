@@ -352,6 +352,151 @@ pub fn weigh_count(count: u32, limit: Option<u32>) -> Level {
     Level::Calm
 }
 
+/// How many visits of one kind and one source a member made in each period. A visit counted in
+/// the day is also counted in the week and the month.
+///
+/// ```json
+/// { "source": "xsocial", "kind": "profile", "day": 90, "week": 410, "month": 1520 }
+/// ```
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, JsonSchema)]
+#[serde(rename_all = "camelCase")]
+pub struct VisitCountsOfKind {
+    pub source: VisitSource,
+    pub kind: VisitKind,
+    pub day: u32,
+    pub week: u32,
+    pub month: u32,
+}
+
+/// How many profiles were viewed from each source.
+#[derive(Debug, Clone, Copy, Default, PartialEq, Eq, Serialize, Deserialize, JsonSchema)]
+#[serde(rename_all = "camelCase")]
+pub struct SourceCounts {
+    /// The profiles Xsocial opened.
+    pub xsocial: u32,
+    /// The profiles the member browsed to themselves.
+    pub own: u32,
+}
+
+impl SourceCounts {
+    /// Returns both sources together, which is what LinkedIn sees: 90 Xsocial's and 44 own make
+    /// 134.
+    pub fn sum_sources(&self) -> u32 {
+        self.xsocial + self.own
+    }
+}
+
+/// How many profiles were viewed in each period, from each source.
+#[derive(Debug, Clone, Copy, Default, PartialEq, Eq, Serialize, Deserialize, JsonSchema)]
+#[serde(rename_all = "camelCase")]
+pub struct ProfileCounts {
+    pub day: SourceCounts,
+    pub week: SourceCounts,
+    pub month: SourceCounts,
+}
+
+/// Where each period's count stands against its limit, and the worst of the three, which
+/// decides the colour of the side panel's ring.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize, JsonSchema)]
+#[serde(rename_all = "camelCase")]
+pub struct VisitLevels {
+    pub day: Level,
+    pub week: Level,
+    pub month: Level,
+    pub worst: Level,
+}
+
+/// One day of the 30-day chart: its date in the member's time zone, and the profiles viewed
+/// from each source that day.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, JsonSchema)]
+#[serde(rename_all = "camelCase")]
+pub struct DayProfileCounts {
+    /// The local date, such as "2026-11-22".
+    pub date: String,
+    pub xsocial: u32,
+    pub own: u32,
+}
+
+/// A member's visits, as the API answers them (`GET …/me/visits`, `GET …/members/<user>/visits`)
+/// and the app passes them on to its window and to Claude.
+///
+/// ```json
+/// { "plan": "premium", "countBrowsing": true,
+///   "profiles": { "day": { "xsocial": 90, "own": 44 }, "week": { … }, "month": { … } },
+///   "limits": { "day": 200, "week": 1000, "month": 3400 },
+///   "levels": { "day": "near", "week": "calm", "month": "calm", "worst": "near" },
+///   "byKind": [{ "source": "own", "kind": "search", "day": 12, "week": 40, "month": 90 }],
+///   "days": [{ "date": "2026-10-24", "xsocial": 0, "own": 3 }, …] }
+/// ```
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, JsonSchema)]
+#[serde(rename_all = "camelCase")]
+pub struct MemberVisits {
+    /// The plan they picked; null weighs them against `free`'s limits.
+    pub plan: Option<LinkedinPlan>,
+    /// Whether their own browsing is counted beside Xsocial's.
+    pub count_browsing: bool,
+    pub profiles: ProfileCounts,
+    pub limits: VisitLimits,
+    pub levels: VisitLevels,
+    /// Every kind's counts, profiles included, for the breakdown.
+    pub by_kind: Vec<VisitCountsOfKind>,
+    /// The last 30 days, oldest first, today last.
+    pub days: Vec<DayProfileCounts>,
+}
+
+/// One plan's limits, as the settings show them: the limits in force (the org's, or the plan's
+/// starting ones when it set none), whether the org set them, the starting limits, and the
+/// plan's daily estimate, shown beside the fields.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, JsonSchema)]
+#[serde(rename_all = "camelCase")]
+pub struct PlanLimitsSummary {
+    pub plan: LinkedinPlan,
+    pub limits: VisitLimits,
+    /// Whether the org set these limits, rather than taking the plan's starting ones.
+    pub is_set: bool,
+    pub start: VisitLimits,
+    pub estimate_per_day: u32,
+}
+
+/// Adds up the profiles viewed in each period from each source, from the counts by kind. Only
+/// profiles count against the limits.
+///
+/// For example, Xsocial's profiles 90, 410 and 1,520, its posts 30, 80 and 200, and the member's
+/// own profiles 44, 202 and 620 make the day 90 Xsocial's and 44 own.
+pub fn sum_profiles(visit_counts_of_kinds: &[VisitCountsOfKind]) -> ProfileCounts {
+    let mut profiles = ProfileCounts::default();
+    for counts_of_kind in visit_counts_of_kinds
+        .iter()
+        .filter(|counts_of_kind| counts_of_kind.kind == VisitKind::Profile)
+    {
+        let add_to = |source_counts: &mut SourceCounts, count: u32| match counts_of_kind.source {
+            VisitSource::Xsocial => source_counts.xsocial += count,
+            VisitSource::Own => source_counts.own += count,
+        };
+        add_to(&mut profiles.day, counts_of_kind.day);
+        add_to(&mut profiles.week, counts_of_kind.week);
+        add_to(&mut profiles.month, counts_of_kind.month);
+    }
+    profiles
+}
+
+/// Weighs each period's profiles, both sources together, against its limit, and takes the
+/// worst of the three.
+///
+/// For example, with Premium's starting limits (200, 1,000, 3,400): 160 profiles today is 80%,
+/// so `near`; 612 this week and 2,140 this month are `calm`; the worst is `near`.
+pub fn weigh_profiles(profiles: &ProfileCounts, limits: &VisitLimits) -> VisitLevels {
+    let day = weigh_count(profiles.day.sum_sources(), limits.day);
+    let week = weigh_count(profiles.week.sum_sources(), limits.week);
+    let month = weigh_count(profiles.month.sum_sources(), limits.month);
+    VisitLevels {
+        day,
+        week,
+        month,
+        worst: day.max(week).max(month),
+    }
+}
+
 /// Works out what kind of LinkedIn page `address` is. Returns `None` if it isn't a LinkedIn
 /// address at all.
 ///
@@ -673,5 +818,81 @@ mod tests {
         assert_eq!(LinkedinPlan::SalesNavigator.as_str(), "sales-navigator");
         assert_eq!(VisitSource::Own.as_str(), "own");
         assert_eq!(Period::Month.to_duration_ms(), 2_592_000_000);
+    }
+
+    #[test]
+    fn adds_up_profiles_by_period_and_source() {
+        let visit_counts_of_kinds = [
+            VisitCountsOfKind {
+                source: VisitSource::Xsocial,
+                kind: VisitKind::Profile,
+                day: 90,
+                week: 410,
+                month: 1_520,
+            },
+            VisitCountsOfKind {
+                source: VisitSource::Xsocial,
+                kind: VisitKind::Post,
+                day: 30,
+                week: 80,
+                month: 200,
+            },
+            VisitCountsOfKind {
+                source: VisitSource::Own,
+                kind: VisitKind::Profile,
+                day: 44,
+                week: 202,
+                month: 620,
+            },
+        ];
+
+        let profiles = sum_profiles(&visit_counts_of_kinds);
+
+        assert_eq!(
+            profiles.day,
+            SourceCounts {
+                xsocial: 90,
+                own: 44
+            }
+        );
+        assert_eq!(
+            profiles.month,
+            SourceCounts {
+                xsocial: 1_520,
+                own: 620
+            }
+        );
+        assert_eq!(profiles.day.sum_sources(), 134);
+    }
+
+    #[test]
+    fn weighs_both_sources_together_and_takes_the_worst() {
+        let profiles = ProfileCounts {
+            day: SourceCounts {
+                xsocial: 100,
+                own: 60,
+            },
+            week: SourceCounts {
+                xsocial: 400,
+                own: 212,
+            },
+            month: SourceCounts {
+                xsocial: 1_500,
+                own: 640,
+            },
+        };
+
+        let levels = weigh_profiles(&profiles, &compute_default_limits(LinkedinPlan::Premium));
+
+        assert_eq!(
+            levels,
+            VisitLevels {
+                day: Level::Near,
+                week: Level::Calm,
+                month: Level::Calm,
+                worst: Level::Near,
+            },
+            "160 of 200 today is 80%"
+        );
     }
 }

@@ -8,7 +8,7 @@
 use serde::{Deserialize, Serialize};
 use worker::{D1PreparedStatement, D1Type};
 use xsocial_core::ids::{Membership, VisitId};
-use xsocial_core::visits::{VisitKind, VisitOrigin, VisitSource};
+use xsocial_core::visits::{VisitCountsOfKind, VisitKind, VisitOrigin, VisitSource};
 
 use crate::models::{Db, ms, optional};
 
@@ -33,12 +33,12 @@ pub struct NewVisit<'a> {
 }
 
 /// The span the 30-day chart counts profiles over: from `since` to now, in slices of
-/// `bucket_ms` milliseconds each, such as 15 minutes (900,000 ms).
+/// `slice_ms` milliseconds each, such as 15 minutes (900,000 ms).
 pub struct ChartSpan {
     /// When the chart begins, in milliseconds.
     pub since: i64,
     /// How long each slice is, in milliseconds.
-    pub bucket_ms: i32,
+    pub slice_ms: i32,
 }
 
 /// The moments the last day, week and month begin, in milliseconds. Each count includes the
@@ -52,29 +52,13 @@ pub struct PeriodStarts {
     pub month: i64,
 }
 
-/// How many visits of one kind and one source a member made in each period. A visit counted in
-/// the day is also counted in the week and the month.
-///
-/// ```json
-/// { "source": "xsocial", "kind": "profile", "day": 90, "week": 410, "month": 1520 }
-/// ```
-#[derive(Debug, Clone, PartialEq, Eq, Deserialize, Serialize)]
-#[serde(rename_all = "camelCase")]
-pub struct KindCount {
-    pub source: VisitSource,
-    pub kind: VisitKind,
-    pub day: u32,
-    pub week: u32,
-    pub month: u32,
-}
-
 /// How many profiles a member viewed from one source within one slice of time, for the 30-day
-/// chart. The slice is `bucket` × the slice's length after 1970: with 15-minute slices,
-/// bucket 1,992,616 begins at 1,992,616 × 900,000 = 1,793,354,400,000 ms.
+/// chart. The slice begins `slice` × the slice's length after 1970: with 15-minute slices,
+/// slice 1,992,616 begins at 1,992,616 × 900,000 = 1,793,354,400,000 ms.
 #[derive(Debug, Clone, PartialEq, Eq, Deserialize, Serialize)]
 #[serde(rename_all = "camelCase")]
-pub struct BucketCount {
-    pub bucket: i64,
+pub struct SliceProfileCount {
+    pub slice: i64,
     pub source: VisitSource,
     pub count: u32,
 }
@@ -83,8 +67,8 @@ impl Visits<'_> {
     /// Prepares the statement that records `visit`, made by `membership`'s member in its org,
     /// saved at `now`, for the caller to run in a batch with the others it received.
     ///
-    /// - A visit with an id already recorded is left as it is, so a batch the extension sends
-    ///   twice counts once.
+    /// - A visit with an id the member already recorded is left as it is, so a batch the
+    ///   extension sends twice counts once. Another member's visit with the same id is theirs.
     /// - When the page is the profile of one of the org's leads, the visit is linked to that
     ///   lead, found by its address in the same statement: the visit's address and the lead's
     ///   are stored in the same form (core's `canonical_url`).
@@ -101,7 +85,7 @@ impl Visits<'_> {
                      (SELECT id FROM leads
                       WHERE org_id = ?2 AND linkedin_url = ?7 AND ?6 = 'profile' LIMIT 1),
                      ?8, ?9)
-             ON CONFLICT (id) DO NOTHING",
+             ON CONFLICT (org_id, member_id, id) DO NOTHING",
             &[
                 D1Type::Text(visit.id.as_str()),
                 D1Type::Text(membership.org.as_str()),
@@ -145,7 +129,7 @@ impl Visits<'_> {
         &self,
         membership: &Membership,
         starts: &PeriodStarts,
-    ) -> worker::Result<Vec<KindCount>> {
+    ) -> worker::Result<Vec<VisitCountsOfKind>> {
         self.db
             .statement(
                 "SELECT source, kind,
@@ -172,27 +156,27 @@ impl Visits<'_> {
     /// count per slice, for the 30-day chart. The caller groups the slices into the member's
     /// days, so a day starts at their midnight, whatever their time zone.
     ///
-    /// The slice a visit falls in is `visited_at / bucket_ms` with the remainder dropped: with
+    /// The slice a visit falls in is `visited_at / slice_ms` with the remainder dropped: with
     /// 15-minute slices (900,000 ms), a visit at 1,793,354,512,345 ms is in slice 1,992,616.
-    /// D1 may send `bucket_ms` as a decimal number (900000.0), which would keep the remainder,
+    /// D1 may send `slice_ms` as a decimal number (900000.0), which would keep the remainder,
     /// so the result is cast to a whole number.
-    pub async fn count_profiles_by_bucket(
+    pub async fn count_profiles_by_slice(
         &self,
         membership: &Membership,
         span: &ChartSpan,
-    ) -> worker::Result<Vec<BucketCount>> {
+    ) -> worker::Result<Vec<SliceProfileCount>> {
         self.db
             .statement(
-                "SELECT CAST(visited_at / ?4 AS INTEGER) AS bucket, source, count(*) AS count
+                "SELECT CAST(visited_at / ?4 AS INTEGER) AS slice, source, count(*) AS count
                  FROM visits
                  WHERE org_id = ?1 AND member_id = ?2 AND kind = 'profile' AND visited_at >= ?3
-                 GROUP BY bucket, source
-                 ORDER BY bucket, source",
+                 GROUP BY slice, source
+                 ORDER BY slice, source",
                 &[
                     D1Type::Text(membership.org.as_str()),
                     D1Type::Text(membership.member.as_str()),
                     ms(span.since),
-                    D1Type::Integer(span.bucket_ms),
+                    D1Type::Integer(span.slice_ms),
                 ],
             )?
             .all()

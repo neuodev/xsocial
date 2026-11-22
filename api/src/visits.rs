@@ -21,16 +21,16 @@ use xsocial_core::ids::{Membership, VisitId};
 use xsocial_core::leads::canonical_url;
 use xsocial_core::pacing::{self, Day};
 use xsocial_core::visits::{
-    LINKEDIN_PLANS, Level, LinkedinPlan, Period, PlanLimits, VISIT_DAYS_KEPT, VisitKind,
-    VisitLimits, VisitOrigin, VisitSource, canonicalize_page_url, check_visit_limits,
-    choose_visit_limits, classify_page, compute_default_limits, estimate_daily_profiles,
-    weigh_count,
+    DayProfileCounts, LINKEDIN_PLANS, LinkedinPlan, MemberVisits, Period, PlanLimits,
+    PlanLimitsSummary, SourceCounts, VISIT_DAYS_KEPT, VisitKind, VisitLimits, VisitOrigin,
+    VisitSource, canonicalize_page_url, check_visit_limits, choose_visit_limits, classify_page,
+    compute_default_limits, estimate_daily_profiles, sum_profiles, weigh_profiles,
 };
 
 use crate::Call;
 use crate::http::{self, Refusal, sentence};
 use crate::ids::{build_membership, parse_org_id};
-use crate::models::visits::visit::{BucketCount, ChartSpan, KindCount, NewVisit, PeriodStarts};
+use crate::models::visits::visit::{ChartSpan, NewVisit, PeriodStarts, SliceProfileCount};
 use crate::orgs;
 use crate::settings::admin;
 
@@ -44,7 +44,7 @@ const CHART_DAYS: usize = 30;
 /// How long each slice the chart's counts are read in is, in milliseconds: 15 minutes. Every
 /// time zone's midnight falls on a quarter hour (UTC+5:30, UTC+5:45), so each slice belongs to
 /// one day, whatever the member's zone.
-const BUCKET_MS: i32 = 15 * 60 * 1000;
+const SLICE_MS: i32 = 15 * 60 * 1000;
 
 /// `POST /v1/orgs/<org>/visits`.
 #[derive(Deserialize)]
@@ -95,92 +95,10 @@ struct Recorded {
     recorded: usize,
 }
 
-/// How many profiles were viewed from each source.
-#[derive(Debug, Clone, Copy, Default, PartialEq, Eq, Serialize)]
-struct SourceCounts {
-    xsocial: u32,
-    own: u32,
-}
-
-impl SourceCounts {
-    /// Returns both sources together, which is what LinkedIn sees: 90 Xsocial's and 44 own
-    /// make 134.
-    fn add_sources(&self) -> u32 {
-        self.xsocial + self.own
-    }
-}
-
-/// How many profiles were viewed in each period, from each source.
-#[derive(Debug, Clone, Copy, Default, PartialEq, Eq, Serialize)]
-struct ProfileCounts {
-    day: SourceCounts,
-    week: SourceCounts,
-    month: SourceCounts,
-}
-
-/// Where each period's count stands against its limit, and the worst of the three, which
-/// decides the panel's ring.
-#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize)]
-struct VisitLevels {
-    day: Level,
-    week: Level,
-    month: Level,
-    worst: Level,
-}
-
-/// One day of the 30-day chart: its date in the member's time zone, and the profiles viewed
-/// from each source that day.
-#[derive(Debug, Clone, PartialEq, Eq, Serialize)]
-struct DayCount {
-    /// The local date, such as "2026-11-22".
-    date: String,
-    xsocial: u32,
-    own: u32,
-}
-
-/// A member's visits, as `GET …/me/visits` and `GET …/members/<user>/visits` answer them.
-///
-/// ```json
-/// { "plan": "premium", "countBrowsing": true,
-///   "profiles": { "day": { "xsocial": 90, "own": 44 }, "week": { … }, "month": { … } },
-///   "limits": { "day": 200, "week": 1000, "month": 3400 },
-///   "levels": { "day": "near", "week": "calm", "month": "calm", "worst": "near" },
-///   "byKind": [{ "source": "own", "kind": "search", "day": 12, "week": 40, "month": 90 }],
-///   "days": [{ "date": "2026-10-24", "xsocial": 0, "own": 3 }, …] }
-/// ```
-#[derive(Serialize)]
-#[serde(rename_all = "camelCase")]
-struct VisitsView {
-    /// The plan they picked; `null` weighs them against `free`'s limits.
-    plan: Option<LinkedinPlan>,
-    count_browsing: bool,
-    profiles: ProfileCounts,
-    limits: VisitLimits,
-    levels: VisitLevels,
-    /// Every kind's counts, profiles included, for the breakdown.
-    by_kind: Vec<KindCount>,
-    /// The last 30 days, oldest first, today last.
-    days: Vec<DayCount>,
-}
-
-/// One plan's limits, as `GET …/visit-limits` answers them: those the org set, or the plan's
-/// starting limits when it set none, beside the starting limits and the daily estimate the
-/// settings show next to the fields.
-#[derive(Serialize)]
-#[serde(rename_all = "camelCase")]
-struct PlanLimitsView {
-    plan: LinkedinPlan,
-    limits: VisitLimits,
-    /// Whether the org set these limits, rather than taking the plan's starting ones.
-    is_set: bool,
-    start: VisitLimits,
-    estimate_per_day: u32,
-}
-
 /// `GET …/visit-limits`'s answer: every plan, in the order the settings list them.
 #[derive(Serialize)]
-struct PlansView {
-    plans: Vec<PlanLimitsView>,
+struct PlanLimitsList {
+    plans: Vec<PlanLimitsSummary>,
 }
 
 /// `POST /v1/orgs/<org>/visits`: records the visits the extension sends for the user, and
@@ -244,7 +162,7 @@ pub async fn record(
     http::unchanged_if(recorded == 0, http::json(200, &Recorded { recorded })?)
 }
 
-/// `GET /v1/orgs/<org>/me/visits`: answers the user's own visits ([`VisitsView`]).
+/// `GET /v1/orgs/<org>/me/visits`: answers the user's own visits ([`MemberVisits`]).
 pub async fn read_mine(
     org: &str,
     request: &mut Request,
@@ -294,7 +212,7 @@ pub async fn read_member(
     answer_visits(call, &membership).await
 }
 
-/// `GET /v1/orgs/<org>/visit-limits`: answers every plan's limits ([`PlansView`]).
+/// `GET /v1/orgs/<org>/visit-limits`: answers every plan's limits ([`PlanLimitsList`]).
 pub async fn read_limits(
     org: &str,
     request: &mut Request,
@@ -347,31 +265,31 @@ async fn answer_visits(call: &Call<'_>, membership: &Membership) -> Result<Respo
         since: chart_days
             .first()
             .map_or(call.now, |first_day| first_day.start),
-        bucket_ms: BUCKET_MS,
+        slice_ms: SLICE_MS,
     };
     let period_starts = find_period_starts(call.now);
 
     // The org's limits, the counts by kind, and the chart's slices, read at the same time.
     let visits_table = call.db.visits();
-    let (org_limits, kind_counts, bucket_counts) = futures_util::future::try_join3(
+    let (org_limits, visit_counts_of_kinds, slice_counts) = futures_util::future::try_join3(
         call.db.visit_limits().read_all(&membership.org),
         visits_table.count_by_kind(membership, &period_starts),
-        visits_table.count_profiles_by_bucket(membership, &chart_span),
+        visits_table.count_profiles_by_slice(membership, &chart_span),
     )
     .await?;
 
     let limits = choose_visit_limits(member_settings.linkedin_plan, &org_limits);
-    let profiles = sum_profiles(&kind_counts);
-    let visits_view = VisitsView {
+    let profiles = sum_profiles(&visit_counts_of_kinds);
+    let member_visits = MemberVisits {
         plan: member_settings.linkedin_plan,
         count_browsing: member_settings.count_browsing,
         profiles,
         limits,
         levels: weigh_profiles(&profiles, &limits),
-        by_kind: kind_counts,
-        days: group_into_days(&bucket_counts, &chart_days, &zone),
+        by_kind: visit_counts_of_kinds,
+        days: group_into_days(&slice_counts, &chart_days, &zone),
     };
-    Ok(http::json(200, &visits_view)?)
+    Ok(http::json(200, &member_visits)?)
 }
 
 /// Answers every plan's limits: the org's for each plan it set, the starting ones for the rest.
@@ -379,7 +297,7 @@ async fn answer_limits(call: &Call<'_>, org: &str) -> Result<Response, Refusal> 
     let org_limits = call.db.visit_limits().read_all(&parse_org_id(org)?).await?;
     let plans = LINKEDIN_PLANS
         .into_iter()
-        .map(|plan| PlanLimitsView {
+        .map(|plan| PlanLimitsSummary {
             plan,
             limits: choose_visit_limits(Some(plan), &org_limits),
             is_set: org_limits
@@ -389,7 +307,7 @@ async fn answer_limits(call: &Call<'_>, org: &str) -> Result<Response, Refusal> 
             estimate_per_day: estimate_daily_profiles(plan),
         })
         .collect();
-    Ok(http::json(200, &PlansView { plans })?)
+    Ok(http::json(200, &PlanLimitsList { plans })?)
 }
 
 /// Finds the member's own LinkedIn profile: the profile of their Publora identity, the account
@@ -470,45 +388,6 @@ fn find_period_starts(now: i64) -> PeriodStarts {
     }
 }
 
-/// Adds up the profiles viewed in each period from each source, from the counts by kind. Only
-/// profiles count against the limits.
-///
-/// For example, Xsocial's profiles 90, 410 and 1,520, its posts 30, 80 and 200, and the
-/// member's own profiles 44, 202 and 620, make the day 90 Xsocial and 44 own.
-fn sum_profiles(kind_counts: &[KindCount]) -> ProfileCounts {
-    let mut profiles = ProfileCounts::default();
-    for kind_count in kind_counts
-        .iter()
-        .filter(|kind_count| kind_count.kind == VisitKind::Profile)
-    {
-        let add_to = |source_counts: &mut SourceCounts, count: u32| match kind_count.source {
-            VisitSource::Xsocial => source_counts.xsocial += count,
-            VisitSource::Own => source_counts.own += count,
-        };
-        add_to(&mut profiles.day, kind_count.day);
-        add_to(&mut profiles.week, kind_count.week);
-        add_to(&mut profiles.month, kind_count.month);
-    }
-    profiles
-}
-
-/// Weighs each period's profiles, both sources together, against its limit, and takes the
-/// worst of the three.
-///
-/// For example, with Premium's starting limits (200, 1,000, 3,400): 160 profiles today is 80%,
-/// so `near`; 612 this week and 2,140 this month are `calm`; the worst is `near`.
-fn weigh_profiles(profiles: &ProfileCounts, limits: &VisitLimits) -> VisitLevels {
-    let day = weigh_count(profiles.day.add_sources(), limits.day);
-    let week = weigh_count(profiles.week.add_sources(), limits.week);
-    let month = weigh_count(profiles.month.add_sources(), limits.month);
-    VisitLevels {
-        day,
-        week,
-        month,
-        worst: day.max(week).max(month),
-    }
-}
-
 /// Lists the chart's 30 local days in `zone`, oldest first, ending with the day `now` falls on.
 /// Each day runs from its midnight to the next, so a day the clocks change on is 23 or 25
 /// hours long.
@@ -532,22 +411,26 @@ fn list_chart_days(now: i64, zone: &Tz) -> Vec<Day> {
 ///
 /// For example, in Cairo (UTC+2), a slice beginning at 22:30 UTC on 21 November is 00:30 on 22
 /// November there, so its profiles count on "2026-11-22".
-fn group_into_days(bucket_counts: &[BucketCount], chart_days: &[Day], zone: &Tz) -> Vec<DayCount> {
+fn group_into_days(
+    slice_counts: &[SliceProfileCount],
+    chart_days: &[Day],
+    zone: &Tz,
+) -> Vec<DayProfileCounts> {
     chart_days
         .iter()
         .map(|chart_day| {
             let mut day_counts = SourceCounts::default();
-            for bucket_count in bucket_counts {
-                let bucket_start = bucket_count.bucket * i64::from(BUCKET_MS);
-                if !chart_day.holds(bucket_start) {
+            for slice_count in slice_counts {
+                let slice_start = slice_count.slice * i64::from(SLICE_MS);
+                if !chart_day.holds(slice_start) {
                     continue;
                 }
-                match bucket_count.source {
-                    VisitSource::Xsocial => day_counts.xsocial += bucket_count.count,
-                    VisitSource::Own => day_counts.own += bucket_count.count,
+                match slice_count.source {
+                    VisitSource::Xsocial => day_counts.xsocial += slice_count.count,
+                    VisitSource::Own => day_counts.own += slice_count.count,
                 }
             }
-            DayCount {
+            DayProfileCounts {
                 date: format_local_date(chart_day.start, zone),
                 xsocial: day_counts.xsocial,
                 own: day_counts.own,
@@ -674,82 +557,6 @@ mod tests {
     }
 
     #[test]
-    fn adds_up_profiles_by_period_and_source() {
-        let kind_counts = [
-            KindCount {
-                source: VisitSource::Xsocial,
-                kind: VisitKind::Profile,
-                day: 90,
-                week: 410,
-                month: 1_520,
-            },
-            KindCount {
-                source: VisitSource::Xsocial,
-                kind: VisitKind::Post,
-                day: 30,
-                week: 80,
-                month: 200,
-            },
-            KindCount {
-                source: VisitSource::Own,
-                kind: VisitKind::Profile,
-                day: 44,
-                week: 202,
-                month: 620,
-            },
-        ];
-
-        let profiles = sum_profiles(&kind_counts);
-
-        assert_eq!(
-            profiles.day,
-            SourceCounts {
-                xsocial: 90,
-                own: 44
-            }
-        );
-        assert_eq!(
-            profiles.month,
-            SourceCounts {
-                xsocial: 1_520,
-                own: 620
-            }
-        );
-        assert_eq!(profiles.day.add_sources(), 134);
-    }
-
-    #[test]
-    fn weighs_both_sources_together_and_takes_the_worst() {
-        let profiles = ProfileCounts {
-            day: SourceCounts {
-                xsocial: 100,
-                own: 60,
-            },
-            week: SourceCounts {
-                xsocial: 400,
-                own: 212,
-            },
-            month: SourceCounts {
-                xsocial: 1_500,
-                own: 640,
-            },
-        };
-
-        let levels = weigh_profiles(&profiles, &compute_default_limits(LinkedinPlan::Premium));
-
-        assert_eq!(
-            levels,
-            VisitLevels {
-                day: Level::Near,
-                week: Level::Calm,
-                month: Level::Calm,
-                worst: Level::Near,
-            },
-            "160 of 200 today is 80%"
-        );
-    }
-
-    #[test]
     fn lists_thirty_local_days_ending_today() {
         let cairo: Tz = "Africa/Cairo".parse().unwrap();
 
@@ -774,25 +581,25 @@ mod tests {
         let cairo: Tz = "Africa/Cairo".parse().unwrap();
         let chart_days = list_chart_days(NOON_MS, &cairo);
         // 22:30 UTC on 21 November is 00:30 on 22 November in Cairo (UTC+2).
-        let after_cairo_midnight = (NOON_MS - 13 * HOUR_MS - HOUR_MS / 2) / i64::from(BUCKET_MS);
-        let bucket_counts = [
-            BucketCount {
-                bucket: after_cairo_midnight,
+        let after_cairo_midnight = (NOON_MS - 13 * HOUR_MS - HOUR_MS / 2) / i64::from(SLICE_MS);
+        let slice_counts = [
+            SliceProfileCount {
+                slice: after_cairo_midnight,
                 source: VisitSource::Own,
                 count: 3,
             },
-            BucketCount {
-                bucket: NOON_MS / i64::from(BUCKET_MS),
+            SliceProfileCount {
+                slice: NOON_MS / i64::from(SLICE_MS),
                 source: VisitSource::Xsocial,
                 count: 5,
             },
         ];
 
-        let day_counts = group_into_days(&bucket_counts, &chart_days, &cairo);
+        let day_counts = group_into_days(&slice_counts, &chart_days, &cairo);
 
         assert_eq!(
             day_counts.last(),
-            Some(&DayCount {
+            Some(&DayProfileCounts {
                 date: "2026-11-22".to_string(),
                 xsocial: 5,
                 own: 3,
