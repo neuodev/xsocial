@@ -15,8 +15,8 @@ no one crosses a limit without seeing it coming, and everyone sees how much of i
 | **visit** | One LinkedIn page the member's account viewed, once, whoever made it open. |
 | **source** | Who made it open: **`xsocial`** (the side panel, the window or an agent's link opened it) or **`own`** (the member, typing or clicking on LinkedIn). |
 | **origin** | For an `xsocial` visit, where it was opened from: `panel`, `window` or `agent`. |
-| **open** | Xsocial opening a LinkedIn address, recorded where it is opened. |
-| **load** | A LinkedIn page the extension saw load in Chrome, recorded by the service worker. |
+| **open** | Xsocial asking the extension to open a LinkedIn address for it. Xsocial never opens a LinkedIn page any other way. |
+| **load** | A LinkedIn page the extension saw load in Chrome. Each load is one visit: `xsocial` if the extension opened that tab for Xsocial, `own` otherwise. |
 | **kind** | What the page is: `profile` (`/in/…`, its sub-pages too), `post`, `company`, `search` (people search), `feed`, `messaging` or `other`. |
 | **period** | `day`, `week` or `month`: the last 24 hours, 7 days or 30 days, rolling. |
 | **plan** | The member's LinkedIn subscription: `free`, `premium` or `sales-navigator`. |
@@ -37,33 +37,36 @@ on profile views and searches. The feed, messages and notifications are part of 
 counting them would make the number meaningless; every kind is still recorded and shown in the
 breakdown, and searches are shown beside profiles (§9).
 
-**One view, counted once.** When Xsocial opens a LinkedIn page in Chrome, two records of that one
-view arrive, and added up they would make two:
+**One view, one record.** Only the extension records visits. It sees every LinkedIn page that
+loads in Chrome (`chrome.tabs.onUpdated`, beside `src/visit.ts`), including LinkedIn's moves
+within a page. The same address loaded again in the same tab within 30 seconds (`RELOAD_MS`) is
+one load, not two.
 
-1. **Xsocial says it opened the page** (an **open**), recorded where it was opened: the panel
-   (`extension/src/panel/host.ts`, `openBesidePanel`: review cards, a company's leads, viewers,
-   notifications, "To connect"), an agent's link (`extension/src/panel/agent/source.ts`; the
-   window's `open_link`), and the window (`open_linkedin`: leads, profiles, activities, companies,
-   refs).
-2. **The extension says the page loaded** (a **load**): it sees every LinkedIn page load in Chrome,
-   whoever opened it (`chrome.tabs.onUpdated`, beside `src/visit.ts`), LinkedIn's in-page moves
-   included; the same address reloaded in the same tab within 30 seconds (`RELOAD_MS`) is one load.
+It can tell Xsocial's visits from the member's own because Xsocial never opens a LinkedIn page
+itself: it always asks the extension to (an **open**).
 
-So when a load comes in, the API asks one question: **did Xsocial open this same page, for this
-same member, in the last 2 minutes (`PAIRING_MS`), with no load counted for it yet?**
+1. **The panel** already opens pages through the extension (`extension/src/panel/host.ts`,
+   `openBesidePanel`): review cards, a company's leads, viewers, notifications, "To connect", and
+   links in the agent's chats (`extension/src/panel/agent/source.ts`).
+2. **The window** sends the address to the extension instead of to the default browser:
+   `open_linkedin` (leads, profiles, activities, companies, refs) and `open_link` (links in the
+   agent's chats). The extension's service worker keeps a connection open to the app for this
+   (new, `chrome.rs`). The page opens beside the panel, in the Chrome that is signed in to
+   LinkedIn, even when another browser is the default.
 
-- **Yes**: it is the page Xsocial opened, now loaded. Nothing new is counted: the open, already
-  Xsocial's visit, just notes when it loaded (`loaded_at`).
-- **No**: no one in Xsocial opened it, so the member did. It is counted as their own (`own`).
-- "No load counted for it yet" keeps a page opened twice as two views: each load matches its own
-  open, never one open twice.
-- An open no load ever matches (Xsocial opened it in Safari, or in a Chrome without the extension)
-  still counts, as Xsocial's: the page was opened all the same.
+When the extension opens a page for Xsocial, it remembers that tab and where the open came from
+(`chrome.storage.session`). The next LinkedIn load in that tab is recorded as `xsocial`; every
+other load is `own`. So each view is recorded once, and who opened it is known from the start:
+nothing needs matching up afterwards.
 
-For example: the window opens Sara's profile at 10:00:00, and Chrome loads it at 10:00:02 → the
-load matches the open: one view, Xsocial's. At 10:00:40 the member clicks from Sara's profile to
-Mo's → no open of Mo's page is waiting: one view, their own. At 10:05 they open Sara's profile
-again themselves → the 10:00:00 open already has its load: one view, their own.
+- **The extension is required.** Without it connected (Chrome is closed, or it isn't
+  installed), the app opens the address in the default browser as it does today, and nothing is
+  recorded. Browsing in any other browser isn't recorded either.
+
+For example: the window opens Sara's profile at 10:00:00, so the extension opens it and Chrome
+loads it: one view, Xsocial's. At 10:00:40 the member clicks from Sara's profile to Mo's in the
+same tab. That tab's open was used up by Sara's profile, so this is one view, their own. At 10:05
+they open Sara's profile again themselves: one more view, their own.
 
 **Whose account.** Own browsing is counted only while Chrome is signed in to the member's own
 LinkedIn account. The extension reads the signed-in profile from LinkedIn's navigation (the "Me"
@@ -86,7 +89,7 @@ on searches and profile views, undisclosed, and its help notes the warning may n
 when views come too quickly. What it tolerates grows with the plan; tools viewing profiles for
 their users publish rough figures (Snov.io's: about 150 profiles a day free, 500 Premium, 1,000
 Sales Navigator). Our users have already been warned, so each plan starts at 40% of its figure
-(`START_SHARE`), raised by the org as no warning comes back, e.g. by 20% every 2 weeks:
+(`START_SHARE_PERCENT`), raised by the org as no warning comes back, e.g. by 20% every 2 weeks:
 
 | Plan | Reference a day | Start: day | week | month |
 | --- | --- | --- | --- | --- |
@@ -96,7 +99,7 @@ Sales Navigator). Our users have already been warned, so each plan starts at 40%
 
 The week is 5 working days of the day's limit, the month about 3.4 such weeks: 200 × 5 = 1,000,
 1,000 × 3.4 = 3,400. A limit is any whole number from 1, or none (`null`) to stop warning in that
-period: **no ceiling**, past the reference too. The defaults are core's (`DEFAULT_VISIT_LIMITS`,
+period: **no ceiling**, past the reference too. The defaults are core's (`compute_default_limits`,
 by plan), shown beside the fields. A member with no plan picked is weighed against `free`'s, the
 safest, and the panel asks once ("Which LinkedIn plan are you on?").
 
@@ -104,27 +107,24 @@ safest, and the panel asks once ("Which LinkedIn plan are you on?").
 
 - **`visits`**: `id`, `org_id`, `member_id`, `source`, `origin` (null for `own`), `kind`, `url`
   (canonical, for `profile`, `post` and `company`; null otherwise), `lead_id` (null unless a
-  lead's profile), `visited_at` (the open's time, or the load's for `own`), `loaded_at` (null for
-  an open no load paired with), `created_at`. STRICT, no `CHECK` (AGENTS.md). Indexes on
-  `(org_id, member_id, visited_at)` for the counts, and `(org_id, member_id, url, visited_at)` for
-  pairing.
+  lead's profile), `visited_at` (when Chrome loaded it), `created_at`. STRICT, no `CHECK`
+  (AGENTS.md). One index, on `(org_id, member_id, visited_at)`, for the counts.
 - **`visit_limits`**: `org_id`, `plan`, `day`, `week`, `month` (null for none), `updated_at`; one
   row per org and plan, a plan with no row taking core's defaults.
 - **`member_settings`** gains `linkedin_plan` (null until picked), `linkedin_url` and
   `count_browsing`.
 - **Core** (`packages/core/src/visits.rs`), pure and unit-tested in real values: the `text_enum!`s
-  `VisitSource`, `VisitOrigin`, `VisitKind`, `LinkedinPlan`; `visit_kind(url)`
-  (`https://www.linkedin.com/in/sara-ali/recent-activity/` → `profile`); `kept_url(kind, url)`;
-  `pairs(open, load)` (same address, 0 to 120 s before → true); `level(count, limit)` (160 of 200
-  → 80% → `near`); `limits_for(plan, &rows)`; the constants above.
+  `VisitSource`, `VisitOrigin`, `VisitKind`, `LinkedinPlan`, `Level`, `Period`;
+  `classify_page(url)` (`https://www.linkedin.com/in/sara-ali/recent-activity/` → `profile`);
+  `canonicalize_page_url(kind, url)`; `weigh_count(count, limit)` (160 of 200 → 80% → `near`);
+  `choose_visit_limits(plan, &org_limits)`; `check_visit_limits`; the constants above.
 - Kept 90 days (`VISIT_DAYS_KEPT`), deleted by the Org object's alarm (`src/object.rs`).
 
 ## 5. Routes and tools
 
 | Route | Who | What |
 | --- | --- | --- |
-| `POST /v1/orgs/<org>/visits/opens` | the member | `{ opens: [{ url, origin, openedAt }] }`, many at once |
-| `POST /v1/orgs/<org>/visits/loads` | the member | `{ account, loads: [{ url, loadedAt }] }`: pairs each, records the rest as `own` (unless `count_browsing` is off or `account` is not theirs) |
+| `POST /v1/orgs/<org>/visits` | the member | `{ account, visits: [{ url, source, origin, visitedAt }] }`, many at once. Records each, except: all of them when `account` isn't theirs, and the `own` ones when `count_browsing` is off |
 | `GET /v1/orgs/<org>/me/visits` | the member | `{ plan, profiles, limits, levels, byKind, days }`: each period's profiles as `{ xsocial, own }`, and 30 days in their zone |
 | `GET /v1/orgs/<org>/members/<id>/visits` | an admin | the same counts for another member |
 | `GET /v1/orgs/<org>/visit-limits` | a member | each plan's `{ day, week, month }`, defaults filled in |
@@ -135,17 +135,18 @@ Each write says "changed" (topic `visits`), so every surface showing the count r
 desktop wraps each route once, on `AppState`, over `remote/visits.rs`, with window commands and
 MCP tools alike (AGENTS.md: every action once):
 
-- **`record_opens`** and **`record_loads`**: the extension's.
+- **`record_visits`**: the extension's.
 - **`count_visits`**: a member's plan, counts split by source, limits and levels; `get_status`
   carries the same block (`visits`), so Claude sees it before suggesting twenty more profiles.
 - **`set_visit_limits`**: an admin's, one plan at a time; its description gives §3's table and
   says to raise limits only when the user asks. **`set_linkedin_plan`**: the member's own.
   Counting one's browsing is turned on or off in the window only: Claude never changes it.
 
-`open_linkedin` and `open_link` record their open as the page opens, on their own task: the page
-never waits, and a failure is logged, never shown. The extension sends loads in batches (every 10
-seconds or 20 loads), queued in `chrome.storage.session` so a sleeping service worker loses none,
-and keeps at most 500 while the app is unreachable, the oldest dropped first.
+`open_linkedin` and `open_link` record nothing themselves: they hand the address to the extension,
+or, with no extension connected, to the default browser, uncounted (§2). The extension sends
+visits in batches (every 10 seconds or 20 visits), queued in `chrome.storage.session` so a
+sleeping service worker loses none, and keeps at most 500 while the app is unreachable, dropping
+the oldest first.
 
 ## 6. Screens (DESIGN.md)
 
@@ -185,14 +186,17 @@ limit, and the week's and month's, quieter:
 Each one builds and passes on its own; one PR each, merged by rebase.
 
 1. **Core and API**: `visits.rs` in core with its tests; the migration; `models/visits.rs`,
-   `src/visits.rs`, the routes, pairing; the alarm's sweep; API tests (`tests/visits.rs`: opens
-   and loads pairing once, a load 3 minutes late counted as own, an unpaired open counted, another
-   account's loads dropped, browsing off, each plan's limits, an admin seeing counts but no URLs).
+   `src/visits.rs`, the routes; the alarm's sweep; API tests (`tests/visits.rs`: each source
+   counted apart, another account's visits dropped, browsing off dropping only `own`, each plan's
+   limits, an admin seeing counts but no URLs).
 2. **Desktop**: `remote/visits.rs`, the `AppState` actions, commands and MCP tools, `get_status`'s
-   block; `open_linkedin` and `open_link` recording; Settings → LinkedIn health; the sidebar meter.
-3. **Extension**: the signed-in account; opens from `openBesidePanel` and the agent's links; loads
-   from the service worker, batched and queued; the strip, its confirm, the plan and "Is this
-   you?" questions; `Meter` in `@xsocial/ui`; bump the extension's version (and the app's).
+   block; the connection that lets the app ask the extension to open a page, `open_linkedin` and
+   `open_link` going through it (the default browser without it); Settings → LinkedIn health; the
+   sidebar meter.
+3. **Extension**: the signed-in account; opening pages for the panel and the app, and marking
+   their tabs; recording every load as `xsocial` or `own`, batched and queued; the strip, its
+   confirm, the plan and "Is this you?" questions; `Meter` in `@xsocial/ui`; bump the extension's
+   version (and the app's).
 4. **By hand**: open 10 profiles from the panel and 5 from the window and see 15 Xsocial's; click
    on to 3 more profiles and see 3 yours; reload one and see nothing added; set your plan's day
    limit to 15 and see `near` at 12 and `over` at 15 in the strip, the sidebar and `get_status`;
@@ -210,5 +214,3 @@ Each one builds and passes on its own; one PR each, merged by rebase.
 
 1. **Searches**: LinkedIn's commercial use limit covers people searches too. They are counted and
    shown; should they get limits of their own?
-2. **Other browsers**: own browsing is seen only in Chrome with the extension. Worth saying in the
-   strip when Xsocial's opens go unpaired for a day (a sign the member browses elsewhere)?
