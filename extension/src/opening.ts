@@ -7,9 +7,9 @@ import { markTab } from "@/marks";
  * Opens a page for Xsocial, marking its tab first when it is a LinkedIn page, so the service
  * worker counts its load as Xsocial's visit (docs/visits.md, §2).
  *
- * Every LinkedIn page Xsocial opens in Chrome comes through here: the side panel's (review
- * cards, a company's leads, viewers), the links in its agent's answers, and those the app's
- * window and agent hand over (handover.ts).
+ * Every LinkedIn page the extension opens comes through here: the side panel's (review cards, a
+ * company's leads, viewers) and the links in its agent's answers. The app's window opens its
+ * own in the default browser and records them itself (docs/visits.md, §2).
  */
 
 /** Where the page opens: in the active tab, replacing what it shows, or in a new tab. */

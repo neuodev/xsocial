@@ -43,6 +43,7 @@ use crate::account::{Signed, Standing};
 use crate::cloud::{Invitation, Invited, Made, Member, Role as OrgRole, Session};
 use crate::extension::Versions;
 use crate::knowledge;
+use crate::logs::{self, Level};
 use crate::mcp::{self, Connection};
 use crate::models::activities::{
     FeedPage, FeedQuery, Importance, ImportanceCounts, Kind as ActivityKind, Shelf,
@@ -64,7 +65,6 @@ use crate::images::Sent;
 use crate::models::schedules::Status as ScheduleStatus;
 use crate::models::settings::{Effort, ImportanceLevels, Model};
 use crate::models::tags::Tag;
-use crate::opens::PageToOpen;
 use crate::profile::Profile;
 use crate::remote::chats::ChatSince;
 use crate::state::bulk::{Many, Proposals};
@@ -1097,13 +1097,10 @@ pub async fn export_logs(
     }))
 }
 
-/// Opens a LinkedIn page: a lead, a profile, an activity, a company or a ref.
-///
-/// It is handed to the Chrome extension, which opens it beside the panel and counts it as
-/// Xsocial's visit (docs/visits.md, §2). When no extension takes it (Chrome is closed, or the
-/// extension isn't installed), it opens in the default browser, uncounted. Only LinkedIn links:
-/// the window has no reason to open anything else, so nothing else gets through even if it
-/// asked.
+/// Opens a LinkedIn page in the default browser: a lead, a profile, an activity, a company or
+/// a ref, and records it as Xsocial's visit, opened from the window (`record_open_later`). Only
+/// LinkedIn links: the window has no reason to open anything else, so nothing else gets through
+/// even if it asked.
 #[tauri::command]
 pub async fn open_linkedin(
     app: AppHandle,
@@ -1113,14 +1110,9 @@ pub async fn open_linkedin(
     if !is_linkedin_link(&url) {
         return Err(Error(format!("not a LinkedIn link: {url}")));
     }
-    let page = PageToOpen {
-        url: url.clone(),
-        origin: VisitOrigin::Window,
-    };
-    if state.hand_page_to_extension(page).await {
-        return Ok(());
-    }
-    open_in_default_browser(&app, url)
+    open_in_default_browser(&app, url.clone())?;
+    record_open_later(&state, url, VisitOrigin::Window);
+    Ok(())
 }
 
 /// Opens `url` in the default browser.
@@ -1130,33 +1122,43 @@ fn open_in_default_browser(app: &AppHandle, url: String) -> Result<()> {
         .map_err(|error| Error(format!("could not open the browser: {error}")))
 }
 
+/// Records the page just opened at `url` as Xsocial's visit from `origin`, in the background, so
+/// the click never waits on the API. A failure is only logged: the page is open, and the
+/// extension's own record of its load still counts it, as the member's.
+fn record_open_later(state: &Arc<AppState>, url: String, origin: VisitOrigin) {
+    let recording_state = Arc::clone(state);
+    tauri::async_runtime::spawn(async move {
+        if let Err(error) = recording_state.record_open(&url, origin).await {
+            logs::record(
+                Level::Warn,
+                "open-record-failed",
+                &error.0,
+                serde_json::json!({ "url": url }),
+            );
+        }
+    });
+}
+
 // A link to LinkedIn over https: a profile, a post or a comment. Every link we store has this
 // form (profiles are canonical, and Apify returns posts and comments on www.linkedin.com).
 fn is_linkedin_link(url: &str) -> bool {
     url.starts_with("https://www.linkedin.com/")
 }
 
-/// Opens a web page: a link in one of the agent's answers. Web links only, so a link can never
-/// open a local file or run a script.
-///
-/// A LinkedIn page is handed to the Chrome extension, as `open_linkedin` does, so it counts as
-/// Xsocial's visit, opened by the agent; any other page, or a LinkedIn page no extension takes,
-/// opens in the default browser.
+/// Opens a web page in the default browser: a link in one of the agent's answers. Web links
+/// only, so a link can never open a local file or run a script. A LinkedIn page is recorded as
+/// Xsocial's visit, opened by the agent, as `open_linkedin` records the window's.
 #[tauri::command]
 pub async fn open_link(app: AppHandle, state: State<'_, Arc<AppState>>, url: String) -> Result<()> {
     if !is_web_link(&url) {
         return Err(Error(format!("not a web link: {url}")));
     }
-    if classify_page(&url).is_some() {
-        let page = PageToOpen {
-            url: url.clone(),
-            origin: VisitOrigin::Agent,
-        };
-        if state.hand_page_to_extension(page).await {
-            return Ok(());
-        }
+    let is_linkedin_page = classify_page(&url).is_some();
+    open_in_default_browser(&app, url.clone())?;
+    if is_linkedin_page {
+        record_open_later(&state, url, VisitOrigin::Agent);
     }
-    open_in_default_browser(&app, url)
+    Ok(())
 }
 
 /// Whether a link is a web page's: http or https, with a host.

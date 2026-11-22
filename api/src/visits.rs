@@ -101,10 +101,12 @@ struct PlanLimitsList {
     plans: Vec<PlanLimitsSummary>,
 }
 
-/// `POST /v1/orgs/<org>/visits`: records the visits the extension sends for the user, and
-/// answers how many were new.
+/// `POST /v1/orgs/<org>/visits`: records the visits the extension sends for the user, and those
+/// the window opened in the browser, and answers how many were new.
 ///
 /// - A visit already recorded (the same id) isn't counted again.
+/// - The window's open and the extension's record of that page loading are one view, kept as
+///   Xsocial's (models/visits/visit.rs, `OPEN_LOADS_WITHIN_MS`).
 /// - The user's own visits are left out while they don't count their browsing.
 /// - The user's own profile is never a visit, and neither is a page off LinkedIn.
 /// - Their visits older than 90 days are deleted in the same batch.
@@ -133,23 +135,31 @@ pub async fn record(
     };
     let kept_visits = keep_visits(sent_visits.visits, &keeping);
 
-    // Every kept visit, then the sweep of the user's old visits, in one batch: all of it is
-    // saved, or none.
+    // Every kept visit, then the member's own loads each of Xsocial's stands for, then the sweep
+    // of the user's old visits, in one batch: all of it is saved, or none.
     let visits_table = call.db.visits();
-    let mut record_statements = kept_visits
+    let new_visits: Vec<NewVisit> = kept_visits
         .iter()
-        .map(|kept_visit| {
-            let new_visit = NewVisit {
-                id: &kept_visit.id,
-                source: kept_visit.source,
-                origin: kept_visit.origin,
-                kind: kept_visit.kind,
-                url: kept_visit.url.as_deref(),
-                visited_at: kept_visit.visited_at,
-            };
-            visits_table.prepare_record(&membership, &new_visit, call.now)
+        .map(|kept_visit| NewVisit {
+            id: &kept_visit.id,
+            source: kept_visit.source,
+            origin: kept_visit.origin,
+            kind: kept_visit.kind,
+            url: kept_visit.url.as_deref(),
+            visited_at: kept_visit.visited_at,
         })
+        .collect();
+    let mut record_statements = new_visits
+        .iter()
+        .map(|new_visit| visits_table.prepare_record(&membership, new_visit, call.now))
         .collect::<worker::Result<Vec<_>>>()?;
+    for new_visit in &new_visits {
+        if let Some(merge_statement) =
+            visits_table.prepare_merge_own_loads(&membership, new_visit)?
+        {
+            record_statements.push(merge_statement);
+        }
+    }
     let kept_before = call.now - VISIT_DAYS_KEPT * Period::Day.to_duration_ms();
     record_statements.push(visits_table.prepare_delete_before(&membership, kept_before)?);
     let record_results = call.db.batch_results(record_statements).await?;

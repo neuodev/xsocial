@@ -88,7 +88,6 @@ use crate::models::socials::{AccountFilter, PubloraAccount};
 use crate::models::tags::{self, Tag};
 use crate::models::viewings::ProfileView;
 use crate::monitor::{Monitor, NotStarted};
-use crate::opens::Opens;
 use crate::page::{self, Kept, Page, Pages};
 use crate::remote::analytics::LeadDay;
 use crate::remote::chats::{ChatSince, Said};
@@ -145,9 +144,6 @@ pub struct AppState {
     /// The pages the extension's panel sent with chat messages, for the agent to read
     /// (src/page.rs).
     pages: Pages,
-    /// The LinkedIn pages the app hands to the extension to open, so it counts them as
-    /// Xsocial's visits (src/opens.rs).
-    opens: Opens,
     /// The user's account with our API: who is signed in on this device and the org they work
     /// in (src/account.rs), shared with the background work that calls the API.
     account: Arc<Account>,
@@ -762,7 +758,6 @@ impl AppState {
             version,
             updates,
             pages: Pages::default(),
-            opens: Opens::default(),
             account,
             moving: None,
             listing: Mutex::new(None),

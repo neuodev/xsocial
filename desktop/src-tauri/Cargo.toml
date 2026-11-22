@@ -122,6 +122,3 @@ objc2-web-kit = { version = "0.3.2", default-features = false, features = ["std"
 # local D1 of its own, one for the whole test run (`xsocial_testing::shared`), so the window's
 # and MCP's actions are tested against the routes they now call.
 xsocial-testing = { path = "../../packages/testing" }
-# Tokio's paused clock for tests that wait (src/opens.rs: a page handed over, a request
-# waiting): `#[tokio::test(start_paused = true)]` runs their timeouts at once, not in real time.
-tokio = { version = "1.53.2", features = ["test-util"] }

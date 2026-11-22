@@ -7,24 +7,35 @@
 //! Each change tells the window at once (`notify`), as the API also tells every desktop of the
 //! org once it lands.
 
-use xsocial_core::visits::{LinkedinPlan, MemberVisits, VisitLimits, check_visit_limits};
+use xsocial_core::ids::VisitId;
+use xsocial_core::visits::{
+    LinkedinPlan, MemberVisits, VisitLimits, VisitOrigin, VisitSource, check_visit_limits,
+};
 
 use super::{AppState, Error, Topic};
-use crate::opens::{PageToOpen, WAIT_FOR_PAGE};
+use crate::db;
 use crate::remote::visits::{PlanLimitsList, SentVisit};
 
 impl AppState {
-    /// Hands `page` to the Chrome extension to open, and returns whether it took it. When it
-    /// didn't (Chrome is closed, or the extension isn't installed), the caller opens the page in
-    /// the default browser, and the visit isn't counted.
-    pub async fn hand_page_to_extension(&self, page: PageToOpen) -> bool {
-        self.opens.hand_over(page).await
-    }
-
-    /// Waits for a page the extension should open, and returns it; `None` after
-    /// [`WAIT_FOR_PAGE`] with none. The extension asks again at once either way.
-    pub async fn wait_for_page_to_open(&self) -> Option<PageToOpen> {
-        self.opens.wait_for_page(WAIT_FOR_PAGE).await
+    /// Records that the window or its agent (`origin`) just opened `url` in the default
+    /// browser, as Xsocial's visit. The extension records the same load as the member's own,
+    /// and the API keeps this one in its place (docs/visits.md, §2). A page off LinkedIn
+    /// records nothing: the API leaves it out.
+    ///
+    ///     record_open("https://www.linkedin.com/in/sara-ali", VisitOrigin::Window)
+    ///       → { id: "6f1c…", url: "…/in/sara-ali", source: "xsocial", origin: "window", visitedAt: now }
+    pub async fn record_open(&self, url: &str, origin: VisitOrigin) -> Result<(), Error> {
+        let id = VisitId::parse(&db::new_id())
+            .ok_or_else(|| Error("could not make the visit's id".to_string()))?;
+        let opened_visit = SentVisit {
+            id,
+            url: url.to_string(),
+            source: VisitSource::Xsocial,
+            origin: Some(origin),
+            visited_at: db::now(),
+        };
+        self.record_visits(&[opened_visit]).await?;
+        Ok(())
     }
 
     /// Records the visits the Chrome extension sends, and returns how many were new. The

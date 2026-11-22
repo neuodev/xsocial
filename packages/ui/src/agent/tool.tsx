@@ -206,7 +206,6 @@ const LABEL_BY_TOOL = new Map([
 	["list_visit_limits", "Read the profile view limits"],
 	["set_visit_limits", "Changed a plan's profile view limits"],
 	["set_linkedin_plan", "Changed your LinkedIn plan"],
-	["wait_for_page_to_open", "Waited for a page to open"],
 	// Sending on LinkedIn.
 	["set_scheduling", "Changed scheduling"],
 	["set_auto_react", "Changed reacting on its own"],

@@ -37,38 +37,30 @@ on profile views and searches. The feed, messages and notifications are part of 
 counting them would make the number meaningless; every kind is still recorded and shown in the
 breakdown, and searches are shown beside profiles (§9).
 
-**One view, one record.** Only the extension records visits. It sees every LinkedIn page that
-loads in Chrome (`chrome.tabs.onUpdated`, beside `src/visit.ts`), including LinkedIn's moves
-within a page. The same address loaded again in the same tab within 30 seconds (`RELOAD_MS`) is
-one load, not two.
+**One view, one record.** The extension records every LinkedIn page that loads in Chrome
+(`chrome.tabs.onUpdated`, beside `src/visit.ts`), including LinkedIn's moves within a page. The
+same address loaded again in the same tab within 30 seconds (`RELOAD_MS`) is one load, not two.
+Each load is `xsocial` or `own`, by who opened it (an **open**):
 
-It can tell Xsocial's visits from the member's own because Xsocial never opens a LinkedIn page
-itself: it always asks the extension to (an **open**).
+1. **The panel** opens pages through the extension (`extension/src/opening.ts`): review cards, a
+   company's leads, viewers, notifications, "To connect", and links in the agent's chats. The
+   extension marks the tab first (`chrome.storage.session`), and the next LinkedIn load in it is
+   recorded as `xsocial`, with its origin; every other load is `own`.
+2. **The window** opens its own in the default browser at once: `open_linkedin` (leads,
+   profiles, activities, companies, refs) and `open_link` (links in the agent's chats). Then, in
+   the background, it records the open as `xsocial` (`record_open`, origin `window` or `agent`).
+   The extension sees that page load as `own`, so **the API merges the two**: an `own` visit of
+   the same address within 60 seconds of an `xsocial` one (`OPEN_LOADS_WITHIN_MS`) is that open
+   loading, and only the `xsocial` one is kept, whichever arrives first.
 
-1. **The panel** already opens pages through the extension (`extension/src/panel/host.ts`,
-   `openBesidePanel`): review cards, a company's leads, viewers, notifications, "To connect", and
-   links in the agent's chats (`extension/src/panel/agent/source.ts`).
-2. **The window** sends the address to the extension instead of to the default browser:
-   `open_linkedin` (leads, profiles, activities, companies, refs) and `open_link` (links in the
-   agent's chats). The app can only answer the extension, so the service worker keeps one
-   request waiting, `wait_for_page_to_open` (`src/opens.rs`), which the app answers with the
-   page, or with none after 25 seconds, and asks again at once. A page no extension takes within
-   2 seconds opens in the default browser. It opens beside the panel, in the Chrome that is
-   signed in to LinkedIn, even when another browser is the default.
+- **The extension is required** for the member's own browsing: without it (Chrome is closed, or
+  it isn't installed), only the window's opens are recorded. Browsing in any other browser isn't
+  recorded either.
 
-When the extension opens a page for Xsocial, it remembers that tab and where the open came from
-(`chrome.storage.session`). The next LinkedIn load in that tab is recorded as `xsocial`; every
-other load is `own`. So each view is recorded once, and who opened it is known from the start:
-nothing needs matching up afterwards.
-
-- **The extension is required.** Without it connected (Chrome is closed, or it isn't
-  installed), the app opens the address in the default browser as it does today, and nothing is
-  recorded. Browsing in any other browser isn't recorded either.
-
-For example: the window opens Sara's profile at 10:00:00, so the extension opens it and Chrome
-loads it: one view, Xsocial's. At 10:00:40 the member clicks from Sara's profile to Mo's in the
-same tab. That tab's open was used up by Sara's profile, so this is one view, their own. At 10:05
-they open Sara's profile again themselves: one more view, their own.
+For example: the window opens Sara's profile at 10:00:00 and records it; Chrome loads it at
+10:00:02, and the extension's `own` record of it is merged away: one view, Xsocial's. At 10:00:40
+the member clicks from Sara's profile to Mo's: one view, their own. At 10:05 they open Sara's
+profile again themselves: one more view, their own.
 
 **Whose account.** Members always sign Chrome in to their own LinkedIn account, the one their
 Publora identity is (`publora_platform`, docs/publora.md §4). So every load the extension sees is
@@ -195,10 +187,10 @@ Each one builds and passes on its own; one PR each, merged by rebase.
    counted apart, a batch sent twice counted once, browsing off dropping only `own`, each plan's
    limits, an admin seeing counts but no URLs).
 2. **Desktop**: `remote/visits.rs`, the `AppState` actions, commands and MCP tools, `get_status`'s
-   block; `wait_for_page_to_open`, the extension's waiting request the app hands pages to,
-   `open_linkedin` and `open_link` going through it (the default browser without it); Settings →
+   block; `open_linkedin` and `open_link` recording their opens, merged by the API with the
+   extension's record of the load; Settings →
    LinkedIn health; the sidebar meter.
-3. **Extension**: opening pages for the panel and the app, and marking their tabs; recording every
+3. **Extension**: opening pages for the panel, and marking their tabs; recording every
    load as `xsocial` or `own`, batched and queued; the strip, its confirm, the plan question;
    `Meter` in `@xsocial/ui`; bump the extension's version (and the app's).
 4. **By hand**: open 10 profiles from the panel and 5 from the window and see 15 Xsocial's; click
