@@ -4207,8 +4207,9 @@ fn keeps_every_members_settings_through_0068_with_their_browsing_counted() {
     );
 }
 
-// A visit is saved once by its id, only for a member of the org, and goes when the member
-// leaves. Deleting a lead keeps their visits, which still count, without the lead.
+// A visit is saved once by its id for each member, only for a member of the org, and goes when
+// the member leaves. Another member's visit with the same id is theirs. Deleting a lead keeps
+// their visits, which still count, without the lead.
 #[test]
 fn keeps_a_visit_once_for_a_member_until_they_leave() {
     let db = with_jane_at_acme();
@@ -4227,6 +4228,14 @@ fn keeps_a_visit_once_for_a_member_until_they_leave() {
         add_visit(&db, "v3", "jane", Some("nobody")).is_err(),
         "no such lead"
     );
+    add_user(&db, "omar", "omar@example.com").unwrap();
+    add_member(&db, "acme", "omar", "member").unwrap();
+    assert!(
+        add_visit(&db, "v1", "omar", None).is_ok(),
+        "omar's visit with jane's id"
+    );
+    db.execute("DELETE FROM visits WHERE member_id = 'omar'", [])
+        .unwrap();
 
     db.execute("DELETE FROM leads WHERE id = 'lead'", [])
         .unwrap();

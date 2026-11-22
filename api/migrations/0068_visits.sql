@@ -29,8 +29,9 @@
 -- when they leave the org.
 CREATE TABLE visits (
     -- The UUID the extension gave the visit as it recorded it. Sending the same visit twice
-    -- (when an answer was lost and the extension tried again) saves it once.
-    id TEXT PRIMARY KEY,
+    -- (when an answer was lost and the extension tried again) saves it once. It is unique per
+    -- member, not across the API, so no one's visit can stand in the way of another's.
+    id TEXT NOT NULL,
     org_id TEXT NOT NULL,
     -- The member whose LinkedIn account viewed the page.
     member_id TEXT NOT NULL,
@@ -52,6 +53,7 @@ CREATE TABLE visits (
     -- When Chrome loaded the page, in milliseconds.
     visited_at INTEGER NOT NULL,
     created_at INTEGER NOT NULL,
+    PRIMARY KEY (org_id, member_id, id),
     FOREIGN KEY (org_id, member_id) REFERENCES members (org_id, user_id) ON DELETE CASCADE
 ) STRICT;
 

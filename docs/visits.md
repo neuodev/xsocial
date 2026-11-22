@@ -106,7 +106,8 @@ safest, and the panel asks once ("Which LinkedIn plan are you on?").
 - **`visits`**: `id`, `org_id`, `member_id`, `source`, `origin` (null for `own`), `kind`, `url`
   (canonical, for `profile`, `post` and `company`; null otherwise), `lead_id` (null unless a
   lead's profile), `visited_at` (when Chrome loaded it), `created_at`. STRICT, no `CHECK`
-  (AGENTS.md). The `id` is the extension's UUID, so a batch sent twice is saved once. Indexes on
+  (AGENTS.md). The `id` is the extension's UUID, unique per member (the key is `(org_id, member_id, id)`), so a
+  batch sent twice is saved once. Indexes on
   `(org_id, member_id, visited_at)`, for the counts and the 90-day sweep, and on `lead_id`,
   cleared when its lead is deleted (the lead is found by its address as the visit is recorded).
 - **`visit_limits`**: `org_id`, `plan`, `day`, `week`, `month` (null for none), `updated_at`; one
