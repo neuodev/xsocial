@@ -133,7 +133,9 @@ impl AppState {
     pub async fn remove_company(&self, id: &str) -> Result<bool, Error> {
         let removed = self.account.remote()?.remove_company(id).await?;
         if removed {
-            (self.notify)(&[Topic::Companies, Topic::Leads]);
+            // Its leads lose its tags (`Lead::company_tag_ids`): read again for searching.
+            self.changed_leads();
+            (self.notify)(&[Topic::Companies]);
         }
         Ok(removed)
     }
@@ -164,7 +166,9 @@ impl AppState {
             .link_leads(id, leads)
             .await?
             .ok_or_else(no_such_company)?;
-        (self.notify)(&[Topic::Companies, Topic::Leads]);
+        // The leads linked take on its tags: read again for searching.
+        self.changed_leads();
+        (self.notify)(&[Topic::Companies]);
         Ok(linked)
     }
 
@@ -178,7 +182,9 @@ impl AppState {
             .unlink_leads(id, leads)
             .await?
             .ok_or_else(no_such_company)?;
-        (self.notify)(&[Topic::Companies, Topic::Leads]);
+        // The leads unlinked lose its tags: read again for searching.
+        self.changed_leads();
+        (self.notify)(&[Topic::Companies]);
         Ok(unlinked)
     }
 

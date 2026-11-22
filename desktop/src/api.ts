@@ -235,38 +235,26 @@ export const BANDS = ["high", "medium", "other"] as const;
 
 export type Band = (typeof BANDS)[number];
 
-// Which leads the Leads screen lists: those holding every word of `search`, of a tier and a band
-// of it (null for every one).
-export type LeadsQuery = {
-	search: string;
-	tier: Tier | null;
-	importance: Band | null;
-	// The member whose leads alone are listed, by their user id; every member's when null.
-	owner: string | null;
-};
-
 /**
- * The Leads screen's filters as list_leads and count_leads take them (src-tauri/src/search.rs,
- * `Query`), each a list of the values any of which a lead must have: the one picked, or none for
+ * Which leads the Leads screen lists (src-tauri/src/search.rs, `Query`): those holding every word
+ * of `search` and passing each filter, a list of values any of which a lead must have, empty for
  * every lead.
  *
- *   { search: "cairo", tier: "active", importance: null, owner: "u1" }
- *     → { search: "cairo", tiers: ["active"], importance: [], owners: ["u1"] }
+ *   { search: "cairo", tiers: ["active", "quiet"], importance: [], owners: [], leadTags:
+ *     [<Champion>], companyTags: [] } → the active or quiet Champions in Cairo
  */
-function listFilters(query: LeadsQuery) {
-	return {
-		search: query.search,
-		tiers: listOf(query.tier),
-		importance: listOf(query.importance),
-		owners: listOf(query.owner),
-	};
-}
-
-/** A value picked as a list of it, or none as an empty list: "active" → ["active"], null → []. */
-function listOf<T>(value: T | null): T[] {
-	if (value === null) return [];
-	return [value];
-}
+export type LeadsQuery = {
+	search: string;
+	tiers: Tier[];
+	/** The bands of importance within their tier (src-tauri/src/priority.rs, `Band`). */
+	importance: Band[];
+	/** The members whose leads are listed, by their user ids. */
+	owners: UserId[];
+	/** The lead tags any of which a lead has. */
+	leadTags: SubjectTagId[];
+	/** The company tags any of which a company the lead works at has. */
+	companyTags: SubjectTagId[];
+};
 
 // One tier's leads, all of them and by band.
 const BandCountsSchema = z.strictObject({
@@ -2283,30 +2271,20 @@ async function allWithin({
 export const api = {
 	leads: () => call(z.array(LeadSchema), "leads"),
 	// A page of the leads matching `search` (every word, in the name, headline, location or
-	// profile) of a tier and band, in the order a run checks them, from the lead `cursor` on (the
+	// profile) and the filters, in the order a run checks them, from the lead `cursor` on (the
 	// previous page's `next`, or null for the first): what the Leads screen scrolls through
 	// (hooks/pages.ts).
 	listLeads: (query: LeadsQuery & { cursor: string | null; limit: number }) =>
-		call(LeadPageSchema, "list_leads", {
-			query: {
-				...listFilters(query),
-				cursor: query.cursor,
-				limit: query.limit,
-				order: "run",
-			},
-		}),
+		call(LeadPageSchema, "list_leads", { query: { ...query, order: "run" } }),
 	// A lead's profile page, removed or not; refused for an unknown id.
 	leadProfile: (id: LeadId) => call(ProfileSchema, "lead_profile", { id }),
 	// A page of a lead's activities, the latest done first, each as the review shows it, from the
 	// activity `from` on: the previous page's `next`, or null for the first (hooks/pages.ts).
 	leadActivities: (id: LeadId, from: string | null) =>
 		call(CardPageSchema, "lead_activities", { id, from }),
-	// How many leads match `search`, and are `owner`'s when given, in each tier and band: the
-	// Leads screen's status filter.
-	countLeads: (query: { search: string; owner: string | null }) =>
-		call(LeadCountsSchema, "count_leads", {
-			query: listFilters({ ...query, tier: null, importance: null }),
-		}),
+	// How many leads match `search` and the filters but tiers and importance, which it leaves
+	// aside, in each tier and band: the Leads screen's status and importance counts.
+	countLeads: (query: LeadsQuery) => call(LeadCountsSchema, "count_leads", { query }),
 	addLeads: (text: string) => call(AddedSchema, "add_leads", { text }),
 	removeLead: (id: LeadId) => call(z.boolean(), "remove_lead", { id }),
 	// How many of the leads were removed (deleted), on the list or archived.
