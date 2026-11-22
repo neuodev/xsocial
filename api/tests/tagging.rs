@@ -13,6 +13,7 @@ use serde_json::{Value, json};
 use support::people::{As, Test, text};
 
 const NEUODEV: &str = "https://www.linkedin.com/company/neuodev";
+const GLOBEX: &str = "https://www.linkedin.com/company/globex";
 const JANE_DOE: &str = "https://www.linkedin.com/in/jane-doe";
 
 /// What these tests ask the API, as one person (an extension of `As`, which lives in
@@ -20,7 +21,8 @@ const JANE_DOE: &str = "https://www.linkedin.com/in/jane-doe";
 trait Tagging {
     fn tag(&self, org: &str, set: &str, name: &str) -> String;
     fn lead(&self, org: &str) -> String;
-    fn company(&self, org: &str) -> String;
+    fn company(&self, org: &str, page: &str) -> String;
+    fn employ(&self, org: &str, company: &str, lead: &str);
 }
 
 impl Tagging for As<'_> {
@@ -44,14 +46,23 @@ impl Tagging for As<'_> {
         text(&answer.body["leads"][0]["id"])
     }
 
-    /// Follows Neuodev in `org`, and its id.
-    fn company(&self, org: &str) -> String {
+    /// Follows the company at the LinkedIn `page` in `org`, and its id.
+    fn company(&self, org: &str, page: &str) -> String {
         let answer = self.post(
             &format!("/v1/orgs/{org}/companies"),
-            json!({ "page": NEUODEV }),
+            json!({ "page": page }),
         );
         assert_eq!(answer.status, StatusCode::OK, "{answer:?}");
         text(&answer.body["company"]["id"])
+    }
+
+    /// Links `org`'s lead `lead` to its company `company`, as working there.
+    fn employ(&self, org: &str, company: &str, lead: &str) {
+        let answer = self.post(
+            &format!("/v1/orgs/{org}/companies/{company}/leads"),
+            json!({ "leads": [lead] }),
+        );
+        assert_eq!(answer.body["linked"], 1, "{answer:?}");
     }
 }
 
@@ -192,7 +203,7 @@ fn tags_a_lead_with_the_orgs_lead_tags_only(test: &Test) {
 fn tags_a_company_with_the_orgs_company_tags_only(test: &Test) {
     let jane = test.person("jane");
     let org = test.by(&jane).org("Acme");
-    let company = test.by(&jane).company(&org);
+    let company = test.by(&jane).company(&org, NEUODEV);
     let hiring = test.by(&jane).tag(&org, "company-tags", "Hiring");
     let champion = test.by(&jane).tag(&org, "lead-tags", "Champion");
     let path = format!("/v1/orgs/{org}/companies/{company}/tags");
@@ -210,6 +221,49 @@ fn tags_a_company_with_the_orgs_company_tags_only(test: &Test) {
     assert_eq!(nothing.status, StatusCode::NOT_FOUND);
     let listed = test.by(&jane).get(&format!("/v1/orgs/{org}/companies"));
     assert_eq!(listed.body["companies"][0]["tagIds"], json!([hiring]));
+}
+
+/// A lead carries its companies' tags, each once: Jane works at Neuodev (Hiring, Customer) and
+/// at Globex (Hiring), so she has Hiring and Customer, read alike from the org's leads and from
+/// a company's.
+fn gives_a_lead_its_companies_tags_each_once(test: &Test) {
+    let jane = test.person("jane");
+    let org = test.by(&jane).org("Acme");
+    let lead = test.by(&jane).lead(&org);
+    let neuodev = test.by(&jane).company(&org, NEUODEV);
+    let globex = test.by(&jane).company(&org, GLOBEX);
+    let hiring = test.by(&jane).tag(&org, "company-tags", "Hiring");
+    let customer = test.by(&jane).tag(&org, "company-tags", "Customer");
+    let untagged = test.by(&jane).get(&format!("/v1/orgs/{org}/leads"));
+    test.by(&jane).employ(&org, &neuodev, &lead);
+    test.by(&jane).employ(&org, &globex, &lead);
+    test.by(&jane).put(
+        &format!("/v1/orgs/{org}/companies/{neuodev}/tags"),
+        json!({ "tagIds": [hiring, customer] }),
+    );
+    test.by(&jane).put(
+        &format!("/v1/orgs/{org}/companies/{globex}/tags"),
+        json!({ "tagIds": [hiring] }),
+    );
+
+    let listed = test.by(&jane).get(&format!("/v1/orgs/{org}/leads"));
+    let employed = test
+        .by(&jane)
+        .get(&format!("/v1/orgs/{org}/companies/{globex}/leads"));
+
+    assert_eq!(untagged.body["leads"][0]["companyTagIds"], json!([]));
+    let mut expected = vec![hiring, customer];
+    expected.sort();
+    for (place, answer) in [("the org's leads", &listed), ("a company's", &employed)] {
+        let mut ids: Vec<String> = answer.body["leads"][0]["companyTagIds"]
+            .as_array()
+            .unwrap_or_else(|| panic!("{place}: its company tags, {answer:?}"))
+            .iter()
+            .map(text)
+            .collect();
+        ids.sort();
+        assert_eq!(ids, expected, "{place}");
+    }
 }
 
 // --- Who may --------------------------------------------------------------------------------
@@ -244,6 +298,7 @@ fn main() {
             refuses_a_tag_named_twice_or_badly,
             tags_a_lead_with_the_orgs_lead_tags_only,
             tags_a_company_with_the_orgs_company_tags_only,
+            gives_a_lead_its_companies_tags_each_once,
             keeps_each_orgs_tags_apart,
         ],
     );
