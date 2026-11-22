@@ -27,6 +27,7 @@ pub mod refs;
 pub mod skills;
 pub mod strategy;
 pub mod tagging;
+pub mod visits;
 
 use std::sync::Arc;
 
@@ -485,7 +486,7 @@ pub async fn count_feed(
 
 #[tauri::command]
 pub async fn status(state: State<'_, Arc<AppState>>) -> Result<Status> {
-    state.status(RECENT_RUNS).await
+    state.read_status(RECENT_RUNS).await
 }
 
 /// How many runs a page of the Runs screen's list holds.

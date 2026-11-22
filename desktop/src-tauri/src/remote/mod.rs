@@ -38,6 +38,7 @@ pub mod strategy;
 pub mod tagging;
 pub mod tags;
 pub mod views;
+pub mod visits;
 
 use std::sync::Arc;
 

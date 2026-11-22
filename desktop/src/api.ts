@@ -41,6 +41,7 @@ import {
 	type MemberStrategy,
 	MemberStrategyDraftSchema,
 	MemberStrategySchema,
+	MemberVisitsSchema,
 	type MessageImage,
 	MessageImageSchema,
 	MessageSchema,
@@ -415,72 +416,106 @@ const PaceSchema = z.strictObject({
 
 export type Pace = z.infer<typeof PaceSchema>;
 
+/** Where the monitor stands and how it is set up, as `status` answers it (state.rs, `Status`). */
 const StatusSchema = z.strictObject({
+	/** The run in progress, if any. */
 	running: RunSchema.nullable(),
+	/** The latest runs, newest first. */
 	recent: z.array(RunSchema),
+	/** When the next scheduled run starts, in milliseconds; null while the runs are off. */
 	nextRunAt: z.int().nullable(),
-	// The schedule as local times of day: ["08:00", "13:00"].
+	/** The schedule as local times of day: ["08:00", "13:00"]. */
 	schedule: z.array(z.string()),
-	// Whether the scheduled runs happen on their own; when off, only Run now collects, and
-	// `nextRunAt` is null.
+	/**
+	 * Whether the scheduled runs happen on their own. When off, only Run now collects, and
+	 * `nextRunAt` is null.
+	 */
 	autoRun: z.boolean(),
-	// The saved Apify token with its middle hidden ("apify_api_4b…NoP6"); null when none is
-	// saved. The token itself never reaches the window.
+	/**
+	 * The saved Apify token with its middle hidden ("apify_api_4b…NoP6"); null when none is
+	 * saved. The token itself never reaches the window.
+	 */
 	apifyTokenHint: z.string().nullable(),
+	/** Whether the app starts when the user logs in. */
 	launchAtLogin: z.boolean(),
-	// Whether runs collect the leads' comments as well as their posts; off until turned on.
+	/** Whether runs collect the leads' comments as well as their posts; off until turned on. */
 	collectComments: z.boolean(),
-	// Whether the app makes things on LinkedIn through Publora (the queue, "Post now"); on until
-	// turned off. Off, the user engages by hand, and approving is refused.
+	/**
+	 * Whether the app makes things on LinkedIn through Publora (the queue, "Post now"); on until
+	 * turned off. When off, the user engages by hand, and approving is refused.
+	 */
 	scheduling: z.boolean(),
-	// Whether the app gives every post its suggested reaction on its own, and reposts the ones
-	// Xsocial suggests reposting, before the user approves; each paced in the queue.
+	/**
+	 * Whether the app gives every post its suggested reaction on its own, before the user
+	 * approves, paced in the queue.
+	 */
 	autoReact: z.boolean(),
+	/** Whether the app reposts on its own the posts Xsocial suggests reposting, likewise. */
 	autoRepost: z.boolean(),
-	// The most proposals of one lead that go out a day through the queue, 1 to 50; null for no
-	// limit. "Post now" is not held to it.
+	/**
+	 * The most proposals of one lead that go out a day through the queue, 1 to 50; null for no
+	 * limit. "Post now" isn't held to it.
+	 */
 	dailyLimit: z.int().min(1).max(50).nullable(),
+	/** How LinkedIn's limits pace the user's account. */
 	pace: PaceSchema,
-	// Whether the window shows its advanced views, such as a proposal's transcript.
+	/** Whether the window shows its advanced views, such as a proposal's transcript. */
 	advanced: z.boolean(),
+	/** The Claude model the AI engine answers with. */
 	model: z.enum(MODELS),
+	/** How hard the AI engine thinks before it answers. */
 	effort: z.enum(EFFORTS),
-	// What one run may spend on Apify, in US cents: 100 for $1.00.
+	/** What one run may spend on Apify, in US cents: 100 for $1.00. */
 	runBudgetCents: z.int(),
-	// The most posts a run collects of one lead, its latest: 1 to 30.
+	/** The most posts a run collects of one lead, its latest: 1 to 30. */
 	postsPerLead: z.int().min(1).max(30),
-	// The member the org's new leads go to, by user id; null for whoever adds them.
+	/** The member the org's new leads go to, by user id; null for whoever adds them. */
 	defaultOwnerId: UserIdSchema.nullable(),
-	// The saved Publora API key with its middle hidden; null when none is saved. The key itself
-	// never reaches the window.
+	/**
+	 * The saved Publora API key with its middle hidden; null when none is saved. The key itself
+	 * never reaches the window.
+	 */
 	publoraKeyHint: z.string().nullable(),
-	// The saved GitHub token the agent reads the org's repositories with, its middle hidden;
-	// null when none is saved. The token itself never leaves the API.
+	/**
+	 * The saved GitHub token the agent reads the org's repositories with, its middle hidden;
+	 * null when none is saved. The token itself never leaves the API.
+	 */
 	githubTokenHint: z.string().nullable(),
-	// The LinkedIn connection comments are published as, "linkedin-Tz9W5i6ZYG"; null until one
-	// is chosen.
+	/**
+	 * The LinkedIn connection comments are published as, "linkedin-Tz9W5i6ZYG"; null until one
+	 * is chosen.
+	 */
 	publoraPlatform: z.string().nullable(),
-	// Whether the org develops with the mocked Publora (api/src/mock.rs); null in a copy that
-	// doesn't offer it, the installed app.
+	/**
+	 * Whether the org develops with the mocked Publora (api/src/mock.rs); null in a copy that
+	 * doesn't offer it, the installed app.
+	 */
 	mockPublora: z.boolean().nullable(),
-	// How many proposals Claude is writing right now, and how many it failed to write: the
-	// Writing pill's count is their sum.
+	/** How many proposals Claude is writing right now: with `failedWriting`, the Writing pill. */
 	writing: z.int(),
+	/** How many proposals Claude failed to write, waiting for the user to retry. */
 	failedWriting: z.int(),
-	// How many schedules wait in the queue or are being sent, and how many failed: the
-	// Schedules tab's counts.
+	/** How many schedules wait in the queue or are being sent: the Schedules tab's count. */
 	queued: z.int(),
+	/** How many schedules failed. */
 	failed: z.int(),
-	// How many leads are monitored.
+	/** How many leads are monitored. */
 	leads: z.int(),
-	// How many activities wait for the user's review: `total`, the Activity tab's count and To
-	// review's pill's, and `byImportance`, the counts of its sub-tabs, the unranked ones with
-	// medium, which add up to it. Mirrors `ToReview` in src-tauri/src/state.rs.
+	/**
+	 * How many activities wait for the user's review: `total`, the Activity tab's count and To
+	 * review's pill's, and `byImportance`, the counts of its sub-tabs (the unranked ones with
+	 * medium), which add up to it. Mirrors `ToReview` in src-tauri/src/state.rs.
+	 */
 	toReview: ToReviewSchema,
-	// The app's version, "1.1.0": desktop/package.json's, which its GitHub release is tagged with.
+	/** The app's version, "1.1.0": desktop/package.json's, which its release is tagged with. */
 	version: z.string(),
-	// Whether a newer release is out to install, as last checked.
+	/** Whether a newer release is out to install, as last checked. */
 	update: UpdateSchema,
+	/**
+	 * The LinkedIn pages the user's account viewed, against the limits of their plan
+	 * (docs/visits.md); null when the API can't answer them.
+	 */
+	visits: MemberVisitsSchema.nullable(),
 });
 
 export type Status = z.infer<typeof StatusSchema>;

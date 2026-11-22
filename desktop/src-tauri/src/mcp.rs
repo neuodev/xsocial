@@ -25,6 +25,7 @@ mod refs;
 mod skills;
 mod strategy;
 mod tagging;
+mod visits;
 
 use std::path::Path;
 use std::sync::Arc;
@@ -207,6 +208,7 @@ const BACK_UP_FIRST: &str = "Xsocial is moving this computer's data to the cloud
 /// | `companies_router()` | the companies followed and their leads (mcp/companies.rs)  |
 /// | `tagging_router()` | the lead tags and company tags, and tagging (mcp/tagging.rs) |
 /// | `publora_router()` | the org's Publora keys and the accounts they reach (mcp/publora.rs) |
+/// | `visits_router()`  | the LinkedIn pages the user's account viewed, and the limits (mcp/visits.rs) |
 /// | `page_router()`   | reading the page the user shared from Chrome (src/page.rs)  |
 /// | `chat_router()`    | chatting with the Xsocial agent (src/assistant.rs)          |
 ///
@@ -1174,6 +1176,7 @@ impl Server {
                 + Self::companies_router()
                 + Self::tagging_router()
                 + Self::publora_router()
+                + Self::visits_router()
                 + Self::page_router(),
             extension_router: Self::tool_router()
                 + Self::content_router()
@@ -1190,16 +1193,17 @@ impl Server {
                 + Self::companies_router()
                 + Self::tagging_router()
                 + Self::publora_router()
+                + Self::visits_router()
                 + Self::page_router()
                 + Self::chat_router(),
         }
     }
 
     #[tool(
-        description = "Where the monitor stands: the run in progress, the latest runs, when the next scheduled run starts, the schedule, how many leads are monitored, whether an Apify token is saved (shown with its middle hidden) and whether the app starts at login; how many activities wait for review (`toReview`: its `total`, and `byImportance`: `high`, `medium` with those not ranked, `low`). `pace` is how LinkedIn's limits pace the user's account: after LinkedIn limits it (a 429 through Publora), nothing goes out until `pausedUntil` (null when not paused), the gaps between two parts stretch (`minGapMinutes` to `maxGapMinutes`, 10 to 20 before any limit), at most `mostADay` go out in 24 hours (null before any), and the queue is re-timed to match; clean sends ease it back on their own. Use it to say why the queue moved or nothing went out. Also the app's version, and `update`: whether a newer version is out to install (see check_for_update)."
+        description = "Where the monitor stands: the run in progress, the latest runs, when the next scheduled run starts, the schedule, how many leads are monitored, whether an Apify token is saved (shown with its middle hidden) and whether the app starts at login; how many activities wait for review (`toReview`: its `total`, and `byImportance`: `high`, `medium` with those not ranked, `low`). `pace` is how LinkedIn's limits pace the user's account: after LinkedIn limits it (a 429 through Publora), nothing goes out until `pausedUntil` (null when not paused), the gaps between two parts stretch (`minGapMinutes` to `maxGapMinutes`, 10 to 20 before any limit), at most `mostADay` go out in 24 hours (null before any), and the queue is re-timed to match; clean sends ease it back on their own. Use it to say why the queue moved or nothing went out. Also the app's version, and `update`: whether a newer version is out to install (see check_for_update). `visits` is how many LinkedIn profiles the user's account viewed in the last day, week and month, from Xsocial and from their own browsing, against the limits of their LinkedIn plan, with each period's level (`calm`, `near` from 80%, `over` from 100%): LinkedIn warns accounts that view too many profiles, so before suggesting the user open more profiles, check it, and when it is `near` or `over`, say so and suggest fewer."
     )]
     async fn get_status(&self) -> Result<Json<Status>, String> {
-        self.state.status(20).await.map(Json).map_err(message)
+        self.state.read_status(20).await.map(Json).map_err(message)
     }
 
     #[tool(
@@ -3407,7 +3411,8 @@ mod tests {
             + Server::annotations_router()
             + Server::companies_router()
             + Server::tagging_router()
-            + Server::publora_router())
+            + Server::publora_router()
+            + Server::visits_router())
         .list_all()
         .into_iter()
         .map(|tool| tool.name.to_string())
@@ -3684,6 +3689,7 @@ mod tests {
             + Server::companies_router()
             + Server::tagging_router()
             + Server::publora_router()
+            + Server::visits_router()
             + Server::page_router()
             + Server::chat_router();
 
