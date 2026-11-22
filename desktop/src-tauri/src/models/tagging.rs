@@ -5,9 +5,21 @@
 use schemars::JsonSchema;
 use serde::{Deserialize, Serialize};
 
-// What a set's tags are put on, and the rule on a tag's name and description, shared with the
-// API (packages/core).
+// What a set's tags are put on, the rule on a tag's name and description, and a change to the
+// tags of many leads or companies at once, shared with the API (packages/core).
+pub use xsocial_core::retagging::{Retagging, retagging};
 pub use xsocial_core::tagging::{Subject, check};
+
+/// What changing the tags of many leads or companies at once did (api/src/tagging.rs, `retag`):
+/// how many of the ids given were the org's and so retagged, and those that were not (unknown,
+/// another org's, or a lead removed).
+///
+///   3 ids given, 1 of them no lead's → { tagged: 2, missing: ["<that id>"] }
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, JsonSchema)]
+pub struct Retagged {
+    pub tagged: u32,
+    pub missing: Vec<String>,
+}
 
 /// A lead's or a company's tag.
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize, JsonSchema)]

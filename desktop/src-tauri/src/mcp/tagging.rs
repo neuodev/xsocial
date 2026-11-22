@@ -1,8 +1,9 @@
 //! The MCP tools on the org's lead tags and company tags, and on what each lead and company is
 //! tagged with: one tool per `AppState` action (state/tagging.rs), as the window's commands are
 //! (commands/tagging.rs). Claude names tags, as with activities' (`set_activity_tags`), and the
-//! names are read into ids here. A table of tools of its own, `tagging_router()`, which mcp.rs
-//! joins to the app's.
+//! names are read into ids by the state. Leads and companies are retagged many at once, as a
+//! change (`tag_leads`: `add`, `remove` or `set`), so tagging 300 leads is one call. A table of
+//! tools of its own, `tagging_router()`, which mcp.rs joins to the app's.
 
 use rmcp::handler::server::wrapper::Parameters;
 use rmcp::{Json, tool, tool_router};
@@ -10,9 +11,7 @@ use schemars::JsonSchema;
 use serde::{Deserialize, Serialize};
 
 use super::{Removed, Server, message};
-use crate::models::companies::Company;
-use crate::models::leads::Lead;
-use crate::models::tagging::{Subject, SubjectTag};
+use crate::models::tagging::{Retagged, Subject, SubjectTag, retagging};
 
 #[derive(Debug, Deserialize, JsonSchema)]
 #[serde(rename_all = "camelCase", deny_unknown_fields)]
@@ -56,20 +55,34 @@ pub struct TagArgs {
 
 #[derive(Debug, Deserialize, JsonSchema)]
 #[serde(rename_all = "camelCase", deny_unknown_fields)]
-pub struct TagLeadArgs {
-    /// The lead's id, from list_leads or find_lead.
-    pub lead_id: String,
-    /// The names of every lead tag it has from now on (list_subject_tags); [] for none.
-    pub tags: Vec<String>,
+pub struct TagLeadsArgs {
+    /// The leads' ids, from list_leads or find_lead: 1 to 500.
+    pub lead_ids: Vec<String>,
+    /// The names of every lead tag each has from now on, in place of its own; [] takes them all
+    /// off. Never with `add` or `remove`.
+    pub set: Option<Vec<String>>,
+    /// The names of the lead tags to put on each; those it has are kept.
+    #[serde(default)]
+    pub add: Vec<String>,
+    /// The names of the lead tags to take off each; those it has besides are kept.
+    #[serde(default)]
+    pub remove: Vec<String>,
 }
 
 #[derive(Debug, Deserialize, JsonSchema)]
 #[serde(rename_all = "camelCase", deny_unknown_fields)]
-pub struct TagCompanyArgs {
-    /// The company's id, from list_companies or find_company.
-    pub company_id: String,
-    /// The names of every company tag it has from now on (list_subject_tags); [] for none.
-    pub tags: Vec<String>,
+pub struct TagCompaniesArgs {
+    /// The companies' ids, from list_companies or find_company: 1 to 500.
+    pub company_ids: Vec<String>,
+    /// The names of every company tag each has from now on, in place of its own; [] takes them
+    /// all off. Never with `add` or `remove`.
+    pub set: Option<Vec<String>>,
+    /// The names of the company tags to put on each; those it has are kept.
+    #[serde(default)]
+    pub add: Vec<String>,
+    /// The names of the company tags to take off each; those it has besides are kept.
+    #[serde(default)]
+    pub remove: Vec<String>,
 }
 
 /// A set's tags.
@@ -141,42 +154,34 @@ impl Server {
     }
 
     #[tool(
-        description = "Sets a lead's tags to exactly the lead tags named (list_subject_tags with \"lead\"), replacing those it has (its `tagIds`); [] takes them all off. To add one, name it with those it has. Tag by each tag's description; when the user asks. Returns the lead."
+        description = "Changes the lead tags (list_subject_tags with \"lead\", by name) of up to 500 leads at once, in one call: `add` puts tags on each and `remove` takes them off, each lead's other tags kept; or `set` gives each exactly the tags named, in place of its own ([] takes them all off), never with `add` or `remove`. Tag every lead a tag fits in one call, never one lead at a time; for one lead, name it alone. Tag by each tag's description; when the user asks. Returns how many leads were retagged (`tagged`) and the ids that are none of the org's leads (`missing`)."
     )]
-    async fn set_lead_tags(
+    async fn tag_leads(
         &self,
-        Parameters(args): Parameters<TagLeadArgs>,
-    ) -> Result<Json<Lead>, String> {
-        let ids = self
+        Parameters(args): Parameters<TagLeadsArgs>,
+    ) -> Result<Json<Retagged>, String> {
+        let change = retagging(args.set, args.add, args.remove)?;
+        let retagged = self
             .state
-            .subject_tag_ids(Subject::Lead, &args.tags)
+            .retag(Subject::Lead, &args.lead_ids, &change)
             .await
             .map_err(message)?;
-        let lead = self
-            .state
-            .tag_lead(&args.lead_id, &ids)
-            .await
-            .map_err(message)?;
-        Ok(Json(lead))
+        Ok(Json(retagged))
     }
 
     #[tool(
-        description = "Sets a company's tags to exactly the company tags named (list_subject_tags with \"company\"), replacing those it has (its `tagIds`); [] takes them all off. Tag by each tag's description; when the user asks. Returns the company."
+        description = "Changes the company tags (list_subject_tags with \"company\", by name) of up to 500 companies at once, in one call: `add` puts tags on each and `remove` takes them off, each company's other tags kept; or `set` gives each exactly the tags named, in place of its own ([] takes them all off), never with `add` or `remove`. Tag every company a tag fits in one call, never one at a time. Tag by each tag's description; when the user asks. Returns how many companies were retagged (`tagged`) and the ids that are none of the org's companies (`missing`)."
     )]
-    async fn set_company_tags(
+    async fn tag_companies(
         &self,
-        Parameters(args): Parameters<TagCompanyArgs>,
-    ) -> Result<Json<Company>, String> {
-        let ids = self
+        Parameters(args): Parameters<TagCompaniesArgs>,
+    ) -> Result<Json<Retagged>, String> {
+        let change = retagging(args.set, args.add, args.remove)?;
+        let retagged = self
             .state
-            .subject_tag_ids(Subject::Company, &args.tags)
+            .retag(Subject::Company, &args.company_ids, &change)
             .await
             .map_err(message)?;
-        let company = self
-            .state
-            .tag_company(&args.company_id, &ids)
-            .await
-            .map_err(message)?;
-        Ok(Json(company))
+        Ok(Json(retagged))
     }
 }

@@ -509,6 +509,11 @@ pub enum Route<'a> {
         org: &'a str,
         company: &'a str,
     },
+    /// Changes the tags of many leads or companies at once.
+    Retag {
+        org: &'a str,
+        subject: Subject,
+    },
     Blacklist(&'a str),
     AddToBlacklist(&'a str),
     RemoveFromBlacklist(&'a str),
@@ -1282,7 +1287,8 @@ pub fn route<'a>(method: &Method, path: &'a str) -> Routed<'a> {
             (Method::Get, Route::Leads(org)),
             (Method::Post, Route::AddLeads(org)),
         ]),
-        // Before `leads/<id>`: no lead's id is "find", "remove", "archive" or "unarchive".
+        // Before `leads/<id>`: no lead's id is "find", "remove", "archive", "unarchive", "owner",
+        // "all" or "tags".
         ["v1", "orgs", org, "leads", "find"] => to(&[(Method::Get, Route::FindLead(org))]),
         ["v1", "orgs", org, "leads", "remove"] => to(&[(Method::Post, Route::RemoveLeads(org))]),
         ["v1", "orgs", org, "leads", "archive"] => to(&[(Method::Post, Route::ArchiveLeads(org))]),
@@ -1291,6 +1297,13 @@ pub fn route<'a>(method: &Method, path: &'a str) -> Routed<'a> {
         }
         ["v1", "orgs", org, "leads", "owner"] => to(&[(Method::Put, Route::AssignLeads(org))]),
         ["v1", "orgs", org, "leads", "all"] => to(&[(Method::Get, Route::AllLeads(org))]),
+        ["v1", "orgs", org, "leads", "tags"] => to(&[(
+            Method::Post,
+            Route::Retag {
+                org,
+                subject: Subject::Lead,
+            },
+        )]),
         ["v1", "orgs", org, "leads", lead] => to(&[(Method::Get, Route::Lead { org, lead })]),
         ["v1", "orgs", org, "leads", lead, "notes"] => to(&[
             (Method::Get, Route::Notes { org, lead }),
@@ -1303,8 +1316,15 @@ pub fn route<'a>(method: &Method, path: &'a str) -> Routed<'a> {
             (Method::Get, Route::Companies(org)),
             (Method::Post, Route::AddCompany(org)),
         ]),
-        // Before `companies/<id>`: no company's id is "find".
+        // Before `companies/<id>`: no company's id is "find" or "tags".
         ["v1", "orgs", org, "companies", "find"] => to(&[(Method::Get, Route::FindCompany(org))]),
+        ["v1", "orgs", org, "companies", "tags"] => to(&[(
+            Method::Post,
+            Route::Retag {
+                org,
+                subject: Subject::Company,
+            },
+        )]),
         ["v1", "orgs", org, "companies", company] => to(&[
             (Method::Get, Route::Company { org, company }),
             (Method::Delete, Route::RemoveCompany { org, company }),
@@ -2245,6 +2265,22 @@ mod tests {
                 Route::TagCompany {
                     org: "o",
                     company: "c",
+                },
+            ),
+            (
+                Method::Post,
+                "/v1/orgs/o/leads/tags",
+                Route::Retag {
+                    org: "o",
+                    subject: Subject::Lead,
+                },
+            ),
+            (
+                Method::Post,
+                "/v1/orgs/o/companies/tags",
+                Route::Retag {
+                    org: "o",
+                    subject: Subject::Company,
                 },
             ),
             (

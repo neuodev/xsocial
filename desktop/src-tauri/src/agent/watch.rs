@@ -148,7 +148,7 @@ mod tests {
 
     // Lines as Claude Code streams them: a word of the answer, a tool call and its result.
     const WORD: &str = r#"{"type":"stream_event","event":{"type":"content_block_delta"}}"#;
-    const CALLED: &str = r#"{"type":"assistant","message":{"content":[{"type":"tool_use","id":"t1","name":"mcp__xsocial__set_lead_tags","input":{}}]}}"#;
+    const CALLED: &str = r#"{"type":"assistant","message":{"content":[{"type":"tool_use","id":"t1","name":"mcp__xsocial__tag_leads","input":{}}]}}"#;
     const RETURNED: &str = r#"{"type":"user","message":{"content":[{"type":"tool_result","tool_use_id":"t1","content":"{}"}]}}"#;
 
     #[test]

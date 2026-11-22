@@ -264,6 +264,7 @@ async fn answer(
         Route::TagCompany { org, company } => {
             tagging::set_on_company(org, company, request, call).await
         }
+        Route::Retag { org, subject } => tagging::retag(subject, org, request, call).await,
         Route::Companies(org) => companies::list(org, request, call).await,
         Route::AddCompany(org) => companies::add(org, request, call).await,
         Route::FindCompany(org) => companies::find(org, request, call).await,
