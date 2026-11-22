@@ -12,27 +12,28 @@ import {
 import { iconButton } from "@/button";
 import { Keycap } from "@/keycap";
 import { useLatest } from "@/latest";
+import {
+	type AnyOf,
+	appliedLabel,
+	chipVerb,
+	clear,
+	type FilterGroup,
+	type FilterOption,
+	hitsOf,
+	isNarrowed,
+	type OneOf,
+	pick,
+} from "@/narrowing";
 import { Tooltip } from "@/tooltip";
-
-// One way a list is narrowed (a tier, a level, a kind): its name and icon, its choices with their
-// counts, the one chosen, the one meaning "not narrowed" (`all`), and what picking another does.
-export type FilterGroup = {
-	label: string;
-	icon: ReactNode;
-	options: readonly FilterOption[];
-	value: string;
-	all: string;
-	onChange: (value: string) => void;
-};
-
-export type FilterOption = { value: string; label: string; count: number | null };
 
 // Linear's filter button, at the end of the toolbar under the panel's bar: a round icon button,
 // filled while a filter is applied, opening (pressed, or F anywhere outside a field) a menu with
 // "Add Filter…" at its top and every filter under it, each with its icon, opening its choices
-// beside it, their counts, the one chosen ticked in its box (`Option`); and "Clear filters" once
-// any is applied. Typed into "Add Filter…", the menu lists every choice whose name or filter's
-// holds what is typed, as "Status: Active", Enter picking the first.
+// beside it, their counts, those chosen ticked in their boxes (`Option`, `Tick`); and "Clear
+// filters" once any is applied. A filter of one choice (narrowing.ts, `OneOf`) closes the menu as
+// one is picked; one of several (`AnyOf`) stays open, so several are ticked in a row. Typed into
+// "Add Filter…", the menu lists every choice whose name or filter's holds what is typed, as
+// "Status: Active", Enter picking the first.
 //
 //                       (≡)
 //   ┌────────────────────────────┐
@@ -59,7 +60,7 @@ export function FilterMenu({
 	const [open, setOpen] = useState(false);
 	const [typed, setTyped] = useState("");
 	const field = useRef<HTMLInputElement>(null);
-	const narrowed = groups.some((group) => group.value !== group.all);
+	const narrowed = groups.some(isNarrowed);
 	useFilterKey(look === "button", () => setOpen(true));
 
 	// Opened, the menu starts afresh, nothing typed; once in place, its field takes the focus.
@@ -120,12 +121,13 @@ const ALIGNS = { button: "end", add: "start" } as const;
 // Linear's filter bar, under the toolbar while any filter is applied: a band of the group grey,
 // rounded 12px, inset 8px from the panel's sides and 8px above what follows (a screen sets it
 // off from what is above it, as Leads does from the panel's bar), holding each filter applied as Linear's
-// segmented chip (its name, "is", its choice, and the ✕ undoing it), then the + adding another
-// (the same menu, `FilterMenu`), and at its end "Clear", undoing them all. Nothing while none is.
+// segmented chip (its name, "is" or "is any of", its choices, and the ✕ undoing it), then the +
+// adding another (the same menu, `FilterMenu`), and at its end "Clear", undoing them all. Nothing
+// while none is.
 //
-//   ╭ [◔ Status │ is │ Active │ ✕] [◉ Assignee │ is │ omar@acme.com │ ✕]  +        Clear ╮
+//   ╭ [◔ Status │ is │ Active │ ✕] [# Lead tag │ is any of │ Champion, Buyer │ ✕]  +  Clear ╮
 export function FilterBar({ groups }: { groups: readonly FilterGroup[] }) {
-	const applied = groups.filter((group) => group.value !== group.all);
+	const applied = groups.filter(isNarrowed);
 	if (applied.length === 0) return null;
 	return (
 		<div className="mx-2 mb-2 flex min-h-11 shrink-0 flex-wrap items-center gap-1.5 rounded-md bg-group px-2.5 py-1.5">
@@ -144,13 +146,14 @@ export function FilterBar({ groups }: { groups: readonly FilterGroup[] }) {
 	);
 }
 
-// One filter applied, Linear's segmented chip: its icon and name, "is", its choice, and the ✕,
-// each a segment of one 24px chip rounded 6px, a hairline between them.
+// One filter applied, Linear's segmented chip: its icon and name, "is" (or "is any of" for
+// several choices), its choices, and the ✕, each a segment of one 24px chip rounded 6px, a
+// hairline between them; nothing for a choice not among its options.
 //
-//   [◔ Status │ is │ Active │ ✕]
+//   [◔ Status │ is │ Active │ ✕]   [# Lead tag │ is any of │ Champion, Buyer │ ✕]
 function Applied({ group }: { group: FilterGroup }) {
-	const chosen = group.options.find((option) => option.value === group.value);
-	if (chosen === undefined) return null;
+	const chosen = appliedLabel(group);
+	if (chosen === "") return null;
 	return (
 		<span className="flex h-6 items-stretch divide-x divide-hairline overflow-hidden rounded-sm border border-hairline text-label-sm [&_svg]:size-3.5">
 			<span className="flex items-center gap-1.5 px-2 text-ink">
@@ -159,14 +162,14 @@ function Applied({ group }: { group: FilterGroup }) {
 				</span>
 				{group.label}
 			</span>
-			<span className="flex items-center px-1.5 text-mute">is</span>
+			<span className="flex items-center px-1.5 text-mute">{chipVerb(group)}</span>
 			<span dir="auto" className="flex max-w-56 items-center truncate px-2 text-ink">
-				{chosen.label}
+				{chosen}
 			</span>
 			<button
 				type="button"
 				aria-label={`Remove the ${group.label} filter`}
-				onClick={() => group.onChange(group.all)}
+				onClick={() => clear(group)}
 				className="flex cursor-pointer items-center px-1.5 text-mute transition-colors hover:bg-hairline-soft hover:text-ink"
 			>
 				<X aria-hidden="true" />
@@ -175,11 +178,9 @@ function Applied({ group }: { group: FilterGroup }) {
 	);
 }
 
-// Every filter applied back to its `all`.
+// Every filter applied undone: back to its `all`, or nothing ticked (narrowing.ts, `clear`).
 function clearAll(groups: readonly FilterGroup[]) {
-	for (const group of groups) {
-		if (group.value !== group.all) group.onChange(group.all);
-	}
+	for (const group of groups) clear(group);
 }
 
 // Linear's line under a filtered list, centred: how many are hidden by the filters, and "Clear
@@ -194,7 +195,7 @@ export function HiddenByFilters({
 	hidden: string | null;
 	groups: readonly FilterGroup[];
 }) {
-	if (hidden === null || groups.every((group) => group.value === group.all)) return null;
+	if (hidden === null || !groups.some(isNarrowed)) return null;
 	return (
 		<div className="flex items-center justify-center gap-3 py-6 text-label-sm">
 			<span>
@@ -314,14 +315,9 @@ function Choices({ groups, typed }: { groups: readonly FilterGroup[]; typed: str
 	);
 }
 
-// One filter's row, Linear's: its icon, its name, the choice applied in grey, and the small
+// One filter's row, Linear's: its icon, its name, the choices applied in grey, and the small
 // filled caret; pressed or hovered, its choices open beside it.
 function Filter({ group }: { group: FilterGroup }) {
-	// Base UI hands back the picked value untyped; it is always one of the options' own.
-	function pick(picked: unknown) {
-		const option = group.options.find((each) => each.value === picked);
-		if (option !== undefined && option.value !== group.value) group.onChange(option.value);
-	}
 	return (
 		<Base.SubmenuRoot>
 			<Base.SubmenuTrigger className={row}>
@@ -341,17 +337,49 @@ function Filter({ group }: { group: FilterGroup }) {
 				>
 					<Base.Popup className={`${popup} min-w-48`}>
 						<Section>
-							<Base.RadioGroup value={group.value} onValueChange={pick}>
-								{group.options.map((option) => (
-									<Option key={option.value} option={option} />
-								))}
-							</Base.RadioGroup>
+							<Options group={group} />
 						</Section>
 					</Base.Popup>
 				</Base.Positioner>
 			</Base.Portal>
 		</Base.SubmenuRoot>
 	);
+}
+
+// A filter's choices: one to pick (`OneOf`'s radio rows), or several to tick (`AnyOf`'s
+// checkbox rows).
+function Options({ group }: { group: FilterGroup }) {
+	if (group.multiple) return <Ticks group={group} />;
+	return <Picks group={group} />;
+}
+
+// The choices of a filter of one: radio rows, picking one closing the menu.
+function Picks({ group }: { group: OneOf }) {
+	// Base UI hands back the picked value untyped; it is always one of the options' own.
+	function choose(picked: unknown) {
+		const option = group.options.find((each) => each.value === picked);
+		if (option !== undefined) pick(group, option.value);
+	}
+	return (
+		<Base.RadioGroup value={group.value} onValueChange={choose}>
+			{group.options.map((option) => (
+				<Option key={option.value} option={option} />
+			))}
+		</Base.RadioGroup>
+	);
+}
+
+// The choices of a filter of several: checkbox rows, each ticked or unticked in place, the menu
+// staying open for the next.
+function Ticks({ group }: { group: AnyOf }) {
+	return group.options.map((option) => (
+		<Tick
+			key={option.value}
+			option={option}
+			ticked={group.values.includes(option.value)}
+			onTick={() => pick(group, option.value)}
+		/>
+	));
 }
 
 // Linear's submenu caret: a small filled triangle pointing at where the choices open, 6px wide,
@@ -366,16 +394,6 @@ function Caret() {
 			<path d="M0 0 6 4 0 8Z" />
 		</svg>
 	);
-}
-
-// The name of the choice applied in a filter; none while it is not narrowed.
-//
-//   Tier at "active" → "Active"; Tier at its `all` → ""
-function appliedLabel(group: FilterGroup): string {
-	if (group.value === group.all) return "";
-	const chosen = group.options.find((option) => option.value === group.value);
-	if (chosen === undefined) return "";
-	return chosen.label;
 }
 
 // One choice, Linear's filter row: DESIGN.md's checkbox at its start (§7: 14px, rounded 3px, a
@@ -402,6 +420,36 @@ function Option({ option }: { option: FilterOption }) {
 	);
 }
 
+// One choice of a filter of several, as `Option` looks: its box, filled and checked while
+// ticked; its name and its count. Clicked, it is ticked or unticked and the menu stays open.
+//
+//   [✓] Champion
+//   [✓] Buyer
+//       Decision maker
+function Tick({
+	option,
+	ticked,
+	onTick,
+}: {
+	option: FilterOption;
+	ticked: boolean;
+	onTick: () => void;
+}) {
+	return (
+		<Base.CheckboxItem checked={ticked} onCheckedChange={onTick} className={`group ${row}`}>
+			<span className={box}>
+				<Base.CheckboxItemIndicator className="flex">
+					<Check aria-hidden="true" className="size-3!" strokeWidth={3} />
+				</Base.CheckboxItemIndicator>
+			</span>
+			<span dir="auto" className="flex-1 truncate text-start">
+				{option.label}
+			</span>
+			<span className="text-fg-tertiary tabular-nums">{countOf(option.count)}</span>
+		</Base.CheckboxItem>
+	);
+}
+
 // The option's box: hidden, but shown while its row is highlighted, and filled with the accent,
 // a white check in it, while it is the one chosen (Base UI marks the row `data-checked`).
 const box =
@@ -414,31 +462,9 @@ function countOf(count: number | null): string {
 	return count.toLocaleString();
 }
 
-// A choice found by what was typed, with its filter.
-type Hit = { group: FilterGroup; option: FilterOption };
-
-// The choices whose name, or whose filter's, holds every word typed, whatever their case, in the
-// filters' order; "Every …" choices left out, as picking one only undoes a filter.
-//
-//   "act" → Tier: Active; "tier" → Tier: Fresh, Tier: Active, …; "zzz" → none
-function hitsOf(groups: readonly FilterGroup[], typed: string): Hit[] {
-	const words = typed
-		.toLowerCase()
-		.split(/\s+/)
-		.filter((word) => word !== "");
-	return groups.flatMap((group) =>
-		group.options
-			.filter((option) => option.value !== group.all)
-			.filter((option) => {
-				const text = `${group.label} ${option.label}`.toLowerCase();
-				return words.every((word) => text.includes(word));
-			})
-			.map((option) => ({ group, option })),
-	);
-}
-
-// The choices found, each a row naming its filter and itself, its count after; "No filters
-// found" when none is.
+// The choices found (narrowing.ts, `hitsOf`), each a row naming its filter and itself, its count
+// after, picked as in its filter's own choices (`pick`: ticked or unticked, in a filter of
+// several); "No filters found" when none is.
 function Found({ groups, typed }: { groups: readonly FilterGroup[]; typed: string }) {
 	const hits = hitsOf(groups, typed);
 	if (hits.length === 0) {
@@ -453,7 +479,7 @@ function Found({ groups, typed }: { groups: readonly FilterGroup[]; typed: strin
 			{hits.map((hit) => (
 				<Base.Item
 					key={`${hit.group.label}:${hit.option.value}`}
-					onClick={() => hit.group.onChange(hit.option.value)}
+					onClick={() => pick(hit.group, hit.option.value)}
 					className={row}
 				>
 					<span aria-hidden="true" className="text-fg-tertiary">
@@ -476,11 +502,11 @@ function pickFirst(groups: readonly FilterGroup[], typed: string, close: () => v
 	if (typed.trim() === "") return;
 	const first = hitsOf(groups, typed).at(0);
 	if (first === undefined) return;
-	first.group.onChange(first.option.value);
+	pick(first.group, first.option.value);
 	close();
 }
 
-// "Clear filters", under a hairline, once any filter is applied: every one back to `all`.
+// "Clear filters", under a hairline, once any filter is applied: every one undone.
 function Clear({ groups, shown }: { groups: readonly FilterGroup[]; shown: boolean }) {
 	if (!shown) return null;
 	return (
