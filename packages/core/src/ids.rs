@@ -110,6 +110,18 @@ branded_id!(
     /// One LinkedIn page a member's account viewed (docs/visits.md). The extension makes it.
     VisitId
 );
+branded_id!(
+    /// A conversation in an org's chat: a channel or a DM (docs/chat.md).
+    ConversationId
+);
+branded_id!(
+    /// A message in a conversation, or a reply in a thread.
+    MessageId
+);
+branded_id!(
+    /// A file sent with a message, its bytes in R2.
+    MessageFileId
+);
 
 /// A user's membership of an org: whose settings, visits or other data in that org a query is
 /// about. It is the `members` table's key.

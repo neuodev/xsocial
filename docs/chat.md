@@ -67,9 +67,10 @@ no `CHECK`s; one module a table in `src/models/conversations/`):
 A deleted message keeps its row (its text emptied, `deleted_at` set) when it is a root with
 replies, shown as "This message was deleted", else goes. An edit keeps no history.
 
-What both sides share lives in **core**: the enums above, a channel's name rule
-(`Sales Team` → `sales-team`), finding mentions in a text (`@galal`, `@channel`, `@here`), a DM's
-key, and the live protocol (§4).
+What both sides share lives in **core** (`conversations/`): the enums above, a channel's name rule
+(`Sales Team` → `sales-team`), a DM's key, the shapes answered, the live protocol (§4), and
+finding mentions in a text: a member by the composer's reference marker, `@[Galal](member:<id>)`,
+so two of one name are told apart; everyone by the words `@channel` and `@here`; none in code.
 
 ## 4. How a message travels
 
@@ -79,8 +80,8 @@ moment, with no re-fetch, and only for those who may read it.
 
 ```text
 desktop ──POST /v1/orgs/<org>/conversations/<id>/messages──> Worker ──saves (D1, R2)
-                                                              └──/chat {to: [members], said}──> Org
-Org ──"chat:{said}"──> the sockets of those members ──> their desktops ──chat-said──> windows
+                                                              └──/chat {to: [members], event}──> Org
+Org ──"chat:{event}"──> the sockets of those members ──> their desktops ──chat-event──> windows
 ```
 
 1. The desktop sends the message through the route, which checks the author may write there,
@@ -91,11 +92,13 @@ Org ──"chat:{said}"──> the sockets of those members ──> their deskto
    the member, as live editing's does), beside `changed:…` and `live:…`. It never reads or keeps
    messages: the API is their one store, and the object only relays.
 
-What travels (`Said`, core): `message` (new or edited), `deleted`, `reaction` (added or taken
-back), `read` (to the member's other devices, so a message read on one is read on all),
-`conversation` (made, renamed, archived, a member in or out) and `typing`. A desktop says only
-`typing {conversation}` itself: the object relays it to the conversation's others online, at
-most once each 3 s, gone 6 s after the last. **Online** is having a socket open, as live
+What the object sends (`ChatEvent`, core): `message-saved` (new or edited; a reply with its
+root after it), `message-deleted`, `reaction-added`, `reaction-removed`, `marked-read` (to the
+member's other devices, so a message read on one is read on all), `conversation-changed` (made,
+renamed, archived, a member in or out, sent to its members before and after) and
+`member-typing`. A desktop reports (`DesktopEvent`) only `member-typing {conversation, thread}`:
+the object relays it to the conversation's others online, at most once each 3 s, gone 6 s after
+the last. **Online** is having a socket open, as live
 editing's presence is: no heartbeat.
 
 A desktop whose socket comes back reads each open conversation again from its last message on,
@@ -120,7 +123,7 @@ so nothing said meanwhile is lost; the socket only spares it reading when nothin
 The desktop does what it does for every domain: one `impl Remote` block (`remote/
 conversations.rs`) reading answers into its models, every action once on `AppState`, the window's
 commands and the MCP tools thin wrappers over it (AGENTS.md), so Claude sees the conversations
-the member is in. The socket's `chat:` messages become the `chat-said` event for the window, and
+the member is in. The socket's `chat:` messages become the `chat-event` event for the window, and
 notifications are raised from them natively.
 
 The **Chat** page, as Slack is laid out (DESIGN.md's tokens throughout):
@@ -146,13 +149,13 @@ Each stage builds and passes alone:
 
 1. This document.
 2. **core**: `ConversationKind`, `ChannelAccess`; a channel's name rule; mentions found in a
-   text; a DM's key; the live protocol (`Said`), with its tests.
+   text; a DM's key; the shapes answered; the live protocol (`DesktopEvent`, `ChatEvent`), with its tests.
 3. **api, conversations**: migrations, channels (made, browsed, joined, left, renamed, archived,
    members added), DMs opened, `#general` for every org and member.
 4. **api, messages**: written, edited, deleted, paged; threads and their counts; reads; all
    relayed through the object (§4), typing too, tested on the real build.
 5. **api, the rest**: reactions, files (R2), mentions, thread followers, unread counts.
-6. **desktop**: `Remote`, `AppState`'s actions, their commands and MCP tools, `chat-said`,
+6. **desktop**: `Remote`, `AppState`'s actions, their commands and MCP tools, `chat-event`,
    notifications and badges.
 7. **window**: the Chat page: sidebar, conversation, composer, thread pane.
 8. **window**: Threads, Mentions, browsing channels, muting, Do not disturb.

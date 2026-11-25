@@ -23,6 +23,7 @@ pub mod changes;
 pub mod channels;
 pub mod comments;
 pub mod companies;
+pub mod conversations;
 pub mod diffs;
 pub mod edits;
 pub mod engagements;
