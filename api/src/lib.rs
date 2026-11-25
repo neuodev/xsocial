@@ -10,6 +10,7 @@ use worker::{
 };
 
 use crate::conversations::conversation::ConversationPath;
+use crate::conversations::messages::MessagePath;
 use crate::http::Refusal;
 use crate::models::Db;
 use crate::routes::{Route, Routed, View};
@@ -158,7 +159,11 @@ async fn fetch(mut request: Request, env: Env, context: Context) -> Result<Respo
                 && (200..300).contains(&response.status_code())
                 && !http::changed_nothing(&response)
             {
-                object::changed(&objects, org, &topics, &context);
+                let change = object::OrgChange {
+                    org,
+                    topics: &topics,
+                };
+                object::tell_change(&objects, &change, &context);
             }
             Ok(response)
         }
@@ -167,7 +172,8 @@ async fn fetch(mut request: Request, env: Env, context: Context) -> Result<Respo
 }
 
 /// The publisher's backstop, on the cron (wrangler.jsonc, `triggers`; every 10 minutes): each
-/// org with a part waiting or being sent has its object set its alarm again (object.rs, `arm`),
+/// org with a part waiting or being sent has its object set its alarm again (object.rs,
+/// `arm_org_alarm`),
 /// so a queue whose alarm was lost goes on within 10 minutes. Nothing is sent from here: the
 /// alarm sends, as it always does. An org that can't be reached is logged and the next is armed.
 #[event(scheduled)]
@@ -182,7 +188,7 @@ async fn rearm(env: &Env) -> Result<()> {
     let db = Db::new(env.d1("DB")?);
     let objects = env.durable_object("ORG")?;
     for org in db.schedules().orgs_waiting().await? {
-        if let Err(error) = object::arm(&objects, &org).await {
+        if let Err(error) = object::arm_org_alarm(&objects, &org).await {
             console_error!("org {org}'s alarm could not be set again: {error}");
         }
     }
@@ -213,7 +219,7 @@ async fn answer(
         Route::Orgs => orgs::list_orgs(request, call).await,
         Route::JoinOrg => orgs::join_org(request, call).await,
         Route::Org(org) => orgs::read_org(org, request, call).await,
-        Route::Changes(org) => object::connect(org, request, call).await,
+        Route::Changes(org) => object::connect_socket(org, request, call).await,
         Route::Members(org) => orgs::list_members(org, request, call).await,
         Route::SetRole { org, user } => {
             orgs::set_member_role(&orgs::MemberPath { org, user }, request, call).await
@@ -260,6 +266,54 @@ async fn answer(
         Route::AddChannelMembers { org, conversation } => {
             let path = ConversationPath { org, conversation };
             conversations::channels::add_channel_members(&path, request, call).await
+        }
+        Route::ConversationMessages { org, conversation } => {
+            let path = ConversationPath { org, conversation };
+            conversations::messages::list_messages(&path, request, call).await
+        }
+        Route::WriteMessage { org, conversation } => {
+            let path = ConversationPath { org, conversation };
+            conversations::messages::write_message(&path, request, call).await
+        }
+        Route::EditMessage {
+            org,
+            conversation,
+            message,
+        } => {
+            let path = MessagePath {
+                org,
+                conversation,
+                message,
+            };
+            conversations::messages::edit_message(&path, request, call).await
+        }
+        Route::DeleteMessage {
+            org,
+            conversation,
+            message,
+        } => {
+            let path = MessagePath {
+                org,
+                conversation,
+                message,
+            };
+            conversations::messages::delete_message(&path, request, call).await
+        }
+        Route::Thread {
+            org,
+            conversation,
+            root,
+        } => {
+            let path = MessagePath {
+                org,
+                conversation,
+                message: root,
+            };
+            conversations::messages::read_thread(&path, request, call).await
+        }
+        Route::MarkRead { org, conversation } => {
+            let path = ConversationPath { org, conversation };
+            conversations::messages::mark_read(&path, request, call).await
         }
         Route::Chats(org) => chats::list(org, request, call).await,
         Route::StartChat(org) => chats::start(org, request, call).await,

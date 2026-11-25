@@ -15,6 +15,8 @@
 use serde::Deserialize;
 use worker::{Request, Response};
 use xsocial_core::conversations::access::ChannelAccess;
+use xsocial_core::conversations::conversation::Conversation;
+use xsocial_core::conversations::live::ChatEvent;
 use xsocial_core::ids::{OrgId, UserId};
 
 use super::conversation::{
@@ -25,6 +27,7 @@ use crate::Call;
 use crate::http::{self, Refusal};
 use crate::ids::parse_conversation_id;
 use crate::models::conversations::conversation::{NewChannel, OrgConversation};
+use crate::object::chat::{ChatDelivery, Recipients, deliver_chat};
 use crate::random;
 
 /// `POST …/conversations/channels`: the channel to make.
@@ -110,6 +113,15 @@ pub async fn make_channel(
         .read_conversation(&channel_in_org)
         .await?
         .ok_or_else(|| Refusal::new(409, format!("A channel named #{name} exists already.")))?;
+    tell_conversation_changed(
+        &ConversationChange {
+            org: &chat_member.org,
+            before: None,
+            after: &made_channel,
+        },
+        call,
+    )
+    .await;
     Ok(http::json(201, &made_channel)?)
 }
 
@@ -133,10 +145,7 @@ pub async fn update_channel(
     if let Some(typed_topic) = &body.topic {
         set_channel_topic(&entered, typed_topic, call).await?;
     }
-    Ok(http::json(
-        200,
-        &reread_conversation(&entered, call).await?,
-    )?)
+    answer_changed_conversation(&entered, call).await
 }
 
 /// `POST /v1/orgs/<org>/conversations/<id>/archive`: archives a channel, by one of its members
@@ -156,10 +165,7 @@ pub async fn archive_channel(
         .conversations()
         .archive_channel(&entered.build_org_conversation(), call.now)
         .await?;
-    Ok(http::json(
-        200,
-        &reread_conversation(&entered, call).await?,
-    )?)
+    answer_changed_conversation(&entered, call).await
 }
 
 /// `POST /v1/orgs/<org>/conversations/<id>/join`: joins a public channel; joining one already
@@ -177,10 +183,7 @@ pub async fn join_channel(
     )?;
     let joiner = [entered.chat_member.member.clone()];
     save_conversation_members(&entered, &joiner, call).await?;
-    Ok(http::json(
-        200,
-        &reread_conversation(&entered, call).await?,
-    )?)
+    answer_changed_conversation(&entered, call).await
 }
 
 /// `POST /v1/orgs/<org>/conversations/<id>/leave`: leaves a channel, `#general` aside.
@@ -202,6 +205,16 @@ pub async fn leave_channel(
             &entered.chat_member.member,
         )
         .await?;
+    let after = reread_conversation(&entered, call).await?;
+    tell_conversation_changed(
+        &ConversationChange {
+            org: &entered.chat_member.org,
+            before: Some(&entered.conversation),
+            after: &after,
+        },
+        call,
+    )
+    .await;
     Ok(http::done()?)
 }
 
@@ -221,10 +234,7 @@ pub async fn add_channel_members(
     )?;
     check_org_members(&entered.chat_member.org, &body.members, call).await?;
     save_conversation_members(&entered, &body.members, call).await?;
-    Ok(http::json(
-        200,
-        &reread_conversation(&entered, call).await?,
-    )?)
+    answer_changed_conversation(&entered, call).await
 }
 
 /// Renames the channel `entered` to the name made from `typed_name`: a 409 when another channel
@@ -290,6 +300,47 @@ async fn save_conversation_members(
     )?;
     call.db.batch(vec![statement]).await?;
     Ok(())
+}
+
+/// A change to a conversation: how it was (`None` when just made or opened) and how it is now.
+pub struct ConversationChange<'a> {
+    pub org: &'a OrgId,
+    pub before: Option<&'a Conversation>,
+    pub after: &'a Conversation,
+}
+
+/// Tells `change` to whoever reads the conversation before it and after, through the org's object
+/// (object/chat.rs): one taken out of a private channel hears it too, and drops it.
+pub async fn tell_conversation_changed(change: &ConversationChange<'_>, call: &Call<'_>) {
+    let recipients = match change.before {
+        Some(before) => Recipients::find_readers_around(before, change.after),
+        None => Recipients::find_readers(change.after),
+    };
+    let delivery = ChatDelivery {
+        recipients,
+        events: vec![ChatEvent::ConversationChanged {
+            conversation: change.after.clone(),
+        }],
+    };
+    deliver_chat(call, change.org, &delivery).await;
+}
+
+/// Rereads the conversation `entered` after a change to it, tells the change, and answers it.
+async fn answer_changed_conversation(
+    entered: &EnteredConversation,
+    call: &Call<'_>,
+) -> Result<Response, Refusal> {
+    let after = reread_conversation(entered, call).await?;
+    tell_conversation_changed(
+        &ConversationChange {
+            org: &entered.chat_member.org,
+            before: Some(&entered.conversation),
+            after: &after,
+        },
+        call,
+    )
+    .await;
+    Ok(http::json(200, &after)?)
 }
 
 /// Checks that every one of `members` is a member of `org`: a 400 naming the first who isn't.

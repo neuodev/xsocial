@@ -12,7 +12,7 @@ use worker::{Request, Response};
 use xsocial_core::conversations::direct::{MAX_DIRECT_OTHERS, make_direct_key};
 use xsocial_core::ids::UserId;
 
-use super::channels::check_org_members;
+use super::channels::{ConversationChange, check_org_members, tell_conversation_changed};
 use super::conversation::enter_chat;
 use crate::Call;
 use crate::http::{self, Refusal};
@@ -76,11 +76,18 @@ pub async fn open_direct(
         .read_direct_by_key(&chat_member.org, &key)
         .await?
         .ok_or_else(|| Refusal::internal("a DM opened can't be read back"))?;
-    // 201 for the DM made now, 200 for the one its members had.
-    let status = if opened_direct.id == direct_id {
-        201
-    } else {
-        200
-    };
-    Ok(http::json(status, &opened_direct)?)
+    // 201 for the DM made now, told to its members; 200 for the one they had.
+    if opened_direct.id != direct_id {
+        return Ok(http::json(200, &opened_direct)?);
+    }
+    tell_conversation_changed(
+        &ConversationChange {
+            org: &chat_member.org,
+            before: None,
+            after: &opened_direct,
+        },
+        call,
+    )
+    .await;
+    Ok(http::json(201, &opened_direct)?)
 }

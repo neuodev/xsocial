@@ -5,7 +5,7 @@
 use serde::Deserialize;
 use worker::{D1PreparedStatement, D1Type};
 use xsocial_core::conversations::name::GENERAL;
-use xsocial_core::ids::{OrgId, UserId};
+use xsocial_core::ids::{MessageId, OrgId, UserId};
 
 use super::conversation::OrgConversation;
 use crate::models::{Db, changes, json, ms};
@@ -86,6 +86,36 @@ impl ConversationMembers<'_> {
                     D1Type::Text(conversation.org.as_str()),
                     D1Type::Text(conversation.id.as_str()),
                     D1Type::Text(member.as_str()),
+                ],
+            )?
+            .run()
+            .await?;
+        Ok(changes(&result)? > 0)
+    }
+
+    /// Marks `reader` as having read `conversation` up to the message `up_to`, and when it was
+    /// written, so what came after it is unread; whether the mark moved, false when they aren't
+    /// in it or it has no such message. A mark moves back as well as forward ("Mark unread").
+    pub async fn mark_read(
+        &self,
+        conversation: &OrgConversation<'_>,
+        reader: &UserId,
+        up_to: &MessageId,
+    ) -> worker::Result<bool> {
+        let result = self
+            .db
+            .statement(
+                "UPDATE conversation_members SET read_up_to = ?4, read_up_to_at = (
+                     SELECT created_at FROM conversation_messages
+                     WHERE org_id = ?1 AND conversation_id = ?2 AND id = ?4)
+                 WHERE org_id = ?1 AND conversation_id = ?2 AND member_id = ?3
+                   AND EXISTS (SELECT 1 FROM conversation_messages
+                               WHERE org_id = ?1 AND conversation_id = ?2 AND id = ?4)",
+                &[
+                    D1Type::Text(conversation.org.as_str()),
+                    D1Type::Text(conversation.id.as_str()),
+                    D1Type::Text(reader.as_str()),
+                    D1Type::Text(up_to.as_str()),
                 ],
             )?
             .run()

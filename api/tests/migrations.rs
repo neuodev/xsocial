@@ -120,6 +120,7 @@ fn applies_every_migration_to_an_empty_database() {
         "throttles",
         "conversations",
         "conversation_members",
+        "conversation_messages",
         "leads",
         "blacklist",
         "tags",
@@ -4415,5 +4416,68 @@ fn keeps_names_and_keys_once_and_members_within_the_org() {
         count(&db, "conversation_members"),
         0,
         "#sales gone with its members"
+    );
+}
+
+// --- conversation messages (docs/chat.md, 0070) ------------------------------------------------
+
+/// Writes jane's message `id` in acme's conversation `conversation`, a reply when `thread` names
+/// its root.
+fn add_message(
+    db: &Connection,
+    id: &str,
+    conversation: &str,
+    thread: Option<&str>,
+) -> rusqlite::Result<usize> {
+    db.execute(
+        "INSERT INTO conversation_messages (id, org_id, conversation_id, author_id, thread_id,
+             text, also_in_conversation, reply_count, replied_at, repliers, created_at,
+             edited_at, deleted_at)
+         VALUES (?1, 'acme', ?2, 'jane', ?3, 'Hi', 0, 0, NULL, '[]', 1, NULL, NULL)",
+        params![id, conversation, thread],
+    )
+}
+
+// A message is written only in a conversation of its org; a reply goes with its root, and every
+// message with its conversation. A member's read mark starts empty.
+#[test]
+fn keeps_messages_with_their_conversation_and_replies_with_their_root() {
+    let db = with_jane_at_acme();
+    add_channel(&db, "acme", "c1", "sales").unwrap();
+    add_conversation_member(&db, "c1", "jane").unwrap();
+
+    assert!(add_message(&db, "m1", "c1", None).is_ok());
+    assert!(add_message(&db, "m2", "c1", Some("m1")).is_ok());
+    assert!(add_message(&db, "m3", "c1", Some("m1")).is_ok());
+    assert!(
+        add_message(&db, "m4", "nowhere", None).is_err(),
+        "no such conversation"
+    );
+    assert!(
+        add_message(&db, "m5", "c1", Some("nothing")).is_err(),
+        "no such root"
+    );
+    assert_eq!(
+        rows_of(
+            &db,
+            "SELECT read_up_to, read_up_to_at FROM conversation_members"
+        ),
+        [vec![Value::Null, Value::Null]]
+    );
+
+    db.execute("DELETE FROM conversation_messages WHERE id = 'm1'", [])
+        .unwrap();
+    assert_eq!(
+        count(&db, "conversation_messages"),
+        0,
+        "the replies with their root"
+    );
+    add_message(&db, "m6", "c1", None).unwrap();
+    db.execute("DELETE FROM conversations WHERE id = 'c1'", [])
+        .unwrap();
+    assert_eq!(
+        count(&db, "conversation_messages"),
+        0,
+        "the messages with their conversation"
     );
 }

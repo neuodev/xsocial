@@ -96,6 +96,11 @@ impl Db {
         conversations::members::ConversationMembers { db: self }
     }
 
+    /// The messages written in the org's channels and DMs, and their threads' replies.
+    pub fn conversation_messages(&self) -> conversations::messages::Messages<'_> {
+        conversations::messages::Messages { db: self }
+    }
+
     /// The companies the org follows, one per LinkedIn company page.
     pub fn companies(&self) -> companies::Companies<'_> {
         companies::Companies { db: self }

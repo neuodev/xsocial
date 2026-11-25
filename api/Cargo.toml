@@ -147,6 +147,10 @@ name = "conversations"
 harness = false
 
 [[test]]
+name = "messages"
+harness = false
+
+[[test]]
 name = "refs"
 harness = false
 

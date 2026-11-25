@@ -13,6 +13,7 @@
 use xsocial_core::conversations::access::ChannelAccess;
 use xsocial_core::conversations::conversation::{Conversation, MAX_TOPIC_CHARS};
 use xsocial_core::conversations::kind::ConversationKind;
+use xsocial_core::conversations::message::MAX_TEXT_CHARS;
 use xsocial_core::conversations::name::{GENERAL, make_channel_name};
 use xsocial_core::ids::UserId;
 
@@ -85,6 +86,34 @@ pub fn check_change(
         }
         _ => Ok(()),
     }
+}
+
+/// Checks that `writer` may write in `conversation`, or edit or delete there what they wrote:
+/// only its members, a DM's included (403, "Join #sales first."), and never in an archived
+/// channel (409).
+pub fn check_writing(conversation: &Conversation, writer: &UserId) -> Result<(), Refusal> {
+    let channel = format!("#{}", conversation.name.as_deref().unwrap_or_default());
+    if conversation.archived_at.is_some() {
+        return Err(Refusal::new(409, format!("{channel} is archived.")));
+    }
+    if !conversation.members.contains(writer) {
+        return Err(Refusal::new(403, format!("Join {channel} to write in it.")));
+    }
+    Ok(())
+}
+
+/// Trims a message's text: 1 to [`MAX_TEXT_CHARS`] characters, or a 400. " Hi " → "Hi".
+pub fn clean_message_text(typed: &str) -> Result<String, Refusal> {
+    let text = typed.trim();
+    if text.is_empty() {
+        return Err(Refusal::bad_request("Write something to send."));
+    }
+    if text.chars().count() > MAX_TEXT_CHARS {
+        return Err(Refusal::bad_request(format!(
+            "A message holds {MAX_TEXT_CHARS} characters at most: split it in two."
+        )));
+    }
+    Ok(text.to_string())
 }
 
 /// Makes a channel's name from what a member typed (core's `make_channel_name`), or a 400 when
@@ -302,6 +331,29 @@ mod tests {
                 "{change:?}"
             );
         }
+    }
+
+    #[test]
+    fn lets_only_members_write_and_never_in_an_archived_channel() {
+        let jane = parse_user_id("jane");
+        let omar = parse_user_id("omar");
+        let mut channel = make_channel("sales", ChannelAccess::Public, &["jane"]);
+        assert!(check_writing(&channel, &jane).is_ok());
+        assert_eq!(check_writing(&channel, &omar).unwrap_err().status, 403);
+        channel.archived_at = Some(2);
+        assert_eq!(check_writing(&channel, &jane).unwrap_err().status, 409);
+    }
+
+    #[test]
+    fn cleans_a_message_text() {
+        assert_eq!(clean_message_text("  Hi  ").unwrap(), "Hi");
+        assert_eq!(clean_message_text(" \n ").unwrap_err().status, 400);
+        assert_eq!(
+            clean_message_text(&"x".repeat(MAX_TEXT_CHARS + 1))
+                .unwrap_err()
+                .status,
+            400
+        );
     }
 
     #[test]

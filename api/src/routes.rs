@@ -246,6 +246,12 @@
 //! POST   /v1/orgs/<org>/conversations/<id>/join     join a public channel
 //! POST   /v1/orgs/<org>/conversations/<id>/leave    leave a channel                (its members)
 //! POST   /v1/orgs/<org>/conversations/<id>/members  add members to one             (its members)
+//! GET    /v1/orgs/<org>/conversations/<id>/messages  a page of its messages, the newest first
+//! POST   /v1/orgs/<org>/conversations/<id>/messages  write one, or a reply         (its members)
+//! PUT    /v1/orgs/<org>/conversations/<id>/messages/<id>  edit one               (its author)
+//! DELETE /v1/orgs/<org>/conversations/<id>/messages/<id>  delete one             (its author)
+//! GET    /v1/orgs/<org>/conversations/<id>/threads/<id>   a thread, a page of its replies
+//! POST   /v1/orgs/<org>/conversations/<id>/read     mark it read up to a message  (its members)
 //!
 //! GET    /v1/orgs/<org>/chats                 one's chats
 //! POST   /v1/orgs/<org>/chats                 start one
@@ -408,6 +414,39 @@ pub enum Route<'a> {
     },
     /// Add members to a channel (`POST …/conversations/<conversation>/members`).
     AddChannelMembers {
+        org: &'a str,
+        conversation: &'a str,
+    },
+    /// A page of a conversation's messages (`GET …/conversations/<conversation>/messages`).
+    ConversationMessages {
+        org: &'a str,
+        conversation: &'a str,
+    },
+    /// Write a message, or a reply (`POST …/conversations/<conversation>/messages`).
+    WriteMessage {
+        org: &'a str,
+        conversation: &'a str,
+    },
+    /// Edit one's message (`PUT …/conversations/<conversation>/messages/<message>`).
+    EditMessage {
+        org: &'a str,
+        conversation: &'a str,
+        message: &'a str,
+    },
+    /// Delete one's message (`DELETE …/conversations/<conversation>/messages/<message>`).
+    DeleteMessage {
+        org: &'a str,
+        conversation: &'a str,
+        message: &'a str,
+    },
+    /// A thread: its root and a page of its replies (`GET …/conversations/<c>/threads/<root>`).
+    Thread {
+        org: &'a str,
+        conversation: &'a str,
+        root: &'a str,
+    },
+    /// Mark a conversation read up to a message (`POST …/conversations/<conversation>/read`).
+    MarkRead {
         org: &'a str,
         conversation: &'a str,
     },
@@ -1320,6 +1359,58 @@ pub fn route<'a>(method: &Method, path: &'a str) -> Routed<'a> {
         }
         ["v1", "orgs", org, "conversations", conversation, "members"] => {
             to(&[(Method::Post, Route::AddChannelMembers { org, conversation })])
+        }
+        ["v1", "orgs", org, "conversations", conversation, "messages"] => to(&[
+            (
+                Method::Get,
+                Route::ConversationMessages { org, conversation },
+            ),
+            (Method::Post, Route::WriteMessage { org, conversation }),
+        ]),
+        [
+            "v1",
+            "orgs",
+            org,
+            "conversations",
+            conversation,
+            "messages",
+            message,
+        ] => to(&[
+            (
+                Method::Put,
+                Route::EditMessage {
+                    org,
+                    conversation,
+                    message,
+                },
+            ),
+            (
+                Method::Delete,
+                Route::DeleteMessage {
+                    org,
+                    conversation,
+                    message,
+                },
+            ),
+        ]),
+        [
+            "v1",
+            "orgs",
+            org,
+            "conversations",
+            conversation,
+            "threads",
+            root,
+        ] => to(&[(
+            Method::Get,
+            Route::Thread {
+                org,
+                conversation,
+                root,
+            },
+        )]),
+        ["v1", "orgs", org, "conversations", conversation, "read"] => {
+            to(&[(Method::Post, Route::MarkRead { org, conversation })])
         }
 
         ["v1", "orgs", org, "chats"] => to(&[
@@ -2259,6 +2350,57 @@ mod tests {
                 Method::Post,
                 "/v1/orgs/o/conversations/c/members",
                 Route::AddChannelMembers {
+                    org: "o",
+                    conversation: "c",
+                },
+            ),
+            (
+                Method::Get,
+                "/v1/orgs/o/conversations/c/messages",
+                Route::ConversationMessages {
+                    org: "o",
+                    conversation: "c",
+                },
+            ),
+            (
+                Method::Post,
+                "/v1/orgs/o/conversations/c/messages",
+                Route::WriteMessage {
+                    org: "o",
+                    conversation: "c",
+                },
+            ),
+            (
+                Method::Put,
+                "/v1/orgs/o/conversations/c/messages/m",
+                Route::EditMessage {
+                    org: "o",
+                    conversation: "c",
+                    message: "m",
+                },
+            ),
+            (
+                Method::Delete,
+                "/v1/orgs/o/conversations/c/messages/m",
+                Route::DeleteMessage {
+                    org: "o",
+                    conversation: "c",
+                    message: "m",
+                },
+            ),
+            (
+                Method::Get,
+                "/v1/orgs/o/conversations/c/threads/m",
+                Route::Thread {
+                    org: "o",
+                    conversation: "c",
+                    root: "m",
+                },
+            ),
+            (
+                Method::Post,
+                "/v1/orgs/o/conversations/c/read",
+                Route::MarkRead {
                     org: "o",
                     conversation: "c",
                 },

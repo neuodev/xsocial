@@ -93,6 +93,24 @@ pub struct MessageFile {
     pub size: u64,
 }
 
+/// A page of a conversation's messages, the newest first, and the id of the next page's first
+/// (older) message; `None` after the oldest. In JSON: `{ "messages": [Message], "next": "m40" }`.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, JsonSchema)]
+pub struct MessagePage {
+    pub messages: Vec<Message>,
+    pub next: Option<MessageId>,
+}
+
+/// A page of a thread: its root, a page of its replies, the oldest first, and the id of the next
+/// page's first (newer) reply; `None` after the newest. In JSON:
+/// `{ "root": Message, "replies": [Message], "next": null }`.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, JsonSchema)]
+pub struct ThreadPage {
+    pub root: Message,
+    pub replies: Vec<Message>,
+    pub next: Option<MessageId>,
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
