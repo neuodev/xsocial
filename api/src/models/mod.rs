@@ -15,6 +15,7 @@ pub mod blacklist;
 pub mod chats;
 pub mod companies;
 pub mod content;
+pub mod conversations;
 pub mod diffs;
 pub mod drafts;
 pub mod employees;
@@ -83,6 +84,16 @@ impl Db {
     /// Each member's chats with the Xsocial agent, and their messages.
     pub fn chats(&self) -> chats::Chats<'_> {
         chats::Chats { db: self }
+    }
+
+    /// The org's chat: its channels and DMs (docs/chat.md).
+    pub fn conversations(&self) -> conversations::conversation::Conversations<'_> {
+        conversations::conversation::Conversations { db: self }
+    }
+
+    /// Who is in each of the org's channels and DMs.
+    pub fn conversation_members(&self) -> conversations::members::ConversationMembers<'_> {
+        conversations::members::ConversationMembers { db: self }
     }
 
     /// The companies the org follows, one per LinkedIn company page.

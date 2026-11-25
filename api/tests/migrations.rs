@@ -118,6 +118,8 @@ fn applies_every_migration_to_an_empty_database() {
         "members",
         "invitations",
         "throttles",
+        "conversations",
+        "conversation_members",
         "leads",
         "blacklist",
         "tags",
@@ -4245,4 +4247,173 @@ fn keeps_a_visit_once_for_a_member_until_they_leave() {
     db.execute("DELETE FROM members WHERE user_id = 'jane'", [])
         .unwrap();
     assert_eq!(count(&db, "visits"), 0, "gone with jane's membership");
+}
+
+// --- conversations (docs/chat.md, 0069) --------------------------------------------------------
+
+/// Adds to `org` the channel `id` named `name`, made by jane.
+fn add_channel(db: &Connection, org: &str, id: &str, name: &str) -> rusqlite::Result<usize> {
+    db.execute(
+        "INSERT INTO conversations (id, org_id, kind, name, topic, access, direct_key,
+                                    created_by, created_at, updated_at, archived_at)
+         VALUES (?1, ?2, 'channel', ?3, NULL, 'public', NULL, 'jane', 1, 1, NULL)",
+        params![id, org, name],
+    )
+}
+
+/// Adds to acme the DM `id` of the members' key `key`, opened by jane.
+fn add_direct(db: &Connection, id: &str, key: &str) -> rusqlite::Result<usize> {
+    db.execute(
+        "INSERT INTO conversations (id, org_id, kind, name, topic, access, direct_key,
+                                    created_by, created_at, updated_at, archived_at)
+         VALUES (?1, 'acme', 'direct', NULL, NULL, NULL, ?2, 'jane', 1, 1, NULL)",
+        params![id, key],
+    )
+}
+
+/// Adds `member` of acme to acme's conversation `conversation`.
+fn add_conversation_member(
+    db: &Connection,
+    conversation: &str,
+    member: &str,
+) -> rusqlite::Result<usize> {
+    db.execute(
+        "INSERT INTO conversation_members (org_id, conversation_id, member_id, joined_at)
+         VALUES ('acme', ?1, ?2, 1)",
+        params![conversation, member],
+    )
+}
+
+// 0069 makes `#general` for every org there is, public, by its earliest admin, as the org was
+// made, with every member in it, joined as they joined the org; each with an id of its own, laid
+// out as a version 4 UUID.
+#[test]
+fn makes_general_for_every_org_with_every_member_through_0069() {
+    let db = empty();
+    migrate(&db, |name| name < "0069");
+    add_user(&db, "jane", "jane@example.com").unwrap();
+    add_user(&db, "omar", "omar@example.com").unwrap();
+    add_org(&db, "acme", "Acme").unwrap();
+    add_org(&db, "globex", "Globex").unwrap();
+    add_member(&db, "acme", "jane", "admin").unwrap();
+    add_member(&db, "acme", "omar", "member").unwrap();
+    add_member(&db, "globex", "omar", "admin").unwrap();
+
+    migrate(&db, |name| name >= "0069");
+
+    let text = |value: &str| Value::Text(value.to_string());
+    assert_eq!(
+        rows_of(
+            &db,
+            "SELECT org_id, kind, name, access, created_by, created_at FROM conversations
+             ORDER BY org_id"
+        ),
+        [
+            vec![
+                text("acme"),
+                text("channel"),
+                text("general"),
+                text("public"),
+                text("jane"),
+                Value::Integer(1),
+            ],
+            vec![
+                text("globex"),
+                text("channel"),
+                text("general"),
+                text("public"),
+                text("omar"),
+                Value::Integer(1),
+            ],
+        ]
+    );
+    assert_eq!(
+        rows_of(
+            &db,
+            "SELECT org_id, member_id FROM conversation_members ORDER BY org_id, member_id"
+        ),
+        [
+            vec![text("acme"), text("jane")],
+            vec![text("acme"), text("omar")],
+            vec![text("globex"), text("omar")],
+        ]
+    );
+    let general_ids: Vec<String> = db
+        .prepare("SELECT id FROM conversations")
+        .unwrap()
+        .query_map([], |row| row.get(0))
+        .unwrap()
+        .collect::<rusqlite::Result<_>>()
+        .unwrap();
+    for general_id in &general_ids {
+        let characters: Vec<char> = general_id.chars().collect();
+        assert_eq!(characters.len(), 36, "{general_id}");
+        assert_eq!(characters.get(14), Some(&'4'), "{general_id}: version 4");
+        assert!(
+            characters
+                .get(19)
+                .is_some_and(|variant| "89ab".contains(*variant)),
+            "{general_id}: its variant"
+        );
+    }
+    assert_ne!(general_ids.first(), general_ids.last(), "an id of its own");
+}
+
+// A channel's name is its org's once, a DM's members' key too; only the org's members are in
+// its conversations, and they leave them all as they leave the org. A conversation deleted takes
+// its members with it.
+#[test]
+fn keeps_names_and_keys_once_and_members_within_the_org() {
+    let db = with_jane_at_acme();
+    add_org(&db, "globex", "Globex").unwrap();
+    add_member(&db, "globex", "jane", "admin").unwrap();
+    add_user(&db, "omar", "omar@example.com").unwrap();
+    add_member(&db, "acme", "omar", "member").unwrap();
+
+    assert!(add_channel(&db, "acme", "c1", "sales").is_ok());
+    assert!(
+        add_channel(&db, "acme", "c2", "sales").is_err(),
+        "the same name twice in acme"
+    );
+    assert!(
+        add_channel(&db, "globex", "c3", "sales").is_ok(),
+        "the same name in another org"
+    );
+    assert!(add_direct(&db, "d1", "jane,omar").is_ok());
+    assert!(
+        add_direct(&db, "d2", "jane,omar").is_err(),
+        "the same members' DM twice"
+    );
+
+    assert!(add_conversation_member(&db, "c1", "jane").is_ok());
+    assert!(add_conversation_member(&db, "c1", "omar").is_ok());
+    assert!(add_conversation_member(&db, "d1", "omar").is_ok());
+    assert!(
+        add_conversation_member(&db, "c1", "jane").is_err(),
+        "jane in #sales twice"
+    );
+    assert!(
+        add_conversation_member(&db, "c3", "jane").is_err(),
+        "globex's channel, as acme's"
+    );
+    add_user(&db, "sara", "sara@example.com").unwrap();
+    assert!(
+        add_conversation_member(&db, "c1", "sara").is_err(),
+        "sara is no member of acme"
+    );
+
+    db.execute("DELETE FROM members WHERE user_id = 'omar'", [])
+        .unwrap();
+    assert_eq!(
+        count(&db, "conversation_members"),
+        1,
+        "omar left #sales and the DM with acme"
+    );
+    db.execute("DELETE FROM conversations WHERE id = 'c1'", [])
+        .unwrap();
+    assert_eq!(
+        count(&db, "conversation_members"),
+        0,
+        "#sales gone with its members"
+    );
 }

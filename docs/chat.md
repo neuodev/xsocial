@@ -40,8 +40,8 @@ A member removed from the org leaves every conversation; their messages stay, un
 Each route enters the org first (orgs.rs, `enter`), then the conversation: one the member can't
 see is a 404, as if there were none. An org's admins read no private channel or DM they aren't in.
 
-`#general` is made with the org, every member joins it on joining the org, and none can leave or
-archive it: it is where everyone is reachable.
+`#general` is made with the org, every member joins it on joining the org, and none can leave,
+rename or archive it: it is where everyone is reachable.
 
 ## 3. The model
 

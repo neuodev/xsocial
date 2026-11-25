@@ -9,6 +9,7 @@ use worker::{
     ScheduledEvent, console_error, event,
 };
 
+use crate::conversations::conversation::ConversationPath;
 use crate::http::Refusal;
 use crate::models::Db;
 use crate::routes::{Route, Routed, View};
@@ -24,6 +25,7 @@ mod cipher;
 mod collection;
 mod companies;
 mod content;
+mod conversations;
 mod diffs;
 mod email;
 mod engagements;
@@ -207,19 +209,58 @@ async fn answer(
         Route::UpdateMe => accounts::update(request, call).await,
         Route::SetPicture => accounts::set_picture(request, call).await,
 
-        Route::CreateOrg => orgs::create(request, call).await,
-        Route::Orgs => orgs::list(request, call).await,
-        Route::JoinOrg => orgs::join(request, call).await,
-        Route::Org(org) => orgs::show(org, request, call).await,
+        Route::CreateOrg => orgs::create_org(request, call).await,
+        Route::Orgs => orgs::list_orgs(request, call).await,
+        Route::JoinOrg => orgs::join_org(request, call).await,
+        Route::Org(org) => orgs::read_org(org, request, call).await,
         Route::Changes(org) => object::connect(org, request, call).await,
-        Route::Members(org) => orgs::members(org, request, call).await,
-        Route::SetRole { org, user } => orgs::set_role(org, user, request, call).await,
-        Route::RemoveMember { org, user } => orgs::remove(org, user, request, call).await,
+        Route::Members(org) => orgs::list_members(org, request, call).await,
+        Route::SetRole { org, user } => {
+            orgs::set_member_role(&orgs::MemberPath { org, user }, request, call).await
+        }
+        Route::RemoveMember { org, user } => {
+            orgs::remove_member(&orgs::MemberPath { org, user }, request, call).await
+        }
         Route::MemberPicture { org, user } => pictures::get(org, user, request, call).await,
-        Route::Invite(org) => orgs::invite(org, request, call).await,
-        Route::Invitations(org) => orgs::invitations(org, request, call).await,
-        Route::Revoke { org, invitation } => orgs::revoke(org, invitation, request, call).await,
+        Route::Invite(org) => orgs::invite_member(org, request, call).await,
+        Route::Invitations(org) => orgs::list_invitations(org, request, call).await,
+        Route::Revoke { org, invitation } => {
+            let path = orgs::InvitationPath { org, invitation };
+            orgs::revoke_invitation(&path, request, call).await
+        }
 
+        Route::JoinedConversations(org) => {
+            conversations::conversation::list_joined_conversations(org, request, call).await
+        }
+        Route::BrowsableChannels(org) => {
+            conversations::conversation::list_browsable_channels(org, request, call).await
+        }
+        Route::MakeChannel(org) => conversations::channels::make_channel(org, request, call).await,
+        Route::OpenDirect(org) => conversations::direct::open_direct(org, request, call).await,
+        Route::Conversation { org, conversation } => {
+            let path = ConversationPath { org, conversation };
+            conversations::conversation::read_conversation(&path, request, call).await
+        }
+        Route::UpdateChannel { org, conversation } => {
+            let path = ConversationPath { org, conversation };
+            conversations::channels::update_channel(&path, request, call).await
+        }
+        Route::ArchiveChannel { org, conversation } => {
+            let path = ConversationPath { org, conversation };
+            conversations::channels::archive_channel(&path, request, call).await
+        }
+        Route::JoinChannel { org, conversation } => {
+            let path = ConversationPath { org, conversation };
+            conversations::channels::join_channel(&path, request, call).await
+        }
+        Route::LeaveChannel { org, conversation } => {
+            let path = ConversationPath { org, conversation };
+            conversations::channels::leave_channel(&path, request, call).await
+        }
+        Route::AddChannelMembers { org, conversation } => {
+            let path = ConversationPath { org, conversation };
+            conversations::channels::add_channel_members(&path, request, call).await
+        }
         Route::Chats(org) => chats::list(org, request, call).await,
         Route::StartChat(org) => chats::start(org, request, call).await,
         Route::Chat { org, chat } => chats::show(org, chat, request, call).await,
