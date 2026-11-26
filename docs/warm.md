@@ -196,8 +196,10 @@ a `warm` lead can be more personal, and one to an `invited` lead never pitches t
 - **The review card** shows the lead's stage pill; a warm lead's card adds "Connect" as a link to
   their profile.
 - **The window**: Leads gains a Stage column and filter (`warm` first in its menu); the lead's
-  profile shows the stage, its reason, the connections and the history; Analytics' funnel becomes
-  the stages' `Flow` (its Sankey, AGENTS.md → Design), drawn from `stage_changes`.
+  profile shows the stage, its reason, the connections and the history; Analytics gains the
+  stages' `Flow` (its Sankey, AGENTS.md → Design): each of the member's leads from its stage when
+  the period began (from `stage_changes`) to its stage now, as a Sankey can't loop back
+  (`/analytics/engagement`'s `stageMoves`, in `get_analytics` too).
 - **Settings → Org → Stages**, beside who new leads go to: the six numbers of §3 as fields, each
   with its default and one line on what it means, for everyone to read and an admin to change.
   Once typing pauses, a preview counts the leads each change moves ("◑ Warm 25 → 41"), so an

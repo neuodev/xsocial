@@ -685,12 +685,25 @@ const LeadsAnalyticsSchema = z.strictObject({
 
 export type LeadsAnalytics = z.infer<typeof LeadsAnalyticsSchema>;
 
+// How many of the user's leads were in one stage when the analytics' days began and are in
+// another (or the same) now (src-tauri/src/remote/stages.rs, `StageMoveCount`); `fromStage` null
+// for leads with no stage yet then.
+const StageMoveCountSchema = z.strictObject({
+	fromStage: StageSchema.nullable(),
+	toStage: StageSchema,
+	leads: z.int(),
+});
+
+export type StageMoveCount = z.infer<typeof StageMoveCountSchema>;
+
 // `days` oldest first, today last. `tiers`: the leads on the list now in each tier, as a run
-// would order them now, the Runs screen's tiers.
+// would order them now, the Runs screen's tiers. `stageMoves`: the leads by the stage each was in
+// when the days began and the one it is in now.
 const AnalyticsSchema = z.strictObject({
 	days: z.array(EngagementDaySchema),
 	leads: LeadsAnalyticsSchema,
 	tiers: TiersSchema,
+	stageMoves: z.array(StageMoveCountSchema),
 });
 
 export type Analytics = z.infer<typeof AnalyticsSchema>;

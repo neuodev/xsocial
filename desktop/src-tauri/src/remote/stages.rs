@@ -120,6 +120,18 @@ pub struct StagePreview {
     pub counts: Vec<StageCount>,
 }
 
+/// How many of the member's leads were in one stage when a period began and are in another (or
+/// the same) now (`GET /analytics/engagement`'s `stageMoves`): one band of Analytics' stage flow.
+/// For example, `{ fromStage: "warming", toStage: "warm", leads: 4 }`; `fromStage` null for
+/// leads with no stage yet then.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, JsonSchema)]
+#[serde(rename_all = "camelCase")]
+pub struct StageMoveCount {
+    pub from_stage: Option<Stage>,
+    pub to_stage: Stage,
+    pub leads: u32,
+}
+
 /// `POST /leads/connections`'s answer: how many readings were of the org's leads.
 #[derive(Deserialize)]
 struct RecordedReadings {

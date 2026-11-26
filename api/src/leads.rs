@@ -20,18 +20,20 @@
 
 use serde::{Deserialize, Serialize};
 use worker::{Request, Response};
+use xsocial_core::ids::LeadId;
 use xsocial_core::leads::{canonical_url, entries};
 use xsocial_core::stages::stage::Stage;
 
 use crate::Call;
 use crate::http::{self, Refusal};
-use crate::ids::parse_org_id;
+use crate::ids::{parse_lead_id, parse_org_id};
 use crate::models::blacklist::Blacklisted;
 use crate::models::leads::{Assignment, Details, Lead, LeadQuery, Named, NewLead};
 use crate::models::members::Role;
+use crate::models::stages::relationship::LeadSelection;
 use crate::orgs::{self, Entered};
 use crate::random;
-use crate::stages::refresh::decide_undecided_stages;
+use crate::stages::refresh::{LeadsToRefresh, decide_undecided_stages, refresh_stages};
 
 /// The most profiles one request adds, blacklists or removes: a long pasted list goes in parts.
 const MAX_ENTRIES: usize = 500;
@@ -249,14 +251,19 @@ pub async fn show(
 /// - What the pages they came from showed of them (`details`) is filled in.
 /// - A lead already on the list stays with whoever owns it. A removed lead comes back, with
 ///   the owner it had.
-pub async fn add(org: &str, request: &mut Request, call: &Call<'_>) -> Result<Response, Refusal> {
+/// - Each added lead's stage is decided before the answer, so it shows as the list will.
+pub async fn add_leads(
+    org: &str,
+    request: &mut Request,
+    call: &Call<'_>,
+) -> Result<Response, Refusal> {
     let entered = orgs::enter(request, call, org).await?;
-    let body: NewLeads = http::body(request).await?;
-    let given = parse(&body.text)?;
+    let new_leads_asked: NewLeads = http::body(request).await?;
+    let pasted = parse(&new_leads_asked.text)?;
 
     // Each profile is either blacklisted, or a new lead to add, once however often it was
     // pasted.
-    let profile_urls: Vec<String> = given.profiles.iter().map(|(_, url)| url.clone()).collect();
+    let profile_urls: Vec<String> = pasted.profiles.iter().map(|(_, url)| url.clone()).collect();
     let blacklisted_urls = call
         .db
         .blacklist()
@@ -264,7 +271,7 @@ pub async fn add(org: &str, request: &mut Request, call: &Call<'_>) -> Result<Re
         .await?;
     let mut new_leads = Vec::new();
     let mut blacklisted_entries = Vec::new();
-    for (entry, url) in given.profiles {
+    for (entry, url) in pasted.profiles {
         if blacklisted_urls.contains(&url) {
             blacklisted_entries.push(entry);
         } else if !new_leads.iter().any(|lead: &NewLead| lead.url == url) {
@@ -277,24 +284,34 @@ pub async fn add(org: &str, request: &mut Request, call: &Call<'_>) -> Result<Re
 
     let owner_id = choose_new_lead_owner(call, org, &entered).await?;
     let leads_table = call.db.leads();
-    let mut added_leads = leads_table
+    let added_leads = leads_table
         .add_all(org, &owner_id, &new_leads, call.now)
         .await?;
-    // What the pages showed of the leads is saved, and the leads read again to include it.
-    let seen_details = details(&body.details, &added_leads);
+    // What the pages showed of the leads is saved.
+    let seen_details = details(&new_leads_asked.details, &added_leads);
     if !seen_details.is_empty() {
         leads_table
             .remember_all(org, &seen_details, call.now)
             .await?;
-        let added_ids: Vec<String> = added_leads.iter().map(|lead| lead.id.clone()).collect();
-        added_leads = leads_table.all_of(org, &added_ids).await?;
     }
+    // Their first stages decided, then the leads read again to include them and the details.
+    let added_ids: Vec<String> = added_leads.iter().map(|lead| lead.id.clone()).collect();
+    let added_lead_ids = added_ids
+        .iter()
+        .map(|id| parse_lead_id(id))
+        .collect::<worker::Result<Vec<LeadId>>>()?;
+    let leads_to_refresh = LeadsToRefresh {
+        org: &parse_org_id(org)?,
+        selection: LeadSelection::Picked(&added_lead_ids),
+    };
+    refresh_stages(call.db, &leads_to_refresh, call.now).await?;
+    let added_leads = leads_table.all_of(org, &added_ids).await?;
 
     Ok(http::json(
         200,
         &Added {
             leads: added_leads,
-            rejected: given.rejected,
+            rejected: pasted.rejected,
             blacklisted: blacklisted_entries,
         },
     )?)

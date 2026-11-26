@@ -118,7 +118,10 @@ fn counts_what_became_of_ones_own_leads(test: &Test) {
     let code = test.by(&jane).invite(&org, &test.email("omar"), "member");
     assert_eq!(test.by(&omar).join(&code).status, StatusCode::OK);
     let theirs = test.by(&omar).facts(&org, "engagement", "?since=0");
-    assert_eq!(theirs, json!({ "collected": [], "standings": [] }));
+    assert_eq!(
+        theirs,
+        json!({ "collected": [], "standings": [], "stageMoves": [] })
+    );
     assert_eq!(
         test.by(&jane)
             .get(&format!("/v1/orgs/{org}/analytics/engagement"))
