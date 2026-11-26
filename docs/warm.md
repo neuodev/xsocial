@@ -198,9 +198,10 @@ a `warm` lead can be more personal, and one to an `invited` lead never pitches t
 
 ## 9. Routes, tools and stages of the work
 
-- Routes: `PUT …/leads/<id>/connections` (many readings), `PUT/DELETE …/leads/<id>/marks/<mark>`,
-  `GET …/leads?stages=warm,warming` (the list's filter), the lead's answers carrying `stage`,
-  `reason`, `since` and `connections`; `POST …/stages/refresh` (an admin's, for a full recompute);
+- Routes: `POST …/leads/connections` (the member's readings of many leads, by profile),
+  `PUT/DELETE …/leads/<id>/marks/<mark>`, `GET …/leads/<id>/stage` (the stage, reason, its line,
+  `since`, connections, marks and history), `GET …/leads?stages=warm,warming` (the list's
+  filter), the lists' leads carrying `stage`; `POST …/stages/refresh` (an admin's, a recompute);
   `PUT …/settings` (`OrgChange` gains `stageRule`, an admin's) and `POST …/stages/preview` (a
   rule's counts by stage, changing nothing).
 - MCP tools, beside their window commands: `list_leads` and `count_leads` take `stages`;

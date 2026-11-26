@@ -15,6 +15,7 @@ use xsocial_core::ids::{Membership, OrgId, UserId};
 use xsocial_core::settings::{
     DEFAULT_POSTS_PER_LEAD, DEFAULT_RUN_BUDGET_CENTS, Effort, ImportanceLevels, Model,
 };
+use xsocial_core::stages::rule::{ColdRule, StageRule, WarmRule};
 use xsocial_core::visits::LinkedinPlan;
 
 use super::{Db, ms, optional};
@@ -46,12 +47,15 @@ pub struct OrgSettings {
     /// Whether the API pretends to be Publora itself (src/mock.rs), for developing. Only a
     /// local API honours it (lib.rs, `mocks_allowed`).
     pub mock_publora: bool,
+    /// The stage settings: the six numbers the org's leads are given their stage by
+    /// (docs/warm.md, §3), stored as the `stage_lead_…` columns.
+    pub stage_rule: StageRule,
 }
 
 impl Default for OrgSettings {
     /// Returns a new org's settings: a $1.00 run budget, each lead's latest 2 posts and no
-    /// comments, the automatic runs on, no level of importance described, and each new lead
-    /// going to the member who added it.
+    /// comments, the automatic runs on, no level of importance described, each new lead going
+    /// to the member who added it, and the default stage settings.
     fn default() -> Self {
         Self {
             run_budget_cents: DEFAULT_RUN_BUDGET_CENTS,
@@ -61,6 +65,7 @@ impl Default for OrgSettings {
             importance: ImportanceLevels::default(),
             default_owner_id: None,
             mock_publora: false,
+            stage_rule: StageRule::DEFAULT,
         }
     }
 }
@@ -189,6 +194,31 @@ struct OrgRow {
     default_owner_id: Option<String>,
     /// 1 for on, 0 for off.
     mock_publora: i64,
+    /// The stage settings, each column `stage_lead_…`.
+    stage_lead_warm_window_days: u32,
+    stage_lead_warm_signals: u32,
+    stage_lead_warm_comments: u32,
+    stage_lead_cold_comments: u32,
+    stage_lead_cold_silence_days: u32,
+    stage_lead_invite_days: u32,
+}
+
+impl OrgRow {
+    /// Reads the stage settings from the row's six `stage_lead_…` columns.
+    fn read_stage_rule(&self) -> StageRule {
+        StageRule {
+            warm: WarmRule {
+                window_days: self.stage_lead_warm_window_days,
+                signals: self.stage_lead_warm_signals,
+                comments: self.stage_lead_warm_comments,
+            },
+            cold: ColdRule {
+                comments: self.stage_lead_cold_comments,
+                silence_days: self.stage_lead_cold_silence_days,
+            },
+            invite_days: self.stage_lead_invite_days,
+        }
+    }
 }
 
 /// A `member_settings` row as D1 returns it, before it becomes [`MemberSettings`].
@@ -247,14 +277,21 @@ impl Settings<'_> {
                         collect_comments AS collectComments, auto_run_since AS autoRunSince,
                         importance_high AS importanceHigh, importance_medium AS importanceMedium,
                         importance_low AS importanceLow, default_owner_id AS defaultOwnerId,
-                        mock_publora AS mockPublora
+                        mock_publora AS mockPublora,
+                        stage_lead_warm_window_days AS stageLeadWarmWindowDays,
+                        stage_lead_warm_signals AS stageLeadWarmSignals,
+                        stage_lead_warm_comments AS stageLeadWarmComments,
+                        stage_lead_cold_comments AS stageLeadColdComments,
+                        stage_lead_cold_silence_days AS stageLeadColdSilenceDays,
+                        stage_lead_invite_days AS stageLeadInviteDays
                  FROM org_settings WHERE org_id = ?1",
                 &[D1Type::Text(org.as_str())],
             )?
             .first(None)
             .await?;
-        Ok(
-            org_row.map_or_else(OrgSettings::default, |org_row| OrgSettings {
+        Ok(org_row.map_or_else(OrgSettings::default, |org_row| {
+            let stage_rule = org_row.read_stage_rule();
+            OrgSettings {
                 run_budget_cents: org_row.run_budget_cents,
                 posts_per_lead: org_row.posts_per_lead,
                 collect_comments: org_row.collect_comments == 1,
@@ -266,8 +303,9 @@ impl Settings<'_> {
                 },
                 default_owner_id: org_row.default_owner_id,
                 mock_publora: org_row.mock_publora == 1,
-            }),
-        )
+                stage_rule,
+            }
+        }))
     }
 
     /// Saves all of `org`'s settings as `settings`, changed at `now`.
@@ -291,12 +329,19 @@ impl Settings<'_> {
     ) -> worker::Result<D1PreparedStatement> {
         let auto_run_since = settings.auto_run_since.map_or(D1Type::Null, ms);
         let importance = &settings.importance;
+        let stage_rule = &settings.stage_rule;
+        // Each of the stage settings as D1 takes a whole number: none is over 365
+        // (`check_stage_rule`), so the conversion never fails.
+        let bind_count = |count: u32| D1Type::Integer(i32::try_from(count).unwrap_or(i32::MAX));
         self.db.statement(
             "INSERT INTO org_settings (org_id, run_budget_cents, posts_per_lead,
                                        collect_comments, auto_run_since, importance_high,
                                        importance_medium, importance_low, default_owner_id,
-                                       mock_publora, updated_at)
-             VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9, ?10, ?11)
+                                       mock_publora, stage_lead_warm_window_days,
+                                       stage_lead_warm_signals, stage_lead_warm_comments,
+                                       stage_lead_cold_comments, stage_lead_cold_silence_days,
+                                       stage_lead_invite_days, updated_at)
+             VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9, ?10, ?11, ?12, ?13, ?14, ?15, ?16, ?17)
              ON CONFLICT (org_id) DO UPDATE SET
                  run_budget_cents = excluded.run_budget_cents,
                  posts_per_lead = excluded.posts_per_lead,
@@ -307,6 +352,12 @@ impl Settings<'_> {
                  importance_low = excluded.importance_low,
                  default_owner_id = excluded.default_owner_id,
                  mock_publora = excluded.mock_publora,
+                 stage_lead_warm_window_days = excluded.stage_lead_warm_window_days,
+                 stage_lead_warm_signals = excluded.stage_lead_warm_signals,
+                 stage_lead_warm_comments = excluded.stage_lead_warm_comments,
+                 stage_lead_cold_comments = excluded.stage_lead_cold_comments,
+                 stage_lead_cold_silence_days = excluded.stage_lead_cold_silence_days,
+                 stage_lead_invite_days = excluded.stage_lead_invite_days,
                  updated_at = excluded.updated_at",
             &[
                 D1Type::Text(org.as_str()),
@@ -319,6 +370,12 @@ impl Settings<'_> {
                 optional(importance.low.as_deref()),
                 optional(settings.default_owner_id.as_deref()),
                 bind_flag(settings.mock_publora),
+                bind_count(stage_rule.warm.window_days),
+                bind_count(stage_rule.warm.signals),
+                bind_count(stage_rule.warm.comments),
+                bind_count(stage_rule.cold.comments),
+                bind_count(stage_rule.cold.silence_days),
+                bind_count(stage_rule.invite_days),
                 ms(now),
             ],
         )

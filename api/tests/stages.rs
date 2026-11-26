@@ -1,0 +1,318 @@
+//! The stage routes (src/stages/), called over HTTP on the real build (packages/testing): each
+//! lead's stage, decided from how it and its owner stand; the connections the extension reads
+//! from the lead's profile, the newest winning; and the members' marks.
+//!
+//! Each test makes its own people and orgs (packages/testing/src/people.rs), so the tests run at
+//! once without meeting.
+
+use xsocial_testing::{self as support, tests};
+
+use reqwest::StatusCode;
+use serde_json::{Value, json};
+
+use support::collected::activity;
+use support::people::{As, Test, text};
+
+const MINUTE_MS: i64 = 60_000;
+
+/// The lead every test adds, as its profile is stored.
+const JANE_DOE: &str = "https://www.linkedin.com/in/jane-doe";
+
+/// What these tests ask the API, as one person (an extension of `As`, which lives in
+/// xsocial-testing).
+trait Staging {
+    fn read_lead_stage(&self, org: &str, lead: &str) -> Value;
+    fn record_connections(&self, org: &str, readings: Value) -> u64;
+}
+
+impl Staging for As<'_> {
+    /// Reads `org`'s lead `lead`'s stage, with why, its connections, marks and history.
+    fn read_lead_stage(&self, org: &str, lead: &str) -> Value {
+        let answer = self.get(&format!("/v1/orgs/{org}/leads/{lead}/stage"));
+        assert_eq!(answer.status, StatusCode::OK, "{answer:?}");
+        answer.body
+    }
+
+    /// Records `readings` of leads' connections, and returns how many were of leads.
+    fn record_connections(&self, org: &str, readings: Value) -> u64 {
+        let answer = self.post(
+            &format!("/v1/orgs/{org}/leads/connections"),
+            json!({ "readings": readings }),
+        );
+        assert_eq!(answer.status, StatusCode::OK, "{answer:?}");
+        answer.body["recorded"].as_u64().expect("a count")
+    }
+}
+
+/// Returns the time now, in milliseconds, as the API reads it.
+fn read_now_ms() -> i64 {
+    std::time::SystemTime::now()
+        .duration_since(std::time::UNIX_EPOCH)
+        .unwrap()
+        .as_millis() as i64
+}
+
+/// Builds a reading of `lead_url`'s connection in `state`, read from the page `minutes_ago`.
+fn make_reading(lead_url: &str, state: &str, minutes_ago: i64) -> Value {
+    json!({
+        "leadUrl": lead_url,
+        "state": state,
+        "source": "page",
+        "seenAt": read_now_ms() - minutes_ago * MINUTE_MS,
+    })
+}
+
+/// The moves in a stage's history, each as "from → to", "none" for the first's from.
+fn list_moves(lead_stage: &Value) -> Vec<String> {
+    lead_stage["history"]
+        .as_array()
+        .expect("a history")
+        .iter()
+        .map(|change| {
+            let from_stage = match &change["fromStage"] {
+                Value::Null => "none".to_string(),
+                from_stage => text(from_stage),
+            };
+            format!("{from_stage} → {}", text(&change["toStage"]))
+        })
+        .collect()
+}
+
+/// A lead no one engaged with is new from its first read, its first move from no stage.
+fn gives_a_new_lead_its_first_stage(test: &Test) {
+    let jane = test.person("jane");
+    let org = test.by(&jane).org("Acme");
+    let lead = test.by(&jane).add_lead(&org, "jane-doe");
+
+    let lead_stage = test.by(&jane).read_lead_stage(&org, &lead);
+
+    assert_eq!(lead_stage["stage"], "new");
+    assert_eq!(lead_stage["reason"], json!({ "rule": "untouched" }));
+    assert_eq!(lead_stage["line"], "Never engaged");
+    assert_eq!(lead_stage["connections"], json!([]));
+    assert_eq!(lead_stage["marks"], json!([]));
+    assert_eq!(list_moves(&lead_stage), ["none → new"]);
+    assert_eq!(
+        test.by(&jane)
+            .get(&format!("/v1/orgs/{org}/leads/nobody/stage"))
+            .status,
+        StatusCode::NOT_FOUND
+    );
+}
+
+/// The lead's reply and reaction to the owner's comment, matched by the lead's own profile, make
+/// it warm, and the owner's own reaction is counted beside the comment.
+fn warms_a_lead_who_replied_and_reacted_to_the_owner(test: &Test) {
+    let jane = test.person("jane");
+    let org = test.by(&jane).org("Acme");
+    let lead = test.by(&jane).add_lead(&org, "jane-doe");
+    let mut post = activity("p1");
+    post["externalId"] = json!("7001");
+    post["url"] = json!("https://www.linkedin.com/feed/update/urn:li:activity:7001");
+    test.by(&jane).scraped_items(&org, &lead, vec![post]);
+    let feed = test.by(&jane).get(&format!("/v1/orgs/{org}/feed"));
+    let post_id = text(&feed.body["activities"][0]["id"]);
+    let comment_urn = "urn:li:comment:(activity:7001,9001)";
+    let by = test.by(&jane);
+    for made in [
+        json!({ "part": "comment", "text": "Well said!", "urn": comment_urn }),
+        json!({ "part": "reaction", "reaction": "like" }),
+    ] {
+        let answer = by.post(
+            &format!("/v1/orgs/{org}/activities/{post_id}/engagements"),
+            json!({ "made": made, "source": "manual" }),
+        );
+        assert_eq!(answer.status, StatusCode::OK, "{answer:?}");
+    }
+    for response in [
+        json!({ "part": "reply", "text": "Thanks!", "urn": "urn:li:comment:(activity:7001,9002)" }),
+        json!({ "part": "reaction", "reaction": "like" }),
+    ] {
+        let answer = by.post(
+            &format!("/v1/orgs/{org}/responses"),
+            json!({
+                "commentUrn": comment_urn,
+                "commentText": null,
+                "response": response,
+                "by": { "name": "Jane Doe", "url": "https://www.linkedin.com/in/Jane-Doe/" },
+                "madeAt": read_now_ms() - 5 * MINUTE_MS,
+            }),
+        );
+        assert_eq!(answer.status, StatusCode::OK, "{answer:?}");
+    }
+
+    let lead_stage = by.read_lead_stage(&org, &lead);
+
+    assert_eq!(lead_stage["stage"], "warm");
+    assert_eq!(lead_stage["reason"]["rule"], "replied-and-returned");
+    assert_eq!(
+        lead_stage["reason"]["lead"],
+        json!({ "replies": 1, "reactions": 1, "views": 0 })
+    );
+    assert_eq!(
+        lead_stage["reason"]["owner"],
+        json!({ "comments": 1, "reactions": 1 })
+    );
+    assert_eq!(
+        lead_stage["line"],
+        "Replied once and reacted once after 1 comment and 1 reaction in 30 days"
+    );
+}
+
+/// The page is the truth: each reading moves the stage, the newest winning, a reading of the same
+/// state only seen again, an older one dropped; a profile that is no lead counts for nothing.
+fn moves_the_stage_by_the_newest_reading_of_the_page(test: &Test) {
+    let jane = test.person("jane");
+    let org = test.by(&jane).org("Acme");
+    let lead = test.by(&jane).add_lead(&org, "jane-doe");
+    let by = test.by(&jane);
+    assert_eq!(by.read_lead_stage(&org, &lead)["stage"], "new");
+
+    let invited = make_reading("linkedin.com/in/Jane-Doe/", "invited", 20);
+    assert_eq!(by.record_connections(&org, json!([invited])), 1);
+    let invited_stage = by.read_lead_stage(&org, &lead);
+    assert_eq!(invited_stage["stage"], "invited");
+    assert_eq!(invited_stage["reason"]["rule"], "invitation-pending");
+    assert_eq!(invited_stage["connections"][0]["memberId"], json!(jane.id));
+    assert_eq!(invited_stage["connections"][0]["state"], "invited");
+
+    let seen_again = make_reading(JANE_DOE, "invited", 10);
+    assert_eq!(by.record_connections(&org, json!([seen_again])), 1);
+    let seen_again_stage = by.read_lead_stage(&org, &lead);
+    assert_eq!(
+        seen_again_stage["connections"][0]["since"], invited_stage["connections"][0]["since"],
+        "invited since the first reading"
+    );
+
+    let older = make_reading(JANE_DOE, "connected", 30);
+    by.record_connections(&org, json!([older]));
+    assert_eq!(
+        by.read_lead_stage(&org, &lead)["stage"],
+        "invited",
+        "an older reading is dropped"
+    );
+
+    let accepted = make_reading(JANE_DOE, "connected", 5);
+    by.record_connections(&org, json!([accepted]));
+    assert_eq!(by.read_lead_stage(&org, &lead)["stage"], "connected");
+
+    let removed = make_reading(JANE_DOE, "not-connected", 1);
+    by.record_connections(&org, json!([removed]));
+    let removed_stage = by.read_lead_stage(&org, &lead);
+    assert_eq!(
+        removed_stage["stage"], "new",
+        "the page overrules the store"
+    );
+    assert_eq!(
+        list_moves(&removed_stage),
+        [
+            "none → new",
+            "new → invited",
+            "invited → connected",
+            "connected → new"
+        ]
+    );
+
+    let stranger = make_reading("https://www.linkedin.com/in/stranger", "connected", 1);
+    assert_eq!(by.record_connections(&org, json!([stranger])), 0);
+    let too_many: Vec<Value> = (0..101)
+        .map(|_| make_reading(JANE_DOE, "connected", 1))
+        .collect();
+    assert_eq!(
+        by.post(
+            &format!("/v1/orgs/{org}/leads/connections"),
+            json!({ "readings": too_many }),
+        )
+        .status,
+        StatusCode::BAD_REQUEST
+    );
+}
+
+/// Another member's connection is kept and shown, but only the owner's counts for the stage.
+fn shows_another_members_connection_without_counting_it(test: &Test) {
+    let jane = test.person("jane");
+    let omar = test.person("omar");
+    let org = test.by(&jane).org("Acme");
+    let code = test.by(&jane).invite(&org, &test.email("omar"), "member");
+    assert_eq!(test.by(&omar).join(&code).status, StatusCode::OK);
+    let lead = test.by(&jane).add_lead(&org, "jane-doe");
+
+    let connected = make_reading(JANE_DOE, "connected", 1);
+    assert_eq!(
+        test.by(&omar).record_connections(&org, json!([connected])),
+        1
+    );
+
+    let lead_stage = test.by(&jane).read_lead_stage(&org, &lead);
+    assert_eq!(lead_stage["stage"], "new", "jane's lead, not omar's");
+    assert_eq!(lead_stage["connections"][0]["memberId"], json!(omar.id));
+    assert_eq!(lead_stage["connections"][0]["state"], "connected");
+}
+
+/// A connected lead marked messaged is messaged, and back to connected once the mark is taken
+/// back; a converted one is converted. A mark is set once, by any member; an unknown mark, a lead
+/// of no one's and someone outside the org are refused.
+fn moves_a_connected_lead_by_its_marks(test: &Test) {
+    let jane = test.person("jane");
+    let lina = test.person("lina");
+    let org = test.by(&jane).org("Acme");
+    let lead = test.by(&jane).add_lead(&org, "jane-doe");
+    let by = test.by(&jane);
+    by.record_connections(&org, json!([make_reading(JANE_DOE, "connected", 1)]));
+    let marks_path = format!("/v1/orgs/{org}/leads/{lead}/marks");
+
+    assert_eq!(
+        by.put(&format!("{marks_path}/messaged"), json!({})).status,
+        StatusCode::NO_CONTENT
+    );
+    assert_eq!(
+        by.put(&format!("{marks_path}/messaged"), json!({})).status,
+        StatusCode::NO_CONTENT,
+        "set once"
+    );
+    let messaged_stage = by.read_lead_stage(&org, &lead);
+    assert_eq!(messaged_stage["stage"], "messaged");
+    assert_eq!(messaged_stage["marks"].as_array().map(Vec::len), Some(1));
+    assert_eq!(messaged_stage["marks"][0]["memberId"], json!(jane.id));
+
+    assert_eq!(
+        by.delete(&format!("{marks_path}/messaged")).status,
+        StatusCode::NO_CONTENT
+    );
+    assert_eq!(by.read_lead_stage(&org, &lead)["stage"], "connected");
+    by.put(&format!("{marks_path}/converted"), json!({}));
+    assert_eq!(by.read_lead_stage(&org, &lead)["stage"], "converted");
+
+    assert_eq!(
+        by.put(&format!("{marks_path}/lukewarm"), json!({})).status,
+        StatusCode::NOT_FOUND
+    );
+    assert_eq!(
+        by.put(
+            &format!("/v1/orgs/{org}/leads/nobody/marks/messaged"),
+            json!({})
+        )
+        .status,
+        StatusCode::NOT_FOUND
+    );
+    assert_eq!(
+        test.by(&lina)
+            .put(&format!("{marks_path}/messaged"), json!({}))
+            .status,
+        StatusCode::NOT_FOUND,
+        "lina is no member"
+    );
+}
+
+fn main() {
+    support::people::run(
+        37,
+        &tests![
+            gives_a_new_lead_its_first_stage,
+            warms_a_lead_who_replied_and_reacted_to_the_owner,
+            moves_the_stage_by_the_newest_reading_of_the_page,
+            shows_another_members_connection_without_counting_it,
+            moves_a_connected_lead_by_its_marks,
+        ],
+    );
+}
