@@ -184,6 +184,31 @@ impl Stages<'_> {
             .collect())
     }
 
+    /// Checks whether any of `org`'s leads, on the list or archived, has never had its stage
+    /// decided: one added before stages existed, or since the last refresh.
+    pub async fn has_undecided_leads(&self, org: &OrgId) -> worker::Result<bool> {
+        #[derive(Deserialize)]
+        #[serde(rename_all = "camelCase")]
+        struct UndecidedRow {
+            /// 1 when one is, 0 when none is.
+            has_undecided: i64,
+        }
+        let undecided_row: Option<UndecidedRow> = self
+            .db
+            .statement(
+                "SELECT EXISTS (
+                     SELECT 1 FROM leads
+                     LEFT JOIN stages ON stages.org_id = leads.org_id
+                                     AND stages.lead_id = leads.id
+                     WHERE leads.org_id = ?1 AND leads.removed_at IS NULL
+                       AND stages.lead_id IS NULL) AS hasUndecided",
+                &[D1Type::Text(org.as_str())],
+            )?
+            .first(None)
+            .await?;
+        Ok(undecided_row.is_some_and(|row| row.has_undecided == 1))
+    }
+
     /// Reads when the oldest stage of `org`'s leads, on the list or archived, was decided, in
     /// milliseconds; `None` when the org has no such lead. A lead never decided is the oldest,
     /// at 0: the sweep's to fill.

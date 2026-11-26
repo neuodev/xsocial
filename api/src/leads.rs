@@ -31,6 +31,7 @@ use crate::models::leads::{Assignment, Details, Lead, LeadQuery, Named, NewLead}
 use crate::models::members::Role;
 use crate::orgs::{self, Entered};
 use crate::random;
+use crate::stages::refresh::decide_undecided_stages;
 
 /// The most profiles one request adds, blacklists or removes: a long pasted list goes in parts.
 const MAX_ENTRIES: usize = 500;
@@ -151,6 +152,8 @@ pub async fn list_leads(
     let archived = read_archived_query(request)?;
     let search_words = http::words(request, "search")?;
     let stages = read_stages_query(request)?;
+    // A lead never decided would be left out of any stage asked for: decided first.
+    decide_undecided_stages(call.db, &parse_org_id(org)?, call.now).await?;
     let page_asked = http::page(request)?;
 
     let lead_query = LeadQuery {
@@ -195,10 +198,16 @@ fn read_archived_query(request: &Request) -> Result<bool, Refusal> {
     }
 }
 
-/// `GET /v1/orgs/<org>/leads/all`: every lead on the list, oldest first, for the desktop to
-/// search, rank and count itself.
-pub async fn all(org: &str, request: &mut Request, call: &Call<'_>) -> Result<Response, Refusal> {
+/// `GET /v1/orgs/<org>/leads/all`: every lead on the list, oldest first, each with its stage
+/// (those never decided decided first, stages/refresh.rs), for the desktop to search, rank,
+/// filter and count itself.
+pub async fn list_every_lead(
+    org: &str,
+    request: &mut Request,
+    call: &Call<'_>,
+) -> Result<Response, Refusal> {
     orgs::enter(request, call, org).await?;
+    decide_undecided_stages(call.db, &parse_org_id(org)?, call.now).await?;
     let leads = call.db.leads().all(org).await?;
     Ok(http::json(200, &Everyone { leads })?)
 }

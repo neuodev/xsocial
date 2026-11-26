@@ -77,6 +77,19 @@ pub async fn refresh_stale_stages(db: &Db, org: &OrgId, now: i64) -> worker::Res
     refresh_stages(db, &stale_leads, now).await
 }
 
+/// Decides, at `now`, the stage of every lead of `org` never decided, with the stale ones, before
+/// a list of its leads is answered, so a stage filter never leaves out a lead only for having
+/// none yet; nothing when every lead has one, after one quick query. Answers how many moved.
+///
+/// For example, an org of 277 leads, 274 never decided (the cron never ran, as on a local
+/// `wrangler dev`): the first list read decides the 274; the next reads find none undecided.
+pub async fn decide_undecided_stages(db: &Db, org: &OrgId, now: i64) -> worker::Result<usize> {
+    if !db.stages().has_undecided_leads(org).await? {
+        return Ok(0);
+    }
+    refresh_stale_stages(db, org, now).await
+}
+
 /// How long a lead's stage may go undecided at most, in milliseconds: a day. What time alone
 /// moves (a window running out, an invitation turning 30 days old) shows within it.
 pub const SWEEP_EVERY_MS: i64 = 24 * 60 * 60 * 1000;
