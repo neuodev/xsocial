@@ -10,6 +10,7 @@ use serde::{Deserialize, Serialize};
 use worker::{D1PreparedStatement, D1Type};
 use xsocial_core::priority::DORMANT_MS;
 use xsocial_core::runs::{MAX_ATTEMPTS, RETRY_AFTER_MS, Status, Trigger};
+use xsocial_core::stages::stage::Stage;
 
 use super::{Db, json, ms, optional};
 
@@ -181,8 +182,9 @@ pub struct Page {
 }
 
 /// A lead a run may check, with what the desktop orders the run by (its `priority.rs`): when
-/// its posts were last checked, its latest post, whether it was looked up, and of its posts in
-/// the last 60 days, how many Claude judged high and medium, and the tags it put on them.
+/// its posts were last checked, its latest post, whether it was looked up, of its posts in the
+/// last 60 days how many Claude judged high and medium and the tags it put on them, and its
+/// stage.
 #[derive(Debug, Serialize)]
 #[serde(rename_all = "camelCase")]
 pub struct LeadToCheck {
@@ -199,6 +201,9 @@ pub struct LeadToCheck {
     pub medium: u32,
     /// The ids of the tags on its posts of the last 60 days, each once.
     pub tags: Vec<String>,
+    /// Its stage (models/stages/stage.rs), which the order checks the leads before the
+    /// connection first by; `None` until first decided.
+    pub stage: Option<Stage>,
 }
 
 /// A [`LeadToCheck`] as D1 answers it: `looked_up` a 0 or 1, `tags` a JSON array as text.
@@ -212,6 +217,7 @@ struct LeadToCheckRow {
     high: u32,
     medium: u32,
     tags: String,
+    stage: Option<Stage>,
 }
 
 impl Runs<'_> {
@@ -452,12 +458,17 @@ impl Runs<'_> {
         ])
     }
 
-    /// The leads of `org` a run may check at `now`, in the order they were added, each with what
-    /// the desktop orders the run by: an archived one is not checked until unarchived.
-    pub async fn leads_to_check(&self, org: &str, now: i64) -> worker::Result<Vec<LeadToCheck>> {
+    /// Lists the leads of `org` a run may check at `now`, in the order they were added, each with
+    /// what the desktop orders the run by, its stage among it: an archived one is not checked
+    /// until unarchived.
+    pub async fn list_leads_to_check(
+        &self,
+        org: &str,
+        now: i64,
+    ) -> worker::Result<Vec<LeadToCheck>> {
         // Posts count for a lead's importance and tags from this moment on: 60 days back.
         let posts_count_since = now - DORMANT_MS;
-        let rows: Vec<LeadToCheckRow> = self
+        let candidate_rows: Vec<LeadToCheckRow> = self
             .db
             .statement(
                 "SELECT leads.id AS leadId,
@@ -478,7 +489,10 @@ impl Runs<'_> {
                      (SELECT json_group_array(DISTINCT activity_tags.tag_id) FROM activity_tags
                       JOIN activities ON activities.id = activity_tags.activity_id
                       WHERE activities.lead_id = leads.id AND kind = 'post'
-                        AND coalesce(occurred_at, created_at) >= ?2) AS tags
+                        AND coalesce(occurred_at, created_at) >= ?2) AS tags,
+                     (SELECT stages.stage FROM stages
+                      WHERE stages.org_id = leads.org_id
+                        AND stages.lead_id = leads.id) AS stage
                  FROM leads
                  WHERE leads.org_id = ?1 AND leads.removed_at IS NULL
                    AND leads.archived_at IS NULL
@@ -488,18 +502,20 @@ impl Runs<'_> {
             .all()
             .await?
             .results()?;
-        rows.into_iter()
-            .map(|row| {
-                let tags = serde_json::from_str(&row.tags)
+        candidate_rows
+            .into_iter()
+            .map(|candidate_row| {
+                let tag_ids = serde_json::from_str(&candidate_row.tags)
                     .map_err(|error| worker::Error::RustError(format!("a lead's tags: {error}")))?;
                 Ok(LeadToCheck {
-                    lead_id: row.lead_id,
-                    checked_at: row.checked_at,
-                    posted_at: row.posted_at,
-                    looked_up: row.looked_up != 0,
-                    high: row.high,
-                    medium: row.medium,
-                    tags,
+                    lead_id: candidate_row.lead_id,
+                    checked_at: candidate_row.checked_at,
+                    posted_at: candidate_row.posted_at,
+                    looked_up: candidate_row.looked_up != 0,
+                    high: candidate_row.high,
+                    medium: candidate_row.medium,
+                    tags: tag_ids,
+                    stage: candidate_row.stage,
                 })
             })
             .collect()

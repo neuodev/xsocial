@@ -428,6 +428,13 @@ fn lists_the_leads_by_their_stage(test: &Test) {
     assert_eq!(list_lead_ids(""), [invited_lead.clone(), new_lead]);
     let all_leads = by.get(&format!("/v1/orgs/{org}/leads/all"));
     assert_eq!(all_leads.body["leads"][0]["stage"], "invited");
+    // A run's candidates carry it too, for the desktop to check before the connection first.
+    let candidates = by.get(&format!("/v1/orgs/{org}/runs/candidates"));
+    assert_eq!(candidates.body["leads"][0]["stage"], "invited");
+    assert_eq!(
+        candidates.body["leads"][1]["stage"], "new",
+        "{candidates:?}"
+    );
     assert_eq!(
         by.get(&format!("/v1/orgs/{org}/leads?stages=hot")).error(),
         "\"hot\" is no stage of a lead."

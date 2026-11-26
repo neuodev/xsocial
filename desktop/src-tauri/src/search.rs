@@ -149,7 +149,7 @@ pub struct Page {
 
 /// The page of `leads` (the list, oldest first) that `query` asks for; or why the query cannot
 /// be run, as for a regular expression that does not parse. `ranked` is the leads in the order
-/// a run checks them, with their tiers and bands (`priority::ranked`). A limit outside 1 to 100
+/// a run checks them, with their tiers and bands (`priority::rank_candidates`). A limit outside 1 to 100
 /// is taken as the nearest of them.
 ///
 /// Paged by a lead rather than an offset: a page starts at the lead `cursor` names, wherever it

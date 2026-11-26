@@ -212,7 +212,7 @@ impl AppState {
 
     // A lead on the list, as the list holds it.
     async fn lead_now(&self, id: &str) -> Result<(String, Value), Error> {
-        let listing = self.listing().await?;
+        let listing = self.read_listing().await?;
         let lead = listing
             .leads
             .iter()

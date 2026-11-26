@@ -1,7 +1,11 @@
 //! Which leads a run checks first. A run checks leads one by one until the run's budget is spent
 //! (src/monitor.rs), so the order decides who is checked on a tight budget and who waits for the
-//! next run. Sorted by, in turn:
+//! next run. Every lead but the archived ones is checked; sorted by, in turn:
 //!
+//! 0. **stage** (docs/warm.md, §7; core's `assign_collection_band`): a fresh lead's first look
+//!    first, whatever its stage; then the leads before the connection (new, warming, warm,
+//!    invited) together, where an engagement still moves them; then the connected and
+//!    messaged, then the converted, then the cold, last. A lead never decided counts as new.
 //! 1. **tier**: fresh leads first, then active, quiet and dormant ones ([`Tier`]);
 //! 2. **turn**: within a tier, the leads last checked on an earlier day first (never checked
 //!    first of all), so the leads a tight budget left out one day go first the next, rather than
@@ -41,7 +45,9 @@ use std::cmp::Reverse;
 use chrono::{DateTime, NaiveDate, TimeZone};
 use schemars::JsonSchema;
 use serde::{Deserialize, Serialize};
+use xsocial_core::stages::collection::assign_collection_band;
 
+use crate::models::leads::Stage;
 use crate::models::text_enum;
 
 // A lead's tier, and the ages of its latest post that set it, shared with the API
@@ -68,6 +74,10 @@ pub struct Candidate {
     pub medium: u32,
     /// The ids of the tags Claude put on its posts in the last [`DORMANT_MS`].
     pub tags: Vec<String>,
+    /// Its stage (docs/warm.md), which the order checks the leads before the connection first
+    /// by; `None` until first decided, and from an API that gives none yet.
+    #[serde(default)]
+    pub stage: Option<Stage>,
 }
 
 /// Where a lead stands within its tier by the importance of its posts in the last
@@ -102,7 +112,7 @@ pub fn band(lead: &Candidate) -> Band {
 }
 
 /// A lead as the Leads screen sorts and splits them: its place is its index in a list from
-/// [`ranked`]; with the times its profile shows, read with the order, so a profile needs no
+/// [`rank_candidates`]; with the times its profile shows, read with the order, so a profile needs no
 /// other read of every lead.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct Ranked {
@@ -115,17 +125,24 @@ pub struct Ranked {
     pub posted_at: Option<i64>,
 }
 
-/// The leads in the order a run checks them ([`order`]), each with its tier, band and times.
-pub fn ranked<Tz: TimeZone>(
+/// A moment, in milliseconds, and the time zone its days are counted in: the Local zone for a
+/// run, a fixed one in tests.
+pub struct LocalMoment<Tz: TimeZone> {
+    pub now: i64,
+    pub zone: Tz,
+}
+
+/// Ranks the leads in the order a run checks them ([`order_candidates`]), each with its tier,
+/// band and times.
+pub fn rank_candidates<Tz: TimeZone>(
     leads: Vec<Candidate>,
     priority: &[String],
-    now: i64,
-    zone: &Tz,
+    moment: &LocalMoment<Tz>,
 ) -> Vec<Ranked> {
-    order(leads, priority, now, zone)
+    order_candidates(leads, priority, moment)
         .into_iter()
         .map(|lead| Ranked {
-            tier: tier(&lead, now),
+            tier: tier(&lead, moment.now),
             band: band(&lead),
             checked_at: lead.checked_at,
             posted_at: lead.posted_at,
@@ -206,26 +223,29 @@ pub fn tier(lead: &Candidate, now: i64) -> Tier {
     Tier::Dormant
 }
 
-/// The leads in the order a run checks them (see the module's doc), at `now` in milliseconds,
-/// a day being a local day in `zone`. `priority` is the user's ranked tags, by id, the highest
-/// first; a tag not in it does not count.
-pub fn order<Tz: TimeZone>(
+/// Orders the leads as a run checks them (see the module's doc), at `moment`, a day being a
+/// local day in its zone. `priority` is the user's ranked tags, by id, the highest first; a tag
+/// not in it does not count.
+pub fn order_candidates<Tz: TimeZone>(
     mut leads: Vec<Candidate>,
     priority: &[String],
-    now: i64,
-    zone: &Tz,
+    moment: &LocalMoment<Tz>,
 ) -> Vec<Candidate> {
     leads.sort_by_cached_key(|lead| {
-        let rank = tag_rank(lead, priority);
+        let tag_place = tag_rank(lead, priority);
+        let lead_tier = tier(lead, moment.now);
+        // A lead never decided counts as new: before the connection, where an engagement moves it.
+        let lead_stage = lead.stage.unwrap_or(Stage::New);
         (
-            tier(lead, now),
+            assign_collection_band(lead_tier, lead_stage),
+            lead_tier,
             // `None` sorts before any `Some`: never checked first, then the earliest day.
-            lead.checked_at.and_then(|at| local_date(at, zone)),
+            lead.checked_at.and_then(|at| local_date(at, &moment.zone)),
             Reverse(lead.high),
             Reverse(lead.medium),
             // `false` sorts before `true`: a lead with a ranked tag before one with none.
-            rank.is_none(),
-            rank,
+            tag_place.is_none(),
+            tag_place,
             // `None` sorts before any `Some`: never checked first, then the oldest check.
             lead.checked_at,
         )
@@ -262,9 +282,13 @@ mod tests {
     // A day in milliseconds, to write ages in days.
     const DAY_MS: i64 = 24 * 60 * 60 * 1000;
 
-    // Cairo's offset, so a local day differs from the UTC one and a mix-up would show.
-    fn zone() -> FixedOffset {
-        FixedOffset::east_opt(3 * 3600).unwrap()
+    // Makes the moment `now` in Cairo's offset, so a local day differs from the UTC one and a
+    // mix-up would show.
+    fn make_cairo_moment(now: i64) -> LocalMoment<FixedOffset> {
+        LocalMoment {
+            now,
+            zone: FixedOffset::east_opt(3 * 3600).unwrap(),
+        }
     }
 
     fn days_ago(days: i64) -> Option<i64> {
@@ -335,9 +359,49 @@ mod tests {
         };
         let leads = vec![posted("dormant", 90), quiet, posted("active", 2), fresh];
 
-        let ordered = order(leads, &[], NOW, &zone());
+        let ordered = order_candidates(leads, &[], &make_cairo_moment(NOW));
 
         assert_eq!(ids(&ordered), ["fresh", "active", "quiet", "dormant"]);
+    }
+
+    #[test]
+    fn checks_the_leads_before_the_connection_first_and_the_cold_last() {
+        let in_stage = |id: &str, stage: Option<Stage>| Candidate {
+            stage,
+            ..posted(id, 2)
+        };
+        // A dormant warm lead goes before an active connected one: the stage comes first.
+        let dormant_warm = Candidate {
+            stage: Some(Stage::Warm),
+            ..posted("dormant-warm", 90)
+        };
+        let fresh_cold = Candidate {
+            looked_up: false,
+            stage: Some(Stage::Cold),
+            ..lead("fresh-cold")
+        };
+        let leads = vec![
+            in_stage("cold", Some(Stage::Cold)),
+            in_stage("converted", Some(Stage::Converted)),
+            in_stage("connected", Some(Stage::Connected)),
+            dormant_warm,
+            in_stage("undecided", None),
+            fresh_cold,
+        ];
+
+        let ordered = order_candidates(leads, &[], &make_cairo_moment(NOW));
+
+        assert_eq!(
+            ids(&ordered),
+            [
+                "fresh-cold",
+                "undecided",
+                "dormant-warm",
+                "connected",
+                "converted",
+                "cold"
+            ]
+        );
     }
 
     #[test]
@@ -363,7 +427,7 @@ mod tests {
             },
         ];
 
-        let ordered = order(leads, &[], NOW, &zone());
+        let ordered = order_candidates(leads, &[], &make_cairo_moment(NOW));
 
         assert_eq!(
             ids(&ordered),
@@ -392,7 +456,7 @@ mod tests {
             tagged("hiring and funding", &["hiring", "funding"]),
         ];
 
-        let ordered = order(leads, &priority, NOW, &zone());
+        let ordered = order_candidates(leads, &priority, &make_cairo_moment(NOW));
 
         assert_eq!(
             ids(&ordered),
@@ -412,7 +476,7 @@ mod tests {
             checked("yesterday", 1),
         ];
 
-        let ordered = order(leads, &[], NOW, &zone());
+        let ordered = order_candidates(leads, &[], &make_cairo_moment(NOW));
 
         assert_eq!(ids(&ordered), ["last week", "yesterday", "today"]);
     }
@@ -457,7 +521,7 @@ mod tests {
             },
         ];
 
-        let ordered = order(leads, &priority, NOW, &zone());
+        let ordered = order_candidates(leads, &priority, &make_cairo_moment(NOW));
 
         assert_eq!(
             ids(&ordered),
@@ -492,7 +556,7 @@ mod tests {
             },
         ];
 
-        let ranked = ranked(leads, &[], NOW, &zone());
+        let ranked = rank_candidates(leads, &[], &make_cairo_moment(NOW));
 
         assert_eq!(
             ranked
@@ -522,7 +586,7 @@ mod tests {
             },
         ];
 
-        let ordered = order(leads, &[], NOW, &zone());
+        let ordered = order_candidates(leads, &[], &make_cairo_moment(NOW));
 
         assert_eq!(
             ids(&ordered),
@@ -547,7 +611,7 @@ mod tests {
 
         // A day's run: orders the leads, checks the first 50, and marks them checked then.
         let run = |leads: Vec<Candidate>, now: i64| -> (Vec<String>, Vec<Candidate>) {
-            let ordered = order(leads, &[], now, &zone());
+            let ordered = order_candidates(leads, &[], &make_cairo_moment(now));
             let checked: Vec<String> = ordered
                 .iter()
                 .take(50)

@@ -1110,45 +1110,48 @@ impl AppState {
     /// band of importance, a page at a time. Refused, saying why, for a regular expression that
     /// does not parse.
     pub async fn list_leads(&self, query: &search::Query) -> Result<search::Page, Error> {
-        let listing = self.listing().await?;
+        let listing = self.read_listing().await?;
         search::select_lead_page(listing.leads.clone(), &listing.ranked, query).map_err(Error)
     }
 
     /// How many leads match `query` in each tier and band of importance, its own tier and
     /// importance left aside (src/search.rs): the Leads screen's tabs.
     pub async fn count_leads(&self, query: &search::Query) -> Result<search::Counts, Error> {
-        let listing = self.listing().await?;
+        let listing = self.read_listing().await?;
         search::count_leads_by_tab(&listing.leads, &listing.ranked, query).map_err(Error)
     }
 
-    // The leads on the list, and the order a run would check them in now, with their tiers and
-    // bands (src/priority.rs), as `list_leads` and `count_leads` search them: read from the API
+    // Reads the leads on the list, and the order a run would check them in now, with their tiers
+    // and bands (src/priority.rs), as `list_leads` and `count_leads` search them: from the API
     // (every lead, the candidates, the tags) at most once every LISTING_FOR, as the Leads screen
     // asks for a page and its counts together, and afresh after any change made here.
     //
     // One read at a time: those asking while it goes wait for it, and take what it read, rather
     // than each asking the API for every lead (8 at once, as the Leads screen opened, before).
-    async fn listing(&self) -> Result<Arc<Listing>, Error> {
-        if let Some(listing) = self.fresh_listing() {
-            return Ok(listing);
+    async fn read_listing(&self) -> Result<Arc<Listing>, Error> {
+        if let Some(cached_listing) = self.fresh_listing() {
+            return Ok(cached_listing);
         }
-        let _reading = self.listing_read.lock().await;
+        let _listing_read_lock = self.listing_read.lock().await;
         // Read meanwhile by the one this waited for: taken as it is.
-        if let Some(listing) = self.fresh_listing() {
-            return Ok(listing);
+        if let Some(cached_listing) = self.fresh_listing() {
+            return Ok(cached_listing);
         }
         let remote = self.account.remote()?;
         // The three asked at once: one round trip's wait, not three.
         let (leads, candidates, ranked_tags) =
             tokio::try_join!(remote.leads(), remote.candidates(), remote.ranked_tags())?;
-        let now = db::now();
-        let listing = Arc::new(Listing {
+        let listing_moment = priority::LocalMoment {
+            now: db::now(),
+            zone: Local,
+        };
+        let read_listing = Arc::new(Listing {
             leads,
-            ranked: priority::ranked(candidates, &ranked_tags, now, &Local),
+            ranked: priority::rank_candidates(candidates, &ranked_tags, &listing_moment),
             read_at: Instant::now(),
         });
-        *self.lock_listing() = Some(listing.clone());
-        Ok(listing)
+        *self.lock_listing() = Some(read_listing.clone());
+        Ok(read_listing)
     }
 
     // The leads as last read, while read under LISTING_FOR ago; none otherwise.
@@ -1188,12 +1191,12 @@ impl AppState {
         let remote = self.account.remote()?;
         // What the profile shows, asked at once; only the activities' cards wait on the
         // activities. Its place and times come with the order the Leads screen reads too
-        // (`listing`, read at most every LISTING_FOR), and its cost is the API's sum of its own
+        // (`read_listing`, read at most every LISTING_FOR), and its cost is the API's sum of its own
         // checks: never every lead's checks, nor the org's every charge by day.
         let (lead, activities, listing, cost) = tokio::try_join!(
             remote.lead(id),
             remote.all_lead_activities(id),
-            self.listing(),
+            self.read_listing(),
             remote.lead_cost(id),
         )?;
         let (Some(lead), Some(cost)) = (lead, cost) else {
@@ -1388,7 +1391,7 @@ impl AppState {
             remote.count_proposals(ProposalStatus::Failed),
             remote.count_schedules(&[ScheduleStatus::Scheduled, ScheduleStatus::Sending]),
             remote.count_schedules(&[ScheduleStatus::Failed]),
-            self.listing(),
+            self.read_listing(),
             self.to_review(),
             async { Ok::<_, Error>(remote.read_my_visits().await.ok()) },
         )?;
@@ -1495,7 +1498,7 @@ impl AppState {
         self.monitor.check().await?;
         let monitor = self.monitor.clone();
         tauri::async_runtime::spawn(async move {
-            let _ = monitor.run(None).await;
+            let _ = monitor.run_collection(None).await;
         });
         Ok(())
     }
@@ -1528,7 +1531,7 @@ impl AppState {
         let since = schedule::to_epoch_ms(first.and_time(NaiveTime::MIN)).unwrap_or(0);
         let remote = self.account.remote()?;
         // The engagement and the leads' tiers, asked at once.
-        let (facts, listing) = tokio::try_join!(remote.engagement(since), self.listing())?;
+        let (facts, listing) = tokio::try_join!(remote.engagement(since), self.read_listing())?;
         Ok(Analytics {
             days: analytics::days(&facts.collected, first, today, &Local),
             leads: analytics::leads::leads(&facts.standings, today, &Local),

@@ -138,40 +138,54 @@ impl Monitor {
     /// once started, a failing check is recorded on the run (`partial` or `failed`) instead of
     /// ending it. Leads the budget did not reach are not failures: the run's `planned` says how
     /// many it set out to check.
-    pub async fn run(&self, slot: Option<&str>) -> Result<Run, NotStarted> {
-        let Ok(_guard) = self.lock.try_lock() else {
+    pub async fn run_collection(&self, slot: Option<&str>) -> Result<Run, NotStarted> {
+        let Ok(_run_lock) = self.lock.try_lock() else {
             return Err(NotStarted::AlreadyRunning);
         };
         let remote = self.account.remote()?;
         // What it runs with, and the leads as it orders them, asked at once.
-        let (inputs, candidates, ranked_tags) = tokio::try_join!(
+        let (run_inputs, candidates, ranked_tags) = tokio::try_join!(
             inputs(&remote),
             async { Ok::<_, NotStarted>(remote.candidates().await?) },
             async { Ok::<_, NotStarted>(remote.ranked_tags().await?) },
         )?;
-        let started = now();
-        let ordered = priority::order(candidates, &ranked_tags, started, &Local);
-        let tiers = Tiers::count(
-            ordered
+        let started_at = now();
+        let run_moment = priority::LocalMoment {
+            now: started_at,
+            zone: Local,
+        };
+        let ordered_candidates = priority::order_candidates(candidates, &ranked_tags, &run_moment);
+        let planned_tiers = Tiers::count(
+            ordered_candidates
                 .iter()
-                .map(|candidate| priority::tier(candidate, started)),
+                .map(|candidate| priority::tier(candidate, started_at)),
         );
 
-        let run = remote
-            .start_run(slot, &tiers)
+        let started_run = remote
+            .start_run(slot, &planned_tiers)
             .await?
             .map_err(NotStarted::Refused)?;
         // Noted until it ends, so a crash mid-run ends it at the next launch (`recover`).
-        let _ = self.unfinished.mark(&run.id);
-        let context = json!({ "run": run.id, "slot": run.slot, "planned": run.planned });
-        logs::record(Level::Info, "run-started", "A run started", context);
+        let _ = self.unfinished.mark(&started_run.id);
+        let log_context = json!({
+            "run": started_run.id,
+            "slot": started_run.slot,
+            "planned": started_run.planned,
+        });
+        logs::record(Level::Info, "run-started", "A run started", log_context);
         (self.changed)();
-        self.check_held(&remote, &run, inputs, ordered, started)
-            .await;
-        let finished = self.finish(&remote, run).await;
-        ended(&finished, started);
+        self.check_held(
+            &remote,
+            &started_run,
+            run_inputs,
+            ordered_candidates,
+            started_at,
+        )
+        .await;
+        let finished_run = self.finish(&remote, started_run).await;
+        ended(&finished_run, started_at);
         (self.changed)();
-        Ok(finished)
+        Ok(finished_run)
     }
 
     /// Ends the run this desktop noted as under way but no longer runs (the app crashed or was
@@ -223,7 +237,7 @@ impl Monitor {
     }
 
     /// Whether a run could start now, for the "Run now" button to answer at once and run in
-    /// the background. `run` checks the same again: something can change in between, and only
+    /// the background. `run_collection` checks the same again: something can change in between, and only
     /// the API knows whether another member's run is under way.
     pub async fn check(&self) -> Result<(), NotStarted> {
         if self.lock.try_lock().is_err() {
@@ -919,14 +933,20 @@ mod tests {
         let monitor = Monitor::new(jane.clone(), Unfinished::temporary(), || {});
         let remote = jane.remote().unwrap();
 
-        assert!(matches!(monitor.run(None).await, Err(NotStarted::NoToken)));
+        assert!(matches!(
+            monitor.run_collection(None).await,
+            Err(NotStarted::NoToken)
+        ));
         assert!(matches!(monitor.check().await, Err(NotStarted::NoToken)));
 
         remote
             .set_secret("apify-token", "apify_api_1234567890")
             .await
             .unwrap();
-        assert!(matches!(monitor.run(None).await, Err(NotStarted::NoLeads)));
+        assert!(matches!(
+            monitor.run_collection(None).await,
+            Err(NotStarted::NoLeads)
+        ));
 
         remote
             .add_leads("linkedin.com/in/jane-doe", &[])
@@ -980,7 +1000,7 @@ mod tests {
         let _running = monitor.lock.try_lock().unwrap();
 
         assert!(matches!(
-            monitor.run(None).await,
+            monitor.run_collection(None).await,
             Err(NotStarted::AlreadyRunning)
         ));
         assert!(matches!(
