@@ -13,11 +13,25 @@
 use xsocial_core::conversations::access::ChannelAccess;
 use xsocial_core::conversations::conversation::{Conversation, MAX_TOPIC_CHARS};
 use xsocial_core::conversations::kind::ConversationKind;
+use xsocial_core::conversations::mentions::Mentions;
 use xsocial_core::conversations::message::MAX_TEXT_CHARS;
 use xsocial_core::conversations::name::{GENERAL, make_channel_name};
 use xsocial_core::ids::UserId;
 
 use crate::http::Refusal;
+
+/// The longest emoji a reaction takes, in bytes: a family or a flag joins several characters,
+/// none past 32 bytes.
+const MAX_EMOJI_BYTES: usize = 32;
+
+/// The longest file name kept, in characters, as the agent's chats keep theirs.
+const MAX_FILE_NAME_CHARS: usize = 200;
+
+/// The most bytes a file holds: 10 MB, a long PDF or a deck.
+const MAX_FILE_BYTES: usize = 10 * 1024 * 1024;
+
+/// The most files a message carries.
+pub const MAX_FILES_PER_MESSAGE: usize = 10;
 
 /// What a member asks of a conversation they see.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -102,11 +116,14 @@ pub fn check_writing(conversation: &Conversation, writer: &UserId) -> Result<(),
     Ok(())
 }
 
-/// Trims a message's text: 1 to [`MAX_TEXT_CHARS`] characters, or a 400. " Hi " → "Hi".
-pub fn clean_message_text(typed: &str) -> Result<String, Refusal> {
+/// Trims a message's text: at most [`MAX_TEXT_CHARS`] characters, and not empty unless the
+/// message carries `file_count` files; else a 400. (" Hi ", 0) → "Hi"; ("", 1) → "".
+pub fn clean_message_text(typed: &str, file_count: usize) -> Result<String, Refusal> {
     let text = typed.trim();
-    if text.is_empty() {
-        return Err(Refusal::bad_request("Write something to send."));
+    if text.is_empty() && file_count == 0 {
+        return Err(Refusal::bad_request(
+            "Write something, or attach a file, to send.",
+        ));
     }
     if text.chars().count() > MAX_TEXT_CHARS {
         return Err(Refusal::bad_request(format!(
@@ -114,6 +131,69 @@ pub fn clean_message_text(typed: &str) -> Result<String, Refusal> {
         )));
     }
     Ok(text.to_string())
+}
+
+/// Trims an emoji given as a reaction: 1 to [`MAX_EMOJI_BYTES`] bytes with no space in it, or a
+/// 400. " 👍 " → "👍"; "" and "a b" → refused.
+pub fn clean_emoji(typed: &str) -> Result<String, Refusal> {
+    let emoji = typed.trim();
+    let is_valid =
+        !emoji.is_empty() && emoji.len() <= MAX_EMOJI_BYTES && !emoji.contains(char::is_whitespace);
+    if !is_valid {
+        return Err(Refusal::bad_request("React with one emoji."));
+    }
+    Ok(emoji.to_string())
+}
+
+/// Trims a file's name: 1 to [`MAX_FILE_NAME_CHARS`] characters, naming no folder, or a 400.
+/// " plan.pdf " → "plan.pdf"; "notes/q3.md" and ".." → refused.
+pub fn clean_file_name(typed: &str) -> Result<String, Refusal> {
+    let name = typed.trim();
+    if name.is_empty() || name.chars().count() > MAX_FILE_NAME_CHARS {
+        return Err(Refusal::bad_request(format!(
+            "Name the file in 1 to {MAX_FILE_NAME_CHARS} characters."
+        )));
+    }
+    if name.contains(['/', '\\']) || name == "." || name == ".." {
+        return Err(Refusal::bad_request("A file's name names no folder."));
+    }
+    Ok(name.to_string())
+}
+
+/// Checks a file's size: 1 byte to [`MAX_FILE_BYTES`], or a 400.
+pub fn check_file_size(size: usize) -> Result<(), Refusal> {
+    if size == 0 || size > MAX_FILE_BYTES {
+        return Err(Refusal::bad_request("A file holds 1 byte to 10 MB."));
+    }
+    Ok(())
+}
+
+/// Resolves whom a message `author` writes in `conversation` mentions, from what its text says
+/// (core's `find_mentions`), sorted, each once, never the author:
+///
+/// - `@channel` and `@here` mention every member of the conversation;
+/// - a member named is mentioned when they read it: anyone, in a public channel (the caller
+///   leaves out who isn't of the org), else its members only.
+pub fn resolve_mentions(
+    conversation: &Conversation,
+    author: &UserId,
+    mentions: &Mentions,
+) -> Vec<UserId> {
+    let is_public = conversation.access == Some(ChannelAccess::Public);
+    let mut mentioned: Vec<UserId> = mentions
+        .members
+        .iter()
+        .filter(|member| is_public || conversation.members.contains(member))
+        .cloned()
+        .collect();
+    if mentions.channel || mentions.here {
+        mentioned.extend(conversation.members.iter().cloned());
+    }
+    mentioned.retain(|member| member != author);
+    // Each once: `dedup` drops repeats side by side, which sorting puts together.
+    mentioned.sort();
+    mentioned.dedup();
+    mentioned
 }
 
 /// Makes a channel's name from what a member typed (core's `make_channel_name`), or a 400 when
@@ -346,13 +426,58 @@ mod tests {
 
     #[test]
     fn cleans_a_message_text() {
-        assert_eq!(clean_message_text("  Hi  ").unwrap(), "Hi");
-        assert_eq!(clean_message_text(" \n ").unwrap_err().status, 400);
+        assert_eq!(clean_message_text("  Hi  ", 0).unwrap(), "Hi");
+        assert_eq!(clean_message_text(" \n ", 0).unwrap_err().status, 400);
+        assert_eq!(clean_message_text("", 1).unwrap(), "", "only a file");
         assert_eq!(
-            clean_message_text(&"x".repeat(MAX_TEXT_CHARS + 1))
+            clean_message_text(&"x".repeat(MAX_TEXT_CHARS + 1), 0)
                 .unwrap_err()
                 .status,
             400
+        );
+    }
+
+    #[test]
+    fn cleans_an_emoji_and_a_file() {
+        assert_eq!(clean_emoji(" 👍 ").unwrap(), "👍");
+        assert_eq!(clean_emoji("").unwrap_err().status, 400);
+        assert_eq!(clean_emoji("a b").unwrap_err().status, 400);
+        assert_eq!(clean_file_name(" plan.pdf ").unwrap(), "plan.pdf");
+        for name in ["notes/q3.md", "..", ""] {
+            assert_eq!(clean_file_name(name).unwrap_err().status, 400, "{name}");
+        }
+        assert!(check_file_size(1).is_ok());
+        assert_eq!(check_file_size(0).unwrap_err().status, 400);
+        assert_eq!(check_file_size(MAX_FILE_BYTES + 1).unwrap_err().status, 400);
+    }
+
+    #[test]
+    fn mentions_who_reads_it_and_everyone_for_channel() {
+        let jane = parse_user_id("jane");
+        let private = make_channel("deals", ChannelAccess::Private, &["jane", "omar"]);
+        let named = Mentions {
+            members: vec![parse_user_id("omar"), parse_user_id("lina"), jane.clone()],
+            channel: false,
+            here: false,
+        };
+        assert_eq!(
+            resolve_mentions(&private, &jane, &named),
+            [parse_user_id("omar")],
+            "lina doesn't read it, and jane wrote it"
+        );
+        let public = make_channel("sales", ChannelAccess::Public, &["jane"]);
+        assert_eq!(
+            resolve_mentions(&public, &jane, &named),
+            [parse_user_id("lina"), parse_user_id("omar")]
+        );
+        let everyone = Mentions {
+            members: Vec::new(),
+            channel: true,
+            here: false,
+        };
+        assert_eq!(
+            resolve_mentions(&private, &jane, &everyone),
+            [parse_user_id("omar")]
         );
     }
 

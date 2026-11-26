@@ -101,6 +101,31 @@ impl Db {
         conversations::messages::Messages { db: self }
     }
 
+    /// The emoji members gave the org's chat messages.
+    pub fn conversation_reactions(&self) -> conversations::reactions::Reactions<'_> {
+        conversations::reactions::Reactions { db: self }
+    }
+
+    /// The files sent in the org's channels and DMs, their bytes in R2.
+    pub fn conversation_files(&self) -> conversations::files::ConversationFiles<'_> {
+        conversations::files::ConversationFiles { db: self }
+    }
+
+    /// Whom each of the org's chat messages mentions.
+    pub fn conversation_mentions(&self) -> conversations::mentions::Mentions<'_> {
+        conversations::mentions::Mentions { db: self }
+    }
+
+    /// Who follows each thread in the org's chat, and how far they read it.
+    pub fn thread_followers(&self) -> conversations::followers::ThreadFollowers<'_> {
+        conversations::followers::ThreadFollowers { db: self }
+    }
+
+    /// What each member hasn't read yet in the org's chat.
+    pub fn conversation_unread(&self) -> conversations::unread::Unread<'_> {
+        conversations::unread::Unread { db: self }
+    }
+
     /// The companies the org follows, one per LinkedIn company page.
     pub fn companies(&self) -> companies::Companies<'_> {
         companies::Companies { db: self }

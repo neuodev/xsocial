@@ -386,6 +386,173 @@ fn refuses_writing_outside_a_conversation(test: &Test) {
     assert_eq!(archived.status, StatusCode::CONFLICT, "{archived:?}");
 }
 
+/// A member of the conversation gives an emoji, told to its readers, and takes it back; giving
+/// it twice counts once.
+fn gives_and_takes_back_reactions(test: &Test) {
+    let jane = test.person("jane");
+    let omar = test.person("omar");
+    let org = test.by(&jane).org("Acme");
+    join_org(test, &org, &jane, ("omar", &omar));
+    let channel = test.by(&jane).make_channel(&org, "sales", "public");
+    test.by(&omar).post(
+        &format!("/v1/orgs/{org}/conversations/{channel}/join"),
+        json!({}),
+    );
+    let message = write_text(test, &jane, (&org, &channel), "Signed!");
+    let reactions_path =
+        format!("/v1/orgs/{org}/conversations/{channel}/messages/{message}/reactions");
+
+    let mut jane_socket = open_chat_socket(test, &org, &jane);
+    for _ in 0..2 {
+        let given = test
+            .by(&omar)
+            .post(&reactions_path, json!({ "emoji": "🎉" }));
+        assert_eq!(given.status, StatusCode::NO_CONTENT, "{given:?}");
+    }
+    let ChatEvent::ReactionAdded { member, emoji, .. } = jane_socket.read_told_event() else {
+        panic!("a reaction added");
+    };
+    assert_eq!((member.as_str(), emoji.as_str()), (omar.id.as_str(), "🎉"));
+    jane_socket.expect_quiet();
+    let page = test.by(&jane).list_messages(&org, &channel, "");
+    assert_eq!(
+        page["messages"][0]["reactions"],
+        json!([{ "emoji": "🎉", "members": [omar.id] }])
+    );
+
+    let taken_back = test
+        .by(&omar)
+        .delete(&format!("{reactions_path}?emoji=%F0%9F%8E%89"));
+    assert_eq!(taken_back.status, StatusCode::NO_CONTENT, "{taken_back:?}");
+    assert!(matches!(
+        jane_socket.read_told_event(),
+        ChatEvent::ReactionRemoved { .. }
+    ));
+    let page = test.by(&jane).list_messages(&org, &channel, "");
+    assert_eq!(page["messages"][0]["reactions"], json!([]));
+}
+
+/// A file is uploaded, then sent with a message, and read back by the conversation's readers;
+/// no one attaches another's upload, and an upload not sent is its uploader's alone.
+fn sends_a_file_with_a_message(test: &Test) {
+    let jane = test.person("jane");
+    let omar = test.person("omar");
+    let org = test.by(&jane).org("Acme");
+    join_org(test, &org, &jane, ("omar", &omar));
+    let channel = test.by(&jane).make_channel(&org, "sales", "public");
+    test.by(&omar).post(
+        &format!("/v1/orgs/{org}/conversations/{channel}/join"),
+        json!({}),
+    );
+    let files_path = format!("/v1/orgs/{org}/conversations/{channel}/files");
+
+    let uploaded = test.by(&jane).upload(
+        &format!("{files_path}?name=Q3%20plan.pdf"),
+        "application/pdf",
+        b"%PDF-1.7 plan".to_vec(),
+    );
+    assert_eq!(uploaded.status, StatusCode::CREATED, "{uploaded:?}");
+    assert_eq!(uploaded.body["name"], "Q3 plan.pdf");
+    assert_eq!(uploaded.body["size"], 13);
+    let file_id = text(&uploaded.body["id"]);
+    let file_path = format!("{files_path}/{file_id}");
+    assert_eq!(
+        test.by(&omar).download(&file_path, None).status,
+        StatusCode::NOT_FOUND,
+        "not sent yet: jane's alone"
+    );
+
+    let by_other = test.by(&omar).write_message(
+        &org,
+        &channel,
+        json!({ "text": "Mine", "files": [file_id] }),
+    );
+    assert_eq!(by_other.status, StatusCode::BAD_REQUEST, "{by_other:?}");
+    let sent = test
+        .by(&jane)
+        .write_message(&org, &channel, json!({ "files": [file_id] }));
+    assert_eq!(sent.status, StatusCode::CREATED, "{sent:?}");
+    assert_eq!(sent.body["text"], "");
+    assert_eq!(sent.body["files"][0]["id"], file_id);
+
+    let downloaded = test.by(&omar).download(&file_path, None);
+    assert_eq!(downloaded.status, StatusCode::OK);
+    assert_eq!(downloaded.body, b"%PDF-1.7 plan");
+    assert_eq!(downloaded.header("Content-Type"), Some("application/pdf"));
+    assert_eq!(
+        downloaded.header("Content-Disposition"),
+        Some("attachment; filename*=UTF-8''Q3%20plan.pdf")
+    );
+    let sent_again = test
+        .by(&jane)
+        .write_message(&org, &channel, json!({ "files": [file_id] }));
+    assert_eq!(sent_again.status, StatusCode::BAD_REQUEST, "sent once");
+}
+
+/// What a member hasn't read is counted by conversation, with its mentions, and by followed
+/// thread; their own messages never count, and reading clears it.
+fn counts_unread_messages_mentions_and_threads(test: &Test) {
+    let jane = test.person("jane");
+    let omar = test.person("omar");
+    let org = test.by(&jane).org("Acme");
+    join_org(test, &org, &jane, ("omar", &omar));
+    let channel = test.by(&jane).make_channel(&org, "sales", "public");
+    test.by(&omar).post(
+        &format!("/v1/orgs/{org}/conversations/{channel}/join"),
+        json!({}),
+    );
+
+    let root = write_text(test, &omar, (&org, &channel), "Who ships Friday?");
+    write_text(
+        test,
+        &jane,
+        (&org, &channel),
+        &format!("@[Omar](member:{}) and @channel", omar.id),
+    );
+    let reply =
+        test.by(&jane)
+            .write_message(&org, &channel, json!({ "text": "Me", "thread": root }));
+    assert_eq!(reply.status, StatusCode::CREATED, "{reply:?}");
+
+    let unread_path = format!("/v1/orgs/{org}/conversations/unread");
+    let omar_unread = test.by(&omar).get(&unread_path);
+    assert_eq!(omar_unread.status, StatusCode::OK, "{omar_unread:?}");
+    assert_eq!(
+        omar_unread.body,
+        json!({
+            "conversations": [{ "conversation": channel, "unread": 1, "mentions": 1 }],
+            "threads": [{ "conversation": channel, "root": root, "unread": 1 }],
+        }),
+        "jane's message, mentioning omar once; jane's reply in omar's thread"
+    );
+    let jane_unread = test.by(&jane).get(&unread_path);
+    assert_eq!(
+        jane_unread.body,
+        json!({ "conversations": [], "threads": [] }),
+        "writing marked jane read past omar's root; her reply in the thread is her own"
+    );
+
+    let newest = test.by(&omar).list_messages(&org, &channel, "?limit=1");
+    let read_channel = test.by(&omar).post(
+        &format!("/v1/orgs/{org}/conversations/{channel}/read"),
+        json!({ "upTo": text(&newest["messages"][0]["id"]) }),
+    );
+    assert_eq!(read_channel.status, StatusCode::NO_CONTENT);
+    let read_thread = test.by(&omar).post(
+        &format!("/v1/orgs/{org}/conversations/{channel}/threads/{root}/read"),
+        json!({ "upTo": text(&reply.body["id"]) }),
+    );
+    assert_eq!(
+        read_thread.status,
+        StatusCode::NO_CONTENT,
+        "{read_thread:?}"
+    );
+    assert_eq!(
+        test.by(&omar).get(&unread_path).body,
+        json!({ "conversations": [], "threads": [] })
+    );
+}
+
 fn main() {
     support::people::run(
         38,
@@ -396,6 +563,9 @@ fn main() {
             relays_typing_to_the_conversations_others,
             tells_a_read_mark_to_the_readers_desktops,
             refuses_writing_outside_a_conversation,
+            gives_and_takes_back_reactions,
+            sends_a_file_with_a_message,
+            counts_unread_messages_mentions_and_threads,
         ],
     );
 }

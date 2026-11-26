@@ -121,6 +121,10 @@ fn applies_every_migration_to_an_empty_database() {
         "conversations",
         "conversation_members",
         "conversation_messages",
+        "conversation_reactions",
+        "conversation_files",
+        "conversation_mentions",
+        "thread_followers",
         "leads",
         "blacklist",
         "tags",
@@ -4480,4 +4484,58 @@ fn keeps_messages_with_their_conversation_and_replies_with_their_root() {
         0,
         "the messages with their conversation"
     );
+}
+
+// --- reactions, files, mentions, thread followers (docs/chat.md, 0071) -------------------------
+
+// A reaction is a member's once per emoji; a message deleted takes its reactions, files,
+// mentions and followers with it; a follower leaving the org stops following.
+#[test]
+fn keeps_what_a_message_carries_with_it() {
+    let db = with_jane_at_acme();
+    add_channel(&db, "acme", "c1", "sales").unwrap();
+    add_message(&db, "m1", "c1", None).unwrap();
+    let react = |emoji: &str| {
+        db.execute(
+            "INSERT INTO conversation_reactions (org_id, message_id, member_id, emoji, created_at)
+             VALUES ('acme', 'm1', 'jane', ?1, 1)",
+            params![emoji],
+        )
+    };
+    assert!(react("👍").is_ok());
+    assert!(react("👍").is_err(), "the same emoji twice");
+    assert!(react("🎉").is_ok());
+    db.execute(
+        "INSERT INTO conversation_files (id, org_id, conversation_id, message_id, uploaded_by,
+                                         name, media_type, size, created_at)
+         VALUES ('f1', 'acme', 'c1', 'm1', 'jane', 'plan.pdf', 'application/pdf', 13, 1)",
+        [],
+    )
+    .unwrap();
+    db.execute(
+        "INSERT INTO conversation_mentions (org_id, message_id, member_id)
+         VALUES ('acme', 'm1', 'jane')",
+        [],
+    )
+    .unwrap();
+    let follow = |member: &str| {
+        db.execute(
+            "INSERT INTO thread_followers (org_id, root_id, member_id, read_up_to, read_up_to_at)
+             VALUES ('acme', 'm1', ?1, NULL, NULL)",
+            params![member],
+        )
+    };
+    assert!(follow("jane").is_ok());
+    assert!(follow("sara").is_err(), "sara is no member of acme");
+
+    db.execute("DELETE FROM conversation_messages WHERE id = 'm1'", [])
+        .unwrap();
+    for table in [
+        "conversation_reactions",
+        "conversation_files",
+        "conversation_mentions",
+        "thread_followers",
+    ] {
+        assert_eq!(count(&db, table), 0, "{table} with its message");
+    }
 }

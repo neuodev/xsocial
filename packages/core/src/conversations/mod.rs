@@ -9,7 +9,8 @@
 //! - the one key a DM is found by (direct.rs);
 //! - the mentions a message's text holds (mentions.rs);
 //! - a conversation (conversation.rs) and a message (message.rs) as the API answers them;
-//! - what travels on the socket to the org's Durable Object, and back (live.rs).
+//! - what travels on the socket to the org's Durable Object, and back (live.rs);
+//! - what a member hasn't read yet (unread.rs).
 
 pub mod access;
 pub mod conversation;
@@ -19,3 +20,4 @@ pub mod live;
 pub mod mentions;
 pub mod message;
 pub mod name;
+pub mod unread;

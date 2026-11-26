@@ -113,6 +113,22 @@ pub async fn read_conversation(
     Ok(http::json(200, &entered.conversation)?)
 }
 
+/// `GET /v1/orgs/<org>/conversations/unread`: what the member hasn't read yet: each conversation
+/// with unread messages or mentions, and each followed thread with unread replies.
+pub async fn list_unread(
+    org: &str,
+    request: &mut Request,
+    call: &Call<'_>,
+) -> Result<Response, Refusal> {
+    let chat_member = enter_chat(org, request, call).await?;
+    let unread = call
+        .db
+        .conversation_unread()
+        .count_unread(&chat_member.org, &chat_member.member)
+        .await?;
+    Ok(http::json(200, &unread)?)
+}
+
 /// Enters the org's chat as the signed-in member: a 401 when signed out, a 404 outside the org
 /// (orgs.rs, `enter`).
 pub async fn enter_chat(

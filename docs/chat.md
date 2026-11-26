@@ -58,9 +58,11 @@ no `CHECK`s; one module a table in `src/models/conversations/`):
   first few, for the "3 replies" line under it), updated as each reply lands.
 - **`conversation_reactions`**: `{ message, member, emoji }`, one per member and emoji.
 - **`conversation_files`**: `{ id, message, name, media_type, size }`, its bytes in R2
-  (`orgs/<org>/conversations/<conversation>/<file>`), as the agent's chats keep theirs.
+  (`orgs/<org>/conversations/<conversation>/<file>`): uploaded first, then attached to the
+  message its uploader writes with it (at most 10, 10 MB each); unsent, its uploader's alone.
 - **`conversation_mentions`**: `{ message, member }`, each `@member`, and every member of the
-  conversation for `@channel` (`@here`: those online, §4), for "Mentions" and the badges.
+  conversation for `@channel` and `@here` alike (the desktop notifies `@here` only if the member
+  is online, §4), for "Mentions" and the badges.
 - **`thread_followers`**: `{ root, member, read_up_to }`: a root's author and whoever replied
   or was mentioned follow its thread; anyone may follow or unfollow it.
 

@@ -252,6 +252,14 @@
 //! DELETE /v1/orgs/<org>/conversations/<id>/messages/<id>  delete one             (its author)
 //! GET    /v1/orgs/<org>/conversations/<id>/threads/<id>   a thread, a page of its replies
 //! POST   /v1/orgs/<org>/conversations/<id>/read     mark it read up to a message  (its members)
+//! GET    /v1/orgs/<org>/conversations/unread  what one hasn't read: conversations, threads
+//! POST   /v1/orgs/<org>/conversations/<id>/messages/<id>/reactions  give an emoji (its members)
+//! DELETE /v1/orgs/<org>/conversations/<id>/messages/<id>/reactions  take one's back (?emoji=)
+//! POST   /v1/orgs/<org>/conversations/<id>/files    upload a file's bytes (?name=) (its members)
+//! GET    /v1/orgs/<org>/conversations/<id>/files/<id>  a file's bytes
+//! PUT    /v1/orgs/<org>/conversations/<id>/threads/<id>/follow  follow a thread
+//! DELETE /v1/orgs/<org>/conversations/<id>/threads/<id>/follow  stop following it
+//! POST   /v1/orgs/<org>/conversations/<id>/threads/<id>/read    mark it read up to a reply
 //!
 //! GET    /v1/orgs/<org>/chats                 one's chats
 //! POST   /v1/orgs/<org>/chats                 start one
@@ -449,6 +457,49 @@ pub enum Route<'a> {
     MarkRead {
         org: &'a str,
         conversation: &'a str,
+    },
+    /// What the member hasn't read yet (`GET …/conversations/unread`).
+    UnreadConversations(&'a str),
+    /// Give an emoji to a message (`POST …/conversations/<c>/messages/<m>/reactions`).
+    AddReaction {
+        org: &'a str,
+        conversation: &'a str,
+        message: &'a str,
+    },
+    /// Take back one's emoji (`DELETE …/conversations/<c>/messages/<m>/reactions?emoji=`).
+    RemoveReaction {
+        org: &'a str,
+        conversation: &'a str,
+        message: &'a str,
+    },
+    /// Upload a file for a message to come (`POST …/conversations/<conversation>/files`).
+    UploadConversationFile {
+        org: &'a str,
+        conversation: &'a str,
+    },
+    /// A file's bytes (`GET …/conversations/<conversation>/files/<file>`).
+    ConversationFile {
+        org: &'a str,
+        conversation: &'a str,
+        file: &'a str,
+    },
+    /// Follow a thread (`PUT …/conversations/<c>/threads/<root>/follow`).
+    FollowThread {
+        org: &'a str,
+        conversation: &'a str,
+        root: &'a str,
+    },
+    /// Stop following a thread (`DELETE …/conversations/<c>/threads/<root>/follow`).
+    UnfollowThread {
+        org: &'a str,
+        conversation: &'a str,
+        root: &'a str,
+    },
+    /// Mark a thread read up to a reply (`POST …/conversations/<c>/threads/<root>/read`).
+    MarkThreadRead {
+        org: &'a str,
+        conversation: &'a str,
+        root: &'a str,
     },
 
     Chats(&'a str),
@@ -1344,6 +1395,100 @@ pub fn route<'a>(method: &Method, path: &'a str) -> Routed<'a> {
         ["v1", "orgs", org, "conversations", "direct"] => {
             to(&[(Method::Post, Route::OpenDirect(org))])
         }
+        ["v1", "orgs", org, "conversations", "unread"] => {
+            to(&[(Method::Get, Route::UnreadConversations(org))])
+        }
+        [
+            "v1",
+            "orgs",
+            org,
+            "conversations",
+            conversation,
+            "messages",
+            message,
+            "reactions",
+        ] => to(&[
+            (
+                Method::Post,
+                Route::AddReaction {
+                    org,
+                    conversation,
+                    message,
+                },
+            ),
+            (
+                Method::Delete,
+                Route::RemoveReaction {
+                    org,
+                    conversation,
+                    message,
+                },
+            ),
+        ]),
+        ["v1", "orgs", org, "conversations", conversation, "files"] => to(&[(
+            Method::Post,
+            Route::UploadConversationFile { org, conversation },
+        )]),
+        [
+            "v1",
+            "orgs",
+            org,
+            "conversations",
+            conversation,
+            "files",
+            file,
+        ] => to(&[(
+            Method::Get,
+            Route::ConversationFile {
+                org,
+                conversation,
+                file,
+            },
+        )]),
+        [
+            "v1",
+            "orgs",
+            org,
+            "conversations",
+            conversation,
+            "threads",
+            root,
+            "follow",
+        ] => to(&[
+            (
+                Method::Put,
+                Route::FollowThread {
+                    org,
+                    conversation,
+                    root,
+                },
+            ),
+            (
+                Method::Delete,
+                Route::UnfollowThread {
+                    org,
+                    conversation,
+                    root,
+                },
+            ),
+        ]),
+        [
+            "v1",
+            "orgs",
+            org,
+            "conversations",
+            conversation,
+            "threads",
+            root,
+            "read",
+        ] => to(&[(
+            Method::Post,
+            Route::MarkThreadRead {
+                org,
+                conversation,
+                root,
+            },
+        )]),
         ["v1", "orgs", org, "conversations", conversation] => to(&[
             (Method::Get, Route::Conversation { org, conversation }),
             (Method::Put, Route::UpdateChannel { org, conversation }),
@@ -2403,6 +2548,73 @@ mod tests {
                 Route::MarkRead {
                     org: "o",
                     conversation: "c",
+                },
+            ),
+            (
+                Method::Get,
+                "/v1/orgs/o/conversations/unread",
+                Route::UnreadConversations("o"),
+            ),
+            (
+                Method::Post,
+                "/v1/orgs/o/conversations/c/messages/m/reactions",
+                Route::AddReaction {
+                    org: "o",
+                    conversation: "c",
+                    message: "m",
+                },
+            ),
+            (
+                Method::Delete,
+                "/v1/orgs/o/conversations/c/messages/m/reactions",
+                Route::RemoveReaction {
+                    org: "o",
+                    conversation: "c",
+                    message: "m",
+                },
+            ),
+            (
+                Method::Post,
+                "/v1/orgs/o/conversations/c/files",
+                Route::UploadConversationFile {
+                    org: "o",
+                    conversation: "c",
+                },
+            ),
+            (
+                Method::Get,
+                "/v1/orgs/o/conversations/c/files/f",
+                Route::ConversationFile {
+                    org: "o",
+                    conversation: "c",
+                    file: "f",
+                },
+            ),
+            (
+                Method::Put,
+                "/v1/orgs/o/conversations/c/threads/m/follow",
+                Route::FollowThread {
+                    org: "o",
+                    conversation: "c",
+                    root: "m",
+                },
+            ),
+            (
+                Method::Delete,
+                "/v1/orgs/o/conversations/c/threads/m/follow",
+                Route::UnfollowThread {
+                    org: "o",
+                    conversation: "c",
+                    root: "m",
+                },
+            ),
+            (
+                Method::Post,
+                "/v1/orgs/o/conversations/c/threads/m/read",
+                Route::MarkThreadRead {
+                    org: "o",
+                    conversation: "c",
+                    root: "m",
                 },
             ),
             (Method::Get, "/v1/orgs/o/members", Route::Members("o")),

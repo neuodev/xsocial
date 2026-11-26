@@ -5,7 +5,9 @@
 
 use serde::Deserialize;
 use worker::{D1PreparedStatement, D1Type};
-use xsocial_core::conversations::message::{MAX_REPLIERS, Message, MessagePage, Replies};
+use xsocial_core::conversations::message::{
+    MAX_REPLIERS, Message, MessageFile, MessagePage, Reaction, Replies,
+};
 use xsocial_core::ids::{ConversationId, MessageId, OrgId, UserId};
 
 use super::conversation::OrgConversation;
@@ -15,11 +17,24 @@ pub struct Messages<'a> {
     pub(in crate::models) db: &'a Db,
 }
 
-/// The columns a message is read with, from the table aliased `m`.
+/// The columns a message is read with, from the table aliased `m`, with its reactions (each emoji
+/// once, in the order first given, its members in the order they gave it) and its files (in the
+/// order attached), each gathered as JSON text.
 const MESSAGE_COLUMNS: &str = "m.id, m.conversation_id AS conversation, m.author_id AS author,
     m.thread_id AS thread, m.text, m.also_in_conversation AS alsoInConversation,
     m.reply_count AS replyCount, m.replied_at AS repliedAt, m.repliers,
-    m.created_at AS createdAt, m.edited_at AS editedAt, m.deleted_at AS deletedAt";
+    m.created_at AS createdAt, m.edited_at AS editedAt, m.deleted_at AS deletedAt,
+    (SELECT json_group_array(json_object('emoji', emoji, 'members', json(members))) FROM (
+        SELECT emoji, json_group_array(member_id) AS members, min(created_at) AS first_given
+        FROM (SELECT * FROM conversation_reactions AS r WHERE r.message_id = m.id
+              ORDER BY r.created_at, r.member_id)
+        GROUP BY emoji ORDER BY first_given, emoji
+    )) AS reactions,
+    (SELECT json_group_array(json_object('id', f.id, 'name', f.name,
+                                         'mediaType', f.media_type, 'size', f.size)) FROM (
+        SELECT * FROM conversation_files AS f WHERE f.message_id = m.id
+        ORDER BY f.created_at, f.id
+    ) AS f) AS files";
 
 /// A message in its org: which one a query is about.
 pub struct OrgMessage<'a> {
@@ -63,14 +78,30 @@ struct MessageRow {
     created_at: i64,
     edited_at: Option<i64>,
     deleted_at: Option<i64>,
+    /// Its reactions as JSON text: `[{"emoji":"👍","members":["u2"]}]`.
+    reactions: String,
+    /// Its files as JSON text: `[{"id":"f1","name":"plan.pdf","mediaType":"…","size":52011}]`.
+    files: String,
+}
+
+/// Parses the JSON text a row gathered into `T`; an error naming `what` for a text the query
+/// never makes.
+fn parse_gathered<T: serde::de::DeserializeOwned>(
+    json_text: &str,
+    what: &str,
+) -> worker::Result<T> {
+    serde_json::from_str(json_text)
+        .map_err(|error| worker::Error::RustError(format!("a message's {what}: {error}")))
 }
 
 impl MessageRow {
     /// Turns the row into core's `Message`: its thread's line only on a root with replies, its
-    /// repliers' JSON text read as their ids; an error for a text the table never holds.
+    /// repliers, reactions and files read from their JSON text; an error for a text the table
+    /// never holds.
     fn parse_message(self) -> worker::Result<Message> {
-        let repliers: Vec<UserId> = serde_json::from_str(&self.repliers)
-            .map_err(|error| worker::Error::RustError(format!("a message's repliers: {error}")))?;
+        let repliers: Vec<UserId> = parse_gathered(&self.repliers, "repliers")?;
+        let reactions: Vec<Reaction> = parse_gathered(&self.reactions, "reactions")?;
+        let files: Vec<MessageFile> = parse_gathered(&self.files, "files")?;
         let replies = match (self.reply_count, self.replied_at) {
             (count, Some(last_at)) if count > 0 => Some(Replies {
                 count: u32::try_from(count).unwrap_or(u32::MAX),
@@ -90,8 +121,8 @@ impl MessageRow {
             edited_at: self.edited_at,
             deleted_at: self.deleted_at,
             replies,
-            reactions: Vec::new(),
-            files: Vec::new(),
+            reactions,
+            files,
         })
     }
 }

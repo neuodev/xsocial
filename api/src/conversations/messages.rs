@@ -16,14 +16,16 @@
 use serde::Deserialize;
 use worker::{Request, Response};
 use xsocial_core::conversations::live::ChatEvent;
+use xsocial_core::conversations::mentions::find_mentions;
 use xsocial_core::conversations::message::{Message, ThreadPage};
-use xsocial_core::ids::MessageId;
+use xsocial_core::ids::{MessageFileId, MessageId, UserId};
 
 use super::conversation::{ConversationPath, EnteredConversation, enter_conversation};
-use super::rules::{check_writing, clean_message_text};
+use super::rules::{MAX_FILES_PER_MESSAGE, check_writing, clean_message_text, resolve_mentions};
 use crate::Call;
 use crate::http::{self, Refusal};
 use crate::ids::parse_message_id;
+use crate::models::conversations::files::FilesToAttach;
 use crate::models::conversations::messages::{MessagePageAsked, NewMessage, OrgMessage};
 use crate::object::chat::{ChatDelivery, Recipients, deliver_chat};
 use crate::random;
@@ -50,6 +52,8 @@ impl MessagePath<'_> {
 #[derive(Deserialize)]
 #[serde(rename_all = "camelCase", deny_unknown_fields)]
 struct MessageToWrite {
+    /// Empty for a message of files only.
+    #[serde(default)]
     text: String,
     /// The root it replies to, in its thread; none for a message in the conversation.
     #[serde(default)]
@@ -57,6 +61,9 @@ struct MessageToWrite {
     /// On a reply, whether it shows in the conversation too.
     #[serde(default)]
     also_in_conversation: bool,
+    /// The files it carries, uploaded before (`POST …/files`), at most 10.
+    #[serde(default)]
+    files: Vec<MessageFileId>,
 }
 
 /// `PUT …/messages/<message>`: the text it now says.
@@ -98,8 +105,10 @@ pub async fn list_messages(
 }
 
 /// `POST /v1/orgs/<org>/conversations/<id>/messages`: writes a message, or a reply in the thread
-/// of `thread`, by one of the conversation's members; a 400 for an empty text, or a reply's root
-/// that is itself a reply, a 404 for a root not in the conversation. The author has read it.
+/// of `thread`, by one of the conversation's members, with the files they uploaded for it and
+/// whom it mentions; a reply's root author, its replier and whoever it mentions follow the
+/// thread. A 400 for no text and no file, a file not theirs to attach, or a reply's root that is
+/// itself a reply; a 404 for a root not in the conversation. The author has read it.
 pub async fn write_message(
     path: &ConversationPath<'_>,
     request: &mut Request,
@@ -109,18 +118,27 @@ pub async fn write_message(
     let body: MessageToWrite = http::body(request).await?;
     let author = &entered.chat_member.member;
     check_writing(&entered.conversation, author)?;
-    let text = clean_message_text(&body.text)?;
+    let text = clean_message_text(&body.text, body.files.len())?;
     if body.thread.is_none() && body.also_in_conversation {
         return Err(Refusal::bad_request(
             "Only a reply is sent to the conversation too.",
         ));
     }
-    if let Some(root_id) = &body.thread {
-        read_thread_root(&entered, root_id, call).await?;
-    }
+    let root = match &body.thread {
+        Some(root_id) => Some(read_thread_root(&entered, root_id, call).await?),
+        None => None,
+    };
 
     let message_id = parse_message_id(&random::id()?)?;
     let conversation = entered.build_org_conversation();
+    let attachment = FilesToAttach {
+        conversation: &conversation,
+        message: &message_id,
+        uploader: author,
+        files: &body.files,
+    };
+    check_attachable_files(&attachment, call).await?;
+    let mentioned = find_mentioned_members(&entered, &text, call).await?;
     let new_message = NewMessage {
         conversation: &conversation,
         id: &message_id,
@@ -129,13 +147,31 @@ pub async fn write_message(
         text: &text,
         also_in_conversation: body.also_in_conversation,
     };
+    let org = &entered.chat_member.org;
     let messages = call.db.conversation_messages();
-    let mut statements = vec![messages.add_message(&new_message, call.now)?];
-    if let Some(root_id) = &body.thread {
-        statements.push(messages.recount_thread(&OrgMessage {
-            org: &entered.chat_member.org,
-            id: root_id,
-        })?);
+    let written_message = OrgMessage {
+        org,
+        id: &message_id,
+    };
+    let mut statements = vec![
+        messages.add_message(&new_message, call.now)?,
+        call.db.conversation_files().attach_files(&attachment)?,
+    ];
+    statements.extend(
+        call.db
+            .conversation_mentions()
+            .replace_mentions(&written_message, &mentioned)?,
+    );
+    if let Some(root) = &root {
+        let root_in_org = OrgMessage { org, id: &root.id };
+        statements.push(messages.recount_thread(&root_in_org)?);
+        let mut followers = vec![root.author.clone(), author.clone()];
+        followers.extend(mentioned.iter().cloned());
+        statements.push(
+            call.db
+                .thread_followers()
+                .follow_thread(&root_in_org, &followers)?,
+        );
     }
     call.db.batch(statements).await?;
     call.db
@@ -163,18 +199,22 @@ pub async fn edit_message(
     if message.deleted_at.is_some() {
         return Err(Refusal::not_found());
     }
-    let text = clean_message_text(&body.text)?;
+    let text = clean_message_text(&body.text, message.files.len())?;
+    let edited_message = OrgMessage {
+        org: &entered.chat_member.org,
+        id: &message_id,
+    };
     call.db
         .conversation_messages()
-        .edit_message(
-            &OrgMessage {
-                org: &entered.chat_member.org,
-                id: &message_id,
-            },
-            &text,
-            call.now,
-        )
+        .edit_message(&edited_message, &text, call.now)
         .await?;
+    // Whom it mentions now, the old mentions replaced.
+    let mentioned = find_mentioned_members(&entered, &text, call).await?;
+    let mention_statements = call
+        .db
+        .conversation_mentions()
+        .replace_mentions(&edited_message, &mentioned)?;
+    call.db.batch(Vec::from(mention_statements)).await?;
 
     let edited = read_existing_message(&entered, &message_id, call).await?;
     tell_readers(
@@ -295,9 +335,59 @@ pub async fn mark_read(
     Ok(http::done()?)
 }
 
+/// Finds whom `text`, written by the member of `entered`, mentions in its conversation
+/// (rules.rs, `resolve_mentions`), those outside the org left out.
+async fn find_mentioned_members(
+    entered: &EnteredConversation,
+    text: &str,
+    call: &Call<'_>,
+) -> Result<Vec<UserId>, Refusal> {
+    let mentioned = resolve_mentions(
+        &entered.conversation,
+        &entered.chat_member.member,
+        &find_mentions(text),
+    );
+    let outsiders = call
+        .db
+        .conversation_members()
+        .find_outsiders(&entered.chat_member.org, &mentioned)
+        .await?;
+    Ok(mentioned
+        .into_iter()
+        .filter(|member| !outsiders.contains(member))
+        .collect())
+}
+
+/// Checks that every file of `attachment` is its uploader's to attach: at most 10, each uploaded
+/// by them in its conversation and sent with no message yet; a 400 otherwise.
+async fn check_attachable_files(
+    attachment: &FilesToAttach<'_>,
+    call: &Call<'_>,
+) -> Result<(), Refusal> {
+    if attachment.files.len() > MAX_FILES_PER_MESSAGE {
+        return Err(Refusal::bad_request(format!(
+            "A message carries {MAX_FILES_PER_MESSAGE} files at most."
+        )));
+    }
+    let mut distinct_files = attachment.files.to_vec();
+    distinct_files.sort();
+    distinct_files.dedup();
+    let attachable_count = call
+        .db
+        .conversation_files()
+        .count_attachable(attachment)
+        .await?;
+    if attachable_count != distinct_files.len() {
+        return Err(Refusal::bad_request(
+            "Attach only files you uploaded here, not sent yet.",
+        ));
+    }
+    Ok(())
+}
+
 /// Checks that `root_id` is a thread's root in the conversation `entered`, and reads it: a 404
 /// for none there, a 400 for a reply, as threads don't nest.
-async fn read_thread_root(
+pub(super) async fn read_thread_root(
     entered: &EnteredConversation,
     root_id: &MessageId,
     call: &Call<'_>,

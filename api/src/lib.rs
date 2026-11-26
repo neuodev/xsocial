@@ -315,6 +315,85 @@ async fn answer(
             let path = ConversationPath { org, conversation };
             conversations::messages::mark_read(&path, request, call).await
         }
+        Route::UnreadConversations(org) => {
+            conversations::conversation::list_unread(org, request, call).await
+        }
+        Route::AddReaction {
+            org,
+            conversation,
+            message,
+        } => {
+            let path = MessagePath {
+                org,
+                conversation,
+                message,
+            };
+            conversations::reactions::add_reaction(&path, request, call).await
+        }
+        Route::RemoveReaction {
+            org,
+            conversation,
+            message,
+        } => {
+            let path = MessagePath {
+                org,
+                conversation,
+                message,
+            };
+            conversations::reactions::remove_reaction(&path, request, call).await
+        }
+        Route::UploadConversationFile { org, conversation } => {
+            let path = ConversationPath { org, conversation };
+            conversations::files::upload_file(&path, request, call).await
+        }
+        Route::ConversationFile {
+            org,
+            conversation,
+            file,
+        } => {
+            let path = conversations::files::FilePath {
+                org,
+                conversation,
+                file,
+            };
+            conversations::files::download_file(&path, request, call).await
+        }
+        Route::FollowThread {
+            org,
+            conversation,
+            root,
+        } => {
+            let path = MessagePath {
+                org,
+                conversation,
+                message: root,
+            };
+            conversations::threads::follow_thread(&path, request, call).await
+        }
+        Route::UnfollowThread {
+            org,
+            conversation,
+            root,
+        } => {
+            let path = MessagePath {
+                org,
+                conversation,
+                message: root,
+            };
+            conversations::threads::unfollow_thread(&path, request, call).await
+        }
+        Route::MarkThreadRead {
+            org,
+            conversation,
+            root,
+        } => {
+            let path = MessagePath {
+                org,
+                conversation,
+                message: root,
+            };
+            conversations::threads::mark_thread_read(&path, request, call).await
+        }
         Route::Chats(org) => chats::list(org, request, call).await,
         Route::StartChat(org) => chats::start(org, request, call).await,
         Route::Chat { org, chat } => chats::show(org, chat, request, call).await,
