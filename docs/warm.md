@@ -53,17 +53,19 @@ commented on once answered, 15% at twice, 27% at three times. When a lead answer
 (15 of 17 leads with two). So a count of comments alone ("5 comments and they are warm") would
 mostly call warm the people ignoring us; a reply, and coming back, is what says they know us.
 
-Within the last **30 days** (`warm_window_days`: most leads post once or twice a month, so a week
-holds too few chances), a lead is **`warm`** when either:
+Within the last **30 days** (`stage_lead_warm_window_days`: most leads post once or twice a
+month, so a week holds too few chances), a lead is **`warm`** when either:
 
-1. **they replied and came back**: at least 1 reply and 2 signals in all (`warm_signals`), e.g.
-   a reply and a reaction, or a reply and a view of the owner's profile; or
+1. **they replied and came back**: at least 1 reply and 2 signals in all
+   (`stage_lead_warm_signals`), e.g. a reply and a reaction, or a reply and a profile view; or
 2. **they noticed sustained effort**: at least 1 signal and 3 comments by the owner
-   (`warm_comments`), e.g. 3 comments and one reaction back.
+   (`stage_lead_warm_comments`), e.g. 3 comments and one reaction back.
 
 A lead is **`cold`** when the owner commented 5 times or more since its last signal
-(`cold_comments`) and 45 days passed since that signal, or since the first of those comments when
-none ever came (`cold_silence_days`); or when an invitation stayed pending 30 days (`invite_days`). A new signal moves a cold lead back to `warming` or `warm`, with no one acting.
+(`stage_lead_cold_comments`) and 45 days passed since that signal, or since the first of those
+comments when none ever came (`stage_lead_cold_silence_days`); or when an invitation stayed
+pending 30 days (`stage_lead_invite_days`). A new signal moves a cold lead back to `warming` or
+`warm`, with no one acting.
 
 Warm lasts while its signals are inside the window: one with no new signal for 30 days and no
 invitation sent drops back to `warming`, so "connect now" never points at an old warmth.
@@ -76,14 +78,14 @@ member can act on. With the window, none is warm today, because no engagement wa
 **Every number above is an org setting**, so each org tunes its own cycle: an admin sets them in
 Settings → Leads → Stages, and the defaults are the ones above (core's `StageRule::DEFAULT`):
 
-| Setting | Default | Means |
+| Stage setting (`org_settings` column) | Default | Means |
 | --- | --- | --- |
-| `warm_window_days` | 30 | how far back signals and comments count |
-| `warm_signals` | 2 | signals, with at least one reply, that make a lead warm (rule 1) |
-| `warm_comments` | 3 | the owner's comments that, with one signal, make it warm (rule 2) |
-| `cold_comments` | 5 | comments with no signal after which a lead can go cold |
-| `cold_silence_days` | 45 | days with no signal, after those comments, before it is cold |
-| `invite_days` | 30 | days an invitation may stay pending before the lead is cold |
+| `stage_lead_warm_window_days` | 30 | how far back signals and comments count |
+| `stage_lead_warm_signals` | 2 | signals, with at least one reply, that make a lead warm (rule 1) |
+| `stage_lead_warm_comments` | 3 | the owner's comments that, with one signal, make it warm (rule 2) |
+| `stage_lead_cold_comments` | 5 | comments with no signal after which a lead can go cold |
+| `stage_lead_cold_silence_days` | 45 | days with no signal, after those comments, before it is cold |
+| `stage_lead_invite_days` | 30 | days an invitation may stay pending before the lead is cold |
 
 The rule is one pure function in core (`packages/core/src/stages/`), `decide_stage(&Relationship,
 &StageRule, now) -> Staged { stage, reason }`, unit-tested with each case above in real values;
@@ -134,16 +136,20 @@ panel never opens one by itself to read it.
 
 ## 6. Data (API)
 
-- **`connections`**: `org_id`, `lead_id`, `member_id`, `state`, `seen_at`, `source` (`page`,
-  `manual`, `claude`), `updated_at`; one row per lead and member, the newest `seen_at` winning.
+Migration 0072 (after the chat's 0069 to 0071):
+
+- **`connections`**: `org_id`, `lead_id`, `member_id`, `state`, `source` (`page`, `manual`,
+  `claude`), `since` (when it came to this state), `seen_at` (the newest reading), `updated_at`;
+  one row per lead and member, the newest reading winning, going with the lead or the membership.
 - **`marks`**: `org_id`, `lead_id`, `mark` (`messaged`, `converted`), `member_id` (who said so),
   `created_at`; one row per lead and mark, removed to take it back.
 - **`stages`**: `org_id`, `lead_id` (one row per lead), `stage`, `reason` (JSON), `since` (when it
-  entered this stage), `computed_at`. And **`stage_changes`**: `org_id`, `lead_id`, `from`, `to`,
-  `at`, the history the funnel is drawn from (§8).
-- **`org_settings`** gains the six numbers of §3, each a column with its default (the table has no `CHECK`s left since 0064, so they are added in place).
-- `Stage`, `ConnectionState` and `Mark` are `text_enum!`s in core. Every table STRICT, no `CHECK`; `leads` itself is not touched (its `CHECK`s stay until
-  a change needs it rebuilt).
+  entered this stage), `computed_at`. And **`stage_changes`**: `id`, `org_id`, `lead_id`,
+  `from_stage` (null for the first), `to_stage`, `changed_at`, the history the funnel reads (§8).
+- **`org_settings`** gains the six stage settings of §3 (`stage_lead_…`), each a column with its
+  default (the table has no `CHECK`s left since 0064, so they are added in place).
+- `Stage`, `ConnectionState` and `Mark` are `text_enum!`s in core. Every table STRICT, no `CHECK`;
+  `leads` itself is not touched (its `CHECK`s stay until a change needs it rebuilt).
 
 **When a stage is computed**: the stage is stored, so lists filter and sort by it in SQL, and its
 changes are kept. The API recomputes a lead's (`stages::refresh(org, &[lead])`, one query for its
