@@ -8,6 +8,7 @@
 //! PUT /v1/orgs/<org>/settings                  { "collectComments": true }              (admins)
 //! PUT /v1/orgs/<org>/settings                  { "defaultOwnerId": "<user>" }  new leads go to them (admins)
 //! PUT /v1/orgs/<org>/settings                  { "mockPublora": true }  develop with a pretend Publora (admins, a local API only)
+//! PUT /v1/orgs/<org>/settings                  { "stageRule": { "warm": { "windowDays": 30, … }, … } }  the stage settings (admins)
 //! PUT /v1/orgs/<org>/secrets/apify-token       { "value": "apify_api_…" }               (admins)
 //! GET /v1/orgs/<org>/secrets/apify-token       the whole token, for a desktop to run a collection
 //! PUT /v1/orgs/<org>/secrets/github-token      { "value": "github_pat_…" }              (admins)
@@ -36,6 +37,7 @@ use xsocial_core::settings::{
     Effort, ImportanceLevels, Model, check_apify_token, check_daily_limit, check_folders,
     check_posts_per_lead, check_run_budget, hint,
 };
+use xsocial_core::stages::rule::{StageRule, check_stage_rule};
 use xsocial_core::strategy::check::check_member_strategy;
 use xsocial_core::strategy::member::MemberStrategy;
 use xsocial_core::visits::LinkedinPlan;
@@ -47,8 +49,10 @@ use crate::ids::{build_membership, parse_org_id};
 use crate::keys;
 use crate::models::members::Role;
 use crate::models::settings::{MemberSettings, OrgSettings, Secret, SecretToSave};
+use crate::models::stages::relationship::LeadSelection;
 use crate::models::strategies::Whose;
 use crate::orgs::{self, Entered};
+use crate::stages::refresh::{LeadsToRefresh, refresh_stages};
 use crate::strategy;
 
 /// The longest description of a level of importance, in characters.
@@ -79,6 +83,10 @@ struct OrgChange {
     /// Whether the API answers for Publora itself, for developing (src/mock.rs).
     #[serde(default)]
     mock_publora: Option<bool>,
+    /// The stage settings, all six at once (core's `StageRule`), checked by
+    /// `check_stage_rule`; saving them refreshes every lead's stage.
+    #[serde(default)]
+    stage_rule: Option<StageRule>,
 }
 
 /// `PUT /v1/orgs/<org>/me/settings`.
@@ -180,7 +188,10 @@ pub async fn org(org: &str, request: &mut Request, call: &Call<'_>) -> Result<Re
 /// - a run budget outside $0.10 to $50.00;
 /// - posts per lead outside 1 to 30;
 /// - a level of importance described in more than 1,000 characters;
-/// - a default owner who isn't a member of the org.
+/// - a default owner who isn't a member of the org;
+/// - a stage setting outside its limits: 1 to 365 days, 1 to 20 signals or comments.
+///
+/// New stage settings refresh every lead's stage before it answers.
 pub async fn set_org(
     org: &str,
     request: &mut Request,
@@ -251,6 +262,7 @@ pub async fn set_org(
         }
         None => false,
     };
+    let is_stage_rule_changed = change_stage_rule(change.stage_rule, &mut org_settings)?;
     let settings_table = call.db.settings();
     let mut save_statements =
         vec![settings_table.prepare_set_org(&org_id, &org_settings, call.now)?];
@@ -260,7 +272,32 @@ pub async fn set_org(
         save_statements.push(settings_table.prepare_forget_platforms(&org_id)?);
     }
     call.db.batch(save_statements).await?;
+    // New stage settings decide every lead's stage anew.
+    if is_stage_rule_changed {
+        let every_lead = LeadsToRefresh {
+            org: &org_id,
+            selection: LeadSelection::All,
+        };
+        refresh_stages(call.db, &every_lead, call.now).await?;
+    }
     answer_org_settings(call, org).await
+}
+
+/// Changes `org_settings`' stage settings to `stage_rule`, when given, and answers whether they
+/// changed; a 400 when one of its numbers is out of its limits (core's `check_stage_rule`).
+fn change_stage_rule(
+    stage_rule: Option<StageRule>,
+    org_settings: &mut OrgSettings,
+) -> Result<bool, Refusal> {
+    let Some(stage_rule) = stage_rule else {
+        return Ok(false);
+    };
+    if let Some(problem) = check_stage_rule(&stage_rule) {
+        return Err(Refusal::bad_request(sentence(&problem)));
+    }
+    let is_changed = stage_rule != org_settings.stage_rule;
+    org_settings.stage_rule = stage_rule;
+    Ok(is_changed)
 }
 
 /// Why the org can't turn the mocked Publora `on` (src/mock.rs), on an API that `allowed` it or

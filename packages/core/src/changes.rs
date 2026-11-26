@@ -164,7 +164,7 @@ impl Topic {
 ///
 /// | path parts                      | topics                       |
 /// | ------------------------------- | ---------------------------- |
-/// | `leads`, `notes/n1`             | leads                        |
+/// | `leads`, `notes/n1`, `stages/refresh` | leads                  |
 /// | `leads/archive`, `leads/remove` | leads, activities, companies |
 /// | `leads/owner`                   | leads, activities, proposals, schedules |
 /// | `companies`, `companies/c1/assignee` | companies               |
@@ -240,7 +240,7 @@ pub fn topics_of(segments: &[&str]) -> Vec<Topic> {
     let topic = match (first, second) {
         ("me", "strategy") => Topic::Strategy,
         ("me", _) => Topic::Settings,
-        ("leads" | "notes" | "researches", _) => Topic::Leads,
+        ("leads" | "notes" | "researches" | "stages", _) => Topic::Leads,
         ("companies", _) => Topic::Companies,
         ("tags", _) => Topic::Tags,
         (
@@ -366,6 +366,8 @@ mod tests {
         assert_eq!(topics_of(&["leads", "tags"]), [Topic::Leads]);
         assert_eq!(topics_of(&["companies", "tags"]), [Topic::Companies]);
         assert_eq!(topics_of(&["notes", "n1"]), [Topic::Leads]);
+        // The stages show on the Leads screen and a lead's profile.
+        assert_eq!(topics_of(&["stages", "refresh"]), [Topic::Leads]);
         assert_eq!(topics_of(&["review", "a1", "settle"]), [Topic::Activities]);
         assert_eq!(
             topics_of(&["me", "settings"]),

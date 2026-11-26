@@ -7,6 +7,7 @@
 use serde::{Deserialize, Serialize};
 use worker::{D1PreparedStatement, D1Result, D1Type};
 use xsocial_core::ids::{LeadId, OrgId};
+use xsocial_core::stages::stage::Stage;
 
 use super::{Db, changes, json, ms, optional};
 
@@ -130,6 +131,10 @@ pub struct Lead {
     /// (Hiring, Customer) and Acme (Hiring) has Hiring and Customer.
     #[serde(default, deserialize_with = "super::text_list")]
     pub company_tag_ids: Vec<String>,
+    /// Its stage in the cycle from the first comment to a customer (models/stages/stage.rs);
+    /// `None` until first decided.
+    #[serde(default)]
+    pub stage: Option<Stage>,
 }
 
 /// A lead's id, found by its canonical profile ([`Leads::find_lead_ids_by_url`]).
@@ -162,7 +167,7 @@ pub struct Page {
 
 /// The columns of a [`Lead`], as its fields are named; its own tags and its companies' tags each
 /// as a JSON list, `'["t1","t2"]'`, `'[]'` for none, a company tag listed once however many of
-/// its companies have it.
+/// its companies have it; and its stage, null until first decided.
 const LEAD: &str = "id, owner_id AS ownerId, linkedin_url AS linkedinUrl, name,
                     picture_url AS pictureUrl, headline, location, created_at AS createdAt,
                     removed_at AS removedAt, archived_at AS archivedAt,
@@ -170,7 +175,24 @@ const LEAD: &str = "id, owner_id AS ownerId, linkedin_url AS linkedinUrl, name,
                      WHERE lead_tag_links.lead_id = leads.id) AS tagIds,
                     (SELECT json_group_array(DISTINCT company_tag_links.tag_id) FROM employees
                      JOIN company_tag_links ON company_tag_links.company_id = employees.company_id
-                     WHERE employees.lead_id = leads.id) AS companyTagIds";
+                     WHERE employees.lead_id = leads.id) AS companyTagIds,
+                    (SELECT stages.stage FROM stages
+                     WHERE stages.org_id = leads.org_id AND stages.lead_id = leads.id) AS stage";
+
+/// What a page of an org's leads holds ([`Leads::list_leads`]).
+pub struct LeadQuery<'a> {
+    /// The archived leads, or (`false`) those on the list.
+    pub archived: bool,
+    /// The words every lead holds in its name, headline, location or profile link, lower-cased;
+    /// none for every lead.
+    pub words: &'a [String],
+    /// The stages a lead is in, any of them; none for every lead, those never decided too.
+    pub stages: &'a [Stage],
+    /// The lead the page starts at (the previous page's `next`); `None` for the first page.
+    pub from: Option<&'a str>,
+    /// The most leads the page holds.
+    pub limit: usize,
+}
 
 /// The most words a search matches on, so its statement stays within D1's 100 bound values.
 pub const MAX_WORDS: usize = 20;
@@ -199,73 +221,90 @@ impl Leads<'_> {
             .results()
     }
 
-    /// Up to `limit` of `org`'s leads on the list (or, `archived`, those archived), oldest first,
-    /// from the lead `from` on (the previous page's `next`; the first page when `None`), keeping
-    /// those holding every one of `words` (lower-cased) in their name, headline, location or
-    /// profile link.
+    /// Lists a page of `org`'s leads as `query` asks, oldest first: up to its `limit` from its
+    /// `from` on, archived or on the list, holding every one of its words, in one of its stages.
+    /// For example, `{ archived: false, words: ["cto"], stages: [warm], from: None, limit: 50 }`
+    /// → the first 50 warm leads on the list with "cto" in their headline.
     ///
     /// A `from` that isn't one of the org's leads (removed, or another org's) gives an empty page.
-    pub async fn page(
-        &self,
-        org: &str,
-        archived: bool,
-        words: &[String],
-        from: Option<&str>,
-        limit: usize,
-    ) -> worker::Result<Page> {
-        // ?1 the org, ?2 the cursor, ?3 how many to read, ?4… the words. Which side of the
-        // archive is read is no value bound: it picks one of two fixed conditions.
-        let shelf = if archived {
+    pub async fn list_leads(&self, org: &str, query: &LeadQuery<'_>) -> worker::Result<Page> {
+        // ?1 the org, ?2 the cursor, ?3 how many to read, ?4 the stages as a JSON list (null for
+        // any), ?5… the words. Which side of the archive is read is no value bound: it picks one
+        // of two fixed conditions.
+        let archive_condition = if query.archived {
             "archived_at IS NOT NULL"
         } else {
             "archived_at IS NULL"
         };
-        let mut matching = format!("org_id = ?1 AND removed_at IS NULL AND {shelf}");
-        for index in 0..words.len() {
-            matching.push_str(&format!(
+        let mut matching_conditions = format!(
+            "org_id = ?1 AND removed_at IS NULL AND {archive_condition}
+             AND (?4 IS NULL OR (SELECT stages.stage FROM stages
+                                 WHERE stages.org_id = leads.org_id
+                                   AND stages.lead_id = leads.id)
+                                IN (SELECT value FROM json_each(?4)))"
+        );
+        for word_index in 0..query.words.len() {
+            matching_conditions.push_str(&format!(
                 " AND instr(lower(coalesce(name, '') || ' ' || coalesce(headline, '') || ' ' ||
                                  coalesce(location, '') || ' ' || linkedin_url), ?{}) > 0",
-                index + 4
+                word_index + 5
             ));
         }
-        let mut values = vec![
+        let stage_list = if query.stages.is_empty() {
+            None
+        } else {
+            Some(json(query.stages)?)
+        };
+        let mut bound_values = vec![
             D1Type::Text(org),
-            optional(from),
+            optional(query.from),
             // One more than asked, to know whether a next page starts after it.
-            D1Type::Integer((limit + 1) as i32),
+            D1Type::Integer((query.limit + 1) as i32),
+            optional(stage_list.as_deref()),
         ];
-        values.extend(words.iter().map(|word| D1Type::Text(word)));
+        bound_values.extend(query.words.iter().map(|word| D1Type::Text(word)));
 
-        let after = "?2 IS NULL OR (created_at, id) >= (SELECT created_at, id FROM leads
-                     WHERE id = ?2 AND org_id = ?1 AND removed_at IS NULL)";
-        let page = self.db.statement(
+        let from_cursor_condition = "?2 IS NULL OR (created_at, id) >= (SELECT created_at, id
+                                     FROM leads
+                                     WHERE id = ?2 AND org_id = ?1 AND removed_at IS NULL)";
+        let page_statement = self.db.statement(
             &format!(
-                "SELECT {LEAD} FROM leads WHERE {matching} AND ({after})
+                "SELECT {LEAD} FROM leads
+                 WHERE {matching_conditions} AND ({from_cursor_condition})
                  ORDER BY created_at, id LIMIT ?3"
             ),
-            &values,
+            &bound_values,
         )?;
-        // ?2 and ?3 unused here, but bound alike, so the words keep their numbers.
-        let count = self.db.statement(
+        // ?2 and ?3 unused here, but bound alike, so the stages and words keep their numbers.
+        let count_statement = self.db.statement(
             &format!(
-                "SELECT count(*) AS total FROM leads WHERE {matching} AND ?2 IS ?2 AND ?3 IS ?3"
+                "SELECT count(*) AS total FROM leads
+                 WHERE {matching_conditions} AND ?2 IS ?2 AND ?3 IS ?3"
             ),
-            &values,
+            &bound_values,
         )?;
         // The page and the count read in one batch: one round trip, not two.
-        let answers = self.db.batch_results(vec![page, count]).await?;
-        let [page, count] = <[D1Result; 2]>::try_from(answers).map_err(|answers| {
-            worker::Error::RustError(format!("a batch of 2 answered {}", answers.len()))
-        })?;
-        let mut leads: Vec<Lead> = page.results()?;
-        let next = (leads.len() > limit)
-            .then(|| leads.pop().map(|lead| lead.id))
+        let batch_results = self
+            .db
+            .batch_results(vec![page_statement, count_statement])
+            .await?;
+        let [page_result, count_result] =
+            <[D1Result; 2]>::try_from(batch_results).map_err(|batch_results| {
+                worker::Error::RustError(format!("a batch of 2 answered {}", batch_results.len()))
+            })?;
+        let mut page_leads: Vec<Lead> = page_result.results()?;
+        let next_lead_id = (page_leads.len() > query.limit)
+            .then(|| page_leads.pop().map(|lead| lead.id))
             .flatten();
-        let total = count
+        let total_count = count_result
             .results::<Count>()?
             .first()
             .map_or(0, |count| count.total);
-        Ok(Page { leads, total, next })
+        Ok(Page {
+            leads: page_leads,
+            total: total_count,
+            next: next_lead_id,
+        })
     }
 
     /// `org`'s lead `id`, on the list or removed.

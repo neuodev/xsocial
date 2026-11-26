@@ -30,7 +30,7 @@
 //! GET    /v1/orgs/<org>/invitations           its open invitations               (admins)
 //! DELETE /v1/orgs/<org>/invitations/<id>      revoke one                         (admins)
 //!
-//! GET    /v1/orgs/<org>/leads                 a page of its leads (?archived=&search=&from=&limit=)
+//! GET    /v1/orgs/<org>/leads                 a page of its leads (?archived=&search=&stages=&from=&limit=)
 //! POST   /v1/orgs/<org>/leads                 add leads
 //! GET    /v1/orgs/<org>/leads/all             every lead on the list
 //! GET    /v1/orgs/<org>/leads/find            the lead of a profile (?profile=)
@@ -43,6 +43,8 @@
 //! GET    /v1/orgs/<org>/leads/<id>/stage      a lead's stage, why, connections, marks, history
 //! PUT    /v1/orgs/<org>/leads/<id>/marks/<mark>     mark it messaged or converted
 //! DELETE /v1/orgs/<org>/leads/<id>/marks/<mark>     take that mark back
+//! POST   /v1/orgs/<org>/stages/preview        count the leads by stage under other stage settings
+//! POST   /v1/orgs/<org>/stages/refresh        decide every lead's stage again   (admins)
 //! GET    /v1/orgs/<org>/leads/<id>/notes      a lead's notes
 //! POST   /v1/orgs/<org>/leads/<id>/notes      write a note on it
 //! PUT    /v1/orgs/<org>/notes/<id>            rewrite a note                     (its author)
@@ -452,6 +454,11 @@ pub enum Route<'a> {
         lead: &'a str,
         mark: &'a str,
     },
+    /// `POST /v1/orgs/<org>/stages/preview`: counts the leads by stage under other stage
+    /// settings, changing nothing (stages/rule.rs).
+    PreviewStageRule(&'a str),
+    /// `POST /v1/orgs/<org>/stages/refresh`: an admin decides every lead's stage again.
+    RefreshStages(&'a str),
     Notes {
         org: &'a str,
         lead: &'a str,
@@ -1347,6 +1354,12 @@ pub fn route<'a>(method: &Method, path: &'a str) -> Routed<'a> {
             (Method::Put, Route::SetLeadMark { org, lead, mark }),
             (Method::Delete, Route::ClearLeadMark { org, lead, mark }),
         ]),
+        ["v1", "orgs", org, "stages", "preview"] => {
+            to(&[(Method::Post, Route::PreviewStageRule(org))])
+        }
+        ["v1", "orgs", org, "stages", "refresh"] => {
+            to(&[(Method::Post, Route::RefreshStages(org))])
+        }
         ["v1", "orgs", org, "companies"] => to(&[
             (Method::Get, Route::Companies(org)),
             (Method::Post, Route::AddCompany(org)),
@@ -2482,6 +2495,16 @@ mod tests {
                     lead: "l",
                     mark: "converted",
                 },
+            ),
+            (
+                Method::Post,
+                "/v1/orgs/o/stages/preview",
+                Route::PreviewStageRule("o"),
+            ),
+            (
+                Method::Post,
+                "/v1/orgs/o/stages/refresh",
+                Route::RefreshStages("o"),
             ),
             (
                 Method::Get,

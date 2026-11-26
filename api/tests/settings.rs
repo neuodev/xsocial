@@ -37,6 +37,11 @@ fn changes_an_orgs_settings_by_its_admins(test: &Test) {
             "runBudgetCents": 100, "postsPerLead": 2, "collectComments": false, "autoRunSince": 0,
             "importance": { "high": null, "medium": null, "low": null },
             "defaultOwnerId": null, "mockPublora": false,
+            "stageRule": {
+                "warm": { "windowDays": 30, "signals": 2, "comments": 3 },
+                "cold": { "comments": 5, "silenceDays": 45 },
+                "inviteDays": 30,
+            },
             "secrets": { "apifyToken": null, "publoraKey": null, "githubToken": null },
         })
     );

@@ -152,13 +152,15 @@ Migration 0072 (after the chat's 0069 to 0071):
   `leads` itself is not touched (its `CHECK`s stay until a change needs it rebuilt).
 
 **When a stage is computed**: the stage is stored, so lists filter and sort by it in SQL, and its
-changes are kept. The API recomputes a lead's (`stages::refresh(org, &[lead])`, one query for its
-relationship, then core's `decide_stage`) after every write that can move it: an engagement or response
-recorded, a profile view, a connection, a mark, archiving or unarchiving, a new owner; and every
-lead's after an admin changes the rule's settings (in batches, on the Org object). What time
-alone moves (a window running out, an invitation turning 30 days old) is caught by a daily sweep
-in the Org object's alarm (`src/object.rs`), which also fills every lead's first stage after the
-release. Each change that moves a stage writes a `stage_changes` row and says "changed" (`stages`).
+changes are kept. The API recomputes a lead's (`refresh_stages`, src/stages/refresh.rs: two
+queries for any number of leads' relationships, core's `decide_stage`, then two statements per
+200 leads) after every write that can move it: an engagement or response recorded, a profile
+view, a connection, a mark, archiving or unarchiving, a new owner; and every lead's within the
+request that saves new stage settings (1,648 leads read in two queries and saved in 9 batches).
+What time alone moves (a window running out, an invitation turning 30 days old) is caught by a
+daily sweep in the Org object's alarm (`src/object.rs`), which also fills every lead's first
+stage after the release. Each change that moves a stage writes a `stage_changes` row and says
+"changed" (`leads`).
 
 ## 7. Collection: the start of the cycle first
 
