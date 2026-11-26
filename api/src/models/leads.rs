@@ -332,6 +332,26 @@ impl Leads<'_> {
             .await
     }
 
+    /// Lists every org with a lead on the list or archived, each once: the orgs the cron sweeps
+    /// the stages of (stages/refresh.rs, `sweep_org_stages`).
+    pub async fn list_org_ids_with_leads(&self) -> worker::Result<Vec<OrgId>> {
+        #[derive(Deserialize)]
+        #[serde(rename_all = "camelCase")]
+        struct OrgRow {
+            org_id: OrgId,
+        }
+        let org_rows: Vec<OrgRow> = self
+            .db
+            .statement(
+                "SELECT DISTINCT org_id AS orgId FROM leads WHERE removed_at IS NULL",
+                &[],
+            )?
+            .all()
+            .await?
+            .results()?;
+        Ok(org_rows.into_iter().map(|org_row| org_row.org_id).collect())
+    }
+
     /// Finds `org`'s leads, on the list or archived, whose canonical profile is one of `urls`,
     /// in one query however many there are; a profile no lead has is left out. For example,
     /// `[…/in/sara-ali, …/in/someone-else]` → `[(sara's id, …/in/sara-ali)]`.

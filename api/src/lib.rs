@@ -9,6 +9,8 @@ use worker::{
     ScheduledEvent, console_error, event,
 };
 
+use xsocial_core::changes::Topic;
+
 use crate::http::Refusal;
 use crate::models::Db;
 use crate::routes::{Route, Routed, View};
@@ -158,6 +160,9 @@ async fn fetch(mut request: Request, env: Env, context: Context) -> Result<Respo
                 && !http::changed_nothing(&response)
             {
                 object::changed(&objects, org, &topics, &context);
+                if topics.iter().any(|topic| STAGE_TOPICS.contains(topic)) {
+                    refresh_stale_stages_later(&env, org, &context);
+                }
             }
             Ok(response)
         }
@@ -165,15 +170,84 @@ async fn fetch(mut request: Request, env: Env, context: Context) -> Result<Respo
     }
 }
 
-/// The publisher's backstop, on the cron (wrangler.jsonc, `triggers`; every 10 minutes): each
-/// org with a part waiting or being sent has its object set its alarm again (object.rs, `arm`),
-/// so a queue whose alarm was lost goes on within 10 minutes. Nothing is sent from here: the
-/// alarm sends, as it always does. An org that can't be reached is logged and the next is armed.
+/// The topics a write tells after which the org's stale leads' stages are refreshed: what holds
+/// between a lead and its owner may have changed (an engagement, a response, a profile view, an
+/// archive, a new owner, a lead added).
+const STAGE_TOPICS: [Topic; 4] = [
+    Topic::Leads,
+    Topic::Activities,
+    Topic::Engagements,
+    Topic::Schedules,
+];
+
+/// Refreshes `org`'s stale leads' stages after the answer is on its way (stages/refresh.rs,
+/// `refresh_stale_stages`), at the time it runs, so every write of the request is read; its
+/// desktops are told "changed:leads" when one moved. A failure is logged: the cron's sweep
+/// catches it within 10 minutes.
+fn refresh_stale_stages_later(env: &Env, org: &str, context: &Context) {
+    let env = env.clone();
+    let org = org.to_string();
+    context.wait_until(async move {
+        let refreshed = refresh_stale_stages_now(&env, &org).await;
+        if let Err(error) = refreshed {
+            console_error!("org {org}'s stale stages weren't refreshed: {error}");
+        }
+    });
+}
+
+/// Refreshes `org`'s stale leads' stages now, telling its desktops when one moved.
+async fn refresh_stale_stages_now(env: &Env, org: &str) -> Result<()> {
+    let db = Db::new(env.d1("DB")?);
+    let org_id = ids::parse_org_id(org)?;
+    let moved_count = stages::refresh::refresh_stale_stages(&db, &org_id, now()).await?;
+    if moved_count > 0 {
+        let objects = env.durable_object("ORG")?;
+        object::tell_changed(&objects, org, &[Topic::Leads]).await?;
+    }
+    Ok(())
+}
+
+/// The cron's turn (wrangler.jsonc, `triggers`; every 10 minutes), two backstops:
+///
+/// - the publisher's: each org with a part waiting or being sent has its object set its alarm
+///   again (object.rs, `arm`), so a queue whose alarm was lost goes on within 10 minutes.
+///   Nothing is sent from here: the alarm sends, as it always does.
+/// - the stages': each org with leads has its stale leads' stages refreshed, and every lead's
+///   once a day (stages/refresh.rs, `sweep_org_stages`), its desktops told when one moved.
+///
+/// An org that can't be reached, or swept, is logged and the next one is.
 #[event(scheduled)]
 async fn scheduled(_event: ScheduledEvent, env: Env, _context: ScheduleContext) {
     if let Err(error) = rearm(&env).await {
         console_error!("the cron could not re-arm the orgs' alarms: {error}");
     }
+    if let Err(error) = sweep_stages(&env).await {
+        console_error!("the cron could not sweep the orgs' stages: {error}");
+    }
+}
+
+/// Sweeps every org's stages, as [`scheduled`] says, telling an org's desktops "changed:leads"
+/// when one of its leads moved to another stage.
+async fn sweep_stages(env: &Env) -> Result<()> {
+    let db = Db::new(env.d1("DB")?);
+    let objects = env.durable_object("ORG")?;
+    for org_id in db.leads().list_org_ids_with_leads().await? {
+        let moved_count = match stages::refresh::sweep_org_stages(&db, &org_id, now()).await {
+            Ok(moved_count) => moved_count,
+            Err(error) => {
+                console_error!("org {org_id}'s stages could not be swept: {error}");
+                continue;
+            }
+        };
+        if moved_count == 0 {
+            continue;
+        }
+        let told = object::tell_changed(&objects, org_id.as_str(), &[Topic::Leads]).await;
+        if let Err(error) = told {
+            console_error!("org {org_id}'s desktops weren't told its stages moved: {error}");
+        }
+    }
+    Ok(())
 }
 
 /// Re-arms every org's alarm with something waiting, as [`scheduled`] says.

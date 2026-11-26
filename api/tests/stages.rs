@@ -1,9 +1,13 @@
 //! The stage routes (src/stages/), called over HTTP on the real build (packages/testing): each
 //! lead's stage, decided from how it and its owner stand; the connections the extension reads
-//! from the lead's profile, the newest winning; and the members' marks.
+//! from the lead's profile, the newest winning; the members' marks; and the stages refreshed
+//! after every other write that moves one, and by the cron.
 //!
 //! Each test makes its own people and orgs (packages/testing/src/people.rs), so the tests run at
 //! once without meeting.
+
+use std::thread;
+use std::time::{Duration, Instant};
 
 use xsocial_testing::{self as support, tests};
 
@@ -14,6 +18,12 @@ use support::collected::activity;
 use support::people::{As, Test, text};
 
 const MINUTE_MS: i64 = 60_000;
+
+/// How long a test waits for a stage refreshed after the answer (lib.rs, `wait_until`).
+const REFRESH_WAIT: Duration = Duration::from_secs(10);
+
+/// How often it looks meanwhile.
+const REFRESH_LOOK_EVERY: Duration = Duration::from_millis(100);
 
 const DAY_MS: i64 = 24 * 60 * MINUTE_MS;
 
@@ -424,29 +434,107 @@ fn lists_the_leads_by_their_stage(test: &Test) {
     );
 }
 
-/// An admin refreshes every lead's stage, a lead never decided counting as a move; a member may
-/// not.
+/// An admin refreshes every lead's stage, answering how many moved: none, once the leads added
+/// were given their first stage after being added; a member may not.
 fn refreshes_every_leads_stage_for_an_admin(test: &Test) {
     let jane = test.person("jane");
     let omar = test.person("omar");
     let org = test.by(&jane).org("Acme");
     let code = test.by(&jane).invite(&org, &test.email("omar"), "member");
     assert_eq!(test.by(&omar).join(&code).status, StatusCode::OK);
-    test.by(&jane).add_lead(&org, "jane-doe");
-    test.by(&jane).add_lead(&org, "mo-salah");
+    let by = test.by(&jane);
+    let first_lead = by.add_lead(&org, "jane-doe");
+    let second_lead = by.add_lead(&org, "mo-salah");
+    wait_for_listed_stage(&by, &org, "", &first_lead, "new");
+    wait_for_listed_stage(&by, &org, "", &second_lead, "new");
     let refresh_path = format!("/v1/orgs/{org}/stages/refresh");
 
-    let first_refresh = test.by(&jane).post(&refresh_path, json!({}));
-    assert_eq!(first_refresh.status, StatusCode::OK, "{first_refresh:?}");
-    assert_eq!(first_refresh.body["moved"], 2, "both leads' first stage");
-    assert_eq!(
-        test.by(&jane).post(&refresh_path, json!({})).body["moved"],
-        0
-    );
+    let refreshed = by.post(&refresh_path, json!({}));
+    assert_eq!(refreshed.status, StatusCode::OK, "{refreshed:?}");
+    assert_eq!(refreshed.body["moved"], 0, "both new already");
     assert_eq!(
         test.by(&omar).post(&refresh_path, json!({})).status,
         StatusCode::FORBIDDEN
     );
+}
+
+/// Waits until the lead `lead` of `org` shows `stage` in the page of leads `query` asks for
+/// (`?archived=true`, or "" for those on the list), as the refresh after a write runs once its
+/// answer is sent; panics when it doesn't within [`REFRESH_WAIT`].
+fn wait_for_listed_stage(by: &As, org: &str, query: &str, lead: &str, stage: &str) {
+    let started = Instant::now();
+    loop {
+        let page = by.get(&format!("/v1/orgs/{org}/leads{query}"));
+        let listed_stage = page.body["leads"]
+            .as_array()
+            .and_then(|leads| leads.iter().find(|listed| listed["id"] == json!(lead)))
+            .map(|listed| listed["stage"].clone());
+        if listed_stage == Some(json!(stage)) {
+            return;
+        }
+        assert!(
+            started.elapsed() < REFRESH_WAIT,
+            "{lead} never listed {stage}: {listed_stage:?}"
+        );
+        thread::sleep(REFRESH_LOOK_EVERY);
+    }
+}
+
+/// Every write that moves a stage refreshes it after its answer, with no read of the stage: a
+/// lead added is new, commented on warming, answered warm, archived abandoned, unarchived warm
+/// again.
+fn refreshes_a_stage_after_each_write_that_moves_it(test: &Test) {
+    let jane = test.person("jane");
+    let org = test.by(&jane).org("Acme");
+    let by = test.by(&jane);
+    let lead = by.add_lead(&org, "jane-doe");
+    wait_for_listed_stage(&by, &org, "", &lead, "new");
+
+    make_answered_comment(&by, &org, &lead, 0);
+    wait_for_listed_stage(&by, &org, "", &lead, "warm");
+
+    let archived = by.post(
+        &format!("/v1/orgs/{org}/leads/archive"),
+        json!({ "leads": [JANE_DOE] }),
+    );
+    assert_eq!(archived.status, StatusCode::OK, "{archived:?}");
+    wait_for_listed_stage(&by, &org, "?archived=true", &lead, "abandoned");
+
+    let unarchived = by.post(
+        &format!("/v1/orgs/{org}/leads/unarchive"),
+        json!({ "leads": [JANE_DOE] }),
+    );
+    assert_eq!(unarchived.status, StatusCode::OK, "{unarchived:?}");
+    wait_for_listed_stage(&by, &org, "", &lead, "warm");
+    assert_eq!(
+        list_moves(&by.read_lead_stage(&org, &lead)),
+        [
+            "none → new",
+            // The owner's comment, a write of its own before the lead's answers.
+            "new → warming",
+            "warming → warm",
+            "warm → abandoned",
+            "abandoned → warm"
+        ]
+    );
+}
+
+/// The cron sweeps every org's stages: one decided a moment ago, with nothing new, stays as it
+/// is, with no move written.
+fn sweeps_the_stages_on_the_cron_without_moving_a_fresh_one(test: &Test) {
+    let jane = test.person("jane");
+    let org = test.by(&jane).org("Acme");
+    let by = test.by(&jane);
+    let lead = by.add_lead(&org, "jane-doe");
+    wait_for_listed_stage(&by, &org, "", &lead, "new");
+
+    // As Cloudflare runs it every 10 minutes (wrangler.jsonc's `triggers`).
+    let fired =
+        reqwest::blocking::get(format!("{}/__scheduled?cron=*/10+*+*+*+*", test.api.base()))
+            .expect("the cron fires");
+
+    assert!(fired.status().is_success(), "{fired:?}");
+    assert_eq!(list_moves(&by.read_lead_stage(&org, &lead)), ["none → new"]);
 }
 
 fn main() {
@@ -461,6 +549,8 @@ fn main() {
             previews_and_saves_the_stage_settings,
             lists_the_leads_by_their_stage,
             refreshes_every_leads_stage_for_an_admin,
+            refreshes_a_stage_after_each_write_that_moves_it,
+            sweeps_the_stages_on_the_cron_without_moving_a_fresh_one,
         ],
     );
 }

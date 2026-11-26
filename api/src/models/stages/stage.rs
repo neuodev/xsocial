@@ -115,6 +115,97 @@ impl Stages<'_> {
         )
     }
 
+    /// Finds `org`'s leads, on the list or archived, whose stage is older than what it is
+    /// decided from, in one query: never decided, or decided before the lead last changed (its
+    /// archive, its owner, its details), before one of its owner's engagements on its activities
+    /// was made or taken back, before a response to one of those engagements, a view of the
+    /// owner's profile, or a reading of a member's connection with it. Each lookup reads only
+    /// the owner's, by an index: the replies and the reactions apart, each by its own partial
+    /// index (`responses_reply`, `responses_reaction`).
+    ///
+    /// For example, Sara decided at 10:00 and commented on by her owner at 10:05 is found; Omar
+    /// decided at 10:00, with nothing new since, is not. A deleted engagement leaves nothing to
+    /// find: the daily sweep catches it.
+    pub async fn find_stale_lead_ids(&self, org: &OrgId) -> worker::Result<Vec<LeadId>> {
+        #[derive(Deserialize)]
+        #[serde(rename_all = "camelCase")]
+        struct StaleLeadRow {
+            lead_id: LeadId,
+        }
+        let stale_rows: Vec<StaleLeadRow> = self
+            .db
+            .statement(
+                "SELECT leads.id AS leadId FROM leads
+                 LEFT JOIN stages ON stages.org_id = leads.org_id AND stages.lead_id = leads.id
+                 WHERE leads.org_id = ?1 AND leads.removed_at IS NULL
+                   AND (stages.computed_at IS NULL
+                        OR leads.updated_at > stages.computed_at
+                        OR EXISTS (
+                            SELECT 1 FROM activities
+                            JOIN engagements ON engagements.activity_id = activities.id
+                                            AND engagements.member_id = leads.owner_id
+                            WHERE activities.lead_id = leads.id
+                              AND (engagements.created_at > stages.computed_at
+                                   OR engagements.undone_at > stages.computed_at))
+                        OR EXISTS (
+                            SELECT 1 FROM activities
+                            JOIN engagements ON engagements.activity_id = activities.id
+                                            AND engagements.member_id = leads.owner_id
+                            JOIN responses ON responses.engagement_id = engagements.id
+                                          AND responses.part = 'reply'
+                            WHERE activities.lead_id = leads.id
+                              AND responses.created_at > stages.computed_at)
+                        OR EXISTS (
+                            SELECT 1 FROM activities
+                            JOIN engagements ON engagements.activity_id = activities.id
+                                            AND engagements.member_id = leads.owner_id
+                            JOIN responses ON responses.engagement_id = engagements.id
+                                          AND responses.part = 'reaction'
+                            WHERE activities.lead_id = leads.id
+                              AND responses.created_at > stages.computed_at)
+                        OR EXISTS (
+                            SELECT 1 FROM profile_views
+                            WHERE profile_views.member_id = leads.owner_id
+                              AND profile_views.lead_id = leads.id
+                              AND profile_views.created_at > stages.computed_at)
+                        OR EXISTS (
+                            SELECT 1 FROM connections
+                            WHERE connections.org_id = leads.org_id
+                              AND connections.lead_id = leads.id
+                              AND connections.updated_at > stages.computed_at))",
+                &[D1Type::Text(org.as_str())],
+            )?
+            .all()
+            .await?
+            .results()?;
+        Ok(stale_rows
+            .into_iter()
+            .map(|stale_row| stale_row.lead_id)
+            .collect())
+    }
+
+    /// Reads when the oldest stage of `org`'s leads, on the list or archived, was decided, in
+    /// milliseconds; `None` when the org has no such lead. A lead never decided is the oldest,
+    /// at 0: the sweep's to fill.
+    pub async fn read_oldest_decided_at(&self, org: &OrgId) -> worker::Result<Option<i64>> {
+        #[derive(Deserialize)]
+        #[serde(rename_all = "camelCase")]
+        struct OldestRow {
+            oldest_decided_at: Option<i64>,
+        }
+        let oldest_row: Option<OldestRow> = self
+            .db
+            .statement(
+                "SELECT min(coalesce(stages.computed_at, 0)) AS oldestDecidedAt FROM leads
+                 LEFT JOIN stages ON stages.org_id = leads.org_id AND stages.lead_id = leads.id
+                 WHERE leads.org_id = ?1 AND leads.removed_at IS NULL",
+                &[D1Type::Text(org.as_str())],
+            )?
+            .first(None)
+            .await?;
+        Ok(oldest_row.and_then(|row| row.oldest_decided_at))
+    }
+
     /// Reads `org`'s lead `lead`'s stage; `None` before it was first decided.
     pub async fn read_lead_stage(
         &self,
