@@ -2,14 +2,14 @@ import { describe, expect, it, vi } from "vitest";
 
 import {
 	type AnyOf,
-	appliedLabel,
-	chipVerb,
-	clear,
-	hitsOf,
+	clearFilter,
+	findHits,
 	isNarrowed,
 	type OneOf,
-	pick,
-	toggled,
+	pickChoice,
+	toggleValue,
+	writeAppliedLabel,
+	writeChipVerb,
 } from "@/narrowing";
 
 /** The Status filter, of one choice, at `value`, its picks handed to `onChange`. */
@@ -48,64 +48,90 @@ describe("isNarrowed", () => {
 	});
 });
 
-describe("appliedLabel and chipVerb", () => {
+describe("writeAppliedLabel and writeChipVerb", () => {
 	it("names the choice chosen, or those ticked in the options' order", () => {
-		expect([appliedLabel(status("active")), chipVerb(status("active"))]).toEqual(["Active", "is"]);
-		const both = leadTag(["buyer", "champion"]);
-		expect([appliedLabel(both), chipVerb(both)]).toEqual(["Champion, Buyer", "is any of"]);
-		expect([appliedLabel(leadTag(["buyer"])), chipVerb(leadTag(["buyer"]))]).toEqual([
+		expect([writeAppliedLabel(status("active")), writeChipVerb(status("active"))]).toEqual([
+			"Active",
+			"is",
+		]);
+		const bothTags = leadTag(["buyer", "champion"]);
+		expect([writeAppliedLabel(bothTags), writeChipVerb(bothTags)]).toEqual([
+			"Champion, Buyer",
+			"is any of",
+		]);
+		expect([writeAppliedLabel(leadTag(["buyer"])), writeChipVerb(leadTag(["buyer"]))]).toEqual([
 			"Buyer",
 			"is",
 		]);
 	});
 
+	it("says how many once more than two are ticked, the filter's name pluralized", () => {
+		const threeStages: AnyOf = {
+			label: "Stage",
+			icon: null,
+			multiple: true,
+			values: ["warm", "new", "cold"],
+			options: [
+				{ value: "warm", label: "Warm", count: null },
+				{ value: "new", label: "New", count: null },
+				{ value: "cold", label: "Cold", count: null },
+			],
+			onChange: vi.fn(),
+		};
+		const threeStatuses: AnyOf = { ...threeStages, label: "Status" };
+
+		expect(writeAppliedLabel(threeStages)).toBe("3 stages");
+		expect(writeAppliedLabel(threeStatuses)).toBe("3 statuses");
+		expect(writeChipVerb(threeStages)).toBe("is any of");
+	});
+
 	it("names nothing while the filter narrows nothing", () => {
-		expect(appliedLabel(status("all"))).toBe("");
-		expect(appliedLabel(leadTag([]))).toBe("");
+		expect(writeAppliedLabel(status("all"))).toBe("");
+		expect(writeAppliedLabel(leadTag([]))).toBe("");
 	});
 });
 
-describe("pick", () => {
+describe("pickChoice", () => {
 	it("chooses another choice in place of the one chosen, nothing for the same", () => {
 		const onChange = vi.fn();
-		pick(status("all", onChange), "active");
-		pick(status("active", onChange), "active");
+		pickChoice(status("all", onChange), "active");
+		pickChoice(status("active", onChange), "active");
 
 		expect(onChange.mock.calls).toEqual([["active"]]);
 	});
 
 	it("ticks a choice not ticked and unticks one that was", () => {
 		const onChange = vi.fn();
-		pick(leadTag(["champion"], onChange), "buyer");
-		pick(leadTag(["champion", "buyer"], onChange), "champion");
+		pickChoice(leadTag(["champion"], onChange), "buyer");
+		pickChoice(leadTag(["champion", "buyer"], onChange), "champion");
 
 		expect(onChange.mock.calls).toEqual([[["champion", "buyer"]], [["buyer"]]]);
 	});
 });
 
-describe("toggled", () => {
+describe("toggleValue", () => {
 	it("adds a value missing and takes out one present", () => {
-		expect(toggled(["a"], "b")).toEqual(["a", "b"]);
-		expect(toggled(["a", "b"], "a")).toEqual(["b"]);
+		expect(toggleValue(["a"], "b")).toEqual(["a", "b"]);
+		expect(toggleValue(["a", "b"], "a")).toEqual(["b"]);
 	});
 });
 
-describe("clear", () => {
+describe("clearFilter", () => {
 	it("puts a filter back to all, or unticks every choice, and leaves one narrowing nothing", () => {
 		const onChange = vi.fn();
-		clear(status("active", onChange));
-		clear(leadTag(["buyer"], onChange));
-		clear(status("all", onChange));
-		clear(leadTag([], onChange));
+		clearFilter(status("active", onChange));
+		clearFilter(leadTag(["buyer"], onChange));
+		clearFilter(status("all", onChange));
+		clearFilter(leadTag([], onChange));
 
 		expect(onChange.mock.calls).toEqual([["all"], [[]]]);
 	});
 });
 
-describe("hitsOf", () => {
+describe("findHits", () => {
 	it("finds every choice holding the words typed, but a filter's all", () => {
 		const found = (typed: string) =>
-			hitsOf([status("all"), leadTag([])], typed).map(
+			findHits([status("all"), leadTag([])], typed).map(
 				(hit) => `${hit.group.label}: ${hit.option.label}`,
 			);
 

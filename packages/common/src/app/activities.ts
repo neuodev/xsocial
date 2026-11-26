@@ -1,6 +1,7 @@
 import { z } from "zod";
 
 import { IMPORTANCES, KINDS, PROPOSAL_STATUSES, REACTIONS } from "@/app/enums";
+import { StageSchema } from "@/app/stages";
 import { ActivityIdSchema, LeadIdSchema, ProposalIdSchema } from "@/ids";
 
 // A lead's activity as the desktop app answers it, to the window and through MCP alike; mirrors
@@ -55,6 +56,9 @@ export const ActivitySchema = z.strictObject({
 	leadName: z.string().nullable(),
 	leadUrl: z.string(),
 	leadPicture: z.string().nullable(),
+	// The lead's stage (docs/warm.md), shown as its coloured icon beside their name; null until
+	// first decided.
+	leadStage: StageSchema.nullable(),
 	kind: z.enum(KINDS),
 	url: z.string(),
 	text: z.string().nullable(),

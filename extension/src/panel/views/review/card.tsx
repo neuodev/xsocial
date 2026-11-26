@@ -92,7 +92,7 @@ export function Card({ card, shelf, acts, schedule }: CardProps) {
 					<Actions shelf={shelf} until={activity.snoozedUntil} act={(name) => acts[name](card)} />
 				</div>
 			</div>
-			<Labels importance={activity.importance} tags={activity.tags} />
+			<Labels stage={activity.leadStage} importance={activity.importance} tags={activity.tags} />
 			<Gist activity={activity} />
 			<Suggested card={card} schedule={schedule} queue={queue} />
 			<Scheduled schedules={card.schedules} queued={queued} />
@@ -242,14 +242,15 @@ function Revise({ card }: { card: ActivityCard }) {
 //   (NA) Nervana Atef · posted 6 days ago
 //
 // One line, Linear-style: a small picture, the name in ink, then what they did and how long ago
-// in grey, the full time in its tooltip; the name gives way first when the line is short.
+// in grey, the full time in its tooltip; the name gives way first when the line is short. The
+// lead's stage is a chip under it, with the importance and tags (@xsocial/ui's `Labels`).
 export function Lead({ activity }: { activity: Activity }) {
-	const name = activity.leadName ?? activity.leadUrl;
+	const leadName = activity.leadName ?? activity.leadUrl;
 	return (
 		<div className="flex min-w-0 flex-1 items-center gap-2">
-			<Avatar label={name} url={activity.leadPicture} size="sm" />
+			<Avatar label={leadName} url={activity.leadPicture} size="sm" />
 			<p className="flex min-w-0 items-baseline gap-1.5 text-body-sm">
-				<bdi className="truncate text-label-sm text-ink">{name}</bdi>
+				<bdi className="truncate text-label-sm text-ink">{leadName}</bdi>
 				<Written activity={activity} />
 			</p>
 		</div>

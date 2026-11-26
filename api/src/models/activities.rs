@@ -16,6 +16,7 @@ use xsocial_core::activities::{Importance, Kind};
 use xsocial_core::engagements::Reaction;
 use xsocial_core::media::Media;
 use xsocial_core::proposals::Status as ProposalStatus;
+use xsocial_core::stages::stage::Stage;
 
 use super::proposals::{Holding, guarded, held};
 use super::{Db, changes, json, ms, optional};
@@ -73,6 +74,9 @@ pub struct Activity {
     pub lead_url: String,
     /// The lead's profile picture, as the latest scrape found it.
     pub lead_picture: Option<String>,
+    /// The lead's stage in the cycle from the first comment to a customer (docs/warm.md), shown
+    /// as its coloured icon beside their name; `None` until first decided.
+    pub lead_stage: Option<Stage>,
     pub owner_id: String,
     pub kind: Kind,
     pub url: String,
@@ -258,6 +262,7 @@ struct Row {
     lead_name: Option<String>,
     lead_url: String,
     lead_picture: Option<String>,
+    lead_stage: Option<Stage>,
     owner_id: String,
     kind: Kind,
     url: String,
@@ -291,8 +296,9 @@ struct Row {
 }
 
 impl Row {
-    /// The activity as read at `now`: its media without the images whose links have expired.
-    fn activity(self, now: i64) -> worker::Result<Activity> {
+    /// Turns the flat row into the activity as read at `now`: its media without the images whose
+    /// links have expired, its target and counts nested, its tags read from their JSON array.
+    fn into_activity(self, now: i64) -> worker::Result<Activity> {
         let media = match self.media.as_deref() {
             Some(media) => serde_json::from_str::<Media>(media)
                 .map_err(|error| bad_row(&self.id, "media", error))?
@@ -329,6 +335,7 @@ impl Row {
             lead_name: self.lead_name,
             lead_url: self.lead_url,
             lead_picture: self.lead_picture,
+            lead_stage: self.lead_stage,
             owner_id: self.owner_id,
             kind: self.kind,
             url: self.url,
@@ -371,11 +378,15 @@ fn by_most(kinds: [(Reaction, Option<i64>); 6]) -> Vec<ReactionCount> {
     given
 }
 
-/// The start of every query reading activities as [`Activity`]: each with its lead, its tags'
-/// names (a JSON array, in the order the tags were added) and its proposal.
+/// The start of every query reading activities as [`Activity`]: each with its lead and the
+/// lead's stage (null until first decided), its tags' names (a JSON array, in the order the tags
+/// were added) and its proposal.
 const SELECT_ACTIVITY: &str = "SELECT activities.id, activities.lead_id AS leadId,
         leads.name AS leadName, leads.linkedin_url AS leadUrl,
-        leads.picture_url AS leadPicture, leads.owner_id AS ownerId, activities.kind,
+        leads.picture_url AS leadPicture,
+        (SELECT stages.stage FROM stages
+         WHERE stages.org_id = leads.org_id AND stages.lead_id = leads.id) AS leadStage,
+        leads.owner_id AS ownerId, activities.kind,
         activities.url, activities.text, activities.occurred_at AS occurredAt,
         activities.target_url AS targetUrl, activities.target_text AS targetText,
         activities.target_author AS targetAuthor,
@@ -549,7 +560,7 @@ impl Activities<'_> {
             )?
             .first(None)
             .await?;
-        row.map(|row| row.activity(now)).transpose()
+        row.map(|row| row.into_activity(now)).transpose()
     }
 
     /// Where `org`'s activity `id` is, as the publisher needs it to answer it on LinkedIn: its
@@ -877,7 +888,7 @@ impl Activities<'_> {
             .all()
             .await?
             .results()?;
-        rows.into_iter().map(|row| row.activity(now)).collect()
+        rows.into_iter().map(|row| row.into_activity(now)).collect()
     }
 
     /// What became of each activity collected of `owner`'s leads in `org` since `since`, oldest
@@ -1166,7 +1177,7 @@ impl Activities<'_> {
 /// The activities of `result`, the answer to [`Activities::among_statement`], as read at `now`.
 pub fn among_from(result: &D1Result, now: i64) -> worker::Result<Vec<Activity>> {
     let rows: Vec<Row> = result.results()?;
-    rows.into_iter().map(|row| row.activity(now)).collect()
+    rows.into_iter().map(|row| row.into_activity(now)).collect()
 }
 
 /// A page of `limit` from `rows`, read with one more than it holds: if that one came, it is
@@ -1174,7 +1185,7 @@ pub fn among_from(result: &D1Result, now: i64) -> worker::Result<Vec<Activity>> 
 fn page(rows: Vec<Row>, limit: usize, now: i64) -> worker::Result<Page> {
     let mut activities = rows
         .into_iter()
-        .map(|row| row.activity(now))
+        .map(|row| row.into_activity(now))
         .collect::<worker::Result<Vec<_>>>()?;
     let next = (activities.len() > limit)
         .then(|| activities.pop().map(|activity| activity.id))

@@ -699,7 +699,7 @@ fn engagement(item: &Value) -> Option<Engagement> {
         reactions: i64::from(counts.likes),
         comments: i64::from(counts.comments),
         shares: i64::from(counts.shares),
-        kinds: Engagement::kinds(kinds),
+        kinds: Engagement::rank_kinds(kinds),
     })
 }
 
