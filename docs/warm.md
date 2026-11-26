@@ -35,8 +35,8 @@ new ──► warming ──► warm ──► invited ──► connected ─�
 | `invited` | the owner's invitation is pending | keep engaging lightly; withdraw after 30 days |
 | `connected` | the page says 1st degree with the owner | **send the first message** |
 | `messaged` | marked so by the member | follow up in LinkedIn's messages |
-| `converted` | marked so by the member | nothing: a customer |
-| `cold` | effort spent with no signal, or an invitation unanswered (§3) | stop; it warms again on its own if they answer |
+| `converted` | marked so by the member | keep engaging now and then: a customer |
+| `cold` | effort spent with no signal, or an invitation unanswered (§3) | keep engaging, last of all; it warms again on its own if they answer |
 | `abandoned` | the lead is archived (`archived_at`, as today) | nothing; unarchive to start again |
 
 Precedence, first match wins: archived → `abandoned`; marked converted → `converted`; the
@@ -61,9 +61,9 @@ holds too few chances), a lead is **`warm`** when either:
 2. **they noticed sustained effort**: at least 1 signal and 3 comments by the owner
    (`warm_comments`), e.g. 3 comments and one reaction back.
 
-A lead is **`cold`** when the owner commented 5 times or more (`cold_comments`) and no signal
-came in the last 45 days (`cold_silence_days`), or when an invitation stayed pending 30 days
-(`invite_days`). A new signal moves a cold lead back to `warming` or `warm`, with no one acting.
+A lead is **`cold`** when the owner commented 5 times or more since its last signal
+(`cold_comments`) and 45 days passed since that signal, or since the first of those comments when
+none ever came (`cold_silence_days`); or when an invitation stayed pending 30 days (`invite_days`). A new signal moves a cold lead back to `warming` or `warm`, with no one acting.
 
 Warm lasts while its signals are inside the window: one with no new signal for 30 days and no
 invitation sent drops back to `warming`, so "connect now" never points at an old warmth.
@@ -85,12 +85,18 @@ Settings → Leads → Stages, and the defaults are the ones above (core's `Stag
 | `cold_silence_days` | 45 | days with no signal, after those comments, before it is cold |
 | `invite_days` | 30 | days an invitation may stay pending before the lead is cold |
 
-The rule is one pure function in core (`packages/core/src/stages.rs`), `stage(&LeadFacts,
+The rule is one pure function in core (`packages/core/src/stages/`), `decide_stage(&Relationship,
 &StageRule, now) -> Staged { stage, reason }`, unit-tested with each case above in real values;
-`check_stage_rule` keeps each number sensible (a window of 1 to 365 days, 1 to 20 signals or
-comments). `reason` says why, for the screens: `{ replies: 1, reactions: 1, views: 0, comments:
-2, since }` → "Replied once and reacted once in 30 days". Changing a setting recomputes every
-lead's stage at once (§6), and the screen previews it before saving (§8).
+`check_stage_rule` keeps each number sensible (1 to 365 days, 1 to 20 signals or comments). The
+rule goes in JSON nested by shared word (`{ warm: { windowDays, signals, comments }, cold: {
+comments, silenceDays }, inviteDays }`), its columns flat as above. `reason` names the part of the
+rule that decided, with its counts and times (the window's counted for the lead and the owner,
+the owner's reactions included, though only comments move the stage), and `describe_reason(now)`
+says it in one line: `{ rule: "replied-and-returned", lead: { replies: 1, reactions: 1, views: 0
+}, owner: { comments: 2, reactions: 3 }, since }` → "Replied once and reacted once after 2
+comments and 3 reactions in 30 days"; `{ rule: "invitation-pending", since }` → "Invited 12 days
+ago". Changing a setting recomputes every lead's stage at once (§6), and the screen previews it
+before saving (§8).
 
 ## 4. Whose stage, whose connection
 
@@ -135,14 +141,13 @@ panel never opens one by itself to read it.
 - **`stages`**: `org_id`, `lead_id` (one row per lead), `stage`, `reason` (JSON), `since` (when it
   entered this stage), `computed_at`. And **`stage_changes`**: `org_id`, `lead_id`, `from`, `to`,
   `at`, the history the funnel is drawn from (§8).
-- **`org_settings`** gains the six numbers of §3 and the three cadences of §7, each a column with
-  its default (the table has no `CHECK`s left since 0064, so they are added in place).
+- **`org_settings`** gains the six numbers of §3, each a column with its default (the table has no `CHECK`s left since 0064, so they are added in place).
 - `Stage`, `ConnectionState` and `Mark` are `text_enum!`s in core. Every table STRICT, no `CHECK`; `leads` itself is not touched (its `CHECK`s stay until
   a change needs it rebuilt).
 
 **When a stage is computed**: the stage is stored, so lists filter and sort by it in SQL, and its
 changes are kept. The API recomputes a lead's (`stages::refresh(org, &[lead])`, one query for its
-facts, then core's `stage`) after every write that can move it: an engagement or response
+relationship, then core's `decide_stage`) after every write that can move it: an engagement or response
 recorded, a profile view, a connection, a mark, archiving or unarchiving, a new owner; and every
 lead's after an admin changes the rule's settings (in batches, on the Org object). What time
 alone moves (a window running out, an invitation turning 30 days old) is caught by a daily sweep
@@ -151,20 +156,18 @@ release. Each change that moves a stage writes a `stage_changes` row and says "c
 
 ## 7. Collection: the start of the cycle first
 
-The budget (Xhire's: $1 a run for 1,627 leads) never reaches everyone, so it should go where an
-engagement still moves a lead: before the connection. Two pure rules join core's `stages.rs`, read
-by the desktop's `priority::order` (`desktop/src-tauri/src/priority.rs`), with `stage` added to
-`LeadToCheck` (`api/src/models/runs.rs`) and `Candidate`:
+Every lead but the abandoned ones (archived, already left out) is still checked: a connected lead
+may not have answered the first message, a converted one is kept warm, and a cold one may accept
+the invitation or answer one day. But the budget (Xhire's: $1 a run for 1,627 leads) never
+reaches everyone, so it goes first where an engagement moves a lead most: before the connection.
+One pure rule joins core's `stages/collection.rs`, read by the desktop's `priority::order`
+(`desktop/src-tauri/src/priority.rs`), with `stage` added to `LeadToCheck`
+(`api/src/models/runs.rs`) and `Candidate`:
 
-- **Cadence**, how often a stage is checked at most: `new`, `warming`, `warm`, `invited` every run;
-  `connected` and `messaged` every 3 days (the conversation moves to messages); `converted` every
-  7; `cold` every 14; `abandoned` never (archived leads are already left out). A lead not due is
-  left out of the run before it is ordered. The three numbers are org settings beside the rule's
-  (`connected_every_days`, `converted_every_days`, `cold_every_days`), read with the candidates.
-- **Band**, ahead of today's keys: `fresh` tier first as now (a new lead's first look), then the
-  pre-connection stages (`warm`, `warming`, `new`, `invited`) together, then `connected` and
-  `messaged`, then `converted`, then `cold`; inside a band, today's order (tier, last checked,
-  importance, tags) is unchanged. `get_coverage` gains the counts by stage.
+- **Band** (`assign_collection_band`), ahead of today's keys: `fresh` tier first as now (a new lead's
+  first look), then the pre-connection stages (`warm`, `warming`, `new`, `invited`) together, then
+  `connected` and `messaged`, then `converted`, then `cold`; inside a band, today's order (tier,
+  last checked, importance, tags) is unchanged. `get_coverage` gains the counts by stage.
 
 The proposals writer is unchanged, except its brief (`brief.rs`) learns the stage, so a comment to
 a `warm` lead can be more personal, and one to an `invited` lead never pitches the invitation.
@@ -182,7 +185,7 @@ a `warm` lead can be more personal, and one to an `invited` lead never pitches t
 - **The window**: Leads gains a Stage column and filter (`warm` first in its menu); the lead's
   profile shows the stage, its reason, the connections and the history; Analytics' funnel becomes
   the stages' `Flow` (its Sankey, AGENTS.md → Design), drawn from `stage_changes`.
-- **Settings → Leads → Stages**: the nine numbers of §3 and §7 as fields, each with its default
+- **Settings → Leads → Stages**: the six numbers of §3 as fields, each with its default
   and one line on what it means, for everyone to read and an admin to change. Before saving, a
   preview counts the leads each stage would hold ("25 warm → 41 warm, 255 → 239 warming"), so an
   admin sees what a change does; saving is optimistic, and the stages recompute behind a `Spinner`.
@@ -203,12 +206,12 @@ a `warm` lead can be more personal, and one to an `invited` lead never pitches t
 
 Each stage builds and passes alone; one PR each, merged by rebase.
 
-1. **Core**: `stages.rs` (enums, the rule and its settings, cadence, band) with its unit tests in
+1. **Core**: `stages/` (enums, the rule and its settings, the band) with its unit tests in
    real values, each setting's edges included.
 2. **API**: the migration, models, routes, the settings, preview and recompute, the refresh on
    each write and the daily sweep; tests (`tests/stages.rs`: each precedence case, the window's
    edges, the page overruling the store, a changed setting moving stages).
-3. **Desktop**: remote, `AppState`, commands and tools; collection's cadence and band (tested in
+3. **Desktop**: remote, `AppState`, commands and tools; collection's band (tested in
    `priority.rs`); Leads, profile, Analytics and Settings → Leads → Stages.
 4. **Extension**: the parser and its fixtures, `record_connections`, the panel's
    stage, recommendation, marks and "To connect"; bump the extension's and app's versions.

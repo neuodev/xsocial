@@ -54,6 +54,7 @@ pub mod schedules;
 pub mod scrapes;
 pub mod settings;
 pub mod skills;
+pub mod stages;
 pub mod strategy;
 pub mod tagging;
 pub mod tags;
