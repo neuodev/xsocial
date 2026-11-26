@@ -3,8 +3,11 @@
 //! `decide_stage`, and saves it, writing a change for each lead whose stage moved
 //! (models/stages/stage.rs).
 //!
-//! It runs after each write that can move a lead's stage, for the leads written (a connection,
-//! a mark), and for every lead in the daily sweep, which also catches what time alone moves: a
+//! It runs for the leads written after a write that moves a stage itself (a connection, a mark);
+//! for the org's stale leads after any other write that may (lib.rs, after the answer: an
+//! engagement, a response, a profile view, an archive, a new owner, a lead added); and in the
+//! cron's sweep every 10 minutes (lib.rs, `scheduled`): the stale leads, which also catches the
+//! publisher's engagements, and every lead once a day, which catches what time alone moves: a
 //! window running out, an invitation turning 30 days old.
 
 use xsocial_core::ids::OrgId;
@@ -59,6 +62,56 @@ pub async fn refresh_stages(
     Ok(moved_count)
 }
 
+/// Refreshes, at `now`, the stages of `org`'s leads that are older than what they are decided
+/// from (models/stages/stage.rs, `find_stale_lead_ids`), and answers how many moved: after a
+/// write that may have changed how leads and their owners stand, and in the cron's sweep.
+pub async fn refresh_stale_stages(db: &Db, org: &OrgId, now: i64) -> worker::Result<usize> {
+    let stale_lead_ids = db.stages().find_stale_lead_ids(org).await?;
+    if stale_lead_ids.is_empty() {
+        return Ok(0);
+    }
+    let stale_leads = LeadsToRefresh {
+        org,
+        selection: LeadSelection::Picked(&stale_lead_ids),
+    };
+    refresh_stages(db, &stale_leads, now).await
+}
+
+/// How long a lead's stage may go undecided at most, in milliseconds: a day. What time alone
+/// moves (a window running out, an invitation turning 30 days old) shows within it.
+pub const SWEEP_EVERY_MS: i64 = 24 * 60 * 60 * 1000;
+
+/// Sweeps `org`'s stages at `now`, as the cron does every 10 minutes, and answers how many moved:
+/// every lead's once its oldest stage was decided [`SWEEP_EVERY_MS`] ago or more, else only the
+/// stale ones'.
+///
+/// For example, with the oldest decided yesterday at 09:00, the sweep at 09:05 today refreshes
+/// every lead; the one at 09:15, only those changed since.
+pub async fn sweep_org_stages(db: &Db, org: &OrgId, now: i64) -> worker::Result<usize> {
+    let oldest_decided_at = db.stages().read_oldest_decided_at(org).await?;
+    if !is_full_sweep_due(oldest_decided_at, now) {
+        return refresh_stale_stages(db, org, now).await;
+    }
+    let every_lead = LeadsToRefresh {
+        org,
+        selection: LeadSelection::All,
+    };
+    refresh_stages(db, &every_lead, now).await
+}
+
+/// Whether every lead's stage is due to be decided again at `now`: when the oldest was decided
+/// [`SWEEP_EVERY_MS`] ago or more (0 for a lead never decided); never for an org with no lead.
+///
+/// | oldest decided            | due |
+/// | ------------------------- | --- |
+/// | a day ago, to the ms      | yes |
+/// | a day less a minute ago   | no  |
+/// | never (0)                 | yes |
+/// | no lead (`None`)          | no  |
+fn is_full_sweep_due(oldest_decided_at: Option<i64>, now: i64) -> bool {
+    oldest_decided_at.is_some_and(|decided_at| now - decided_at >= SWEEP_EVERY_MS)
+}
+
 /// Decides each lead's stage by `rule` at `now`, as it is saved: its reason in JSON, and a new
 /// id for its change, should it have moved.
 fn decide_stages(
@@ -88,6 +141,17 @@ mod tests {
     use xsocial_core::ids::LeadId;
     use xsocial_core::stages::relationship::Relationship;
     use xsocial_core::stages::stage::Stage;
+
+    // Nov 26, 2026 at 00:00 UTC, in milliseconds.
+    const NOW: i64 = 1_795_651_200_000;
+
+    #[test]
+    fn sweeps_every_lead_once_the_oldest_stage_is_a_day_old() {
+        assert!(is_full_sweep_due(Some(NOW - SWEEP_EVERY_MS), NOW));
+        assert!(!is_full_sweep_due(Some(NOW - SWEEP_EVERY_MS + 60_000), NOW));
+        assert!(is_full_sweep_due(Some(0), NOW), "a lead never decided");
+        assert!(!is_full_sweep_due(None, NOW), "an org with no lead");
+    }
 
     #[test]
     fn decides_each_lead_s_stage_with_its_reason_in_json_and_a_change_id() {
