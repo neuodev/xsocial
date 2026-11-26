@@ -124,6 +124,7 @@ export { Sentinel } from "@/sentinel";
 export { useSettled } from "@/settled";
 export { Skeleton } from "@/skeleton";
 export { Spinner } from "@/spinner";
+export { STAGE_NAMES, STAGE_RECOMMENDATIONS, StagePill } from "@/stages";
 export { Switch } from "@/switch";
 export { type TabItem, Tabs } from "@/tabs";
 export { TagPills } from "@/tags";
