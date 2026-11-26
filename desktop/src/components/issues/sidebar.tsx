@@ -3,7 +3,8 @@ import { cva } from "class-variance-authority";
 import type { ReactNode } from "react";
 
 // A page's sidebar, Linear's (an issue's page, a project's): cards down the page's right side,
-// each a titled group of what the page is about, scrolling on its own beside the page. A card's
+// each a titled group of what the page is about, scrolling on its own beside the page, only up
+// and down: a value too wide is cut or wraps, never scrolls the cards sideways. A card's
 // fields are a name in grey and, beside it, the value, which opens its menu (pickers.tsx, `row`).
 //
 //   ┌ Properties ─────────────────────┐
@@ -17,16 +18,17 @@ import type { ReactNode } from "react";
 //   └─────────────────────────────────┘
 export function Sidebar({ label, children }: { label: string; children: ReactNode }) {
 	return (
-		<aside aria-label={label} className="w-80 shrink-0 overflow-y-auto">
+		<aside aria-label={label} className="w-80 shrink-0 overflow-x-hidden overflow-y-auto">
 			<div className="flex flex-col gap-2 p-3">{children}</div>
 		</aside>
 	);
 }
 
-// One card of the sidebar: its title in grey over what it holds, lifted barely a step off the
-// page, as the comment box is (thread.tsx); what can be done to it (`actions`: an idea's "+ new
-// issue" and link) at its title's end. Untitled (`label` alone, for screen readers), for what
-// heads itself, as a lead's notes do.
+// One card of the sidebar, as Linear's and xhire's (web's common/document.tsx, `PropertyCard`):
+// its title over what it holds, on the raised surface a step off the page and edged by its 0.5px
+// ring (DESIGN.md §4, `shadow-ring`), never a solid border; what can be done to it (`actions`: an
+// idea's "+ new issue" and link) at its title's end. Untitled (`label` alone, for screen
+// readers), for what heads itself, as a lead's notes do.
 export function Card({
 	title,
 	label,
@@ -41,7 +43,7 @@ export function Card({
 	return (
 		<section
 			aria-label={title ?? label}
-			className="flex flex-col gap-0.5 rounded-md border border-hairline bg-hairline-soft/50 p-2"
+			className="flex flex-col gap-0.5 rounded-md bg-raised p-2 shadow-ring"
 		>
 			<CardHeader title={title} actions={actions} />
 			{children}
@@ -54,7 +56,7 @@ function CardHeader({ title, actions }: { title: string | undefined; actions: Re
 	if (title === undefined) return null;
 	return (
 		<header className="flex h-7 items-center gap-1 ps-2">
-			<h2 className="me-auto text-label-sm text-mute">{title}</h2>
+			<h2 className="me-auto text-label-sm text-body">{title}</h2>
 			{actions}
 		</header>
 	);
@@ -64,7 +66,7 @@ function CardHeader({ title, actions }: { title: string | undefined; actions: Re
 export function SidebarSkeleton() {
 	return (
 		<div className="w-80 shrink-0 p-3">
-			<div className="flex flex-col gap-3 rounded-md border border-hairline p-4">
+			<div className="flex flex-col gap-3 rounded-md bg-raised p-4 shadow-ring">
 				<Skeleton className="h-3.5 w-20" />
 				<Skeleton className="h-4 w-48" />
 				<Skeleton className="h-4 w-40" />

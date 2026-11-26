@@ -7,7 +7,7 @@ import type {
 	StageChange,
 	UserId,
 } from "@xsocial/common";
-import { ModeButton, Skeleton, STAGE_NAMES, STAGE_RECOMMENDATIONS, StageIcon } from "@xsocial/ui";
+import { IconButton, Skeleton, STAGE_NAMES, STAGE_RECOMMENDATIONS, StageIcon } from "@xsocial/ui";
 import {
 	ArrowRight,
 	BadgeCheck,
@@ -122,9 +122,10 @@ function MarkToggles({
 }
 
 /**
- * One mark only the user sets on the lead, Linear's toggle icon button, filled while set.
- * Optimistic (hooks/optimistic/saved.ts): it fills or empties at once, held until the stage reads
- * itself again; a refusal toasts, and the reload puts it back.
+ * One mark only the user sets on the lead, a toggle icon button: ringed in the accent blue while
+ * set, as `IconButton`'s accent tone marks what is already done; the plain icon while not.
+ * Optimistic (hooks/optimistic/saved.ts): it turns at once, held until the stage reads itself
+ * again; a refusal toasts, and the reload puts it back.
  */
 function MarkToggle({
 	mark,
@@ -143,14 +144,21 @@ function MarkToggle({
 		reload,
 	});
 	return (
-		<ModeButton
-			active={isMarked}
+		<IconButton
+			aria-pressed={isMarked}
 			label={MARK_TOGGLES[mark].label}
 			size="sm"
+			tone={chooseMarkTone(isMarked)}
 			icon={MARK_TOGGLES[mark].icon}
 			onClick={() => setMarked(!isMarked)}
 		/>
 	);
+}
+
+/** Chooses a mark's tone: the accent while it is set, the plain icon while not. */
+function chooseMarkTone(isMarked: boolean): "accent" | "ghost" {
+	if (isMarked) return "accent";
+	return "ghost";
 }
 
 /** Sets `mark` on the lead, or takes it back when `isMarked` is false. */
@@ -256,13 +264,20 @@ function StageMoves({ history }: { history: StageChange[] }) {
 	);
 }
 
-/** One move: a dot after the move before it, the stage entered, then its day in grey. */
+/**
+ * One move: a dot after the move before it, then the stage entered and its day in grey, kept on
+ * one line. The dot's spaces stay outside it, so the history breaks between moves, never inside
+ * one: "New 26 Nov · Converted 26 Nov ·" then "New 26 Nov" on the next line.
+ */
 function StageMove({ change, isFirst }: { change: StageChange; isFirst: boolean }) {
 	return (
-		<span className="whitespace-nowrap">
+		<>
 			<MoveSeparator isFirst={isFirst} />
-			{STAGE_NAMES[change.toStage]} <span className="text-mute">{shortDate(change.changedAt)}</span>
-		</span>
+			<span className="whitespace-nowrap">
+				{STAGE_NAMES[change.toStage]}{" "}
+				<span className="text-mute">{shortDate(change.changedAt)}</span>
+			</span>
+		</>
 	);
 }
 
