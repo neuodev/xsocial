@@ -22,7 +22,7 @@ import {
 	IconButton,
 	More,
 	Skeleton,
-	StagePill,
+	StageMark,
 	TagPills,
 } from "@xsocial/ui";
 import { cva } from "class-variance-authority";
@@ -1010,15 +1010,16 @@ const rowBox = cva(
 
 // A lead, as one dense line, washed half the hover grey under the pointer (quieter than the group
 // header) and tinted with the accent once picked: a box to pick them (on hover, or once any is
-// picked), their picture and name, then what they do in grey, which open their profile page;
-// their stage (docs/warm.md, @xsocial/ui's `StagePill`: none until first decided); their lead
-// tags, as the Companies list shows a company's (@xsocial/ui's `TagPills`: the first two, then
-// how many more); on hover, their LinkedIn profile, their notes (what the user taught Claude
-// about engaging with them, notes.tsx), archiving them (unarchiving, under Archived) and deleting
-// them alone; who owns them (owner.tsx); and the day they were added. Deleting keeps their
-// history, so adding them back later does not show old activity as new.
+// picked); their stage's icon, as Linear puts an issue's status before its title (docs/warm.md,
+// @xsocial/ui's `StageMark`: named in its tooltip, an empty slot until first decided); their
+// picture and name, then what they do in grey, which open their profile page; their lead tags,
+// as the Companies list shows a company's (@xsocial/ui's `TagPills`: the first two, then how
+// many more); on hover, their LinkedIn profile, their notes (what the user taught Claude about
+// engaging with them, notes.tsx), archiving them (unarchiving, under Archived) and deleting them
+// alone; who owns them (owner.tsx); and the day they were added. Deleting keeps their history,
+// so adding them back later does not show old activity as new.
 //
-//   ☐ (AS) Ahmed Salah  Senior Recruiter · Giza  (• Warm) (• Champion) (• Buyer) +1  (M)  Oct 11
+//   ☐ ◑ (AS) Ahmed Salah  Senior Recruiter · Giza        (• Champion) (• Buyer) +1  (M)  Oct 11
 function LeadRow({
 	lead,
 	archived,
@@ -1051,13 +1052,13 @@ function LeadRow({
 					onClick={onOpen}
 					className="flex min-w-0 flex-1 cursor-pointer items-center gap-2.5 text-start"
 				>
+					<StageMark stage={lead.stage} />
 					<Avatar label={leadName} url={lead.pictureUrl} size="sm" />
 					<span dir="auto" className="max-w-[45%] shrink-0 truncate text-body-md text-ink">
 						<bdi>{leadName}</bdi>
 					</span>
 					<About lead={lead} />
 				</button>
-				<StagePill stage={lead.stage} />
 				<TagPills names={tags} />
 				<div className="flex shrink-0 items-center opacity-0 transition-opacity focus-within:opacity-100 group-hover:opacity-100">
 					<IconButton

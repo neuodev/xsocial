@@ -1,4 +1,4 @@
-import { Avatar, ago, Notice, Skeleton } from "@xsocial/ui";
+import { Avatar, ago, Notice, Skeleton, StageMark } from "@xsocial/ui";
 import { Eye } from "lucide-react";
 
 import type { LeadViews, ProfileView } from "@/desktop";
@@ -35,33 +35,34 @@ function Leads({ viewers, leads }: { viewers: number; leads: LeadViews[] }) {
 	);
 }
 
-// One lead who viewed the user's profile, read top to bottom:
+// One lead who viewed the user's profile, read top to bottom, their stage's icon (docs/warm.md,
+// @xsocial/ui's `StageMark`) before their picture, as Linear puts a status before its title:
 //
-//   (avatar) Ziad Khattab                                    [→]
-//            EBU Solutions Architect & Business Analyst @ e&
+//   ◑ (avatar) Ziad Khattab                                  [→]
+//              EBU Solutions Architect & Business Analyst @ e&
 //   ─ VIEWED YOUR PROFILE
 //   👁 about yesterday
 //   👁 about 3 weeks ago
 //
 // The icon opens their profile in the tab beside the panel.
 function Lead({ viewed }: { viewed: LeadViews }) {
-	const { lead, views } = viewed;
-	const name = lead.name ?? lead.linkedinUrl;
+	const leadName = viewed.lead.name ?? viewed.lead.linkedinUrl;
 	return (
 		<li className="flex flex-col gap-3 rounded-md border border-hairline bg-canvas-elevated p-4">
 			<div className="flex items-start gap-2">
 				<div className="flex min-w-0 flex-1 items-center gap-3">
-					<Avatar label={name} url={lead.pictureUrl} size="md" />
+					<StageMark stage={viewed.lead.stage} />
+					<Avatar label={leadName} url={viewed.lead.pictureUrl} size="md" />
 					<div className="min-w-0 flex-1">
 						<p className="truncate text-label-sm text-ink">
-							<bdi>{name}</bdi>
+							<bdi>{leadName}</bdi>
 						</p>
-						<Headline headline={views.at(0)?.headline ?? lead.headline} />
+						<Headline headline={viewed.views.at(0)?.headline ?? viewed.lead.headline} />
 					</div>
 				</div>
-				<Open url={lead.linkedinUrl} label="Go to their profile" hint={BESIDE_THE_PANEL} />
+				<Open url={viewed.lead.linkedinUrl} label="Go to their profile" hint={BESIDE_THE_PANEL} />
 			</div>
-			<Views views={views} />
+			<Views views={viewed.views} />
 		</li>
 	);
 }
@@ -91,11 +92,11 @@ function Views({ views }: { views: ProfileView[] }) {
 }
 
 function ViewItem({ view }: { view: ProfileView }) {
-	const now = Date.now();
+	const nowMs = Date.now();
 	return (
 		<li className="flex items-center gap-2 text-body-sm text-ink">
 			<Eye className="size-4 shrink-0 text-mute" aria-hidden="true" />
-			{whenViewed(view, (ms) => ago(ms, now))}
+			{whenViewed(view, (viewedAtMs) => ago(viewedAtMs, nowMs))}
 		</li>
 	);
 }
@@ -105,16 +106,16 @@ function ViewItem({ view }: { view: ProfileView }) {
 function Empty({ viewers }: { viewers: number }) {
 	return (
 		<Notice tone="info" title="None of your leads here yet">
-			{emptyWhy(viewers)}
+			{writeEmptyReason(viewers)}
 		</Notice>
 	);
 }
 
-// Why there is no lead to show:
+// Writes why there is no lead to show:
 //
 //   0 → "When your leads view your profile, they show here as LinkedIn lists them."
 //   9 → "9 viewers on this page · not one of your leads"
-function emptyWhy(viewers: number): string {
+function writeEmptyReason(viewers: number): string {
 	if (viewers === 0)
 		return "When your leads view your profile, they show here as LinkedIn lists them.";
 	return tally(viewers, 0);

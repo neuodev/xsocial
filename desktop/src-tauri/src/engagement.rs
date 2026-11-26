@@ -1377,13 +1377,16 @@ mod tests {
     use crate::models::engagements::Reaction;
     use xsocial_core::engagements::MAX_COMMENT_CHARS;
 
-    fn activity(kind: ActivityKind, text: Option<&str>) -> Activity {
+    /// Makes Jane Doe's activity of `kind`, saying `text`: her post, or her comment or reaction on
+    /// someone's post.
+    fn make_activity(kind: ActivityKind, text: Option<&str>) -> Activity {
         Activity {
             id: "a1".to_string(),
             lead_id: "l1".to_string(),
             lead_name: Some("Jane Doe".to_string()),
             lead_url: "https://www.linkedin.com/in/jane-doe".to_string(),
             lead_picture: None,
+            lead_stage: None,
             kind,
             url: "https://www.linkedin.com/feed/update/1".to_string(),
             text: text.map(str::to_string),
@@ -1526,12 +1529,12 @@ mod tests {
 
     #[test]
     fn asks_for_comments_on_a_post_with_everything_known_about_the_lead() {
-        let post = activity(ActivityKind::Post, Some("We're hiring!"));
-        let history = [activity(ActivityKind::Comment, Some("Congrats!"))];
+        let post = make_activity(ActivityKind::Post, Some("We're hiring!"));
+        let history = [make_activity(ActivityKind::Comment, Some("Congrats!"))];
         let notes = [note("Keep it short.")];
         // An earlier post Claude suggested commenting on, where the user only liked it.
         let past = [Past {
-            activity: activity(ActivityKind::Post, Some("We raised!")),
+            activity: make_activity(ActivityKind::Post, Some("We raised!")),
             proposal: Some(proposal(
                 Some(Suggestion {
                     reaction: Reaction::Celebrate,
@@ -1578,7 +1581,7 @@ mod tests {
 
     #[test]
     fn asks_for_replies_to_a_comment_with_the_post_it_was_on() {
-        let comment = activity(ActivityKind::Comment, Some("Congrats!"));
+        let comment = make_activity(ActivityKind::Comment, Some("Congrats!"));
 
         let text = question(&Context {
             kind: Kind::Reply,
@@ -1600,8 +1603,8 @@ mod tests {
 
     // A repost is a post with the original as its target (sources::repost).
     fn repost() -> Activity {
-        let mut repost = activity(ActivityKind::Post, None);
-        repost.target = activity(ActivityKind::Comment, None).target;
+        let mut repost = make_activity(ActivityKind::Post, None);
+        repost.target = make_activity(ActivityKind::Comment, None).target;
         repost
     }
 
@@ -1628,7 +1631,7 @@ mod tests {
 
     #[test]
     fn names_an_unnamed_lead_by_their_profile() {
-        let mut post = activity(ActivityKind::Post, None);
+        let mut post = make_activity(ActivityKind::Post, None);
         post.lead_name = None;
 
         let text = question(&Context {
@@ -1697,7 +1700,7 @@ mod tests {
             shows(&&Media::default()),
             "It shows nothing besides its text."
         );
-        let mut post = activity(ActivityKind::Post, None);
+        let mut post = make_activity(ActivityKind::Post, None);
         post.media = shared_job;
         let text = question(&Context {
             kind: Kind::Comment,
@@ -1712,10 +1715,10 @@ mod tests {
     #[test]
     fn writes_one_line_per_activity_clipped() {
         let long = "a".repeat(400);
-        let reaction = activity(ActivityKind::Reaction, None);
+        let reaction = make_activity(ActivityKind::Reaction, None);
 
         assert_eq!(
-            line(&activity(ActivityKind::Post, Some(&long))),
+            line(&make_activity(ActivityKind::Post, Some(&long))),
             format!("- 2026-10-08, posted: {}…", "a".repeat(300))
         );
         assert_eq!(
@@ -1723,7 +1726,7 @@ mod tests {
             "- reacted to Asha Sharma's post: We just launched Phi-4."
         );
         assert_eq!(
-            line(&activity(ActivityKind::Post, None)),
+            line(&make_activity(ActivityKind::Post, None)),
             "- 2026-10-08, posted: (no text)"
         );
     }

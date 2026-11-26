@@ -2456,10 +2456,10 @@ impl AppState {
             remote.review_counts(Shelf::Archived),
         )?;
         Ok(ToReview {
-            total: by_importance.total(),
+            total: by_importance.sum_levels(),
             by_importance,
-            snoozed: snoozed.total(),
-            archived: archived.total(),
+            snoozed: snoozed.sum_levels(),
+            archived: archived.sum_levels(),
         })
     }
 

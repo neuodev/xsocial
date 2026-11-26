@@ -14,15 +14,15 @@ import { Keycap } from "@/keycap";
 import { useLatest } from "@/latest";
 import {
 	type AnyOf,
-	appliedLabel,
-	chipVerb,
-	clear,
+	clearFilter,
 	type FilterGroup,
 	type FilterOption,
-	hitsOf,
+	findHits,
 	isNarrowed,
 	type OneOf,
-	pick,
+	pickChoice,
+	writeAppliedLabel,
+	writeChipVerb,
 } from "@/narrowing";
 import { Tooltip } from "@/tooltip";
 
@@ -83,7 +83,7 @@ export function FilterMenu({
 							field={field}
 							typed={typed}
 							onType={setTyped}
-							onPick={() => pickFirst(groups, typed, () => change(false))}
+							onPick={() => pickFirstHit(groups, typed, () => change(false))}
 						/>
 						<Rule />
 						<Choices groups={groups} typed={typed} />
@@ -137,7 +137,7 @@ export function FilterBar({ groups }: { groups: readonly FilterGroup[] }) {
 			<FilterMenu groups={groups} look="add" />
 			<button
 				type="button"
-				onClick={() => clearAll(groups)}
+				onClick={() => clearAllFilters(groups)}
 				className="ms-auto h-7 cursor-pointer rounded-full px-2.5 text-label-sm text-body transition-colors hover:bg-hairline-soft hover:text-ink"
 			>
 				Clear
@@ -152,8 +152,8 @@ export function FilterBar({ groups }: { groups: readonly FilterGroup[] }) {
 //
 //   [◔ Status │ is │ Active │ ✕]   [# Lead tag │ is any of │ Champion, Buyer │ ✕]
 function Applied({ group }: { group: FilterGroup }) {
-	const chosen = appliedLabel(group);
-	if (chosen === "") return null;
+	const appliedText = writeAppliedLabel(group);
+	if (appliedText === "") return null;
 	return (
 		<span className="flex h-6 items-stretch divide-x divide-hairline overflow-hidden rounded-sm border border-hairline text-label-sm [&_svg]:size-3.5">
 			<span className="flex items-center gap-1.5 px-2 text-ink">
@@ -162,14 +162,14 @@ function Applied({ group }: { group: FilterGroup }) {
 				</span>
 				{group.label}
 			</span>
-			<span className="flex items-center px-1.5 text-mute">{chipVerb(group)}</span>
+			<span className="flex items-center px-1.5 text-mute">{writeChipVerb(group)}</span>
 			<span dir="auto" className="flex max-w-56 items-center truncate px-2 text-ink">
-				{chosen}
+				{appliedText}
 			</span>
 			<button
 				type="button"
 				aria-label={`Remove the ${group.label} filter`}
-				onClick={() => clear(group)}
+				onClick={() => clearFilter(group)}
 				className="flex cursor-pointer items-center px-1.5 text-mute transition-colors hover:bg-hairline-soft hover:text-ink"
 			>
 				<X aria-hidden="true" />
@@ -178,9 +178,12 @@ function Applied({ group }: { group: FilterGroup }) {
 	);
 }
 
-// Every filter applied undone: back to its `all`, or nothing ticked (narrowing.ts, `clear`).
-function clearAll(groups: readonly FilterGroup[]) {
-	for (const group of groups) clear(group);
+// Clears every filter applied: back to its `all`, or nothing ticked (narrowing.ts,
+// `clearFilter`).
+function clearAllFilters(groups: readonly FilterGroup[]) {
+	groups.forEach((group) => {
+		clearFilter(group);
+	});
 }
 
 // Linear's line under a filtered list, centred: how many are hidden by the filters, and "Clear
@@ -204,7 +207,7 @@ export function HiddenByFilters({
 			</span>
 			<button
 				type="button"
-				onClick={() => clearAll(groups)}
+				onClick={() => clearAllFilters(groups)}
 				className="flex cursor-pointer items-center gap-1 text-ink transition-colors hover:text-body [&_svg]:size-3.5"
 			>
 				Clear Filters
@@ -324,8 +327,10 @@ function Filter({ group }: { group: FilterGroup }) {
 				<span aria-hidden="true" className="text-fg-tertiary">
 					{group.icon}
 				</span>
-				<span className="flex-1 truncate">{group.label}</span>
-				<span className="truncate text-fg-tertiary">{appliedLabel(group)}</span>
+				<span className="shrink-0">{group.label}</span>
+				<span className="ms-auto min-w-0 truncate text-fg-tertiary">
+					{writeAppliedLabel(group)}
+				</span>
 				<Caret />
 			</Base.SubmenuTrigger>
 			<Base.Portal>
@@ -355,13 +360,13 @@ function Options({ group }: { group: FilterGroup }) {
 
 // The choices of a filter of one: radio rows, picking one closing the menu.
 function Picks({ group }: { group: OneOf }) {
-	// Base UI hands back the picked value untyped; it is always one of the options' own.
-	function choose(picked: unknown) {
-		const option = group.options.find((each) => each.value === picked);
-		if (option !== undefined) pick(group, option.value);
+	// Picks the option Base UI hands back, untyped; it is always one of the options' own.
+	function pickOption(picked: unknown) {
+		const pickedOption = group.options.find((groupOption) => groupOption.value === picked);
+		if (pickedOption !== undefined) pickChoice(group, pickedOption.value);
 	}
 	return (
-		<Base.RadioGroup value={group.value} onValueChange={choose}>
+		<Base.RadioGroup value={group.value} onValueChange={pickOption}>
 			{group.options.map((option) => (
 				<Option key={option.value} option={option} />
 			))}
@@ -377,7 +382,7 @@ function Ticks({ group }: { group: AnyOf }) {
 			key={option.value}
 			option={option}
 			ticked={group.values.includes(option.value)}
-			onTick={() => pick(group, option.value)}
+			onTick={() => pickChoice(group, option.value)}
 		/>
 	));
 }
@@ -462,12 +467,12 @@ function countOf(count: number | null): string {
 	return count.toLocaleString();
 }
 
-// The choices found (narrowing.ts, `hitsOf`), each a row naming its filter and itself, its count
-// after, picked as in its filter's own choices (`pick`: ticked or unticked, in a filter of
-// several); "No filters found" when none is.
+// The choices found (narrowing.ts, `findHits`), each a row naming its filter and itself, its
+// count after, picked as in its filter's own choices (`pickChoice`: ticked or unticked, in a
+// filter of several); "No filters found" when none is.
 function Found({ groups, typed }: { groups: readonly FilterGroup[]; typed: string }) {
-	const hits = hitsOf(groups, typed);
-	if (hits.length === 0) {
+	const foundHits = findHits(groups, typed);
+	if (foundHits.length === 0) {
 		return (
 			<Section>
 				<p className="flex h-8 items-center ps-2 text-fg-tertiary">No filters found</p>
@@ -476,10 +481,10 @@ function Found({ groups, typed }: { groups: readonly FilterGroup[]; typed: strin
 	}
 	return (
 		<Section>
-			{hits.map((hit) => (
+			{foundHits.map((hit) => (
 				<Base.Item
 					key={`${hit.group.label}:${hit.option.value}`}
-					onClick={() => pick(hit.group, hit.option.value)}
+					onClick={() => pickChoice(hit.group, hit.option.value)}
 					className={row}
 				>
 					<span aria-hidden="true" className="text-fg-tertiary">
@@ -498,11 +503,11 @@ function Found({ groups, typed }: { groups: readonly FilterGroup[]; typed: strin
 
 // Enter in "Add Filter…": picks the first choice found, then closes the menu; nothing while none
 // is found, or nothing is typed.
-function pickFirst(groups: readonly FilterGroup[], typed: string, close: () => void) {
+function pickFirstHit(groups: readonly FilterGroup[], typed: string, close: () => void) {
 	if (typed.trim() === "") return;
-	const first = hitsOf(groups, typed).at(0);
-	if (first === undefined) return;
-	pick(first.group, first.option.value);
+	const firstHit = findHits(groups, typed).at(0);
+	if (firstHit === undefined) return;
+	pickChoice(firstHit.group, firstHit.option.value);
 	close();
 }
 
@@ -513,7 +518,7 @@ function Clear({ groups, shown }: { groups: readonly FilterGroup[]; shown: boole
 		<>
 			<Rule />
 			<Section>
-				<Base.Item onClick={() => clearAll(groups)} className={row}>
+				<Base.Item onClick={() => clearAllFilters(groups)} className={row}>
 					Clear filters
 				</Base.Item>
 			</Section>

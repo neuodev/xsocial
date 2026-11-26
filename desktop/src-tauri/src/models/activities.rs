@@ -6,6 +6,7 @@ use serde::{Deserialize, Serialize};
 
 use crate::media::Media;
 use crate::models::engagements::Reaction;
+use crate::models::leads::Stage;
 use crate::models::proposals::Status as ProposalStatus;
 
 // An activity's kind and importance, shared with the API (packages/core).
@@ -22,8 +23,8 @@ pub struct ImportanceCounts {
 }
 
 impl ImportanceCounts {
-    /// Every level together: `{ high: 2, medium: 5, low: 1 }` → 8.
-    pub fn total(&self) -> i64 {
+    /// Adds every level together: `{ high: 2, medium: 5, low: 1 }` → 8.
+    pub fn sum_levels(&self) -> i64 {
         self.high + self.medium + self.low
     }
 }
@@ -80,13 +81,15 @@ pub struct ReactionCount {
 }
 
 impl Engagement {
-    /// The kinds of reactions, in any order, kept the most given first, the ones nobody gave
-    /// dropped. E.g. like 3, love 8, celebrate 0 → love 8, like 3.
-    pub fn kinds(counts: impl IntoIterator<Item = ReactionCount>) -> Vec<ReactionCount> {
-        let mut kinds: Vec<ReactionCount> =
-            counts.into_iter().filter(|kind| kind.count > 0).collect();
-        kinds.sort_by_key(|kind| std::cmp::Reverse(kind.count));
-        kinds
+    /// Ranks the kinds of reactions, given in any order: the most given first, the ones nobody
+    /// gave dropped. For example, like 3, love 8, celebrate 0 → love 8, like 3.
+    pub fn rank_kinds(counts: impl IntoIterator<Item = ReactionCount>) -> Vec<ReactionCount> {
+        let mut given_kinds: Vec<ReactionCount> = counts
+            .into_iter()
+            .filter(|reaction_count| reaction_count.count > 0)
+            .collect();
+        given_kinds.sort_by_key(|reaction_count| std::cmp::Reverse(reaction_count.count));
+        given_kinds
     }
 }
 
@@ -128,6 +131,11 @@ pub struct Activity {
     pub lead_url: String,
     /// The lead's profile picture, as the latest scrape found it.
     pub lead_picture: Option<String>,
+    /// The lead's stage in the cycle from the first comment to a customer (docs/warm.md), as the
+    /// API decided it, shown as its coloured icon beside their name; `None` until first decided,
+    /// and from an API that sends none yet (`default`).
+    #[serde(default)]
+    pub lead_stage: Option<Stage>,
     pub kind: Kind,
     pub url: String,
     pub text: Option<String>,
@@ -214,10 +222,10 @@ mod tests {
 
     #[test]
     fn reads_the_window_query_strictly() {
-        let query: FeedQuery =
+        let feed_query: FeedQuery =
             serde_json::from_str(r#"{"kind":"comment","leadIds":["a","b"],"from":null}"#).unwrap();
-        assert_eq!(query.kind, Some(Kind::Comment));
-        assert_eq!(query.lead_ids, ["a", "b"]);
+        assert_eq!(feed_query.kind, Some(Kind::Comment));
+        assert_eq!(feed_query.lead_ids, ["a", "b"]);
 
         // The "New" view's time, from before the feed stopped tracking what was seen.
         assert!(serde_json::from_str::<FeedQuery>(r#"{"newAsOf":5}"#).is_err());

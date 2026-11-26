@@ -1,15 +1,23 @@
 import type { LeadId } from "@xsocial/common";
 import {
 	Avatar,
-	Button,
 	Flow,
 	type FlowLink,
 	type FlowNode,
+	IconButton,
 	LinkedinIcon,
 	quoteSource,
 	Skeleton,
 } from "@xsocial/ui";
-import { Archive, ArchiveRestore } from "lucide-react";
+import {
+	Activity,
+	Archive,
+	ArchiveRestore,
+	CalendarPlus,
+	Gauge,
+	ListOrdered,
+	RefreshCw,
+} from "lucide-react";
 import type { ReactNode } from "react";
 
 import { api, type Lead, type Profile, type Standing, toastFailure } from "@/api";
@@ -17,6 +25,8 @@ import type { Topic } from "@/changes";
 import { Notes, Section } from "@/components/analytics/section";
 import { Unavailable } from "@/components/common/unavailable";
 import { Employers } from "@/components/companies/employers";
+import { BarActions } from "@/components/frame";
+import { Card, Field, FieldText, Sidebar, SidebarSkeleton } from "@/components/issues/sidebar";
 import { LeadNotes } from "@/components/leads/notes";
 import { Weight, Year } from "@/components/profile/activity";
 import { flowOf } from "@/components/profile/paths";
@@ -31,6 +41,7 @@ import {
 	standingName,
 	when,
 } from "@/components/profile/sentences";
+import { StageCard } from "@/components/profile/stage";
 import { Timeline } from "@/components/profile/timeline";
 import { TagsPicker } from "@/components/tagging/picker";
 import { bareUrl, date, leadLabel } from "@/format";
@@ -58,21 +69,22 @@ const PROFILE_TOPICS: readonly Topic[] = [
 /**
  * A lead's profile page, opened from the Leads screen (src-tauri/src/profile.rs), as Linear lays
  * out an issue: the main column, who they are, then their year, how important their activities
- * are, how they went, and each activity, as open sections under hairlines; beside it, a panel of
- * their properties: where they stand in the order a run checks leads, when they were checked and
- * last active, their tags and companies, added, their LinkedIn, and your notes on engaging with
- * them. Read again whenever the app says something changed.
+ * are, how they went, and each activity, as open sections under hairlines; beside it, the
+ * sidebar's cards, as Linear's issue page has them (`Properties`): their stage and what Xsocial
+ * recommends (stage.tsx), where they stand in the order a run checks leads, their properties
+ * (tags, companies, added, LinkedIn), and your notes on engaging with them. Archiving is the
+ * bar's icon button. Read again whenever the app says something changed.
  *
- *   (picture) Jane Doe                                   │ Where they stand (i)
- *   Senior Recruiter at Fawry · Cairo, Egypt             │ Active · high importance
- *   ──────────────────────────────────────────────────── │ Place      2nd of 1,332
- *   Their year (i)                                       │ Checked    Oct 20, 1:00 PM
- *   [calendar]                                           │ Active     Oct 19, 9:12 AM
- *   ──────────────────────────────────────────────────── │ Tags       🏷 Decision maker
- *                                                        │ Companies  🏢 Neuodev
- *                                                        │ Added      Oct 10, 2026
- *   How important their activities are · How their       │ LinkedIn   linkedin.com/in/jane
- *   activities went · Activities                         │ Notes …
+ *   Leads › Jane Doe                                                           (🗄)
+ *   (picture) Jane Doe                             ┌ Stage          (✉✓) (✪) (i) ┐
+ *   Senior Recruiter at Fawry · Cairo, Egypt       │ Stage    • Warm  since Nov 20 │
+ *   ────────────────────────────────────────────── └──────────────────────────────┘
+ *   Their year (i)                                 ┌ Where they stand        (i) ┐
+ *   [calendar]                                     │ Tier     Active · high       │
+ *   ────────────────────────────────────────────── └──────────────────────────────┘
+ *   How important their activities are · …         ┌ Properties ──────────────────┐
+ *                                                  │ Tags     🏷 Decision maker    │
+ *                                                  └──────────────────────────────┘
  *
  * The panel's bar names the lead after the screen: "Leads › Jane Doe", "Leads" going back.
  */
@@ -80,12 +92,12 @@ export function LeadProfile({ leadId, onBack }: { leadId: LeadId; onBack: () => 
 	const [profile, reload] = useCommand(() => api.leadProfile(leadId), leadId, {
 		topics: PROFILE_TOPICS,
 	});
-	useDetail(titleOf(profile), onBack);
+	useDetail(writeProfileTitle(profile), onBack);
 	return <Body profile={profile} reload={reload} />;
 }
 
-/** The page's title: the lead's name once loaded; "Lead" meanwhile, and when it failed. */
-function titleOf(profile: Loaded<Profile>): string {
+/** Writes the page's title: the lead's name once loaded; "Lead" meanwhile, and when it failed. */
+function writeProfileTitle(profile: Loaded<Profile>): string {
 	if (profile.state !== "ready") return "Lead";
 	return leadLabel(profile.data.lead);
 }
@@ -127,6 +139,7 @@ function Body({
 				</div>
 			</div>
 			<Properties lead={profile.data.lead} standing={profile.data.standing} reload={reload} />
+			<ShelveAction lead={profile.data.lead} reload={reload} />
 		</div>
 	);
 }
@@ -138,13 +151,13 @@ function Body({
  *             Senior Recruiter at Fawry · Cairo, Egypt
  */
 function Who({ lead }: { lead: Lead }) {
-	const name = leadLabel(lead);
+	const leadName = leadLabel(lead);
 	return (
 		<header className="flex items-center gap-4 pb-8">
-			<Avatar label={name} url={lead.pictureUrl} size="lg" />
+			<Avatar label={leadName} url={lead.pictureUrl} size="lg" />
 			<div className="min-w-0">
 				<h1 dir="auto" className="text-heading-lg text-ink">
-					{name}
+					{leadName}
 				</h1>
 				<About lead={lead} />
 			</div>
@@ -157,25 +170,33 @@ function Who({ lead }: { lead: Lead }) {
  * nothing without either, their LinkedIn being in the properties.
  */
 function About({ lead }: { lead: Lead }) {
-	const known = [lead.headline, lead.location].filter((part) => part !== null);
-	if (known.length === 0) return null;
+	const knownParts = [lead.headline, lead.location].filter((part) => part !== null);
+	if (knownParts.length === 0) return null;
 	return (
 		<p dir="auto" className="mt-1 text-body-md text-mute">
-			{known.join(" · ")}
+			{knownParts.join(" · ")}
 		</p>
 	);
 }
 
 /**
- * The properties' rows: a name in a column of its own (5rem), the value in the rest, which a long
- * one (an address) truncates in rather than spilling past the panel.
- */
-const FACTS = "grid grid-cols-[5rem_minmax(0,1fr)] gap-x-3 gap-y-2 text-body-sm";
-
-/**
- * The panel of their properties, Linear's issue sidebar: its hairline down the page's whole
- * height, its contents pinned at the top as the page scrolls. Their tags and the companies they
- * work at are picked in place (tagging/picker.tsx, companies/employers.tsx).
+ * The sidebar of their properties, Linear's issue page's (issues/sidebar.tsx): cards down the
+ * page's right side, each a titled group, a name in grey beside each value. Their stage first,
+ * with what Xsocial recommends (stage.tsx); then where they stand in the order a run checks
+ * leads; then their properties, their tags and the companies they work at picked in place
+ * (tagging/picker.tsx, companies/employers.tsx); then your notes on engaging with them.
+ *
+ *   ┌ Stage               (✉✓) (✪) (i) ┐
+ *   │ Stage     • Warm  since Nov 20   │
+ *   └──────────────────────────────────┘
+ *   ┌ Where they stand            (i) ┐
+ *   │ Tier      Fresh                  │
+ *   │ Place     1st of 277 leads       │
+ *   └──────────────────────────────────┘
+ *   ┌ Properties ──────────────────────┐
+ *   │ Tags      🏷 HR, HR2              │
+ *   │ LinkedIn  in linkedin.com/in/…    │
+ *   └──────────────────────────────────┘
  */
 function Properties({
 	lead,
@@ -190,102 +211,82 @@ function Properties({
 	reload: () => Promise<void>;
 }) {
 	return (
-		<aside className="w-80 shrink-0 border-hairline border-s">
-			<div className="sticky top-0 flex flex-col gap-6 px-6 py-8">
-				<WhereTheyStand standing={standing} lead={lead} />
-				<Shelve lead={lead} reload={reload} />
-				<dl className={FACTS}>
-					<Property label="Tags">
-						<TagsPicker
-							tagged={{ subject: "lead", id: lead.id }}
-							tagIds={lead.tagIds}
-							reload={reload}
-						/>
-					</Property>
-					<Property label="Companies">
-						<Employers leadId={lead.id} />
-					</Property>
-					<Property label="Added">{date(lead.createdAt)}</Property>
-					<Property label="LinkedIn">
-						<button
-							type="button"
-							onClick={() => toastFailure(api.openLinkedin(lead.linkedinUrl))}
-							className="flex max-w-full cursor-pointer items-center gap-1.5 text-start text-ink hover:text-link"
-						>
-							<LinkedinIcon className="size-3.5 shrink-0" />
-							<span className="min-w-0 truncate">{bareUrl(lead.linkedinUrl)}</span>
-						</button>
-					</Property>
-				</dl>
-				<section className="border-hairline border-t pt-6">
+		<Sidebar label="The lead's properties">
+			<StageCard leadId={lead.id} />
+			<Card title="Where they stand" actions={<Notes notes={STANDING_NOTES} />}>
+				<StandingFields standing={standing} lead={lead} />
+			</Card>
+			<Card title="Properties">
+				<Field name="Tags">
+					<TagsPicker
+						tagged={{ subject: "lead", id: lead.id }}
+						tagIds={lead.tagIds}
+						reload={reload}
+					/>
+				</Field>
+				<Field name="Companies">
+					<Employers leadId={lead.id} />
+				</Field>
+				<Field name="Added">
+					<FieldText icon={<CalendarPlus aria-hidden="true" />}>{date(lead.createdAt)}</FieldText>
+				</Field>
+				<Field name="LinkedIn">
+					<button
+						type="button"
+						onClick={() => toastFailure(api.openLinkedin(lead.linkedinUrl))}
+						className="flex h-8 w-full min-w-0 cursor-pointer items-center gap-2 rounded-sm px-2 text-start text-body-sm text-ink transition-colors hover:bg-hairline-soft"
+					>
+						<LinkedinIcon className="size-3.5 shrink-0 text-body" />
+						<span className="min-w-0 truncate">{bareUrl(lead.linkedinUrl)}</span>
+					</button>
+				</Field>
+			</Card>
+			<Card label="Notes">
+				<div className="p-2">
 					<LeadNotes lead={lead} />
-				</section>
-			</div>
-		</aside>
+				</div>
+			</Card>
+		</Sidebar>
 	);
 }
 
 /**
- * Where they stand in the order a run checks leads: their tier and importance, their place in
- * the next run, what that means, and when their posts were last checked and they were last
- * active; for a lead off the list (removed or archived), that no run checks them.
+ * Archives the lead, out of runs and the review (Unarchive, once archived, puts them back), as
+ * Linear puts an issue's actions: an icon button at the right end of the page's bar, named in its
+ * tooltip, never a button in the properties. Nothing for a lead removed from the list, which only
+ * adding again brings back.
  *
- *   Where they stand (i)
- *   Active · high importance
- *   Posted in the last 14 days, with a post of high importance in the last 60 days.
- *   Place     2nd of 1,332 leads in the next run
- *   Checked   Oct 20, 2026, 1:00 PM
- *   Active    Oct 19, 2026, 9:12 AM
- */
-function WhereTheyStand({ standing, lead }: { standing: Standing | null; lead: Lead }) {
-	return (
-		<section className="flex flex-col gap-3">
-			<div className="flex items-center gap-1.5">
-				<h2 className="text-label-sm text-ink">Where they stand</h2>
-				<Notes notes={STANDING_NOTES} />
-			</div>
-			<StandingFacts standing={standing} lead={lead} />
-		</section>
-	);
-}
-
-/**
- * Archives the lead, out of runs and the review (Unarchive, once archived, puts them back); a
- * quiet ghost button under where they stand, as it is no page's main action. Nothing for a lead
- * removed from the list, which only adding again brings back.
- *
- * Optimistic (hooks/optimistic/saved.ts): the button turns into the other at once, held until the
+ * Optimistic (hooks/optimistic/saved.ts): the icon turns into the other at once, held until the
  * page reads itself again (`reload`); a refusal toasts, and the reload turns it back.
  *
- *   (🗄 Archive)          (🗄↑ Unarchive)
+ *   Leads › Jane Doe                                                          (🗄)
  */
-function Shelve({ lead, reload }: { lead: Lead; reload: () => Promise<void> }) {
-	const [archived, shelve] = useSaved({
+function ShelveAction({ lead, reload }: { lead: Lead; reload: () => Promise<void> }) {
+	const [isArchived, setArchived] = useSaved({
 		saved: lead.archivedAt !== null,
-		save: (archive) => shelveCommand(archive)([lead.id]),
+		save: (archive) => chooseShelveCommand(archive)([lead.id]),
 		reload,
 	});
 	if (lead.removedAt !== null) return null;
 	return (
-		<Button
-			variant="ghost"
-			icon={<ShelveIcon archived={archived} />}
-			onClick={() => shelve(!archived)}
-			className="self-start"
-		>
-			{shelveLabel(archived)}
-		</Button>
+		<BarActions>
+			<IconButton
+				label={`${writeShelveLabel(isArchived)} ${leadLabel(lead)}`}
+				icon={<ShelveIcon archived={isArchived} />}
+				onClick={() => setArchived(!isArchived)}
+			/>
+		</BarActions>
 	);
 }
 
-/** What archiving (`archive`) or unarchiving a lead asks the app. */
-function shelveCommand(archive: boolean): (ids: LeadId[]) => Promise<number> {
+/** Chooses what archiving (`archive`) or unarchiving a lead asks the app. */
+function chooseShelveCommand(archive: boolean): (ids: LeadId[]) => Promise<number> {
 	if (archive) return api.archiveLeads;
 	return api.unarchiveLeads;
 }
 
-/** Shelve's label: "Unarchive" for an archived lead, "Archive" for one on the list. */
-function shelveLabel(archived: boolean): string {
+/** Writes Shelve's label: "Unarchive" for an archived lead, "Archive" for one on the list. */
+function writeShelveLabel(archived: boolean): string {
 	if (archived) return "Unarchive";
 	return "Archive";
 }
@@ -303,44 +304,58 @@ const STANDING_NOTES = [
 ];
 
 /**
- * What Where they stand says: that a removed or archived lead is out of runs, in that order (a
- * removed lead may have been archived first); that one not yet in the order will be; else their
- * tier, band, place and times.
+ * Where they stand's fields: for a lead out of runs, removed or archived (in that order: a
+ * removed lead may have been archived first), or not yet in the order, why; else their tier and
+ * band (what it means in its tooltip), their place in the next run, and when their posts were
+ * last checked and they were last active.
+ *
+ *   Tier      Active · high importance
+ *   Place     2nd of 1,332 leads in the next run
+ *   Checked   Oct 20, 2026, 1:00 PM
+ *   Active    Oct 19, 2026, 9:12 AM
  */
-function StandingFacts({ standing, lead }: { standing: Standing | null; lead: Lead }) {
+function StandingFields({ standing, lead }: { standing: Standing | null; lead: Lead }) {
 	if (standing === null && lead.removedAt !== null) {
-		return <p className="text-body-sm text-mute">{removedText(lead.removedAt)}</p>;
+		return <StandingNote>{removedText(lead.removedAt)}</StandingNote>;
 	}
 	if (standing === null && lead.archivedAt !== null) {
-		return <p className="text-body-sm text-mute">{archivedText(lead.archivedAt)}</p>;
+		return <StandingNote>{archivedText(lead.archivedAt)}</StandingNote>;
 	}
 	if (standing === null) {
-		return (
-			<p className="text-body-sm text-mute">Not in the order yet: the next run reads it afresh.</p>
-		);
+		return <StandingNote>Not in the order yet: the next run reads it afresh.</StandingNote>;
 	}
 	return (
 		<>
-			<div>
-				<p className="text-body-md text-ink">{standingName(standing)}</p>
-				<p className="text-body-sm text-mute">{standingDetail(standing)}</p>
-			</div>
-			<dl className={FACTS}>
-				<Property label="Place">{placeText(standing)}</Property>
-				<Property label="Checked">{when(standing.checkedAt, "Never yet")}</Property>
-				<Property label="Active">{when(standing.postedAt, "Nothing collected")}</Property>
-			</dl>
+			<Field name="Tier">
+				<span title={standingDetail(standing)} className="flex w-full min-w-0">
+					<FieldText icon={<Gauge aria-hidden="true" />}>{standingName(standing)}</FieldText>
+				</span>
+			</Field>
+			<Field name="Place">
+				<FieldText icon={<ListOrdered aria-hidden="true" />}>{placeText(standing)}</FieldText>
+			</Field>
+			<Field name="Checked">
+				<FieldText icon={<RefreshCw aria-hidden="true" />}>
+					{when(standing.checkedAt, "Never yet")}
+				</FieldText>
+			</Field>
+			<Field name="Active">
+				<FieldText icon={<Activity aria-hidden="true" />}>
+					{when(standing.postedAt, "Nothing collected")}
+				</FieldText>
+			</Field>
 		</>
 	);
 }
 
-/** One property: its name in grey, its value beside it. */
-function Property({ label, children }: { label: string; children: ReactNode }) {
+/** Why a lead has no place in the order, a field of its own: "Runs" beside the sentence. */
+function StandingNote({ children }: { children: ReactNode }) {
 	return (
-		<>
-			<dt className="text-mute">{label}</dt>
-			<dd className="min-w-0 text-ink">{children}</dd>
-		</>
+		<Field name="Runs" align="top">
+			<FieldText icon={<Gauge aria-hidden="true" />} wrap>
+				{children}
+			</FieldText>
+		</Field>
 	);
 }
 
@@ -350,7 +365,7 @@ function Property({ label, children }: { label: string; children: ReactNode }) {
  * sentence over it. Pointing at a block or a band says how many went that way.
  */
 function Together({ profile }: { profile: Profile }) {
-	const flow = flowOf(profile.paths);
+	const activityFlow = flowOf(profile.paths);
 	return (
 		<Section
 			title="How their activities went"
@@ -363,7 +378,7 @@ function Together({ profile }: { profile: Profile }) {
 				"The cost is what Apify charged for every check of theirs. For the runs that checked every lead at once, each lead's share is the run's cost split evenly.",
 			]}
 		>
-			<Flows stages={flow.stages} nodes={flow.nodes} links={flow.links} />
+			<Flows stages={activityFlow.stages} nodes={activityFlow.nodes} links={activityFlow.links} />
 		</Section>
 	);
 }
@@ -411,11 +426,7 @@ function ProfileSkeleton() {
 				<Skeleton className="h-40 w-full rounded-md" />
 				<Skeleton className="h-72 w-full rounded-md" />
 			</div>
-			<div className="flex w-80 shrink-0 flex-col gap-3 border-hairline border-s px-6 py-8">
-				<Skeleton className="h-4 w-1/2" />
-				<Skeleton className="h-4 w-full" />
-				<Skeleton className="h-4 w-2/3" />
-			</div>
+			<SidebarSkeleton />
 		</div>
 	);
 }

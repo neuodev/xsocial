@@ -681,7 +681,7 @@ mod tests {
     const BOBS: &str = "https://www.linkedin.com/feed/update/urn:li:activity:9/";
 
     /// Jane Doe's activity of `kind`: her own post, or her comment or reaction on Bob's.
-    fn activity(kind: ActivityKind) -> Activity {
+    fn make_activity(kind: ActivityKind) -> Activity {
         let on_bobs = kind != ActivityKind::Post;
         Activity {
             id: "a".to_string(),
@@ -689,6 +689,7 @@ mod tests {
             lead_name: Some("Jane Doe".to_string()),
             lead_url: "https://www.linkedin.com/in/jane-doe".to_string(),
             lead_picture: None,
+            lead_stage: None,
             owner_id: "u".to_string(),
             kind,
             url: if on_bobs {
@@ -727,7 +728,7 @@ mod tests {
 
     #[test]
     fn saves_a_leads_post_as_itself() {
-        let post = post_of(&activity(ActivityKind::Post), None).unwrap();
+        let post = post_of(&make_activity(ActivityKind::Post), None).unwrap();
 
         assert_eq!(post.urn, "urn:li:activity:7348743038074089472");
         assert_eq!(post.author.name.as_deref(), Some("Jane Doe"));
@@ -741,7 +742,7 @@ mod tests {
 
     #[test]
     fn saves_a_comment_as_the_post_it_was_on_with_the_comment_as_its_note() {
-        let post = post_of(&activity(ActivityKind::Comment), None).unwrap();
+        let post = post_of(&make_activity(ActivityKind::Comment), None).unwrap();
 
         assert_eq!(post.urn, "urn:li:activity:9");
         assert_eq!(post.url, BOBS);
@@ -754,13 +755,17 @@ mod tests {
         );
         assert_eq!(post.counts, Counts::default());
 
-        let noted = post_of(&activity(ActivityKind::Comment), Some("Mine".to_string())).unwrap();
+        let noted = post_of(
+            &make_activity(ActivityKind::Comment),
+            Some("Mine".to_string()),
+        )
+        .unwrap();
         assert_eq!(noted.note.as_deref(), Some("Mine"), "a note given wins");
     }
 
     #[test]
     fn saves_a_reaction_as_the_post_it_was_on_without_a_note() {
-        let post = post_of(&activity(ActivityKind::Reaction), None).unwrap();
+        let post = post_of(&make_activity(ActivityKind::Reaction), None).unwrap();
 
         assert_eq!(post.urn, "urn:li:activity:9");
         assert_eq!(post.context.as_deref(), Some("Jane Doe reacted to this"));
@@ -769,7 +774,7 @@ mod tests {
 
     #[test]
     fn refuses_an_activity_whose_post_no_link_names() {
-        let mut unknown = activity(ActivityKind::Post);
+        let mut unknown = make_activity(ActivityKind::Post);
         unknown.url = "https://www.linkedin.com/in/jane-doe/recent-activity/".to_string();
 
         assert_eq!(

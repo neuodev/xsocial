@@ -1,4 +1,5 @@
 import { Skeleton } from "@xsocial/ui";
+import { cva } from "class-variance-authority";
 import type { ReactNode } from "react";
 
 // A page's sidebar, Linear's (an issue's page, a project's): cards down the page's right side,
@@ -24,27 +25,38 @@ export function Sidebar({ label, children }: { label: string; children: ReactNod
 
 // One card of the sidebar: its title in grey over what it holds, lifted barely a step off the
 // page, as the comment box is (thread.tsx); what can be done to it (`actions`: an idea's "+ new
-// issue" and link) at its title's end.
+// issue" and link) at its title's end. Untitled (`label` alone, for screen readers), for what
+// heads itself, as a lead's notes do.
 export function Card({
 	title,
+	label,
 	actions,
 	children,
 }: {
-	title: string;
+	title?: string;
+	label?: string;
 	actions?: ReactNode;
 	children: ReactNode;
 }) {
 	return (
 		<section
-			aria-label={title}
+			aria-label={title ?? label}
 			className="flex flex-col gap-0.5 rounded-md border border-hairline bg-hairline-soft/50 p-2"
 		>
-			<header className="flex h-7 items-center gap-1 ps-2">
-				<h2 className="me-auto text-label-sm text-mute">{title}</h2>
-				{actions}
-			</header>
+			<CardHeader title={title} actions={actions} />
 			{children}
 		</section>
+	);
+}
+
+// A card's title and actions, one row's height; nothing for an untitled card.
+function CardHeader({ title, actions }: { title: string | undefined; actions: ReactNode }) {
+	if (title === undefined) return null;
+	return (
+		<header className="flex h-7 items-center gap-1 ps-2">
+			<h2 className="me-auto text-label-sm text-mute">{title}</h2>
+			{actions}
+		</header>
 	);
 }
 
@@ -88,3 +100,43 @@ export function Field({
 		</div>
 	);
 }
+
+// A field's value read as text, drawn exactly as a picker's trigger is in its `row` look
+// (@xsocial/ui's property.tsx): 32px tall, inset 8px, a 14px icon, 8px, then the text; so its
+// icon and text sit where the pickers' do down a card, as every value of Linear's sidebar has
+// its icon. A line cut short with "…"; a sentence (`wrap`) runs on to more lines, its icon on
+// the first.
+//
+//   Place    ≡ 1st of 277 leads        ← FieldText
+//   Tags     🏷 HR, HR2                 ← a picker
+//   Why      ? Replied once and        ← FieldText, wrap
+//              reacted once after…
+export function FieldText({
+	icon,
+	wrap = false,
+	children,
+}: {
+	icon: ReactNode;
+	wrap?: boolean;
+	children: ReactNode;
+}) {
+	return (
+		<span className={fieldText({ wrap })}>
+			<span className="flex h-4 w-3.5 shrink-0 items-center justify-center text-body [&_svg]:size-3.5">
+				{icon}
+			</span>
+			<span className={fieldWords({ wrap })}>{children}</span>
+		</span>
+	);
+}
+
+// A text value's row: one line, as tall as a picker's trigger; or, wrapping, at least as tall,
+// its lines from the top with the same 8px above the first.
+const fieldText = cva("flex w-full min-w-0 gap-2 px-2 text-body-sm text-ink", {
+	variants: { wrap: { true: "min-h-8 items-start py-2", false: "h-8 items-center" } },
+});
+
+// A text value's words: cut short on one line, or wrapping.
+const fieldWords = cva("min-w-0", {
+	variants: { wrap: { true: "leading-4", false: "truncate" } },
+});

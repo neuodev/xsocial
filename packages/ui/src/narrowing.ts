@@ -36,6 +36,9 @@ export type AnyOf = Named & {
 /** One choice: what it is, its name, and how many it keeps (null when not counted). */
 export type FilterOption = { value: string; label: string; count: number | null };
 
+/** The most choices a filter names, in its menu row and its chip, before it says how many. */
+const MAX_NAMED_CHOICES = 2;
+
 /**
  * Whether `group` narrows its list: a choice other than its `all`, or any choice ticked.
  *
@@ -48,12 +51,12 @@ export function isNarrowed(group: FilterGroup): boolean {
 }
 
 /**
- * The choices `group` narrows by, in its options' order: the one chosen, or those ticked; none
- * while it narrows nothing.
+ * Finds the choices `group` narrows by, in its options' order: the one chosen, or those ticked;
+ * none while it narrows nothing.
  *
  *   Status at "active" → [Active]; Lead tag ticking [buyer, champion] → [Champion, Buyer]
  */
-export function chosenOptions(group: FilterGroup): FilterOption[] {
+export function findChosenOptions(group: FilterGroup): FilterOption[] {
 	if (!isNarrowed(group)) return [];
 	return group.options.filter((option) => isChosen(group, option.value));
 }
@@ -65,25 +68,38 @@ function isChosen(group: FilterGroup, value: string): boolean {
 }
 
 /**
- * The names of the choices `group` narrows by, as its row in the menu and its chip show them;
- * "" while it narrows nothing.
+ * Writes what `group` narrows by, as its row in the menu and its chip show it, Linear's: the
+ * names of up to two choices, else how many of the filter's kind; "" while it narrows nothing.
  *
  *   Status at "active" → "Active"; Lead tag ticking [champion, buyer] → "Champion, Buyer"
+ *   Stage ticking 8 stages → "8 stages"; Status ticking 3 → "3 statuses"
  */
-export function appliedLabel(group: FilterGroup): string {
-	return chosenOptions(group)
-		.map((option) => option.label)
-		.join(", ");
+export function writeAppliedLabel(group: FilterGroup): string {
+	const chosenOptions = findChosenOptions(group);
+	if (chosenOptions.length <= MAX_NAMED_CHOICES) {
+		return chosenOptions.map((option) => option.label).join(", ");
+	}
+	return `${chosenOptions.length} ${pluralizeLabel(group.label)}`;
 }
 
 /**
- * How a chip reads between its filter's name and its choices: "is" for one, "is any of" for
- * several, as Linear's.
+ * Pluralizes a filter's name, lower-cased, as a count says it: "Stage" → "stages", "Lead tag" →
+ * "lead tags", "Status" → "statuses".
+ */
+function pluralizeLabel(label: string): string {
+	const lowerLabel = label.toLowerCase();
+	if (lowerLabel.endsWith("s")) return `${lowerLabel}es`;
+	return `${lowerLabel}s`;
+}
+
+/**
+ * Writes how a chip reads between its filter's name and its choices: "is" for one, "is any of"
+ * for several, as Linear's.
  *
  *   [Active] → "is"; [Champion] → "is"; [Champion, Buyer] → "is any of"
  */
-export function chipVerb(group: FilterGroup): string {
-	if (chosenOptions(group).length > 1) return "is any of";
+export function writeChipVerb(group: FilterGroup): string {
+	if (findChosenOptions(group).length > 1) return "is any of";
 	return "is";
 }
 
@@ -95,23 +111,23 @@ export function chipVerb(group: FilterGroup): string {
  *   Lead tag ticking [champion], pick "buyer" → onChange([champion, buyer])
  *   Lead tag ticking [champion, buyer], pick "champion" → onChange([buyer])
  */
-export function pick(group: FilterGroup, value: string) {
-	if (group.multiple) return group.onChange(toggled(group.values, value));
+export function pickChoice(group: FilterGroup, value: string) {
+	if (group.multiple) return group.onChange(toggleValue(group.values, value));
 	if (value !== group.value) group.onChange(value);
 }
 
 /**
- * `values` with `value` added when it was not among them, taken out when it was.
+ * Toggles `value` among `values`: added when it was not among them, taken out when it was.
  *
  *   [a], b → [a, b]; [a, b], a → [b]
  */
-export function toggled(values: readonly string[], value: string): string[] {
+export function toggleValue(values: readonly string[], value: string): string[] {
 	if (values.includes(value)) return values.filter((other) => other !== value);
 	return [...values, value];
 }
 
-/** Undoes `group`: back to its `all`, or nothing ticked; nothing when it narrows nothing. */
-export function clear(group: FilterGroup) {
+/** Clears `group`: back to its `all`, or nothing ticked; nothing when it narrows nothing. */
+export function clearFilter(group: FilterGroup) {
 	if (!isNarrowed(group)) return;
 	if (group.multiple) return group.onChange([]);
 	group.onChange(group.all);
@@ -121,13 +137,13 @@ export function clear(group: FilterGroup) {
 export type Hit = { group: FilterGroup; option: FilterOption };
 
 /**
- * The choices whose name, or whose filter's, holds every word typed, whatever their case, in the
- * filters' order; a filter's `all` left out, as picking it only undoes the filter.
+ * Finds the choices whose name, or whose filter's, holds every word typed, whatever their case,
+ * in the filters' order; a filter's `all` left out, as picking it only undoes the filter.
  *
  *   "act" → Status: Active; "lead tag" → Lead tag: Champion, Lead tag: Buyer; "zzz" → none
  */
-export function hitsOf(groups: readonly FilterGroup[], typed: string): Hit[] {
-	const words = typed
+export function findHits(groups: readonly FilterGroup[], typed: string): Hit[] {
+	const typedWords = typed
 		.toLowerCase()
 		.split(/\s+/)
 		.filter((word) => word !== "");
@@ -135,8 +151,8 @@ export function hitsOf(groups: readonly FilterGroup[], typed: string): Hit[] {
 		group.options
 			.filter((option) => group.multiple || option.value !== group.all)
 			.filter((option) => {
-				const text = `${group.label} ${option.label}`.toLowerCase();
-				return words.every((word) => text.includes(word));
+				const searchedText = `${group.label} ${option.label}`.toLowerCase();
+				return typedWords.every((word) => searchedText.includes(word));
 			})
 			.map((option) => ({ group, option })),
 	);
