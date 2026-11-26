@@ -15,6 +15,7 @@ pub mod blacklist;
 pub mod chats;
 pub mod companies;
 pub mod content;
+pub mod conversations;
 pub mod diffs;
 pub mod drafts;
 pub mod employees;
@@ -83,6 +84,46 @@ impl Db {
     /// Each member's chats with the Xsocial agent, and their messages.
     pub fn chats(&self) -> chats::Chats<'_> {
         chats::Chats { db: self }
+    }
+
+    /// The org's chat: its channels and DMs (docs/chat.md).
+    pub fn conversations(&self) -> conversations::conversation::Conversations<'_> {
+        conversations::conversation::Conversations { db: self }
+    }
+
+    /// Who is in each of the org's channels and DMs.
+    pub fn conversation_members(&self) -> conversations::members::ConversationMembers<'_> {
+        conversations::members::ConversationMembers { db: self }
+    }
+
+    /// The messages written in the org's channels and DMs, and their threads' replies.
+    pub fn conversation_messages(&self) -> conversations::messages::Messages<'_> {
+        conversations::messages::Messages { db: self }
+    }
+
+    /// The emoji members gave the org's chat messages.
+    pub fn conversation_reactions(&self) -> conversations::reactions::Reactions<'_> {
+        conversations::reactions::Reactions { db: self }
+    }
+
+    /// The files sent in the org's channels and DMs, their bytes in R2.
+    pub fn conversation_files(&self) -> conversations::files::ConversationFiles<'_> {
+        conversations::files::ConversationFiles { db: self }
+    }
+
+    /// Whom each of the org's chat messages mentions.
+    pub fn conversation_mentions(&self) -> conversations::mentions::Mentions<'_> {
+        conversations::mentions::Mentions { db: self }
+    }
+
+    /// Who follows each thread in the org's chat, and how far they read it.
+    pub fn thread_followers(&self) -> conversations::followers::ThreadFollowers<'_> {
+        conversations::followers::ThreadFollowers { db: self }
+    }
+
+    /// What each member hasn't read yet in the org's chat.
+    pub fn conversation_unread(&self) -> conversations::unread::Unread<'_> {
+        conversations::unread::Unread { db: self }
     }
 
     /// The companies the org follows, one per LinkedIn company page.

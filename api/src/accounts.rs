@@ -25,6 +25,7 @@ use xsocial_core::changes::Topic;
 use crate::Call;
 use crate::auth;
 use crate::http::{self, Refusal};
+use crate::ids::parse_user_id;
 use crate::models::invitations::{Invitation, Standing};
 use crate::models::members::Role;
 use crate::models::sessions::Listed;
@@ -181,34 +182,40 @@ pub async fn create(request: &mut Request, call: &Call<'_>) -> Result<Response, 
     let user = random::id()?;
     let session = random::id()?;
     let token = secrets::token()?;
-    let stored = password::hash(&body.password, &random::bytes()?)?;
+    let password_hash = password::hash(&body.password, &random::bytes()?)?;
     // Named by its email until its user changes it: jane@acme.com → "jane".
     let name = names::from_email(&email);
-    let new = NewUser {
+    let new_user = NewUser {
         id: &user,
         email: &email,
         name: &name,
-        password: &stored,
+        password: &password_hash,
     };
+    let user_id = parse_user_id(&user)?;
 
-    // One batch, so the account, the invitation used, the membership and the session land
-    // together or not at all. The account is added only while the invitation is still open; if
-    // someone used it in the meantime, nothing is added, and the membership and the session,
-    // which reference the account, fail and take the whole batch with them. So a code can never
-    // make two accounts, however close together they are made.
+    // One batch, so the account, the invitation used, the membership, its #general (docs/chat.md)
+    // and the session land together or not at all. The account is added only while the
+    // invitation is still open; if someone used it in the meantime, nothing is added, and the
+    // membership and the session, which reference the account, fail and take the whole batch
+    // with them. So a code can never make two accounts, however close together they are made.
     let db = call.db;
-    let batch = db
+    let saved = db
         .batch(vec![
             db.users()
-                .add_by_invitation(&new, &invitation.id, call.now)?,
+                .add_by_invitation(&new_user, &invitation.id, call.now)?,
             db.invitations().accept(&invitation.id, &user, call.now)?,
             db.members()
                 .add_by_invitation(&invitation.id, &user, call.now)?,
+            db.conversation_members().join_general_by_invitation(
+                &invitation.id,
+                &user_id,
+                call.now,
+            )?,
             db.sessions()
                 .add(&session, &user, &token.hash, &device, call.now)?,
         ])
         .await;
-    if let Err(error) = batch {
+    if let Err(error) = saved {
         return Err(lost_race(call, &code_hash, &email, error).await);
     }
 

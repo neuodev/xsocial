@@ -5,7 +5,7 @@
 //! every stored id has its text. So an empty one is a bug, answered as an error (a 500 in a
 //! route), not as a refusal the user could cause.
 
-use xsocial_core::ids::{Membership, OrgId, UserId};
+use xsocial_core::ids::{ConversationId, Membership, MessageId, OrgId, UserId};
 
 /// Parses the org a route's path names, such as "acme" in `/v1/orgs/acme/settings`.
 pub fn parse_org_id(org: &str) -> worker::Result<OrgId> {
@@ -16,6 +16,18 @@ pub fn parse_org_id(org: &str) -> worker::Result<OrgId> {
 /// row.
 pub fn parse_user_id(user: &str) -> worker::Result<UserId> {
     UserId::parse(user).ok_or_else(|| empty_id("user"))
+}
+
+/// Parses the conversation a route's path names, such as "c1" in
+/// `/v1/orgs/acme/conversations/c1`, or a new one's id (src/random.rs).
+pub fn parse_conversation_id(conversation: &str) -> worker::Result<ConversationId> {
+    ConversationId::parse(conversation).ok_or_else(|| empty_id("conversation"))
+}
+
+/// Parses the message a route's path names, such as "m1" in
+/// `/v1/orgs/acme/conversations/c1/messages/m1`, or a new one's id (src/random.rs).
+pub fn parse_message_id(message: &str) -> worker::Result<MessageId> {
+    MessageId::parse(message).ok_or_else(|| empty_id("message"))
 }
 
 /// Builds the membership of `user` in `org`, for a query about that member's data in that org.

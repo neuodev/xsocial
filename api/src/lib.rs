@@ -9,6 +9,8 @@ use worker::{
     ScheduledEvent, console_error, event,
 };
 
+use crate::conversations::conversation::ConversationPath;
+use crate::conversations::messages::MessagePath;
 use crate::http::Refusal;
 use crate::models::Db;
 use crate::routes::{Route, Routed, View};
@@ -24,6 +26,7 @@ mod cipher;
 mod collection;
 mod companies;
 mod content;
+mod conversations;
 mod diffs;
 mod email;
 mod engagements;
@@ -156,7 +159,11 @@ async fn fetch(mut request: Request, env: Env, context: Context) -> Result<Respo
                 && (200..300).contains(&response.status_code())
                 && !http::changed_nothing(&response)
             {
-                object::changed(&objects, org, &topics, &context);
+                let change = object::OrgChange {
+                    org,
+                    topics: &topics,
+                };
+                object::tell_change(&objects, &change, &context);
             }
             Ok(response)
         }
@@ -165,7 +172,8 @@ async fn fetch(mut request: Request, env: Env, context: Context) -> Result<Respo
 }
 
 /// The publisher's backstop, on the cron (wrangler.jsonc, `triggers`; every 10 minutes): each
-/// org with a part waiting or being sent has its object set its alarm again (object.rs, `arm`),
+/// org with a part waiting or being sent has its object set its alarm again (object.rs,
+/// `arm_org_alarm`),
 /// so a queue whose alarm was lost goes on within 10 minutes. Nothing is sent from here: the
 /// alarm sends, as it always does. An org that can't be reached is logged and the next is armed.
 #[event(scheduled)]
@@ -180,7 +188,7 @@ async fn rearm(env: &Env) -> Result<()> {
     let db = Db::new(env.d1("DB")?);
     let objects = env.durable_object("ORG")?;
     for org in db.schedules().orgs_waiting().await? {
-        if let Err(error) = object::arm(&objects, &org).await {
+        if let Err(error) = object::arm_org_alarm(&objects, &org).await {
             console_error!("org {org}'s alarm could not be set again: {error}");
         }
     }
@@ -207,19 +215,185 @@ async fn answer(
         Route::UpdateMe => accounts::update(request, call).await,
         Route::SetPicture => accounts::set_picture(request, call).await,
 
-        Route::CreateOrg => orgs::create(request, call).await,
-        Route::Orgs => orgs::list(request, call).await,
-        Route::JoinOrg => orgs::join(request, call).await,
-        Route::Org(org) => orgs::show(org, request, call).await,
-        Route::Changes(org) => object::connect(org, request, call).await,
-        Route::Members(org) => orgs::members(org, request, call).await,
-        Route::SetRole { org, user } => orgs::set_role(org, user, request, call).await,
-        Route::RemoveMember { org, user } => orgs::remove(org, user, request, call).await,
+        Route::CreateOrg => orgs::create_org(request, call).await,
+        Route::Orgs => orgs::list_orgs(request, call).await,
+        Route::JoinOrg => orgs::join_org(request, call).await,
+        Route::Org(org) => orgs::read_org(org, request, call).await,
+        Route::Changes(org) => object::connect_socket(org, request, call).await,
+        Route::Members(org) => orgs::list_members(org, request, call).await,
+        Route::SetRole { org, user } => {
+            orgs::set_member_role(&orgs::MemberPath { org, user }, request, call).await
+        }
+        Route::RemoveMember { org, user } => {
+            orgs::remove_member(&orgs::MemberPath { org, user }, request, call).await
+        }
         Route::MemberPicture { org, user } => pictures::get(org, user, request, call).await,
-        Route::Invite(org) => orgs::invite(org, request, call).await,
-        Route::Invitations(org) => orgs::invitations(org, request, call).await,
-        Route::Revoke { org, invitation } => orgs::revoke(org, invitation, request, call).await,
+        Route::Invite(org) => orgs::invite_member(org, request, call).await,
+        Route::Invitations(org) => orgs::list_invitations(org, request, call).await,
+        Route::Revoke { org, invitation } => {
+            let path = orgs::InvitationPath { org, invitation };
+            orgs::revoke_invitation(&path, request, call).await
+        }
 
+        Route::JoinedConversations(org) => {
+            conversations::conversation::list_joined_conversations(org, request, call).await
+        }
+        Route::BrowsableChannels(org) => {
+            conversations::conversation::list_browsable_channels(org, request, call).await
+        }
+        Route::MakeChannel(org) => conversations::channels::make_channel(org, request, call).await,
+        Route::OpenDirect(org) => conversations::direct::open_direct(org, request, call).await,
+        Route::Conversation { org, conversation } => {
+            let path = ConversationPath { org, conversation };
+            conversations::conversation::read_conversation(&path, request, call).await
+        }
+        Route::UpdateChannel { org, conversation } => {
+            let path = ConversationPath { org, conversation };
+            conversations::channels::update_channel(&path, request, call).await
+        }
+        Route::ArchiveChannel { org, conversation } => {
+            let path = ConversationPath { org, conversation };
+            conversations::channels::archive_channel(&path, request, call).await
+        }
+        Route::JoinChannel { org, conversation } => {
+            let path = ConversationPath { org, conversation };
+            conversations::channels::join_channel(&path, request, call).await
+        }
+        Route::LeaveChannel { org, conversation } => {
+            let path = ConversationPath { org, conversation };
+            conversations::channels::leave_channel(&path, request, call).await
+        }
+        Route::AddChannelMembers { org, conversation } => {
+            let path = ConversationPath { org, conversation };
+            conversations::channels::add_channel_members(&path, request, call).await
+        }
+        Route::ConversationMessages { org, conversation } => {
+            let path = ConversationPath { org, conversation };
+            conversations::messages::list_messages(&path, request, call).await
+        }
+        Route::WriteMessage { org, conversation } => {
+            let path = ConversationPath { org, conversation };
+            conversations::messages::write_message(&path, request, call).await
+        }
+        Route::EditMessage {
+            org,
+            conversation,
+            message,
+        } => {
+            let path = MessagePath {
+                org,
+                conversation,
+                message,
+            };
+            conversations::messages::edit_message(&path, request, call).await
+        }
+        Route::DeleteMessage {
+            org,
+            conversation,
+            message,
+        } => {
+            let path = MessagePath {
+                org,
+                conversation,
+                message,
+            };
+            conversations::messages::delete_message(&path, request, call).await
+        }
+        Route::Thread {
+            org,
+            conversation,
+            root,
+        } => {
+            let path = MessagePath {
+                org,
+                conversation,
+                message: root,
+            };
+            conversations::messages::read_thread(&path, request, call).await
+        }
+        Route::MarkRead { org, conversation } => {
+            let path = ConversationPath { org, conversation };
+            conversations::messages::mark_read(&path, request, call).await
+        }
+        Route::UnreadConversations(org) => {
+            conversations::conversation::list_unread(org, request, call).await
+        }
+        Route::AddReaction {
+            org,
+            conversation,
+            message,
+        } => {
+            let path = MessagePath {
+                org,
+                conversation,
+                message,
+            };
+            conversations::reactions::add_reaction(&path, request, call).await
+        }
+        Route::RemoveReaction {
+            org,
+            conversation,
+            message,
+        } => {
+            let path = MessagePath {
+                org,
+                conversation,
+                message,
+            };
+            conversations::reactions::remove_reaction(&path, request, call).await
+        }
+        Route::UploadConversationFile { org, conversation } => {
+            let path = ConversationPath { org, conversation };
+            conversations::files::upload_file(&path, request, call).await
+        }
+        Route::ConversationFile {
+            org,
+            conversation,
+            file,
+        } => {
+            let path = conversations::files::FilePath {
+                org,
+                conversation,
+                file,
+            };
+            conversations::files::download_file(&path, request, call).await
+        }
+        Route::FollowThread {
+            org,
+            conversation,
+            root,
+        } => {
+            let path = MessagePath {
+                org,
+                conversation,
+                message: root,
+            };
+            conversations::threads::follow_thread(&path, request, call).await
+        }
+        Route::UnfollowThread {
+            org,
+            conversation,
+            root,
+        } => {
+            let path = MessagePath {
+                org,
+                conversation,
+                message: root,
+            };
+            conversations::threads::unfollow_thread(&path, request, call).await
+        }
+        Route::MarkThreadRead {
+            org,
+            conversation,
+            root,
+        } => {
+            let path = MessagePath {
+                org,
+                conversation,
+                message: root,
+            };
+            conversations::threads::mark_thread_read(&path, request, call).await
+        }
         Route::Chats(org) => chats::list(org, request, call).await,
         Route::StartChat(org) => chats::start(org, request, call).await,
         Route::Chat { org, chat } => chats::show(org, chat, request, call).await,
