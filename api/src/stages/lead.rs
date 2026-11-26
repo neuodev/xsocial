@@ -12,8 +12,8 @@
 //!       "marks": [], "history": [{ "fromStage": null, "toStage": "new", "changedAt": … }] }
 //! ```
 //!
-//! A lead whose stage was never decided (added since the last sweep) has it decided and saved
-//! first, so every lead answers one.
+//! The lead's stage is decided and saved first, so every lead answers one, and none is behind a
+//! write whose refresh still runs after its answer.
 
 use serde::Serialize;
 use worker::{Request, Response};
@@ -61,7 +61,7 @@ pub async fn show_lead_stage(
     let org_id = parse_org_id(org)?;
     let lead_id = parse_lead_id(lead)?;
 
-    let stored_stage = read_or_decide_lead_stage(call, &org_id, &lead_id).await?;
+    let stored_stage = decide_lead_stage(call, &org_id, &lead_id).await?;
     let connections = call
         .db
         .connections()
@@ -84,23 +84,23 @@ pub async fn show_lead_stage(
     Ok(http::json(200, &lead_stage)?)
 }
 
-/// Reads `org`'s lead `lead`'s stored stage; one never decided is decided and saved first.
-async fn read_or_decide_lead_stage(
+/// Decides `org`'s lead `lead`'s stage now, saves it, and reads it back: never what was stored
+/// before a write whose refresh still runs after its answer (lib.rs, `wait_until`), so a stage
+/// read straight after a reply, a mark or a reading already counts it. One lead: two queries and
+/// one batch.
+async fn decide_lead_stage(
     call: &Call<'_>,
     org: &OrgId,
     lead: &LeadId,
 ) -> Result<StoredStage, Refusal> {
-    let stages = call.db.stages();
-    if let Some(stored_stage) = stages.read_lead_stage(org, lead).await? {
-        return Ok(stored_stage);
-    }
     let lead_ids = [lead.clone()];
     let leads_to_refresh = LeadsToRefresh {
         org,
         selection: LeadSelection::Picked(&lead_ids),
     };
     refresh_stages(call.db, &leads_to_refresh, call.now).await?;
-    stages
+    call.db
+        .stages()
         .read_lead_stage(org, lead)
         .await?
         .ok_or_else(|| Refusal::internal("a lead's stage was not saved"))

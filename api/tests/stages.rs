@@ -397,6 +397,21 @@ fn previews_and_saves_the_stage_settings(test: &Test) {
     assert_eq!(by.read_lead_stage(&org, &lead)["stage"], "warm");
 }
 
+/// A list read decides every lead never decided before it answers, so a stage filter keeps a
+/// lead just added, with no refresh or sweep in between.
+fn decides_the_undecided_before_listing(test: &Test) {
+    let jane = test.person("jane");
+    let org = test.by(&jane).org("Acme");
+    let by = test.by(&jane);
+    let lead = by.add_lead(&org, "jane-doe");
+
+    let new_page = by.get(&format!("/v1/orgs/{org}/leads?stages=new"));
+    let every_lead = by.get(&format!("/v1/orgs/{org}/leads/all"));
+
+    assert_eq!(new_page.body["leads"][0]["id"], json!(lead), "{new_page:?}");
+    assert_eq!(every_lead.body["leads"][0]["stage"], "new");
+}
+
 /// The lead lists carry each lead's stage and filter by it; a stage that is none is refused.
 fn lists_the_leads_by_their_stage(test: &Test) {
     let jane = test.person("jane");
@@ -555,6 +570,7 @@ fn main() {
             moves_a_connected_lead_by_its_marks,
             previews_and_saves_the_stage_settings,
             lists_the_leads_by_their_stage,
+            decides_the_undecided_before_listing,
             refreshes_every_leads_stage_for_an_admin,
             refreshes_a_stage_after_each_write_that_moves_it,
             sweeps_the_stages_on_the_cron_without_moving_a_fresh_one,

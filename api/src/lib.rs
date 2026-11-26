@@ -314,7 +314,7 @@ async fn answer(
         Route::LinkBody { org, link } => knowledge::link_body(org, link, request, call).await,
         Route::RemoveLink { org, link } => knowledge::remove_link(org, link, request, call).await,
         Route::Leads(org) => leads::list_leads(org, request, call).await,
-        Route::AllLeads(org) => leads::all(org, request, call).await,
+        Route::AllLeads(org) => leads::list_every_lead(org, request, call).await,
         Route::AddLeads(org) => leads::add(org, request, call).await,
         Route::FindLead(org) => leads::find(org, request, call).await,
         Route::RemoveLeads(org) => leads::remove(org, request, call).await,
