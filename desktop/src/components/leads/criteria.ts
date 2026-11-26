@@ -1,4 +1,5 @@
-import { SubjectTagIdSchema, UserIdSchema } from "@xsocial/common";
+import { STAGES, type Stage, StageSchema, SubjectTagIdSchema, UserIdSchema } from "@xsocial/common";
+import { STAGE_NAMES } from "@xsocial/ui";
 import { sum } from "remeda";
 import { z } from "zod";
 
@@ -24,15 +25,20 @@ export const NO_FILTERS: LeadFilters = {
 	owners: [],
 	leadTags: [],
 	companyTags: [],
+	stages: [],
 };
 
-/** The filters, as remembered across launches (hooks/remembered.ts). */
+/**
+ * The filters, as remembered across launches (hooks/remembered.ts); the stages none in those
+ * remembered before leads had stages.
+ */
 export const LeadFiltersSchema: z.ZodType<LeadFilters> = z.strictObject({
 	tiers: z.array(z.enum(TIERS)),
 	importance: z.array(z.enum(BANDS)),
 	owners: z.array(UserIdSchema),
 	leadTags: z.array(SubjectTagIdSchema),
 	companyTags: z.array(SubjectTagIdSchema),
+	stages: z.array(StageSchema).default([]),
 });
 
 /** One choice of a filter: what it is, its name, and how many leads it keeps (null uncounted). */
@@ -176,12 +182,27 @@ export function noneText(search: string, filters: LeadFilters): string {
 
 /**
  * Whether the filters can be said as one tier and one band: at most one of each ticked, and no
- * owner or tag narrowing the list.
+ * owner, tag or stage narrowing the list.
  */
 function isDescribed(filters: LeadFilters): boolean {
-	const others = [filters.owners, filters.leadTags, filters.companyTags];
-	if (others.some((values) => values.length > 0)) return false;
+	const otherFilters = [filters.owners, filters.leadTags, filters.companyTags, filters.stages];
+	if (otherFilters.some((values) => values.length > 0)) return false;
 	return filters.tiers.length <= 1 && filters.importance.length <= 1;
+}
+
+/**
+ * The stages as the stage filter's choices, Warm first, as the one a member acts on (connect
+ * now), then the rest in the cycle's order; uncounted.
+ *
+ *   → Warm, New, Warming, Invited, Connected, Messaged, Converted, Cold, Abandoned
+ */
+export function stageChoices(): Choice<Stage>[] {
+	const warmFirst: Stage[] = ["warm", ...STAGES.filter((stage) => stage !== "warm")];
+	return warmFirst.map((stage) => ({
+		value: stage,
+		label: STAGE_NAMES[stage],
+		count: null,
+	}));
 }
 
 /** The one value of a list of at most one, or null for none: ["active"] → "active", [] → null. */

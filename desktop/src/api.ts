@@ -16,6 +16,7 @@ import {
 	type CompanyId,
 	CompanyPageSchema,
 	CompanySchema,
+	type ConnectionState,
 	type ContentTagId,
 	ContentTagSchema,
 	type Engage,
@@ -38,7 +39,9 @@ import {
 	type Kind,
 	type LeadId,
 	LeadIdSchema,
+	LeadStageSchema,
 	type LinkedinPlan,
+	type Mark,
 	type MemberStrategy,
 	MemberStrategyDraftSchema,
 	MemberStrategySchema,
@@ -80,6 +83,10 @@ import {
 	type ScheduleStatus,
 	type SessionId,
 	SessionIdSchema,
+	type Stage,
+	StagePreviewSchema,
+	type StageRule,
+	StageRuleSchema,
 	StageSchema,
 	type Strategy,
 	StrategyDraftSchema,
@@ -257,6 +264,19 @@ export type LeadsQuery = {
 	leadTags: SubjectTagId[];
 	/** The company tags any of which a company the lead works at has. */
 	companyTags: SubjectTagId[];
+	/** The stages any of which a lead is in (docs/warm.md); none for every lead. */
+	stages: Stage[];
+};
+
+/**
+ * A reading of how a lead stands to the user's LinkedIn account, as the window sets it by hand
+ * (src-tauri/src/remote/stages.rs, `ConnectionReading`).
+ */
+export type ConnectionReading = {
+	leadUrl: string;
+	state: ConnectionState;
+	source: "manual";
+	seenAt: number;
 };
 
 // One tier's leads, all of them and by band.
@@ -2802,6 +2822,24 @@ export const api = {
 	memberVisits: (memberId: UserId) => call(MemberVisitsSchema, "count_member_visits", { memberId }),
 	/** Sets the user's LinkedIn plan; null forgets it, which weighs them as Free. */
 	setLinkedinPlan: (plan: LinkedinPlan | null) => call(z.null(), "set_linkedin_plan", { plan }),
+	/** A lead's stage (docs/warm.md), with why, each member's connection, the marks and history. */
+	readLeadStage: (leadId: LeadId) => call(LeadStageSchema, "read_lead_stage", { leadId }),
+	/** Records how leads stand to the user's account, as set by hand; how many were of leads. */
+	recordConnections: (readings: ConnectionReading[]) =>
+		call(z.int(), "record_connections", { readings }),
+	/** Marks leads messaged or converted, one or many (the selection). */
+	setLeadMarks: (leadIds: LeadId[], mark: Mark) =>
+		call(z.null(), "set_lead_marks", { leadIds, mark }),
+	/** Takes a mark back from leads, one or many. */
+	clearLeadMarks: (leadIds: LeadId[], mark: Mark) =>
+		call(z.null(), "clear_lead_marks", { leadIds, mark }),
+	/** The org's stage settings. */
+	readStageRule: () => call(StageRuleSchema, "read_stage_rule"),
+	/** The org's leads counted by stage under its saved stage settings and `stageRule`. */
+	previewStageRule: (stageRule: StageRule) =>
+		call(StagePreviewSchema, "preview_stage_rule", { stageRule }),
+	/** Saves the org's stage settings (admins only), which decides every lead's stage again. */
+	setStageRule: (stageRule: StageRule) => call(z.null(), "set_stage_rule", { stageRule }),
 	openLinkedin: (url: string) => call(z.null(), "open_linkedin", { url }),
 	// Any web page (http or https), for links in the agent's answers.
 	openLink: (url: string) => call(z.null(), "open_link", { url }),

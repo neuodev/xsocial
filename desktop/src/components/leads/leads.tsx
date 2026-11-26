@@ -1,6 +1,9 @@
 import {
 	type LeadId,
 	LeadIdSchema,
+	type Mark,
+	type Stage,
+	StageSchema,
 	type SubjectTag,
 	type SubjectTagId,
 	SubjectTagIdSchema,
@@ -19,16 +22,21 @@ import {
 	IconButton,
 	More,
 	Skeleton,
+	StagePill,
 	TagPills,
 } from "@xsocial/ui";
+import { cva } from "class-variance-authority";
 import {
 	Archive,
 	ArchiveRestore,
+	BadgeCheck,
 	Building2,
 	ChartNoAxesColumnIncreasing,
 	CircleUserRound,
 	ExternalLink,
+	Flame,
 	Gauge,
+	MessageSquareCheck,
 	NotebookPen,
 	Plus,
 	Tag,
@@ -60,17 +68,18 @@ import {
 	LeadFiltersSchema,
 	NO_FILTERS,
 	noneText,
+	stageChoices,
 	statusOf,
 	tierChoices,
 } from "@/components/leads/criteria";
 import {
-	allToggled,
-	applied,
+	addChange,
+	applyChanges,
 	type Change,
 	type Changes,
-	changed,
-	pickedAmong,
-	toggled,
+	findPicked,
+	toggleAll,
+	toggleLead,
 	UNCHANGED,
 } from "@/components/leads/filter";
 import { LeadNotes } from "@/components/leads/notes";
@@ -138,7 +147,7 @@ export function Leads({ org }: { org: Org | null }) {
 		topics: ["members"],
 	});
 	const team: Team = { org, members };
-	const [text, setText] = useState("");
+	const [findText, setFindText] = useState("");
 	const [filters, setFilters] = useRemembered("lead-filters", LeadFiltersSchema, NO_FILTERS);
 	// Whether Archived is ticked, listing the archived leads in place of the filters'; not
 	// remembered, as a profile is not: Leads always reopens on the list.
@@ -147,26 +156,28 @@ export function Leads({ org }: { org: Org | null }) {
 	// Whether the dialog adding leads is open, opened by Add leads in the bar (add.tsx).
 	const [adding, setAdding] = useState(false);
 	const returnTo = useRef(0);
-	const search = useSettled(text.trim(), SETTLE_MS);
+	const search = useSettled(findText.trim(), SETTLE_MS);
 	const query: LeadsQuery = { search, ...filters };
-	const key = JSON.stringify({ ...query, archived });
-	const [leads, more, reload] = usePages(
+	const listKey = JSON.stringify({ ...query, archived });
+	const [leads, loadMore, reload] = usePages(
 		async (cursor) => {
-			const page = await pageOf({ query, archived, cursor });
-			return { items: page.leads, next: page.next, total: page.total };
+			const leadPage = await pageOf({ query, archived, cursor });
+			return { items: leadPage.leads, next: leadPage.next, total: leadPage.total };
 		},
-		key,
+		listKey,
 		{ id: (lead) => lead.id, topics: LEAD_LIST_TOPICS },
 	);
 	// The status and importance counts: under the search and the other filters, their own left
 	// aside (the native side ignores them), so ticking a tier asks for none again.
-	const counted: LeadsQuery = { ...query, tiers: [], importance: [] };
-	const [counts] = useCommand(() => api.countLeads(counted), JSON.stringify(counted), {
+	const countedQuery: LeadsQuery = { ...query, tiers: [], importance: [] };
+	const [counts] = useCommand(() => api.countLeads(countedQuery), JSON.stringify(countedQuery), {
 		topics: LEAD_LIST_TOPICS,
 	});
-	const [stored] = useCommand(() => archivedTotal(search), search, { topics: ["leads"] });
+	const [archivedCount] = useCommand(() => archivedTotal(search), search, {
+		topics: ["leads"],
+	});
 	// The leads matching the search, no filter applied: what the filters hide is counted from it.
-	const [everyone] = useCommand(() => api.countLeads({ search, ...NO_FILTERS }), search, {
+	const [everyoneCounts] = useCommand(() => api.countLeads({ search, ...NO_FILTERS }), search, {
 		topics: LEAD_LIST_TOPICS,
 	});
 	// The org's lead tags and company tags, the tag filters' choices.
@@ -182,20 +193,21 @@ export function Leads({ org }: { org: Org | null }) {
 		scroller?.scrollTo(0, opened === null ? returnTo.current : 0);
 	}, [opened, scroller]);
 
-	function open(leadId: LeadId) {
+	// Opens the lead's profile, remembering where the list was scrolled to.
+	function openLead(leadId: LeadId) {
 		if (scroller !== null) returnTo.current = scroller.scrollTop;
 		setOpened(leadId);
 	}
 
 	// A lead asked for from elsewhere (found in the spotlight) opens its profile (showing.ts); its
 	// id comes on a window event as a plain string, so branded here.
-	useShowing("leads", (id) => open(LeadIdSchema.parse(id)));
+	useShowing("leads", (id) => openLead(LeadIdSchema.parse(id)));
 
-	// The filter menu's groups: the status (tiers, or Archived), the bands, the assignees and the
-	// two sets of tags.
-	const groups = leadFilters({
+	// The filter menu's groups: the status (tiers, or Archived), the bands, the stages, the
+	// assignees and the two sets of tags.
+	const filterGroups = buildLeadFilters({
 		counts: countsOf(counts),
-		stored: storedCount(stored),
+		stored: storedCount(archivedCount),
 		filters,
 		archived,
 		onFilters: setFilters,
@@ -209,25 +221,28 @@ export function Leads({ org }: { org: Org | null }) {
 			<div hidden={opened !== null} className="flex flex-col pt-2">
 				<ListActions
 					shown={opened === null}
-					text={text}
-					onText={setText}
-					groups={groups}
+					text={findText}
+					onText={setFindText}
+					groups={filterGroups}
 					onAdd={() => setAdding(true)}
 				/>
-				<FilterBar groups={groups} />
+				<FilterBar groups={filterGroups} />
 				<AddLeads open={adding} onClose={() => setAdding(false)} />
 				<LeadList
-					key={key}
+					key={listKey}
 					leads={leads}
 					query={query}
 					archived={archived}
 					team={team}
 					tags={leadTags}
-					onOpen={open}
-					onMore={more}
+					onOpen={openLead}
+					onMore={loadMore}
 					reload={reload}
 				/>
-				<HiddenByFilters hidden={hiddenOf({ everyone, leads, archived })} groups={groups} />
+				<HiddenByFilters
+					hidden={hiddenOf({ everyone: everyoneCounts, leads, archived })}
+					groups={filterGroups}
+				/>
 			</div>
 			<Opened leadId={opened} onBack={() => setOpened(null)} />
 		</>
@@ -273,16 +288,17 @@ type Filtering = {
 };
 
 /**
- * The list's filters, Linear's (@xsocial/ui's `FilterMenu`, and its bar `FilterBar`), each
+ * Builds the list's filters, Linear's (@xsocial/ui's `FilterMenu`, and its bar `FilterBar`), each
  * ticking several choices, a lead kept when it has any of them: the status (`statusGroup`), the
- * band of importance (`bandGroup`), the assignee (`assigneeGroup`) and the lead and company tags
- * (`tagGroup`), these last three once their choices load. Archived lists every archived lead, of
- * every member, as the API keeps them: no other filter shows under it.
+ * band of importance (`bandGroup`), the stage (`buildStageGroup`), the assignee (`assigneeGroup`)
+ * and the lead and company tags (`tagGroup`), these last three once their choices load. Archived
+ * lists every archived lead, of every member, as the API keeps them: no other filter shows under
+ * it.
  *
- *   on the list → Status, Importance, Assignee, Lead tag, Company tag
+ *   on the list → Status, Importance, Stage, Assignee, Lead tag, Company tag
  *   Archived    → Status
  */
-function leadFilters({
+function buildLeadFilters({
 	counts,
 	stored,
 	filters,
@@ -299,13 +315,15 @@ function leadFilters({
 	members: Loaded<Member[]>;
 	tags: TagSets;
 }): FilterGroup[] {
-	const status = statusGroup({ counts, stored, filters, archived, onFilters, onArchived });
-	if (archived) return [status];
-	// The filters with one of them changed, the others as they stand.
-	const setFilter = (changed: Partial<LeadFilters>) => onFilters({ ...filters, ...changed });
+	const statusFilter = statusGroup({ counts, stored, filters, archived, onFilters, onArchived });
+	if (archived) return [statusFilter];
+	// Sets one of the filters, the others as they stand.
+	const setFilter = (changedFilter: Partial<LeadFilters>) =>
+		onFilters({ ...filters, ...changedFilter });
 	return [
-		status,
+		statusFilter,
 		bandGroup({ counts, filters, onFilters }),
+		buildStageGroup({ filters, onFilters }),
 		assigneeGroup({
 			owners: filters.owners,
 			members,
@@ -388,6 +406,30 @@ function bandGroup({
 		options: bandChoices(counts, filters.tiers),
 		onChange: (ticked) => onFilters({ ...filters, importance: ticked.flatMap(bandOf) }),
 	};
+}
+
+/**
+ * Builds the stage filter (docs/warm.md): the stages, Warm first, as the one a member acts on,
+ * the leads in any of those ticked listed; uncounted, and none never decided.
+ *
+ *   Stage: Warm ✓, New, Warming, Invited, Connected ✓, Messaged, Converted, Cold, Abandoned
+ */
+function buildStageGroup({ filters, onFilters }: Filtering): AnyOf {
+	return {
+		label: "Stage",
+		icon: <Flame />,
+		multiple: true,
+		values: filters.stages,
+		options: stageChoices(),
+		onChange: (ticked) => onFilters({ ...filters, stages: ticked.flatMap(parseStage) }),
+	};
+}
+
+/** Parses the stage a filter's value names, as a list of it: "warm" → ["warm"]; none else. */
+function parseStage(value: string): Stage[] {
+	const parsedStage = StageSchema.safeParse(value);
+	if (!parsedStage.success) return [];
+	return [parsedStage.data];
 }
 
 /** The band a filter's value names, as a list of it: "high" → ["high"]; none for another. */
@@ -601,39 +643,51 @@ type MonitoredProps = {
 // archive (or, under Archived, unarchive) or delete several at once, or for an admin to give to
 // a member, and the next page's skeleton at the end, which asks for it as it scrolls near (More).
 //
-// The selection holds ids; the header counts, archives, deletes and assigns only the picked
-// leads loaded (filter.ts), so a lead never changes out of sight. Every move is optimistic: the
-// leads archived, unarchived or deleted leave the list and the selection at once, those assigned
-// show their new owner at once, each held until the list loads again (`reload`), which puts back
-// what the server refused. The leads assigned stay picked.
+// The selection holds ids; the header counts, archives, deletes, assigns and marks only the
+// picked leads loaded (filter.ts), so a lead never changes out of sight. Every move is
+// optimistic: the leads archived, unarchived or deleted leave the list and the selection at once,
+// those assigned show their new owner at once, those marked the stage the mark moves them to,
+// each held until the list loads again (`reload`), which puts back what the server refused. The
+// leads assigned or marked stay picked.
 function Monitored({ leads, query, archived, team, tags, onOpen, onMore, reload }: MonitoredProps) {
 	const [selected, setSelected] = useState<ReadonlySet<LeadId>>(new Set());
-	const [changes, change] = useOptimistic<Changes, Change>(UNCHANGED, changed);
-	const shown = applied(leads.items, changes);
-	const picked = pickedAmong(shown, selected);
+	const [changes, showChange] = useOptimistic<Changes, Change>(UNCHANGED, addChange);
+	const shownLeads = applyChanges(leads.items, changes);
+	const pickedLeads = findPicked(shownLeads, selected);
 
 	// Hides the leads `ids` and drops them from the selection at once, as they leave the tab, then
 	// does `action` to them and holds that until the list loads again.
-	function leave(action: (ids: LeadId[]) => Promise<number>, ids: LeadId[]) {
-		setSelected((now) => new Set([...now].filter((id) => !ids.includes(id))));
+	function removeFromList(action: (ids: LeadId[]) => Promise<number>, ids: LeadId[]) {
+		setSelected((selectedNow) => new Set([...selectedNow].filter((id) => !ids.includes(id))));
 		startTransition(async () => {
-			change({ kind: "gone", ids });
+			showChange({ kind: "gone", ids });
 			await toastFailure(action(ids));
 			await reload();
 		});
 	}
 
 	const moves: Moves = {
-		shelve: (ids) => leave(shelving(archived), ids),
-		remove: (ids) => leave(api.removeLeads, ids),
+		shelve: (ids) => removeFromList(shelving(archived), ids),
+		remove: (ids) => removeFromList(api.removeLeads, ids),
 	};
 
 	// Shows the picked leads as `owner`'s at once, gives them, then holds until the list loads.
-	function assign(owner: UserId) {
-		const ids = picked.map((lead) => lead.id);
+	function assignPicked(owner: UserId) {
+		const pickedIds = pickedLeads.map((lead) => lead.id);
 		startTransition(async () => {
-			change({ kind: "given", ids, owner });
-			await toastFailure(api.assignLeads({ ids, owner }));
+			showChange({ kind: "given", ids: pickedIds, owner });
+			await toastFailure(api.assignLeads({ ids: pickedIds, owner }));
+			await reload();
+		});
+	}
+
+	// Shows the picked leads in the stage `mark` moves them to at once, marks them, then holds
+	// until the list loads.
+	function markPicked(mark: Mark) {
+		const pickedIds = pickedLeads.map((lead) => lead.id);
+		startTransition(async () => {
+			showChange({ kind: "marked", ids: pickedIds, mark });
+			await toastFailure(api.setLeadMarks(pickedIds, mark));
 			await reload();
 		});
 	}
@@ -641,18 +695,19 @@ function Monitored({ leads, query, archived, team, tags, onOpen, onMore, reload 
 	return (
 		<div className="flex flex-col">
 			<Header
-				shown={shown}
+				shown={shownLeads}
 				total={leads.total}
 				query={query}
 				archived={archived}
-				picked={picked}
+				picked={pickedLeads}
 				team={team}
-				onToggleAll={() => setSelected(allToggled(shown, selected))}
+				onToggleAll={() => setSelected(toggleAll(shownLeads, selected))}
 				moves={moves}
-				onAssign={assign}
+				onAssign={assignPicked}
+				onMark={markPicked}
 			/>
 			<Rows
-				shown={shown}
+				shown={shownLeads}
 				none={emptyText(query, archived)}
 				archived={archived}
 				selected={selected}
@@ -661,7 +716,7 @@ function Monitored({ leads, query, archived, team, tags, onOpen, onMore, reload 
 				tags={tags}
 				reload={reload}
 				onOpen={onOpen}
-				onToggle={(id) => setSelected(toggled(selected, id))}
+				onToggle={(id) => setSelected(toggleLead(selected, id))}
 				moves={moves}
 			/>
 			<More next={leads.next} onMore={onMore}>
@@ -688,17 +743,20 @@ type HeaderProps = {
 	onToggleAll: () => void;
 	moves: Moves;
 	onAssign: (owner: UserId) => void;
+	// Marks the picked leads messaged or converted (docs/warm.md).
+	onMark: (mark: Mark) => void;
 };
 
 // The list's header, Linear's group header: a band of the group grey, lit at its start (a
 // gradient, so it never reads as a hovered row), 36px, rounded 8px and inset
 // 8px from the panel's sides, staying at the top as the list scrolls under it: a box picking
 // every lead loaded so far (or none), how many leads match, and what the tab holds, in grey; once
-// some are picked, how many, and the buttons that archive (unarchive, under Archived) and delete
+// some are picked, how many, the icon buttons that mark them messaged or converted (docs/warm.md:
+// only the member can say so), the buttons that archive (unarchive, under Archived) and delete
 // them together and, for an admin, the menu that gives them to a member.
 //
-//   ╭ ☐  1,332 leads   Every lead. In the order a run checks them.                ╮
-//   ╭ ☑  3 selected                    (Assign to… ▾) (🗄 Archive 3) (🗑 Delete 3) ╮
+//   ╭ ☐  1,332 leads   Every lead. In the order a run checks them.                       ╮
+//   ╭ ☑  3 selected        (✉✓) (✪) (Assign to… ▾) (🗄 Archive 3) (🗑 Delete 3)            ╮
 function Header({
 	shown,
 	total,
@@ -709,21 +767,23 @@ function Header({
 	onToggleAll,
 	moves,
 	onAssign,
+	onMark,
 }: HeaderProps) {
-	const ids = picked.map((lead) => lead.id);
-	const all = shown.length > 0 && picked.length === shown.length;
+	const pickedIds = picked.map((lead) => lead.id);
+	const isAllPicked = shown.length > 0 && picked.length === shown.length;
 	return (
 		<div className="sticky top-0 z-10 mx-2 flex h-9 items-center gap-3 rounded-card bg-linear-to-r from-group-glow to-group px-4">
 			<input
 				type="checkbox"
 				aria-label="Select all leads loaded"
-				checked={all}
+				checked={isAllPicked}
 				disabled={shown.length === 0}
 				onChange={onToggleAll}
 				className="size-3.5 shrink-0 accent-primary"
 			/>
 			<Counted total={total} picked={picked.length} query={query} archived={archived} />
 			<div className="ms-auto flex items-center gap-2">
+				<MarkPicked picked={picked.length} archived={archived} onMark={onMark} />
 				<AssignTo
 					org={team.org}
 					members={team.members}
@@ -733,11 +793,42 @@ function Header({
 				<ShelvePicked
 					picked={picked.length}
 					archived={archived}
-					onShelve={() => moves.shelve(ids)}
+					onShelve={() => moves.shelve(pickedIds)}
 				/>
-				<RemovePicked picked={picked.length} onRemove={() => moves.remove(ids)} />
+				<RemovePicked picked={picked.length} onRemove={() => moves.remove(pickedIds)} />
 			</div>
 		</div>
+	);
+}
+
+// Marks the picked leads together, Linear's icon buttons in the selection's bar: "I sent them
+// the first message" (counted once connected) and "Converted" (customers); nothing while none is
+// picked, or under Archived, where a lead is abandoned whatever its marks.
+function MarkPicked({
+	picked,
+	archived,
+	onMark,
+}: {
+	picked: number;
+	archived: boolean;
+	onMark: (mark: Mark) => void;
+}) {
+	if (picked === 0 || archived) return null;
+	return (
+		<span className="flex items-center gap-1">
+			<IconButton
+				label={`I sent ${count(picked)} the first message`}
+				size="sm"
+				icon={<MessageSquareCheck aria-hidden="true" className="size-4" />}
+				onClick={() => onMark("messaged")}
+			/>
+			<IconButton
+				label={`Mark ${count(picked)} converted`}
+				size="sm"
+				icon={<BadgeCheck aria-hidden="true" className="size-4" />}
+				onClick={() => onMark("converted")}
+			/>
+		</span>
 	);
 }
 
@@ -906,16 +997,28 @@ type LeadRowProps = {
 	onRemove: () => void;
 };
 
+// A lead's row, tinted with the accent once picked.
+const leadRow = cva("group rounded-card", {
+	variants: { picked: { true: "bg-accent/10", false: "" } },
+});
+
+// A row's box: shown once any lead is picked; otherwise only while the row is hovered.
+const rowBox = cva(
+	"size-3.5 shrink-0 accent-primary transition-opacity focus-visible:opacity-100 group-hover:opacity-100",
+	{ variants: { shown: { true: "opacity-100", false: "opacity-0" } } },
+);
+
 // A lead, as one dense line, washed half the hover grey under the pointer (quieter than the group
 // header) and tinted with the accent once picked: a box to pick them (on hover, or once any is
 // picked), their picture and name, then what they do in grey, which open their profile page;
-// their lead tags, as the Companies list shows a company's (@xsocial/ui's `TagPills`: the first
-// two, then how many more); on hover, their LinkedIn profile, their notes (what the user taught
-// Claude about engaging with them, notes.tsx), archiving them (unarchiving, under Archived) and
-// deleting them alone; who owns them (owner.tsx); and the day they were added. Deleting keeps
-// their history, so adding them back later does not show old activity as new.
+// their stage (docs/warm.md, @xsocial/ui's `StagePill`: none until first decided); their lead
+// tags, as the Companies list shows a company's (@xsocial/ui's `TagPills`: the first two, then
+// how many more); on hover, their LinkedIn profile, their notes (what the user taught Claude
+// about engaging with them, notes.tsx), archiving them (unarchiving, under Archived) and deleting
+// them alone; who owns them (owner.tsx); and the day they were added. Deleting keeps their
+// history, so adding them back later does not show old activity as new.
 //
-//   ☐ (AS) Ahmed Salah  Senior Recruiter · Giza     (• Champion) (• Buyer) +1  (M)  Oct 11
+//   ☐ (AS) Ahmed Salah  Senior Recruiter · Giza  (• Warm) (• Champion) (• Buyer) +1  (M)  Oct 11
 function LeadRow({
 	lead,
 	archived,
@@ -930,53 +1033,54 @@ function LeadRow({
 	onShelve,
 	onRemove,
 }: LeadRowProps) {
-	const [notes, setNotes] = useState(false);
-	const name = leadLabel(lead);
+	const [isNotesOpen, setNotesOpen] = useState(false);
+	const leadName = leadLabel(lead);
 
 	return (
-		<li className={`group rounded-card ${picked ? "bg-accent/10" : ""}`}>
+		<li className={leadRow({ picked })}>
 			<div className="flex h-11 items-center gap-3 rounded-card px-4 hover:bg-hairline-soft/50">
 				<input
 					type="checkbox"
-					aria-label={`Select ${name}`}
+					aria-label={`Select ${leadName}`}
 					checked={picked}
 					onChange={onToggle}
-					className={`size-3.5 shrink-0 accent-primary transition-opacity focus-visible:opacity-100 group-hover:opacity-100 ${boxShown(picked || picking)}`}
+					className={rowBox({ shown: picked || picking })}
 				/>
 				<button
 					type="button"
 					onClick={onOpen}
 					className="flex min-w-0 flex-1 cursor-pointer items-center gap-2.5 text-start"
 				>
-					<Avatar label={name} url={lead.pictureUrl} size="sm" />
+					<Avatar label={leadName} url={lead.pictureUrl} size="sm" />
 					<span dir="auto" className="max-w-[45%] shrink-0 truncate text-body-md text-ink">
-						<bdi>{name}</bdi>
+						<bdi>{leadName}</bdi>
 					</span>
 					<About lead={lead} />
 				</button>
+				<StagePill stage={lead.stage} />
 				<TagPills names={tags} />
 				<div className="flex shrink-0 items-center opacity-0 transition-opacity focus-within:opacity-100 group-hover:opacity-100">
 					<IconButton
-						label={`${name} on LinkedIn`}
+						label={`${leadName} on LinkedIn`}
 						size="sm"
 						icon={<ExternalLink aria-hidden="true" className="size-4" />}
 						onClick={() => toastFailure(api.openLinkedin(lead.linkedinUrl))}
 					/>
 					<IconButton
-						label={`Notes about ${name}`}
+						label={`Notes about ${leadName}`}
 						size="sm"
 						icon={<NotebookPen aria-hidden="true" className="size-4" />}
-						aria-expanded={notes}
-						onClick={() => setNotes(!notes)}
+						aria-expanded={isNotesOpen}
+						onClick={() => setNotesOpen(!isNotesOpen)}
 					/>
 					<IconButton
-						label={`${shelveLabel(archived)} ${name}`}
+						label={`${shelveLabel(archived)} ${leadName}`}
 						size="sm"
 						icon={<ShelveIcon archived={archived} />}
 						onClick={onShelve}
 					/>
 					<IconButton
-						label={`Delete ${name}`}
+						label={`Delete ${leadName}`}
 						size="sm"
 						icon={<Trash2 aria-hidden="true" className="size-4" />}
 						onClick={onRemove}
@@ -997,15 +1101,9 @@ function LeadRow({
 					{shortDate(lead.createdAt)}
 				</time>
 			</div>
-			<Notes open={notes} lead={lead} />
+			<Notes open={isNotesOpen} lead={lead} />
 		</li>
 	);
-}
-
-// A row's box: shown once any lead is picked; otherwise only while the row is hovered.
-function boxShown(picking: boolean): string {
-	if (picking) return "opacity-100";
-	return "opacity-0";
 }
 
 // What a lead does and where, in grey after their name, as the page they were added from showed
