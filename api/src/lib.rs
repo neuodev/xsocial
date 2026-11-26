@@ -384,7 +384,7 @@ async fn answer(
 
         Route::Runs(org) => collection::list(org, request, call).await,
         Route::StartRun(org) => collection::start(org, request, call).await,
-        Route::LeadsToCheck(org) => collection::leads_to_check(org, request, call).await,
+        Route::LeadsToCheck(org) => collection::list_leads_to_check(org, request, call).await,
         Route::Run { org, run } => collection::show(org, run, request, call).await,
         Route::FinishRun { org, run } => collection::finish(org, run, request, call).await,
         Route::HoldRun { org, run } => collection::hold(org, run, request, call).await,

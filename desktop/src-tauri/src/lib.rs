@@ -723,7 +723,7 @@ fn setup(app: &mut App) -> Result<(), Box<dyn std::error::Error>> {
     // first quiet moment; off in the dev build.
     let updates = Updates::start(app.handle().clone(), notify.clone());
 
-    scheduler::start(account.clone(), monitor.clone(), presence);
+    scheduler::start_scheduler(account.clone(), monitor.clone(), presence);
     let listening = account.clone();
     let state = Arc::new(
         AppState::new(
