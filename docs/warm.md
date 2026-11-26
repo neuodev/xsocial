@@ -76,7 +76,7 @@ member can act on. With the window, none is warm today, because no engagement wa
 2026-10-27, while the in-app browser was in use; the count fills again as the extension records.
 
 **Every number above is an org setting**, so each org tunes its own cycle: an admin sets them in
-Settings → Leads → Stages, and the defaults are the ones above (core's `StageRule::DEFAULT`):
+Settings → Org → Stages, and the defaults are the ones above (core's `StageRule::DEFAULT`):
 
 | Stage setting (`org_settings` column) | Default | Means |
 | --- | --- | --- |
@@ -198,10 +198,10 @@ a `warm` lead can be more personal, and one to an `invited` lead never pitches t
 - **The window**: Leads gains a Stage column and filter (`warm` first in its menu); the lead's
   profile shows the stage, its reason, the connections and the history; Analytics' funnel becomes
   the stages' `Flow` (its Sankey, AGENTS.md → Design), drawn from `stage_changes`.
-- **Settings → Leads → Stages**: the six numbers of §3 as fields, each with its default
-  and one line on what it means, for everyone to read and an admin to change. Before saving, a
-  preview counts the leads each stage would hold ("25 warm → 41 warm, 255 → 239 warming"), so an
-  admin sees what a change does; saving is optimistic, and the stages recompute behind a `Spinner`.
+- **Settings → Org → Stages**, beside who new leads go to: the six numbers of §3 as fields, each
+  with its default and one line on what it means, for everyone to read and an admin to change.
+  Once typing pauses, a preview counts the leads each change moves ("◑ Warm 25 → 41"), so an
+  admin sees what it does before saving; saving is optimistic and recomputes every lead.
 
 ## 9. Routes, tools and stages of the work
 
@@ -226,7 +226,7 @@ Each stage builds and passes alone; one PR each, merged by rebase.
    each write and the daily sweep; tests (`tests/stages.rs`: each precedence case, the window's
    edges, the page overruling the store, a changed setting moving stages).
 3. **Desktop**: remote, `AppState`, commands and tools; collection's band (tested in
-   `priority.rs`); Leads, profile, Analytics and Settings → Leads → Stages.
+   `priority.rs`); Leads, profile, Analytics and Settings → Org → Stages.
 4. **Extension**: the parser and its fixtures, `record_connections`, the panel's
    stage, recommendation, marks and "To connect"; bump the extension's and app's versions.
 5. **By hand**: a lead you reply-and-react with turns warm; open its profile to see Connect, click
