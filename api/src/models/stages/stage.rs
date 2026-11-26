@@ -1,0 +1,148 @@
+//! Saves and reads each lead's stage (the `stages` table), and writes every move from one stage
+//! to another (`stage_changes`) as the stage is saved.
+//!
+//! Saving takes any number of leads in two statements, run in one batch in this order:
+//!
+//! 1. a change for each lead whose stage moved, from the one stored (none, for its first);
+//! 2. the stage itself, its `since` kept when the stage did not move, `now` when it did.
+//!
+//! The change is written first, as it reads the stage stored before the second replaces it.
+
+use serde::{Deserialize, Serialize};
+use worker::{D1PreparedStatement, D1Type};
+use xsocial_core::ids::{LeadId, OrgId};
+use xsocial_core::stages::reason::Reason;
+use xsocial_core::stages::stage::Stage;
+
+use crate::models::{Db, json, ms};
+
+/// The queries on the `stages` table, reached as `db.stages()`.
+pub struct Stages<'a> {
+    pub(in crate::models) db: &'a Db,
+}
+
+/// A lead's stage to save, as decided by core's rule.
+#[derive(Debug, Serialize)]
+#[serde(rename_all = "camelCase")]
+pub struct StageToSave {
+    pub lead_id: LeadId,
+    /// The id its change takes, should its stage have moved: a new UUID.
+    pub change_id: String,
+    pub stage: Stage,
+    /// Why, as core's `Reason` in JSON.
+    pub reason: String,
+}
+
+/// A lead's stage as stored.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize)]
+#[serde(rename_all = "camelCase")]
+pub struct StoredStage {
+    pub stage: Stage,
+    pub reason: Reason,
+    /// When the lead entered this stage, in milliseconds.
+    pub since: i64,
+    /// When the stage was last decided, in milliseconds.
+    pub computed_at: i64,
+}
+
+/// A `stages` row as D1 returns it, before it becomes a [`StoredStage`].
+#[derive(Deserialize)]
+#[serde(rename_all = "camelCase")]
+struct StageRow {
+    stage: Stage,
+    /// Core's `Reason` in JSON.
+    reason: String,
+    since: i64,
+    computed_at: i64,
+}
+
+impl Stages<'_> {
+    /// Prepares the statement writing, at `now`, a change for each lead of `staged` whose stage
+    /// is not the one stored: from it, or from none for a lead with no stage yet. Run it before
+    /// [`Stages::prepare_save_stages`], in the same batch; the rows it changed are the leads
+    /// whose stage moved.
+    pub fn prepare_record_changes(
+        &self,
+        org: &OrgId,
+        staged: &[StageToSave],
+        now: i64,
+    ) -> worker::Result<D1PreparedStatement> {
+        let staged_rows = json(staged)?;
+        self.db.statement(
+            "INSERT INTO stage_changes (id, org_id, lead_id, from_stage, to_stage, changed_at)
+             SELECT staged.value ->> 'changeId', ?1, staged.value ->> 'leadId', stages.stage,
+                    staged.value ->> 'stage', ?3
+             FROM json_each(?2) AS staged
+             LEFT JOIN stages ON stages.org_id = ?1
+                             AND stages.lead_id = staged.value ->> 'leadId'
+             WHERE stages.stage IS NOT staged.value ->> 'stage'",
+            &[
+                D1Type::Text(org.as_str()),
+                D1Type::Text(&staged_rows),
+                ms(now),
+            ],
+        )
+    }
+
+    /// Prepares the statement saving the stage of each lead of `staged`, decided at `now`: a
+    /// stage that did not move keeps its `since`, a new one starts at `now`.
+    ///
+    /// For example, a lead warm since Monday, decided warm again on Friday with a new reason,
+    /// stays warm since Monday; decided warming, it is warming since Friday.
+    pub fn prepare_save_stages(
+        &self,
+        org: &OrgId,
+        staged: &[StageToSave],
+        now: i64,
+    ) -> worker::Result<D1PreparedStatement> {
+        let staged_rows = json(staged)?;
+        // "WHERE true" lets SQLite tell the upsert's ON CONFLICT from a join's ON.
+        self.db.statement(
+            "INSERT INTO stages (org_id, lead_id, stage, reason, since, computed_at)
+             SELECT ?1, value ->> 'leadId', value ->> 'stage', value ->> 'reason', ?3, ?3
+             FROM json_each(?2) WHERE true
+             ON CONFLICT (org_id, lead_id) DO UPDATE SET
+                 since = CASE WHEN stages.stage = excluded.stage THEN stages.since
+                              ELSE excluded.since END,
+                 stage = excluded.stage,
+                 reason = excluded.reason,
+                 computed_at = excluded.computed_at",
+            &[
+                D1Type::Text(org.as_str()),
+                D1Type::Text(&staged_rows),
+                ms(now),
+            ],
+        )
+    }
+
+    /// Reads `org`'s lead `lead`'s stage; `None` before it was first decided.
+    pub async fn read_lead_stage(
+        &self,
+        org: &OrgId,
+        lead: &LeadId,
+    ) -> worker::Result<Option<StoredStage>> {
+        let stage_row: Option<StageRow> = self
+            .db
+            .statement(
+                "SELECT stage, reason, since, computed_at AS computedAt
+                 FROM stages WHERE org_id = ?1 AND lead_id = ?2",
+                &[D1Type::Text(org.as_str()), D1Type::Text(lead.as_str())],
+            )?
+            .first(None)
+            .await?;
+        stage_row.map(parse_stage_row).transpose()
+    }
+}
+
+// Parses a stored stage's reason from its JSON. A reason that does not parse was written by no
+// version of the API, so it is an error, not a refusal.
+fn parse_stage_row(row: StageRow) -> worker::Result<StoredStage> {
+    let reason = serde_json::from_str(&row.reason)
+        .map_err(|error| worker::Error::RustError(format!("a stage's reason: {error}")))?;
+    Ok(StoredStage {
+        stage: row.stage,
+        reason,
+        since: row.since,
+        computed_at: row.computed_at,
+    })
+}

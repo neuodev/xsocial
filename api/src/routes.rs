@@ -38,7 +38,11 @@
 //! POST   /v1/orgs/<org>/leads/archive         archive leads            (one's own, or admins)
 //! POST   /v1/orgs/<org>/leads/unarchive       unarchive leads          (one's own, or admins)
 //! PUT    /v1/orgs/<org>/leads/owner           give leads to a member   (admins)
+//! POST   /v1/orgs/<org>/leads/connections     record how leads stand to one's LinkedIn account
 //! GET    /v1/orgs/<org>/leads/<id>            one lead
+//! GET    /v1/orgs/<org>/leads/<id>/stage      a lead's stage, why, connections, marks, history
+//! PUT    /v1/orgs/<org>/leads/<id>/marks/<mark>     mark it messaged or converted
+//! DELETE /v1/orgs/<org>/leads/<id>/marks/<mark>     take that mark back
 //! GET    /v1/orgs/<org>/leads/<id>/notes      a lead's notes
 //! POST   /v1/orgs/<org>/leads/<id>/notes      write a note on it
 //! PUT    /v1/orgs/<org>/notes/<id>            rewrite a note                     (its author)
@@ -423,9 +427,30 @@ pub enum Route<'a> {
     ArchiveLeads(&'a str),
     UnarchiveLeads(&'a str),
     AssignLeads(&'a str),
+    /// `POST /v1/orgs/<org>/leads/connections`: records how leads stand to the user's LinkedIn
+    /// account, as read (stages/connections.rs).
+    RecordConnections(&'a str),
     Lead {
         org: &'a str,
         lead: &'a str,
+    },
+    /// `GET /v1/orgs/<org>/leads/<lead>/stage`: a lead's stage, why, its connections, marks and
+    /// history (stages/lead.rs).
+    LeadStage {
+        org: &'a str,
+        lead: &'a str,
+    },
+    /// `PUT /v1/orgs/<org>/leads/<lead>/marks/<mark>`: marks a lead messaged or converted.
+    SetLeadMark {
+        org: &'a str,
+        lead: &'a str,
+        mark: &'a str,
+    },
+    /// `DELETE /v1/orgs/<org>/leads/<lead>/marks/<mark>`: takes a lead's mark back.
+    ClearLeadMark {
+        org: &'a str,
+        lead: &'a str,
+        mark: &'a str,
     },
     Notes {
         org: &'a str,
@@ -1296,6 +1321,9 @@ pub fn route<'a>(method: &Method, path: &'a str) -> Routed<'a> {
             to(&[(Method::Post, Route::UnarchiveLeads(org))])
         }
         ["v1", "orgs", org, "leads", "owner"] => to(&[(Method::Put, Route::AssignLeads(org))]),
+        ["v1", "orgs", org, "leads", "connections"] => {
+            to(&[(Method::Post, Route::RecordConnections(org))])
+        }
         ["v1", "orgs", org, "leads", "all"] => to(&[(Method::Get, Route::AllLeads(org))]),
         ["v1", "orgs", org, "leads", "tags"] => to(&[(
             Method::Post,
@@ -1312,6 +1340,13 @@ pub fn route<'a>(method: &Method, path: &'a str) -> Routed<'a> {
         ["v1", "orgs", org, "leads", lead, "companies"] => {
             to(&[(Method::Get, Route::LeadCompanies { org, lead })])
         }
+        ["v1", "orgs", org, "leads", lead, "stage"] => {
+            to(&[(Method::Get, Route::LeadStage { org, lead })])
+        }
+        ["v1", "orgs", org, "leads", lead, "marks", mark] => to(&[
+            (Method::Put, Route::SetLeadMark { org, lead, mark }),
+            (Method::Delete, Route::ClearLeadMark { org, lead, mark }),
+        ]),
         ["v1", "orgs", org, "companies"] => to(&[
             (Method::Get, Route::Companies(org)),
             (Method::Post, Route::AddCompany(org)),
@@ -2410,11 +2445,42 @@ mod tests {
                 Route::AssignLeads("o"),
             ),
             (
+                Method::Post,
+                "/v1/orgs/o/leads/connections",
+                Route::RecordConnections("o"),
+            ),
+            (
                 Method::Get,
                 "/v1/orgs/o/leads/l",
                 Route::Lead {
                     org: "o",
                     lead: "l",
+                },
+            ),
+            (
+                Method::Get,
+                "/v1/orgs/o/leads/l/stage",
+                Route::LeadStage {
+                    org: "o",
+                    lead: "l",
+                },
+            ),
+            (
+                Method::Put,
+                "/v1/orgs/o/leads/l/marks/messaged",
+                Route::SetLeadMark {
+                    org: "o",
+                    lead: "l",
+                    mark: "messaged",
+                },
+            ),
+            (
+                Method::Delete,
+                "/v1/orgs/o/leads/l/marks/converted",
+                Route::ClearLeadMark {
+                    org: "o",
+                    lead: "l",
+                    mark: "converted",
                 },
             ),
             (

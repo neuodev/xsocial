@@ -46,6 +46,7 @@ pub mod sessions;
 pub mod settings;
 pub mod skills;
 pub mod socials;
+pub mod stages;
 pub mod strategies;
 pub mod tagging;
 pub mod tags;
@@ -198,6 +199,31 @@ impl Db {
     /// What people did in answer to each member's comments: a reaction or a reply.
     pub fn responses(&self) -> responses::Responses<'_> {
         responses::Responses { db: self }
+    }
+
+    /// How each lead and its owner stand, as the stage's rule reads it.
+    pub fn relationships(&self) -> stages::relationship::Relationships<'_> {
+        stages::relationship::Relationships { db: self }
+    }
+
+    /// Each lead's stage in the cycle from the first comment to a customer.
+    pub fn stages(&self) -> stages::stage::Stages<'_> {
+        stages::stage::Stages { db: self }
+    }
+
+    /// Each lead's moves from one stage to another.
+    pub fn stage_history(&self) -> stages::history::StageHistory<'_> {
+        stages::history::StageHistory { db: self }
+    }
+
+    /// How each lead stands to each member's LinkedIn account, as its profile last showed it.
+    pub fn connections(&self) -> stages::connection::Connections<'_> {
+        stages::connection::Connections { db: self }
+    }
+
+    /// What only a member can say of a lead: messaged, converted.
+    pub fn marks(&self) -> stages::mark::Marks<'_> {
+        stages::mark::Marks { db: self }
     }
 
     /// What Claude proposes doing with each new post or comment of a lead.

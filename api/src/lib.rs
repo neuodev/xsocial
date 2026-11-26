@@ -64,6 +64,7 @@ mod settings;
 mod signing;
 mod skills;
 mod socials;
+mod stages;
 mod strategy;
 mod tagging;
 mod tags;
@@ -246,7 +247,21 @@ async fn answer(
         Route::ArchiveLeads(org) => leads::archive(org, request, call).await,
         Route::UnarchiveLeads(org) => leads::unarchive(org, request, call).await,
         Route::AssignLeads(org) => leads::assign_leads(org, request, call).await,
+        Route::RecordConnections(org) => {
+            stages::connections::record_connections(org, request, call).await
+        }
         Route::Lead { org, lead } => leads::show(org, lead, request, call).await,
+        Route::LeadStage { org, lead } => {
+            stages::lead::show_lead_stage(org, lead, request, call).await
+        }
+        Route::SetLeadMark { org, lead, mark } => {
+            let mark_path = stages::marks::MarkPath { org, lead, mark };
+            stages::marks::set_lead_mark(&mark_path, request, call).await
+        }
+        Route::ClearLeadMark { org, lead, mark } => {
+            let mark_path = stages::marks::MarkPath { org, lead, mark };
+            stages::marks::clear_lead_mark(&mark_path, request, call).await
+        }
         Route::Notes { org, lead } => notes::list(org, lead, request, call).await,
         Route::AddNote { org, lead } => notes::add(org, lead, request, call).await,
         Route::UpdateNote { org, note } => notes::update(org, note, request, call).await,

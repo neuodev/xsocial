@@ -6,6 +6,7 @@
 
 use serde::{Deserialize, Serialize};
 use worker::{D1PreparedStatement, D1Result, D1Type};
+use xsocial_core::ids::{LeadId, OrgId};
 
 use super::{Db, changes, json, ms, optional};
 
@@ -129,6 +130,14 @@ pub struct Lead {
     /// (Hiring, Customer) and Acme (Hiring) has Hiring and Customer.
     #[serde(default, deserialize_with = "super::text_list")]
     pub company_tag_ids: Vec<String>,
+}
+
+/// A lead's id, found by its canonical profile ([`Leads::find_lead_ids_by_url`]).
+#[derive(Debug, Clone, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct LeadIdByUrl {
+    pub lead_id: LeadId,
+    pub linkedin_url: String,
 }
 
 /// What the page a lead was added from shows of them: its canonical profile, and the rest each
@@ -282,6 +291,27 @@ impl Leads<'_> {
             )?
             .first(None)
             .await
+    }
+
+    /// Finds `org`'s leads, on the list or archived, whose canonical profile is one of `urls`,
+    /// in one query however many there are; a profile no lead has is left out. For example,
+    /// `[…/in/sara-ali, …/in/someone-else]` → `[(sara's id, …/in/sara-ali)]`.
+    pub async fn find_lead_ids_by_url(
+        &self,
+        org: &OrgId,
+        urls: &[String],
+    ) -> worker::Result<Vec<LeadIdByUrl>> {
+        let url_list = json(urls)?;
+        self.db
+            .statement(
+                "SELECT id AS leadId, linkedin_url AS linkedinUrl FROM leads
+                 WHERE org_id = ?1 AND removed_at IS NULL
+                   AND linkedin_url IN (SELECT value FROM json_each(?2))",
+                &[D1Type::Text(org.as_str()), D1Type::Text(&url_list)],
+            )?
+            .all()
+            .await?
+            .results()
     }
 
     /// Adds the canonical profiles of `new` to `org`'s leads, owned by `owner`, at `now`, in one

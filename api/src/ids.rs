@@ -5,11 +5,16 @@
 //! every stored id has its text. So an empty one is a bug, answered as an error (a 500 in a
 //! route), not as a refusal the user could cause.
 
-use xsocial_core::ids::{Membership, OrgId, UserId};
+use xsocial_core::ids::{LeadId, Membership, OrgId, UserId};
 
 /// Parses the org a route's path names, such as "acme" in `/v1/orgs/acme/settings`.
 pub fn parse_org_id(org: &str) -> worker::Result<OrgId> {
     OrgId::parse(org).ok_or_else(|| empty_id("org"))
+}
+
+/// Parses the lead a route's path names, such as "7f3a…" in `/v1/orgs/acme/leads/7f3a…/stage`.
+pub fn parse_lead_id(lead: &str) -> worker::Result<LeadId> {
+    LeadId::parse(lead).ok_or_else(|| empty_id("lead"))
 }
 
 /// Parses a user's id, such as the signed-in user's (`Entered::user`) or a member's read from a
