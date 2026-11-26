@@ -15,20 +15,21 @@
 //! `since` is a moment in milliseconds; `offset`, the caller's time zone's offset from UTC in
 //! minutes (120 in Cairo in winter): which day a moment falls on.
 
-use futures_util::future::{try_join, try_join3, try_join4};
+use futures_util::future::{try_join3, try_join4};
 use serde::{Deserialize, Serialize};
 use worker::{Request, Response};
 use xsocial_core::leads::canonical_url;
 
 use crate::Call;
 use crate::http::{self, Refusal};
-use crate::ids::parse_org_id;
+use crate::ids::{build_membership, parse_org_id};
 use crate::models::activities::{Collected, LeadDay};
 use crate::models::leads::Standing;
 use crate::models::lookups::Lookup;
 use crate::models::researches::Research;
 use crate::models::runs::{Run, Spent};
 use crate::models::scrapes::{Charge, Checks};
+use crate::models::stages::history::StageMoveCount;
 use crate::orgs;
 use crate::random;
 
@@ -36,9 +37,12 @@ use crate::random;
 const MAX_OFFSET_MINUTES: i64 = 14 * 60;
 
 #[derive(Serialize)]
+#[serde(rename_all = "camelCase")]
 struct Engagement {
     collected: Vec<Collected>,
     standings: Vec<Standing>,
+    /// The member's leads counted by the stage each was in at `since` and the one it is in now.
+    stage_moves: Vec<StageMoveCount>,
 }
 
 #[derive(Serialize)]
@@ -78,53 +82,63 @@ struct Researched {
     cost_usd: Option<f64>,
 }
 
-/// `GET /v1/orgs/<org>/analytics/engagement?since=`: of the user's own leads, what became of
-/// each activity collected since a moment, and how each lead stands since then.
-pub async fn engagement(
+/// `GET /v1/orgs/<org>/analytics/engagement?since=`: reads, of the user's own leads, what became
+/// of each activity collected since a moment, how each lead stands since then, and how many moved
+/// from each stage to each other since then.
+pub async fn read_engagement(
     org: &str,
     request: &mut Request,
     call: &Call<'_>,
 ) -> Result<Response, Refusal> {
     let entered = orgs::enter(request, call, org).await?;
-    let since = since(request)?;
-    // Both read at once.
-    let (collected, standings) = try_join(
-        call.db.activities().collected(org, &entered.user, since),
-        call.db.leads().standings(org, &entered.user, since),
+    let member = build_membership(org, &entered.user)?;
+    let since_ms = read_since(request)?;
+    // The three read at once.
+    let (collected, standings, stage_moves) = try_join3(
+        call.db.activities().collected(org, &entered.user, since_ms),
+        call.db.leads().standings(org, &entered.user, since_ms),
+        call.db.stage_history().count_stage_moves(&member, since_ms),
     )
     .await?;
-    let facts = Engagement {
+    let engagement = Engagement {
         collected,
         standings,
+        stage_moves,
     };
-    Ok(http::json(200, &facts)?)
+    Ok(http::json(200, &engagement)?)
 }
 
-/// `GET /v1/orgs/<org>/analytics/costs?since=&offset=`: what checking each of the org's leads
-/// cost each day since a moment, and what it brought: their posts and comments, and their
+/// `GET /v1/orgs/<org>/analytics/costs?since=&offset=`: reads what checking each of the org's
+/// leads cost each day since a moment, and what it brought: their posts and comments, and their
 /// replies to the members' comments; each day in the caller's time zone.
-pub async fn costs(org: &str, request: &mut Request, call: &Call<'_>) -> Result<Response, Refusal> {
+pub async fn read_costs(
+    org: &str,
+    request: &mut Request,
+    call: &Call<'_>,
+) -> Result<Response, Refusal> {
     orgs::enter(request, call, org).await?;
-    let since = since(request)?;
-    let offset = offset(request)?;
+    let since_ms = read_since(request)?;
+    let offset_ms = read_offset(request)?;
     // The three read at once.
     let (charges, posted, responded) = try_join3(
-        call.db.scrapes().charges_by_day(org, since, offset),
-        call.db.activities().posted_by_day(org, since, offset),
-        call.db.responses().by_leads_by_day(org, since, offset),
+        call.db.scrapes().charges_by_day(org, since_ms, offset_ms),
+        call.db.activities().posted_by_day(org, since_ms, offset_ms),
+        call.db
+            .responses()
+            .by_leads_by_day(org, since_ms, offset_ms),
     )
     .await?;
-    let facts = Costs {
+    let costs = Costs {
         charges,
         posted,
         responded,
     };
-    Ok(http::json(200, &facts)?)
+    Ok(http::json(200, &costs)?)
 }
 
-/// `GET /v1/orgs/<org>/leads/<lead>/cost`: what checking one lead cost, ever, and over how many
-/// checks, for its profile; a 404 for a lead not the org's.
-pub async fn lead_cost(
+/// `GET /v1/orgs/<org>/leads/<lead>/cost`: reads what checking one lead cost, ever, and over how
+/// many checks, for its profile; a 404 for a lead not the org's.
+pub async fn read_lead_cost(
     org: &str,
     lead: &str,
     request: &mut Request,
@@ -136,22 +150,22 @@ pub async fn lead_cost(
         .get(org, lead)
         .await?
         .ok_or_else(Refusal::not_found)?;
-    let cost = call.db.scrapes().lead_cost(org, lead).await?;
-    Ok(http::json(200, &cost)?)
+    let lead_cost = call.db.scrapes().lead_cost(org, lead).await?;
+    Ok(http::json(200, &lead_cost)?)
 }
 
 /// `GET /v1/orgs/<org>/analytics/coverage?since=`: answers how far the run budget went.
 ///
 /// It answers the org's runs since `since` that planned their leads by tier, how many checks
 /// each made in each tier and from each source, and the run budget as it is set now.
-pub async fn coverage(
+pub async fn read_coverage(
     org: &str,
     request: &mut Request,
     call: &Call<'_>,
 ) -> Result<Response, Refusal> {
     orgs::enter(request, call, org).await?;
     let org_id = parse_org_id(org)?;
-    let since_ms = since(request)?;
+    let since_ms = read_since(request)?;
     // The settings, the runs and their checks, read at the same time.
     let (org_settings, planned_runs, checks) = try_join3(
         call.db.settings().read_org(&org_id),
@@ -172,10 +186,14 @@ pub async fn coverage(
 ///
 /// It answers what each run spent, against the run budget as it is set now, the profiles its
 /// members researched, and the companies they looked up.
-pub async fn usage(org: &str, request: &mut Request, call: &Call<'_>) -> Result<Response, Refusal> {
+pub async fn read_usage(
+    org: &str,
+    request: &mut Request,
+    call: &Call<'_>,
+) -> Result<Response, Refusal> {
     orgs::enter(request, call, org).await?;
     let org_id = parse_org_id(org)?;
-    let since_ms = since(request)?;
+    let since_ms = read_since(request)?;
     // The settings, the runs, the researches and the look-ups, read at the same time.
     let (org_settings, spent_runs, researches, lookups) = try_join4(
         call.db.settings().read_org(&org_id),
@@ -196,25 +214,25 @@ pub async fn usage(org: &str, request: &mut Request, call: &Call<'_>) -> Result<
 /// `POST /v1/orgs/<org>/researches`: records a research the user ran on their desktop, as it
 /// ended: what it asked for, and what Apify returned and charged. A 400 for what is not a
 /// LinkedIn profile, nothing asked, or a negative cost.
-pub async fn research(
+pub async fn record_research(
     org: &str,
     request: &mut Request,
     call: &Call<'_>,
 ) -> Result<Response, Refusal> {
     let entered = orgs::enter(request, call, org).await?;
-    let body: Researched = http::body(request).await?;
-    let Some(profile_url) = canonical_url(&body.profile_url) else {
+    let researched: Researched = http::body(request).await?;
+    let Some(profile_url) = canonical_url(&researched.profile_url) else {
         return Err(Refusal::bad_request(format!(
             "Not a LinkedIn profile: {}",
-            body.profile_url
+            researched.profile_url
         )));
     };
-    if !body.details && body.posts == 0 && body.comments == 0 {
+    if !researched.details && researched.posts == 0 && researched.comments == 0 {
         return Err(Refusal::bad_request(
             "A research asks for details, posts or comments.",
         ));
     }
-    if body
+    if researched
         .cost_usd
         .is_some_and(|usd| !usd.is_finite() || usd < 0.0)
     {
@@ -224,37 +242,37 @@ pub async fn research(
         id: random::id()?,
         member_id: entered.user,
         profile_url,
-        details: body.details,
-        posts: body.posts,
-        comments: body.comments,
-        returned: body.returned,
-        cost_usd: body.cost_usd,
+        details: researched.details,
+        posts: researched.posts,
+        comments: researched.comments,
+        returned: researched.returned,
+        cost_usd: researched.cost_usd,
         created_at: call.now,
     };
     call.db.researches().add(org, &research, call.now).await?;
     Ok(http::json(201, &research)?)
 }
 
-/// The `?since=` asked for: a moment in milliseconds, or a 400.
-fn since(request: &Request) -> Result<i64, Refusal> {
+/// Reads the `?since=` asked for: a moment in milliseconds, or a 400.
+fn read_since(request: &Request) -> Result<i64, Refusal> {
     http::query(request, "since")?
-        .and_then(|since| since.parse::<i64>().ok())
-        .filter(|since| *since >= 0)
+        .and_then(|since_text| since_text.parse::<i64>().ok())
+        .filter(|since_ms| *since_ms >= 0)
         .ok_or_else(|| Refusal::bad_request("Give `since`, a moment in milliseconds."))
 }
 
-/// The `?offset=` asked for, in minutes from UTC, as milliseconds: 0 when none is; a 400 past
-/// any time zone's.
-fn offset(request: &Request) -> Result<i64, Refusal> {
-    let Some(offset) = http::query(request, "offset")? else {
+/// Reads the `?offset=` asked for, in minutes from UTC, as milliseconds: 0 when none is; a 400
+/// past any time zone's.
+fn read_offset(request: &Request) -> Result<i64, Refusal> {
+    let Some(offset_text) = http::query(request, "offset")? else {
         return Ok(0);
     };
-    let minutes = offset
+    let offset_minutes = offset_text
         .parse::<i64>()
         .ok()
         .filter(|minutes| minutes.abs() <= MAX_OFFSET_MINUTES)
         .ok_or_else(|| {
             Refusal::bad_request("`offset` is minutes from UTC, at most 14 hours either way.")
         })?;
-    Ok(minutes * 60_000)
+    Ok(offset_minutes * 60_000)
 }

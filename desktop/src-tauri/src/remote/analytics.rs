@@ -11,15 +11,21 @@ use crate::models::leads::Standing;
 use crate::models::lookups::Lookup;
 use crate::models::researches::Research;
 use crate::models::runs::Run;
+use crate::remote::stages::StageMoveCount;
 use crate::remote::{Remote, query};
 use crate::state::Error;
 
-/// How the member's own leads' activities fared, and how their list stood, since a moment
-/// (`GET /analytics/engagement`).
+/// How the member's own leads' activities fared, how their list stood, and how many moved from
+/// each stage to each other, since a moment (`GET /analytics/engagement`).
 #[derive(Debug, Deserialize)]
+#[serde(rename_all = "camelCase")]
 pub struct EngagementFacts {
     pub collected: Vec<Collected>,
     pub standings: Vec<Standing>,
+    /// The leads by the stage each was in at the moment and the one it is in now; none from an
+    /// API that sends no stages yet (`default`).
+    #[serde(default)]
+    pub stage_moves: Vec<StageMoveCount>,
 }
 
 /// The org's runs that planned by tier, and their checks counted (`GET /analytics/coverage`).
@@ -80,8 +86,9 @@ pub struct DayCharge {
 }
 
 impl Remote {
-    /// How the member's own leads' activities fared since `since`, and how the list stood.
-    pub async fn engagement(&self, since: i64) -> Result<EngagementFacts, Error> {
+    /// Reads how the member's own leads' activities fared since `since`, how the list stood, and
+    /// how its leads moved between stages.
+    pub async fn read_engagement_facts(&self, since: i64) -> Result<EngagementFacts, Error> {
         let path = query(
             "/analytics/engagement",
             &[("since", Some(since.max(0).to_string()))],
@@ -89,8 +96,8 @@ impl Remote {
         self.get(&path).await
     }
 
-    /// The org's runs since `since` that planned by tier, and their checks.
-    pub async fn coverage(&self, since: i64) -> Result<CoverageFacts, Error> {
+    /// Reads the org's runs since `since` that planned by tier, and their checks.
+    pub async fn read_coverage_facts(&self, since: i64) -> Result<CoverageFacts, Error> {
         let path = query(
             "/analytics/coverage",
             &[("since", Some(since.max(0).to_string()))],
@@ -98,8 +105,8 @@ impl Remote {
         self.get(&path).await
     }
 
-    /// What the org's runs since `since` spent, and its members' research.
-    pub async fn usage(&self, since: i64) -> Result<UsageFacts, Error> {
+    /// Reads what the org's runs since `since` spent, and its members' research.
+    pub async fn read_usage_facts(&self, since: i64) -> Result<UsageFacts, Error> {
         let path = query(
             "/analytics/usage",
             &[("since", Some(since.max(0).to_string()))],
@@ -107,20 +114,20 @@ impl Remote {
         self.get(&path).await
     }
 
-    /// What checking the org's leads cost and brought since `since`, by lead and local day.
-    pub async fn costs(&self, since: i64) -> Result<CostFacts, Error> {
+    /// Reads what checking the org's leads cost and brought since `since`, by lead and local day.
+    pub async fn read_cost_facts(&self, since: i64) -> Result<CostFacts, Error> {
         self.get(&query(
             "/analytics/costs",
             &[
                 ("since", Some(since.max(0).to_string())),
-                ("offset", Some(offset_minutes().to_string())),
+                ("offset", Some(read_offset_minutes().to_string())),
             ],
         ))
         .await
     }
 }
 
-/// This desktop's time zone now, in minutes from UTC: Cairo in summer, 180.
-fn offset_minutes() -> i32 {
+/// Reads this desktop's time zone now, in minutes from UTC: Cairo in summer, 180.
+fn read_offset_minutes() -> i32 {
     Local::now().offset().local_minus_utc() / 60
 }

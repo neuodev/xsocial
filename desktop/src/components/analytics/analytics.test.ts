@@ -1,10 +1,11 @@
 import { describe, expect, it } from "vitest";
 
 import type { EngagementDay } from "@/api";
-import { total } from "@/components/analytics/analytics";
+import { sumDayCounts } from "@/components/analytics/analytics";
 import { rate } from "@/components/analytics/section";
 
-function day(date: string, counts: Partial<EngagementDay>): EngagementDay {
+/** Makes the engagement of the day `date`, every count 0 but those given. */
+function makeEngagementDay(date: string, counts: Partial<EngagementDay>): EngagementDay {
 	return {
 		date,
 		collected: 0,
@@ -32,14 +33,14 @@ describe("rate", () => {
 	});
 });
 
-describe("total", () => {
+describe("sumDayCounts", () => {
 	it("adds every count of the days up", () => {
-		const days = [
-			day("2026-10-11", { collected: 2, proposed: 2, commented: 1, skipped: 1 }),
-			day("2026-10-12", { collected: 3, proposed: 2, toReview: 2 }),
+		const engagementDays = [
+			makeEngagementDay("2026-10-11", { collected: 2, proposed: 2, commented: 1, skipped: 1 }),
+			makeEngagementDay("2026-10-12", { collected: 3, proposed: 2, toReview: 2 }),
 		];
 
-		expect(total(days)).toEqual({
+		expect(sumDayCounts(engagementDays)).toEqual({
 			collected: 5,
 			proposed: 4,
 			commented: 1,
@@ -53,6 +54,6 @@ describe("total", () => {
 	});
 
 	it("is all zeros for no days", () => {
-		expect(total([]).collected).toBe(0);
+		expect(sumDayCounts([]).collected).toBe(0);
 	});
 });

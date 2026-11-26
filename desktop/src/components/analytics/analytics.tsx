@@ -1,21 +1,23 @@
 import { Chart, Page, type Series, Skeleton } from "@xsocial/ui";
+import { sumBy } from "remeda";
 
 import { type Analytics as AnalyticsData, api, type EngagementDay } from "@/api";
 import type { Topic } from "@/changes";
+import { StageMoves } from "@/components/analytics/flow";
 import { Leads } from "@/components/analytics/leads";
 import { rate, Section, type TileData, Tiles } from "@/components/analytics/section";
 import { Unavailable } from "@/components/common/unavailable";
 import { calendarDay, count } from "@/format";
 import { type Loaded, useCommand } from "@/hooks/command";
 
-// How far back the screen looks.
+/** How far back the screen looks, in days. */
 const DAYS = 30;
 
 /**
- * What the analytics hold: the leads on the list, added and removed ("leads"); the activities
- * collected each day and the responses to the user's comments ("activities"); what became of
- * their proposals ("proposals"), scheduled ("schedules") or done on LinkedIn ("engagements"); and
- * the leads' tiers, as the runs check them ("runs").
+ * What the analytics hold: the leads on the list, added and removed, and their stages ("leads");
+ * the activities collected each day and the responses to the user's comments ("activities");
+ * what became of their proposals ("proposals"), scheduled ("schedules") or done on LinkedIn
+ * ("engagements"); and the leads' tiers, as the runs check them ("runs").
  */
 const ANALYTICS_TOPICS: readonly Topic[] = [
 	"leads",
@@ -26,11 +28,13 @@ const ANALYTICS_TOPICS: readonly Topic[] = [
 	"runs",
 ];
 
-// The Analytics screen: how the list of leads is doing (`Leads`), then what comes of what the
-// runs collect: today's numbers, then the last 30 days, day by day. Each day counts the
-// activities collected that day and what became of their proposals so far
-// (src-tauri/src/analytics.rs), so a day keeps moving while its proposals wait for review. Read
-// again as what it counts changes (`ANALYTICS_TOPICS`).
+/**
+ * The Analytics screen: how the list of leads is doing (`Leads`), where its leads moved between
+ * stages (`StageMoves`), then what comes of what the runs collect: today's numbers, then the last
+ * 30 days, day by day. Each day counts the activities collected that day and what became of their
+ * proposals so far (src-tauri/src/analytics.rs), so a day keeps moving while its proposals wait
+ * for review. Read again as what it counts changes (`ANALYTICS_TOPICS`).
+ */
 export function Analytics() {
 	const [analytics] = useCommand(() => api.analytics(DAYS), "", { topics: ANALYTICS_TOPICS });
 	return (
@@ -40,125 +44,160 @@ export function Analytics() {
 	);
 }
 
+/** The sections once the analytics load; their shape while loading; a line when they failed. */
 function Body({ analytics }: { analytics: Loaded<AnalyticsData> }) {
 	if (analytics.state === "loading") return <BodySkeleton />;
 	if (analytics.state === "failed") return <Unavailable what="the analytics" />;
-	const days = analytics.data.days;
 	return (
 		<>
 			<Leads leads={analytics.data.leads} tiers={analytics.data.tiers} days={DAYS} />
-			<Today today={days.at(-1)} />
-			<Month days={days} />
+			<StageMoves stageMoves={analytics.data.stageMoves} days={DAYS} />
+			<Today today={analytics.data.days.at(-1)} />
+			<Month engagementDays={analytics.data.days} />
 		</>
 	);
 }
 
-// Today's numbers as tiles: what was collected, how much of it got a proposal, and what became
-// of those so far.
+/**
+ * Today's numbers as tiles: what was collected, how much of it got a proposal, and what became
+ * of those so far.
+ */
 function Today({ today }: { today: EngagementDay | undefined }) {
 	if (today === undefined) return null;
 	return (
 		<Section title="Today" help="What was collected today, and what became of it so far.">
-			<DayTiles day={today} />
+			<DayTiles dayCounts={today} />
 		</Section>
 	);
 }
 
-// The last 30 days: the totals, then a chart of what was collected each day against how much of
-// it was commented on and skipped.
-function Month({ days }: { days: EngagementDay[] }) {
-	const sum = total(days);
+/**
+ * The last 30 days: the totals, then a chart of what was collected each day against how much of
+ * it was commented on and skipped.
+ */
+function Month({ engagementDays }: { engagementDays: EngagementDay[] }) {
 	return (
 		<Section
 			title={`Last ${DAYS} days`}
 			help="Each day: what was collected, and what became of its proposals so far."
 		>
-			<DayTiles day={sum} />
+			<DayTiles dayCounts={sumDayCounts(engagementDays)} />
 			<Chart
 				label={`Activities collected a day over the last ${DAYS} days, against those commented on and skipped`}
-				labels={days.map((day) => calendarDay(day.date))}
-				series={series(days)}
+				labels={engagementDays.map((engagementDay) => calendarDay(engagementDay.date))}
+				series={buildDaySeries(engagementDays)}
 				format={count}
 			/>
 		</Section>
 	);
 }
 
-// The three lines: what was collected (the subject) and the two outcomes that matter, commented
-// on and skipped. No line for the proposals: one is made for every activity collected, so it
-// would lie on the collected one.
-function series(days: EngagementDay[]): Series[] {
+/**
+ * Builds the chart's three lines: what was collected (the subject) and the two outcomes that
+ * matter, commented on and skipped. No line for the proposals: one is made for every activity
+ * collected, so it would lie on the collected one.
+ */
+function buildDaySeries(engagementDays: EngagementDay[]): Series[] {
 	return [
-		{ name: "Collected", values: days.map((day) => day.collected), style: "area", tone: "link" },
-		{ name: "Commented", values: days.map((day) => day.commented), style: "line", tone: "warning" },
-		{ name: "Skipped", values: days.map((day) => day.skipped), style: "line", tone: "error" },
+		{
+			name: "Collected",
+			values: engagementDays.map((engagementDay) => engagementDay.collected),
+			style: "area",
+			tone: "link",
+		},
+		{
+			name: "Commented",
+			values: engagementDays.map((engagementDay) => engagementDay.commented),
+			style: "line",
+			tone: "warning",
+		},
+		{
+			name: "Skipped",
+			values: engagementDays.map((engagementDay) => engagementDay.skipped),
+			style: "line",
+			tone: "error",
+		},
 	];
 }
 
-// A day's (or a total's) numbers as a row of tiles: what was collected, then what became of it,
-// each outcome with its share of the proposals. No tile for the proposals themselves: one is
-// made for every activity collected, so it would repeat the first.
-//
-//   Collected   Commented     Reacted or reposted   Scheduled     Skipped       To review
-//   10          3             2                     1             3             1
-//               30% of them   20% of them           10% of them   30% of them   10% of them
-function DayTiles({ day }: { day: Counts }) {
-	const tiles: TileData[] = [
-		{ label: "Collected", value: day.collected, share: null },
-		{ label: "Commented", value: day.commented, share: ofThem(day.commented, day.proposed) },
-		{ label: "Reacted or reposted", value: day.engaged, share: ofThem(day.engaged, day.proposed) },
-		{ label: "Scheduled", value: day.scheduled, share: ofThem(day.scheduled, day.proposed) },
-		{ label: "Skipped", value: day.skipped, share: ofThem(day.skipped, day.proposed) },
-		{ label: "To review", value: day.toReview, share: ofThem(day.toReview, day.proposed) },
+/**
+ * A day's (or a total's) numbers as a row of tiles: what was collected, then what became of it,
+ * each outcome with its share of the proposals. No tile for the proposals themselves: one is
+ * made for every activity collected, so it would repeat the first.
+ *
+ *   Collected   Commented     Reacted or reposted   Scheduled     Skipped       To review
+ *   10          3             2                     1             3             1
+ *               30% of them   20% of them           10% of them   30% of them   10% of them
+ */
+function DayTiles({ dayCounts }: { dayCounts: DayCounts }) {
+	const dayTiles: TileData[] = [
+		{ label: "Collected", value: dayCounts.collected, share: null },
+		{
+			label: "Commented",
+			value: dayCounts.commented,
+			share: writeProposalShare(dayCounts.commented, dayCounts.proposed),
+		},
+		{
+			label: "Reacted or reposted",
+			value: dayCounts.engaged,
+			share: writeProposalShare(dayCounts.engaged, dayCounts.proposed),
+		},
+		{
+			label: "Scheduled",
+			value: dayCounts.scheduled,
+			share: writeProposalShare(dayCounts.scheduled, dayCounts.proposed),
+		},
+		{
+			label: "Skipped",
+			value: dayCounts.skipped,
+			share: writeProposalShare(dayCounts.skipped, dayCounts.proposed),
+		},
+		{
+			label: "To review",
+			value: dayCounts.toReview,
+			share: writeProposalShare(dayCounts.toReview, dayCounts.proposed),
+		},
 	];
-	return <Tiles tiles={tiles} />;
+	return <Tiles tiles={dayTiles} />;
 }
 
-// An outcome's share of the proposals, as its tile says it: 3 of 10 → "30% of them"; null
-// without proposals.
-function ofThem(part: number, whole: number): string | null {
-	const share = rate(part, whole);
+/**
+ * Writes an outcome's share of the proposals, as its tile says it: 3 of 10 → "30% of them";
+ * null without proposals.
+ */
+function writeProposalShare(outcomes: number, proposals: number): string | null {
+	const share = rate(outcomes, proposals);
 	if (share === null) return null;
 	return `${share} of them`;
 }
 
-// A day's counts, without its date: what the tiles show, for one day or several added up.
-type Counts = Omit<EngagementDay, "date">;
+/** A day's counts, without its date: what the tiles show, for one day or several added up. */
+type DayCounts = Omit<EngagementDay, "date">;
 
-// The days added up: every count summed.
-//
-// For days of `{ collected: 2, commented: 1 }` and `{ collected: 3, commented: 0 }`:
-// `{ collected: 5, commented: 1, … }`; for none, every count 0.
-export function total(days: EngagementDay[]): Counts {
-	const empty: Counts = {
-		collected: 0,
-		proposed: 0,
-		commented: 0,
-		engaged: 0,
-		scheduled: 0,
-		skipped: 0,
-		toReview: 0,
-		writing: 0,
-		failed: 0,
+/**
+ * Sums the days' counts, each on its own.
+ *
+ * For days of `{ collected: 2, commented: 1 }` and `{ collected: 3, commented: 0 }`:
+ * `{ collected: 5, commented: 1, … }`; for none, every count 0.
+ */
+export function sumDayCounts(engagementDays: readonly EngagementDay[]): DayCounts {
+	return {
+		collected: sumBy(engagementDays, (engagementDay) => engagementDay.collected),
+		proposed: sumBy(engagementDays, (engagementDay) => engagementDay.proposed),
+		commented: sumBy(engagementDays, (engagementDay) => engagementDay.commented),
+		engaged: sumBy(engagementDays, (engagementDay) => engagementDay.engaged),
+		scheduled: sumBy(engagementDays, (engagementDay) => engagementDay.scheduled),
+		skipped: sumBy(engagementDays, (engagementDay) => engagementDay.skipped),
+		toReview: sumBy(engagementDays, (engagementDay) => engagementDay.toReview),
+		writing: sumBy(engagementDays, (engagementDay) => engagementDay.writing),
+		failed: sumBy(engagementDays, (engagementDay) => engagementDay.failed),
 	};
-	return days.reduce(
-		(sum, day) => ({
-			collected: sum.collected + day.collected,
-			proposed: sum.proposed + day.proposed,
-			commented: sum.commented + day.commented,
-			engaged: sum.engaged + day.engaged,
-			scheduled: sum.scheduled + day.scheduled,
-			skipped: sum.skipped + day.skipped,
-			toReview: sum.toReview + day.toReview,
-			writing: sum.writing + day.writing,
-			failed: sum.failed + day.failed,
-		}),
-		empty,
-	);
 }
 
-// In the shape of what comes: the two donuts side by side, the funnel, the growth chart, then
-// today's tiles and the month's chart.
+/**
+ * In the shape of what comes: the two donuts side by side, the funnel, the growth chart, the
+ * stage flow, then today's tiles and the month's chart.
+ */
 function BodySkeleton() {
 	return (
 		<>
@@ -167,6 +206,7 @@ function BodySkeleton() {
 				<Skeleton className="h-72 w-full rounded-md" />
 			</div>
 			<Skeleton className="h-64 w-full rounded-md" />
+			<Skeleton className="h-80 w-full rounded-md" />
 			<Skeleton className="h-80 w-full rounded-md" />
 			<Skeleton className="h-36 w-full rounded-md" />
 			<Skeleton className="h-80 w-full rounded-md" />

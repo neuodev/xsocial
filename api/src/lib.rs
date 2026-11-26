@@ -315,7 +315,7 @@ async fn answer(
         Route::RemoveLink { org, link } => knowledge::remove_link(org, link, request, call).await,
         Route::Leads(org) => leads::list_leads(org, request, call).await,
         Route::AllLeads(org) => leads::list_every_lead(org, request, call).await,
-        Route::AddLeads(org) => leads::add(org, request, call).await,
+        Route::AddLeads(org) => leads::add_leads(org, request, call).await,
         Route::FindLead(org) => leads::find(org, request, call).await,
         Route::RemoveLeads(org) => leads::remove(org, request, call).await,
         Route::ArchiveLeads(org) => leads::archive(org, request, call).await,
@@ -398,7 +398,7 @@ async fn answer(
         Route::LeadActivities { org, lead } => {
             collection::lead_activities(org, lead, request, call).await
         }
-        Route::LeadCost { org, lead } => analytics::lead_cost(org, lead, request, call).await,
+        Route::LeadCost { org, lead } => analytics::read_lead_cost(org, lead, request, call).await,
 
         Route::LeaseProposal(org) => proposals::lease(org, request, call).await,
         Route::Proposal { org, proposal } => proposals::show(org, proposal, request, call).await,
@@ -789,12 +789,12 @@ async fn answer(
         Route::MemberStrategy { org, member } => strategy::member(org, member, request, call).await,
 
         Route::Analytics { org, view } => match view {
-            View::Engagement => analytics::engagement(org, request, call).await,
-            View::Costs => analytics::costs(org, request, call).await,
-            View::Coverage => analytics::coverage(org, request, call).await,
-            View::Usage => analytics::usage(org, request, call).await,
+            View::Engagement => analytics::read_engagement(org, request, call).await,
+            View::Costs => analytics::read_costs(org, request, call).await,
+            View::Coverage => analytics::read_coverage(org, request, call).await,
+            View::Usage => analytics::read_usage(org, request, call).await,
         },
-        Route::Research(org) => analytics::research(org, request, call).await,
+        Route::Research(org) => analytics::record_research(org, request, call).await,
 
         Route::StartImport(org) => imports::start(org, request, call).await,
         Route::Import { org, import } => imports::show(org, import, request, call).await,

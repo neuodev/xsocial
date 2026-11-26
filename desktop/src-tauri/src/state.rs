@@ -92,6 +92,7 @@ use crate::monitor::{Monitor, NotStarted};
 use crate::page::{self, Kept, Page, Pages};
 use crate::remote::analytics::LeadDay;
 use crate::remote::chats::{ChatSince, Said};
+use crate::remote::stages::StageMoveCount;
 use crate::report::{self, Report};
 use crate::research::{self, Plan, Researched};
 use crate::search;
@@ -436,6 +437,9 @@ pub struct Analytics {
     /// The leads on the list now in each tier, as a run would order them now (src/priority.rs):
     /// the same tiers as the Runs screen and the Leads screen's tabs.
     pub tiers: priority::Tiers,
+    /// The user's leads counted by the stage each was in when the days began and the one it is
+    /// in now (docs/warm.md), those that stayed included: the stage flow.
+    pub stage_moves: Vec<StageMoveCount>,
 }
 
 /// What each run spent on Apify, against the run budget, and the research the agent ran, day by
@@ -1525,17 +1529,19 @@ impl AppState {
     /// how many of the leads are in each tier now (src/priority.rs).
     pub async fn analytics(&self, days: u32) -> Result<Analytics, Error> {
         let today = Local::now().date_naive();
-        let first = today
+        let first_day = today
             .checked_sub_days(Days::new(u64::from(days.saturating_sub(1))))
             .unwrap_or(today);
-        let since = schedule::to_epoch_ms(first.and_time(NaiveTime::MIN)).unwrap_or(0);
+        let since = schedule::to_epoch_ms(first_day.and_time(NaiveTime::MIN)).unwrap_or(0);
         let remote = self.account.remote()?;
         // The engagement and the leads' tiers, asked at once.
-        let (facts, listing) = tokio::try_join!(remote.engagement(since), self.read_listing())?;
+        let (engagement_facts, listing) =
+            tokio::try_join!(remote.read_engagement_facts(since), self.read_listing())?;
         Ok(Analytics {
-            days: analytics::days(&facts.collected, first, today, &Local),
-            leads: analytics::leads::leads(&facts.standings, today, &Local),
+            days: analytics::days(&engagement_facts.collected, first_day, today, &Local),
+            leads: analytics::leads::leads(&engagement_facts.standings, today, &Local),
             tiers: priority::Tiers::count(listing.ranked.iter().map(|lead| lead.tier)),
+            stage_moves: engagement_facts.stage_moves,
         })
     }
 
@@ -1546,31 +1552,35 @@ impl AppState {
         let today = Local::now().date_naive();
         let first = costs::first_day(today).and_time(NaiveTime::MIN);
         let since = schedule::to_epoch_ms(first).unwrap_or(0);
-        let facts = self.account.remote()?.costs(since).await?;
-        let day = |day: &str| NaiveDate::parse_from_str(day, "%Y-%m-%d").ok();
-        let charges: Vec<costs::Charge> = facts
+        let cost_facts = self.account.remote()?.read_cost_facts(since).await?;
+        // A day as the API writes it, "2026-10-21", read as a date; `None` for one it can't be.
+        let parse_day = |day: &str| NaiveDate::parse_from_str(day, "%Y-%m-%d").ok();
+        let charges: Vec<costs::Charge> = cost_facts
             .charges
             .iter()
             .filter_map(|charge| {
                 Some(costs::Charge {
                     lead_id: charge.lead_id.clone(),
-                    day: day(&charge.day)?,
+                    day: parse_day(&charge.day)?,
                     usd: charge.usd,
                 })
             })
             .collect();
-        let on = |days: &[LeadDay]| -> Vec<(String, NaiveDate)> {
-            days.iter()
-                .filter_map(|lead| Some((lead.lead_id.clone(), day(&lead.day)?)))
+        // Each lead's days, as pairs of its id and the date.
+        let pair_lead_days = |lead_days: &[LeadDay]| -> Vec<(String, NaiveDate)> {
+            lead_days
+                .iter()
+                .filter_map(|lead_day| Some((lead_day.lead_id.clone(), parse_day(&lead_day.day)?)))
                 .collect()
         };
-        let (posted, responded) = (on(&facts.posted), on(&facts.responded));
-        let facts = costs::Facts {
+        let posted = pair_lead_days(&cost_facts.posted);
+        let responded = pair_lead_days(&cost_facts.responded);
+        let costs_input = costs::Facts {
             charges: &charges,
             posted: &posted,
             responded: &responded,
         };
-        Ok(costs::costs(&facts, today))
+        Ok(costs::costs(&costs_input, today))
     }
 
     /// How far the run budget went in the runs of the last `days` days (today included): each
@@ -1578,9 +1588,17 @@ impl AppState {
     /// check each tier in full, from what checks cost over those days, with how much of each the
     /// budget as set now covers (src/coverage.rs).
     pub async fn coverage(&self, days: u32) -> Result<BudgetCoverage, Error> {
-        let facts = self.account.remote()?.coverage(days_ago_ms(days)).await?;
-        let budget_usd = f64::from(facts.run_budget_cents) / 100.0;
-        Ok(coverage::coverage(&facts.runs, &facts.checks, budget_usd))
+        let coverage_facts = self
+            .account
+            .remote()?
+            .read_coverage_facts(days_ago_ms(days))
+            .await?;
+        let budget_usd = f64::from(coverage_facts.run_budget_cents) / 100.0;
+        Ok(coverage::coverage(
+            &coverage_facts.runs,
+            &coverage_facts.checks,
+            budget_usd,
+        ))
     }
 
     /// What each run of the last `days` days (today included) spent on Apify, against the run
@@ -1589,14 +1607,21 @@ impl AppState {
     /// leads one by one, for each of their sources.
     pub async fn usage(&self, days: u32) -> Result<Usage, Error> {
         let today = Local::now().date_naive();
-        let first = today
+        let first_day = today
             .checked_sub_days(Days::new(u64::from(days.saturating_sub(1))))
             .unwrap_or(today);
-        let dates: Vec<NaiveDate> = first.iter_days().take_while(|day| *day <= today).collect();
-        let facts = self.account.remote()?.usage(days_ago_ms(days)).await?;
+        let dates: Vec<NaiveDate> = first_day
+            .iter_days()
+            .take_while(|date| *date <= today)
+            .collect();
+        let usage_facts = self
+            .account
+            .remote()?
+            .read_usage_facts(days_ago_ms(days))
+            .await?;
         Ok(Usage {
-            budget_usd: f64::from(facts.run_budget_cents) / 100.0,
-            runs: facts
+            budget_usd: f64::from(usage_facts.run_budget_cents) / 100.0,
+            runs: usage_facts
                 .runs
                 .into_iter()
                 .map(|run| RunSpend {
@@ -1605,8 +1630,8 @@ impl AppState {
                     spent_usd: run.spent_usd,
                 })
                 .collect(),
-            research: budget::research_daily(&facts.researches, &dates, local_date),
-            lookups: budget::lookup_daily(&facts.lookups, &dates, local_date),
+            research: budget::research_daily(&usage_facts.researches, &dates, local_date),
+            lookups: budget::lookup_daily(&usage_facts.lookups, &dates, local_date),
         })
     }
 

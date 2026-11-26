@@ -559,6 +559,37 @@ fn sweeps_the_stages_on_the_cron_without_moving_a_fresh_one(test: &Test) {
     assert_eq!(list_moves(&by.read_lead_stage(&org, &lead)), ["none → new"]);
 }
 
+/// Analytics count the owner's leads by the stage each was in when the period began and the one
+/// it is in now: a lead warmed since then moved from new; over all time, from no stage at all.
+fn counts_the_stage_moves_since_a_moment(test: &Test) {
+    let jane = test.person("jane");
+    let org = test.by(&jane).org("Acme");
+    let by = test.by(&jane);
+    let lead = by.add_lead(&org, "jane-doe");
+    assert_eq!(by.read_lead_stage(&org, &lead)["stage"], "new");
+    // A moment between its first stage and the next, kept apart from both.
+    thread::sleep(Duration::from_millis(5));
+    let between_ms = read_now_ms();
+    thread::sleep(Duration::from_millis(5));
+    make_answered_comment(&by, &org, &lead, 0);
+    assert_eq!(by.read_lead_stage(&org, &lead)["stage"], "warm");
+
+    let since_between = by.get(&format!(
+        "/v1/orgs/{org}/analytics/engagement?since={between_ms}"
+    ));
+    let since_ever = by.get(&format!("/v1/orgs/{org}/analytics/engagement?since=0"));
+
+    assert_eq!(since_between.status, StatusCode::OK, "{since_between:?}");
+    assert_eq!(
+        since_between.body["stageMoves"],
+        json!([{ "fromStage": "new", "toStage": "warm", "leads": 1 }])
+    );
+    assert_eq!(
+        since_ever.body["stageMoves"],
+        json!([{ "fromStage": null, "toStage": "warm", "leads": 1 }])
+    );
+}
+
 fn main() {
     support::people::run(
         37,
@@ -574,6 +605,7 @@ fn main() {
             refreshes_every_leads_stage_for_an_admin,
             refreshes_a_stage_after_each_write_that_moves_it,
             sweeps_the_stages_on_the_cron_without_moving_a_fresh_one,
+            counts_the_stage_moves_since_a_moment,
         ],
     );
 }
