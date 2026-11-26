@@ -21,12 +21,13 @@
 use serde::{Deserialize, Serialize};
 use worker::{Request, Response};
 use xsocial_core::leads::{canonical_url, entries};
+use xsocial_core::stages::stage::Stage;
 
 use crate::Call;
 use crate::http::{self, Refusal};
 use crate::ids::parse_org_id;
 use crate::models::blacklist::Blacklisted;
-use crate::models::leads::{Assignment, Details, Lead, MAX_WORDS, Named, NewLead};
+use crate::models::leads::{Assignment, Details, Lead, LeadQuery, Named, NewLead};
 use crate::models::members::Role;
 use crate::orgs::{self, Entered};
 use crate::random;
@@ -136,35 +137,57 @@ struct BlacklistAdded {
     removed_leads: usize,
 }
 
-/// `GET /v1/orgs/<org>/leads?archived=&search=&from=&limit=`: a page of the leads on the list
-/// (or, `archived=true`, of those archived), oldest first, holding every word of `search` in
-/// their name, headline, location or profile, from the lead `from` on (the previous page's
-/// `next`), `limit` (1 to 100, 50 by default) at most.
-pub async fn list(org: &str, request: &mut Request, call: &Call<'_>) -> Result<Response, Refusal> {
+/// `GET /v1/orgs/<org>/leads?archived=&search=&stages=&from=&limit=`: a page of the leads on the
+/// list (or, `archived=true`, of those archived), oldest first, holding every word of `search` in
+/// their name, headline, location or profile, in one of `stages` (`warm,warming`; any when left
+/// out), from the lead `from` on (the previous page's `next`), `limit` (1 to 100, 50 by default)
+/// at most.
+pub async fn list_leads(
+    org: &str,
+    request: &mut Request,
+    call: &Call<'_>,
+) -> Result<Response, Refusal> {
     orgs::enter(request, call, org).await?;
-    let archived = archived(request)?;
-    let search = http::query(request, "search")?;
-    let words: Vec<String> = search
-        .as_deref()
-        .unwrap_or("")
-        .to_lowercase()
-        .split_whitespace()
-        .take(MAX_WORDS)
-        .map(str::to_string)
-        .collect();
-    let asked = http::page(request)?;
+    let archived = read_archived_query(request)?;
+    let search_words = http::words(request, "search")?;
+    let stages = read_stages_query(request)?;
+    let page_asked = http::page(request)?;
 
-    let page = call
-        .db
-        .leads()
-        .page(org, archived, &words, asked.from.as_deref(), asked.limit)
-        .await?;
-    Ok(http::json(200, &page)?)
+    let lead_query = LeadQuery {
+        archived,
+        words: &search_words,
+        stages: &stages,
+        from: page_asked.from.as_deref(),
+        limit: page_asked.limit,
+    };
+    let lead_page = call.db.leads().list_leads(org, &lead_query).await?;
+    Ok(http::json(200, &lead_page)?)
 }
 
-/// Whether `?archived=` asks for the archived leads: `true`, or `false` (the default) for those
-/// on the list; a 400 for any other text (`?archived=yes`).
-fn archived(request: &Request) -> Result<bool, Refusal> {
+/// Reads the stages `?stages=` asks the leads to be in, comma-separated: `warm,warming` → [warm,
+/// warming]; none when it isn't there; a 400 for a text that is no stage (`?stages=hot`).
+fn read_stages_query(request: &Request) -> Result<Vec<Stage>, Refusal> {
+    let Some(stages_text) = http::query(request, "stages")? else {
+        return Ok(Vec::new());
+    };
+    stages_text
+        .split(',')
+        .map(str::trim)
+        .filter(|stage_text| !stage_text.is_empty())
+        .map(|stage_text| {
+            Stage::ALL
+                .into_iter()
+                .find(|stage| stage.as_str() == stage_text)
+                .ok_or_else(|| {
+                    Refusal::bad_request(format!("\"{stage_text}\" is no stage of a lead."))
+                })
+        })
+        .collect()
+}
+
+/// Reads whether `?archived=` asks for the archived leads: `true`, or `false` (the default) for
+/// those on the list; a 400 for any other text (`?archived=yes`).
+fn read_archived_query(request: &Request) -> Result<bool, Refusal> {
     match http::query(request, "archived")?.as_deref() {
         None | Some("false") => Ok(false),
         Some("true") => Ok(true),

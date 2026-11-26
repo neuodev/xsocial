@@ -239,7 +239,7 @@ async fn answer(
         Route::SaveLink(org) => knowledge::save_link(org, request, call).await,
         Route::LinkBody { org, link } => knowledge::link_body(org, link, request, call).await,
         Route::RemoveLink { org, link } => knowledge::remove_link(org, link, request, call).await,
-        Route::Leads(org) => leads::list(org, request, call).await,
+        Route::Leads(org) => leads::list_leads(org, request, call).await,
         Route::AllLeads(org) => leads::all(org, request, call).await,
         Route::AddLeads(org) => leads::add(org, request, call).await,
         Route::FindLead(org) => leads::find(org, request, call).await,
@@ -262,6 +262,8 @@ async fn answer(
             let mark_path = stages::marks::MarkPath { org, lead, mark };
             stages::marks::clear_lead_mark(&mark_path, request, call).await
         }
+        Route::PreviewStageRule(org) => stages::rule::preview_stage_rule(org, request, call).await,
+        Route::RefreshStages(org) => stages::rule::refresh_org_stages(org, request, call).await,
         Route::Notes { org, lead } => notes::list(org, lead, request, call).await,
         Route::AddNote { org, lead } => notes::add(org, lead, request, call).await,
         Route::UpdateNote { org, note } => notes::update(org, note, request, call).await,

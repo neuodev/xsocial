@@ -15,6 +15,8 @@ use support::people::{As, Test, text};
 
 const MINUTE_MS: i64 = 60_000;
 
+const DAY_MS: i64 = 24 * 60 * MINUTE_MS;
+
 /// The lead every test adds, as its profile is stored.
 const JANE_DOE: &str = "https://www.linkedin.com/in/jane-doe";
 
@@ -100,20 +102,16 @@ fn gives_a_new_lead_its_first_stage(test: &Test) {
     );
 }
 
-/// The lead's reply and reaction to the owner's comment, matched by the lead's own profile, make
-/// it warm, and the owner's own reaction is counted beside the comment.
-fn warms_a_lead_who_replied_and_reacted_to_the_owner(test: &Test) {
-    let jane = test.person("jane");
-    let org = test.by(&jane).org("Acme");
-    let lead = test.by(&jane).add_lead(&org, "jane-doe");
+/// Has the owner comment on and react to `lead`'s post now, and the lead reply to and react to
+/// the comment `days_ago`, matched by the lead's own profile in another form.
+fn make_answered_comment(by: &As, org: &str, lead: &str, days_ago: i64) {
     let mut post = activity("p1");
     post["externalId"] = json!("7001");
     post["url"] = json!("https://www.linkedin.com/feed/update/urn:li:activity:7001");
-    test.by(&jane).scraped_items(&org, &lead, vec![post]);
-    let feed = test.by(&jane).get(&format!("/v1/orgs/{org}/feed"));
+    by.scraped_items(org, lead, vec![post]);
+    let feed = by.get(&format!("/v1/orgs/{org}/feed"));
     let post_id = text(&feed.body["activities"][0]["id"]);
     let comment_urn = "urn:li:comment:(activity:7001,9001)";
-    let by = test.by(&jane);
     for made in [
         json!({ "part": "comment", "text": "Well said!", "urn": comment_urn }),
         json!({ "part": "reaction", "reaction": "like" }),
@@ -135,11 +133,21 @@ fn warms_a_lead_who_replied_and_reacted_to_the_owner(test: &Test) {
                 "commentText": null,
                 "response": response,
                 "by": { "name": "Jane Doe", "url": "https://www.linkedin.com/in/Jane-Doe/" },
-                "madeAt": read_now_ms() - 5 * MINUTE_MS,
+                "madeAt": read_now_ms() - days_ago * DAY_MS - 5 * MINUTE_MS,
             }),
         );
         assert_eq!(answer.status, StatusCode::OK, "{answer:?}");
     }
+}
+
+/// The lead's reply and reaction to the owner's comment, matched by the lead's own profile, make
+/// it warm, and the owner's own reaction is counted beside the comment.
+fn warms_a_lead_who_replied_and_reacted_to_the_owner(test: &Test) {
+    let jane = test.person("jane");
+    let org = test.by(&jane).org("Acme");
+    let lead = test.by(&jane).add_lead(&org, "jane-doe");
+    let by = test.by(&jane);
+    make_answered_comment(&by, &org, &lead, 0);
 
     let lead_stage = by.read_lead_stage(&org, &lead);
 
@@ -304,6 +312,143 @@ fn moves_a_connected_lead_by_its_marks(test: &Test) {
     );
 }
 
+/// The stage settings of a 60-day window, the others at their defaults.
+fn make_60_day_window() -> Value {
+    json!({
+        "warm": { "windowDays": 60, "signals": 2, "comments": 3 },
+        "cold": { "comments": 5, "silenceDays": 45 },
+        "inviteDays": 30,
+    })
+}
+
+/// A preview counts each stage by the saved settings and by others, changing nothing; an admin's
+/// saving them moves the leads' stages; a member may preview but not save, and settings out of
+/// their limits are refused.
+fn previews_and_saves_the_stage_settings(test: &Test) {
+    let jane = test.person("jane");
+    let omar = test.person("omar");
+    let org = test.by(&jane).org("Acme");
+    let code = test.by(&jane).invite(&org, &test.email("omar"), "member");
+    assert_eq!(test.by(&omar).join(&code).status, StatusCode::OK);
+    let lead = test.by(&jane).add_lead(&org, "jane-doe");
+    let by = test.by(&jane);
+    // Answered 40 days ago: out of the default 30-day window, in a 60-day one.
+    make_answered_comment(&by, &org, &lead, 40);
+    assert_eq!(by.read_lead_stage(&org, &lead)["stage"], "warming");
+
+    let preview = test.by(&omar).post(
+        &format!("/v1/orgs/{org}/stages/preview"),
+        json!({ "stageRule": make_60_day_window() }),
+    );
+    assert_eq!(preview.status, StatusCode::OK, "{preview:?}");
+    let counts = preview.body["counts"].as_array().expect("counts");
+    assert_eq!(counts.len(), 9, "every stage");
+    let find_count = |stage: &str| {
+        counts
+            .iter()
+            .find(|count| count["stage"] == stage)
+            .cloned()
+            .unwrap_or(Value::Null)
+    };
+    assert_eq!(
+        find_count("warming"),
+        json!({ "stage": "warming", "saved": 1, "proposed": 0 })
+    );
+    assert_eq!(
+        find_count("warm"),
+        json!({ "stage": "warm", "saved": 0, "proposed": 1 })
+    );
+    assert_eq!(
+        by.read_lead_stage(&org, &lead)["stage"],
+        "warming",
+        "a preview changes nothing"
+    );
+
+    let settings_path = format!("/v1/orgs/{org}/settings");
+    assert_eq!(
+        test.by(&omar)
+            .put(&settings_path, json!({ "stageRule": make_60_day_window() }))
+            .status,
+        StatusCode::FORBIDDEN
+    );
+    let no_window = json!({
+        "warm": { "windowDays": 0, "signals": 2, "comments": 3 },
+        "cold": { "comments": 5, "silenceDays": 45 },
+        "inviteDays": 30,
+    });
+    assert_eq!(
+        by.put(&settings_path, json!({ "stageRule": no_window }))
+            .error(),
+        "The warm window is 1 to 365 days."
+    );
+    let saved = by.put(&settings_path, json!({ "stageRule": make_60_day_window() }));
+    assert_eq!(saved.status, StatusCode::OK, "{saved:?}");
+    assert_eq!(saved.body["stageRule"], make_60_day_window());
+    assert_eq!(by.read_lead_stage(&org, &lead)["stage"], "warm");
+}
+
+/// The lead lists carry each lead's stage and filter by it; a stage that is none is refused.
+fn lists_the_leads_by_their_stage(test: &Test) {
+    let jane = test.person("jane");
+    let org = test.by(&jane).org("Acme");
+    let by = test.by(&jane);
+    let invited_lead = by.add_lead(&org, "jane-doe");
+    let new_lead = by.add_lead(&org, "mo-salah");
+    by.record_connections(&org, json!([make_reading(JANE_DOE, "invited", 1)]));
+    by.read_lead_stage(&org, &new_lead);
+
+    let list_lead_ids = |query: &str| -> Vec<String> {
+        let page = by.get(&format!("/v1/orgs/{org}/leads{query}"));
+        assert_eq!(page.status, StatusCode::OK, "{page:?}");
+        page.body["leads"]
+            .as_array()
+            .expect("a list of leads")
+            .iter()
+            .map(|lead| text(&lead["id"]))
+            .collect()
+    };
+    assert_eq!(
+        list_lead_ids("?stages=invited"),
+        std::slice::from_ref(&invited_lead)
+    );
+    assert_eq!(
+        list_lead_ids("?stages=new,invited"),
+        [invited_lead.clone(), new_lead.clone()]
+    );
+    assert_eq!(list_lead_ids(""), [invited_lead.clone(), new_lead]);
+    let all_leads = by.get(&format!("/v1/orgs/{org}/leads/all"));
+    assert_eq!(all_leads.body["leads"][0]["stage"], "invited");
+    assert_eq!(
+        by.get(&format!("/v1/orgs/{org}/leads?stages=hot")).error(),
+        "\"hot\" is no stage of a lead."
+    );
+}
+
+/// An admin refreshes every lead's stage, a lead never decided counting as a move; a member may
+/// not.
+fn refreshes_every_leads_stage_for_an_admin(test: &Test) {
+    let jane = test.person("jane");
+    let omar = test.person("omar");
+    let org = test.by(&jane).org("Acme");
+    let code = test.by(&jane).invite(&org, &test.email("omar"), "member");
+    assert_eq!(test.by(&omar).join(&code).status, StatusCode::OK);
+    test.by(&jane).add_lead(&org, "jane-doe");
+    test.by(&jane).add_lead(&org, "mo-salah");
+    let refresh_path = format!("/v1/orgs/{org}/stages/refresh");
+
+    let first_refresh = test.by(&jane).post(&refresh_path, json!({}));
+    assert_eq!(first_refresh.status, StatusCode::OK, "{first_refresh:?}");
+    assert_eq!(first_refresh.body["moved"], 2, "both leads' first stage");
+    assert_eq!(
+        test.by(&jane).post(&refresh_path, json!({})).body["moved"],
+        0
+    );
+    assert_eq!(
+        test.by(&omar).post(&refresh_path, json!({})).status,
+        StatusCode::FORBIDDEN
+    );
+}
+
 fn main() {
     support::people::run(
         37,
@@ -313,6 +458,9 @@ fn main() {
             moves_the_stage_by_the_newest_reading_of_the_page,
             shows_another_members_connection_without_counting_it,
             moves_a_connected_lead_by_its_marks,
+            previews_and_saves_the_stage_settings,
+            lists_the_leads_by_their_stage,
+            refreshes_every_leads_stage_for_an_admin,
         ],
     );
 }
