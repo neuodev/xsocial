@@ -26,6 +26,7 @@ pub mod referable;
 pub mod references;
 pub mod refs;
 pub mod skills;
+pub mod stages;
 pub mod strategy;
 pub mod tagging;
 pub mod transfers;
@@ -1110,14 +1111,14 @@ impl AppState {
     /// does not parse.
     pub async fn list_leads(&self, query: &search::Query) -> Result<search::Page, Error> {
         let listing = self.listing().await?;
-        search::select(listing.leads.clone(), &listing.ranked, query).map_err(Error)
+        search::select_lead_page(listing.leads.clone(), &listing.ranked, query).map_err(Error)
     }
 
     /// How many leads match `query` in each tier and band of importance, its own tier and
     /// importance left aside (src/search.rs): the Leads screen's tabs.
     pub async fn count_leads(&self, query: &search::Query) -> Result<search::Counts, Error> {
         let listing = self.listing().await?;
-        search::counts(&listing.leads, &listing.ranked, query).map_err(Error)
+        search::count_leads_by_tab(&listing.leads, &listing.ranked, query).map_err(Error)
     }
 
     // The leads on the list, and the order a run would check them in now, with their tiers and

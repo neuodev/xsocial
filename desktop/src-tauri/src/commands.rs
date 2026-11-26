@@ -25,6 +25,7 @@ pub mod publications;
 pub mod pulls;
 pub mod refs;
 pub mod skills;
+pub mod stages;
 pub mod strategy;
 pub mod tagging;
 pub mod visits;

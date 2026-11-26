@@ -34,6 +34,7 @@ pub mod schedules;
 pub mod settings;
 pub mod skills;
 pub mod socials;
+pub mod stages;
 pub mod strategy;
 pub mod tagging;
 pub mod tags;

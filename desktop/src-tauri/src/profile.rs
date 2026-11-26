@@ -773,6 +773,7 @@ mod tests {
             archived_at: None,
             tag_ids: Vec::new(),
             company_tag_ids: Vec::new(),
+            stage: None,
         };
         let facts = Facts {
             ranked: &[],

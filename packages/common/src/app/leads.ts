@@ -1,5 +1,6 @@
 import { z } from "zod";
 
+import { StageSchema } from "@/app/stages";
 import { LeadIdSchema, SubjectTagIdSchema, UserIdSchema } from "@/ids";
 
 /**
@@ -32,6 +33,8 @@ export const LeadSchema = z.strictObject({
 	 * Neuodev (Hiring, Customer) and Globex (Hiring), Hiring and Customer.
 	 */
 	companyTagIds: z.array(SubjectTagIdSchema),
+	/** Its stage in the cycle from the first comment to a customer; null until first decided. */
+	stage: StageSchema.nullable(),
 });
 export type Lead = z.infer<typeof LeadSchema>;
 

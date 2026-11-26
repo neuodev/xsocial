@@ -80,6 +80,7 @@ import {
 	type ScheduleStatus,
 	type SessionId,
 	SessionIdSchema,
+	StageSchema,
 	type Strategy,
 	StrategyDraftSchema,
 	StrategySchema,
@@ -217,6 +218,8 @@ export const LeadSchema = z.strictObject({
 	// The org's company tags on the companies it works at, by id, each once, in no order: at
 	// Neuodev (Hiring, Customer) and Globex (Hiring), Hiring and Customer.
 	companyTagIds: z.array(SubjectTagIdSchema),
+	// Its stage in the cycle from the first comment to a customer; null until first decided.
+	stage: StageSchema.nullable(),
 });
 
 export type Lead = z.infer<typeof LeadSchema>;
