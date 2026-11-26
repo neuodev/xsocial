@@ -34,7 +34,7 @@ const STAGE_TOPICS: readonly Topic[] = ["leads"];
 /** What the Stage card's (i) says: how a stage is decided, and that Xsocial never acts. */
 const STAGE_NOTES = [
 	"A lead's stage is its owner's: what you did on their posts, what they did back (a reply, a reaction to your comment, a view of your profile), and how you're connected on LinkedIn, as their profile last showed it in Chrome.",
-	"Warm means they answered lately: a reply and one more signal, or a signal after three of your comments, within the org's window (Settings → Leads → Stages).",
+	"Warm means they answered lately: a reply and one more signal, or a signal after three of your comments, within the org's window (Settings → Org → Stages).",
 	"Xsocial only recommends: you connect and send the messages yourself, and say so with the marks.",
 ];
 

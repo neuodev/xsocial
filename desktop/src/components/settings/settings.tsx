@@ -13,7 +13,7 @@ import { Account } from "@/components/account/account";
 import { Snippet } from "@/components/common/snippet";
 import { Unavailable } from "@/components/common/unavailable";
 import { PAGE_LABELS, type SettingsPage } from "@/components/navigation";
-import { Org } from "@/components/org/org";
+import { Org, orgOf } from "@/components/org/org";
 import { Advanced } from "@/components/settings/advanced";
 import { ClaudeCode } from "@/components/settings/agent";
 import { Appearance } from "@/components/settings/appearance";
@@ -32,6 +32,7 @@ import { Publora, signedUserOf } from "@/components/settings/publora";
 import { Secret } from "@/components/settings/secret";
 import { Section } from "@/components/settings/sections";
 import { Skills } from "@/components/settings/skills/skills";
+import { StageSettings } from "@/components/settings/stages";
 import { CompanyTags, LeadTags, Tags } from "@/components/settings/tags";
 import { Updates } from "@/components/settings/updates";
 import { type Loaded, useCommand } from "@/hooks/command";
@@ -42,7 +43,8 @@ import { useSaved } from "@/hooks/optimistic/saved";
  * Account the first time:
  *
  *   Account     the user's account: who is signed in, their password, their sessions
- *   Org         the org: its members, who its new leads go to, its invitations
+ *   Org         the org: its members, who its new leads go to, its invitations, and the numbers
+ *               its leads' stages are decided by (stages.tsx)
  *   Collection  the Apify token, whether runs happen at the scheduled times, what they may spend
  *   LinkedIn health  the profiles the member's LinkedIn account viewed against their plan's
  *               limits, and for an admin, each plan's limits and every member's counts
@@ -60,7 +62,7 @@ import { useSaved } from "@/hooks/optimistic/saved";
  * actions on the status's settings to await (saved.ts).
  */
 export function Settings({
-	page: open,
+	page: openPage,
 	status,
 	onChanged,
 	account,
@@ -81,36 +83,41 @@ export function Settings({
 		topics: ["knowledge", "settings"],
 	});
 	return (
-		<Column title={titleOf(open)}>
-			<Section section="account" open={open}>
+		<Column title={writePageTitle(openPage)}>
+			<Section section="account" open={openPage}>
 				<Account account={account} onRetry={onAccountRetry} />
 			</Section>
-			<Section section="org" open={open}>
+			<Section section="org" open={openPage}>
 				<Org account={account} status={status} onChanged={onChanged} />
+				<StageSettings isAdmin={orgOf(account)?.role === "admin"} />
 			</Section>
-			<Section section="collection" open={open}>
+			<Section section="collection" open={openPage}>
 				<WithStatus status={status}>
-					{(loaded) => <Collection status={loaded} onChanged={onChanged} />}
+					{(loadedStatus) => <Collection status={loadedStatus} onChanged={onChanged} />}
 				</WithStatus>
 			</Section>
-			<Section section="linkedin" open={open}>
+			<Section section="linkedin" open={openPage}>
 				<WithStatus status={status}>
-					{(loaded) => (
-						<LinkedinHealth visits={loaded.visits} account={account} onChanged={onChanged} />
+					{(loadedStatus) => (
+						<LinkedinHealth visits={loadedStatus.visits} account={account} onChanged={onChanged} />
 					)}
 				</WithStatus>
 			</Section>
-			<Section section="publishing" open={open}>
+			<Section section="publishing" open={openPage}>
 				<WithStatus status={status}>
-					{(loaded) => (
-						<Publishing status={loaded} userId={signedUserOf(account)} onChanged={onChanged} />
+					{(loadedStatus) => (
+						<Publishing
+							status={loadedStatus}
+							userId={signedUserOf(account)}
+							onChanged={onChanged}
+						/>
 					)}
 				</WithStatus>
 			</Section>
-			<Section section="publora" open={open}>
+			<Section section="publora" open={openPage}>
 				<Publora account={account} />
 			</Section>
-			<Section section="ai" open={open}>
+			<Section section="ai" open={openPage}>
 				<Instructions />
 				<Importance />
 				<Tags />
@@ -120,15 +127,15 @@ export function Settings({
 				<Knowledge knowledge={knowledge} reload={reloadKnowledge} />
 				<ClaudeCode status={status} onChanged={onChanged} />
 			</Section>
-			<Section section="skills" open={open}>
+			<Section section="skills" open={openPage}>
 				<Skills />
 			</Section>
-			<Section section="github" open={open}>
+			<Section section="github" open={openPage}>
 				<WithStatus status={status}>
-					{(loaded) => <Github status={loaded} onChanged={onChanged} />}
+					{(loadedStatus) => <Github status={loadedStatus} onChanged={onChanged} />}
 				</WithStatus>
 			</Section>
-			<Section section="app" open={open}>
+			<Section section="app" open={openPage}>
 				<Appearance />
 				<Group title="System">
 					<LaunchAtLogin status={status} onChanged={onChanged} />
@@ -145,11 +152,11 @@ export function Settings({
 	);
 }
 
-/** A settings page's title: its name in the sidebar, "Account", "AI". */
-function titleOf(page: SettingsPage): string {
-	const pageLabel = PAGE_LABELS.settings.find((label) => label.page === page);
-	if (pageLabel === undefined) return "Settings";
-	return pageLabel.label;
+/** Writes a settings page's title: its name in the sidebar, "Account", "AI". */
+function writePageTitle(page: SettingsPage): string {
+	const labelledPage = PAGE_LABELS.settings.find((pageEntry) => pageEntry.page === page);
+	if (labelledPage === undefined) return "Settings";
+	return labelledPage.label;
 }
 
 /**
@@ -252,7 +259,7 @@ function ApifyToken({
  *   Collects your leads' activity at 08:00 and 13:00 every day. …
  */
 function AutomaticRuns({ status, onChanged }: { status: Status; onChanged: () => Promise<void> }) {
-	const [autoRun, change] = useSaved({
+	const [autoRun, saveAutoRun] = useSaved({
 		saved: status.autoRun,
 		save: api.setAutoRun,
 		reload: onChanged,
@@ -262,7 +269,7 @@ function AutomaticRuns({ status, onChanged }: { status: Status; onChanged: () =>
 			label="Run at the scheduled times"
 			help={`Collects your leads' activity at ${status.schedule.join(" and ")} every day. Off, nothing is collected unless you press Run now; turned back on, runs start with the next scheduled time.`}
 		>
-			<Switch checked={autoRun} onChange={change} label="Run at the scheduled times" />
+			<Switch checked={autoRun} onChange={saveAutoRun} label="Run at the scheduled times" />
 		</Row>
 	);
 }
@@ -318,8 +325,18 @@ function LoginToggle({
 	/** Loads the status again, settling once it has. */
 	onChanged: () => Promise<void>;
 }) {
-	const [launch, change] = useSaved({ saved, save: api.setLaunchAtLogin, reload: onChanged });
-	return <Switch checked={launch} onChange={change} label="Start Xsocial when you log in" />;
+	const [launchesAtLogin, saveLaunchAtLogin] = useSaved({
+		saved,
+		save: api.setLaunchAtLogin,
+		reload: onChanged,
+	});
+	return (
+		<Switch
+			checked={launchesAtLogin}
+			onChange={saveLaunchAtLogin}
+			label="Start Xsocial when you log in"
+		/>
+	);
 }
 
 /**
@@ -334,7 +351,7 @@ function ConnectClaude() {
 			help="Lets your desktop AI app see your leads, activity and runs, and act on them (add leads, run now, change settings). It starts Xsocial if it is not running."
 		>
 			<ClaudeDesktop />
-			<ByHand />
+			<ManualSetup />
 		</Block>
 	);
 }
@@ -346,8 +363,8 @@ function ConnectClaude() {
  * again; a refusal toasts, and the reload puts back what is true.
  */
 function ClaudeDesktop() {
-	const [setup, reload] = useCommand(api.claudeDesktop, "", { topics: [] });
-	const [shown, show] = useOptimistic(setup, setupAfter);
+	const [claudeSetup, reloadSetup] = useCommand(api.claudeDesktop, "", { topics: [] });
+	const [shownSetup, showSetup] = useOptimistic(claudeSetup, applySetupChange);
 
 	/**
 	 * Shows the entry `added` (or removed) at once, runs `command`, then holds it until the setup
@@ -363,17 +380,17 @@ function ClaudeDesktop() {
 		command: () => Promise<unknown>;
 	}) {
 		startTransition(async () => {
-			show(added);
+			showSetup(added);
 			await toastFailure(command());
-			await reload();
+			await reloadSetup();
 		});
 	}
 
-	if (shown.state === "loading") return <Skeleton className="h-8 w-56" />;
-	if (shown.state === "failed") return <Unavailable what="the desktop app's setup" />;
+	if (shownSetup.state === "loading") return <Skeleton className="h-8 w-56" />;
+	if (shownSetup.state === "failed") return <Unavailable what="the desktop app's setup" />;
 
-	/** In Claude Desktop, starting this copy: the note to restart Claude, and Remove. */
-	if (shown.data.added && shown.data.current) {
+	// In Claude Desktop, starting this copy: the note to restart Claude, and Remove.
+	if (shownSetup.data.added && shownSetup.data.current) {
 		return (
 			<div className="flex items-center gap-3">
 				<p className="flex-1 text-body-md text-ink">
@@ -389,19 +406,24 @@ function ClaudeDesktop() {
 		);
 	}
 
-	/** In Claude Desktop but starting another copy (the app moved): Update; not in it: Add. */
-	const label = shown.data.added ? "Update in Claude Desktop" : "Add to Claude Desktop";
+	// In Claude Desktop but starting another copy (the app moved): Update; not in it: Add.
 	return (
 		<div className="flex items-center gap-3">
 			<Button
 				variant="primary"
 				onClick={() => changeEntry({ added: true, command: api.addToClaudeDesktop })}
 			>
-				{label}
+				{writeSetupLabel(shownSetup.data.added)}
 			</Button>
-			<NotInstalled installed={shown.data.installed} />
+			<NotInstalled installed={shownSetup.data.installed} />
 		</div>
 	);
+}
+
+/** Writes the setup button's label: "Update in Claude Desktop" once added, else "Add to …". */
+function writeSetupLabel(added: boolean): string {
+	if (added) return "Update in Claude Desktop";
+	return "Add to Claude Desktop";
 }
 
 /**
@@ -414,10 +436,10 @@ function ClaudeDesktop() {
  * | true, false             | true  | true, true             |
  * | true, true              | false | false, true            |
  */
-function setupAfter(shown: Loaded<ClaudeSetup>, added: boolean): Loaded<ClaudeSetup> {
-	if (shown.state !== "ready") return shown;
-	if (added) return { state: "ready", data: { ...shown.data, added, current: true } };
-	return { state: "ready", data: { ...shown.data, added } };
+function applySetupChange(shownSetup: Loaded<ClaudeSetup>, added: boolean): Loaded<ClaudeSetup> {
+	if (shownSetup.state !== "ready") return shownSetup;
+	if (added) return { state: "ready", data: { ...shownSetup.data, added, current: true } };
+	return { state: "ready", data: { ...shownSetup.data, added } };
 }
 
 /** Where to get Claude Desktop, while it does not seem installed; nothing once it is. */
@@ -431,7 +453,7 @@ function NotInstalled({ installed }: { installed: boolean }) {
 }
 
 /** The entry to paste into Claude Desktop's config by hand, folded away. */
-function ByHand() {
+function ManualSetup() {
 	const [connection] = useCommand(api.mcpConnection, "", { topics: [] });
 	return (
 		<details className="group">

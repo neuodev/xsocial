@@ -1,5 +1,5 @@
 //! The numbers the stages are decided by (docs/warm.md, §3), an org setting each, which an admin
-//! tunes in Settings → Leads → Stages, and the limits they are checked by.
+//! tunes in Settings → Org → Stages, and the limits they are checked by.
 
 use schemars::JsonSchema;
 use serde::{Deserialize, Serialize};
