@@ -192,6 +192,10 @@ fn applies_every_migration_to_an_empty_database() {
         "publora_accounts",
         "key_accounts",
         "visits",
+        "connections",
+        "marks",
+        "stages",
+        "stage_changes",
     ] {
         assert_eq!(count(&db, table), 0, "{table}");
     }
@@ -4245,4 +4249,170 @@ fn keeps_a_visit_once_for_a_member_until_they_leave() {
     db.execute("DELETE FROM members WHERE user_id = 'jane'", [])
         .unwrap();
     assert_eq!(count(&db, "visits"), 0, "gone with jane's membership");
+}
+
+// --- stages ----------------------------------------------------------------------------------
+
+// 0072 gives every org the six stage settings, each at its default (core's
+// `StageRule::DEFAULT`), and keeps the rest of its settings as they were.
+#[test]
+fn gives_every_org_the_default_stage_settings_through_0072() {
+    let db = empty();
+    migrate(&db, |name| name < "0072");
+    add_org(&db, "acme", "Acme").unwrap();
+    db.execute(
+        "INSERT INTO org_settings (org_id, run_budget_cents, posts_per_lead, collect_comments,
+                                   mock_publora, updated_at)
+         VALUES ('acme', 350, 4, 1, 0, 7)",
+        [],
+    )
+    .unwrap();
+
+    migrate(&db, |name| name >= "0072");
+
+    let kept_settings = rows_of(
+        &db,
+        "SELECT run_budget_cents, posts_per_lead, stage_lead_warm_window_days,
+                stage_lead_warm_signals, stage_lead_warm_comments, stage_lead_cold_comments,
+                stage_lead_cold_silence_days, stage_lead_invite_days
+         FROM org_settings",
+    );
+    assert_eq!(
+        kept_settings,
+        [[350, 4, 30, 2, 3, 5, 45, 30].map(Value::Integer).to_vec()]
+    );
+}
+
+fn add_connection(
+    db: &Connection,
+    lead: &str,
+    member: &str,
+    state: &str,
+) -> rusqlite::Result<usize> {
+    db.execute(
+        "INSERT INTO connections (org_id, lead_id, member_id, state, source, since, seen_at,
+                                  updated_at)
+         VALUES ('acme', ?1, ?2, ?3, 'page', 1, 1, 1)",
+        params![lead, member, state],
+    )
+}
+
+// A connection is one row per lead and member, only for a member of the lead's org, and goes
+// with the lead or the membership.
+#[test]
+fn keeps_a_connection_once_per_lead_and_member_until_either_goes() {
+    let db = with_jane_at_acme();
+    add_lead(&db, "lead", "acme", JANE_DOE).unwrap();
+    add_org(&db, "globex", "Globex").unwrap();
+    add_lead(&db, "globex-lead", "globex", JANE_DOE).unwrap();
+    add_user(&db, "omar", "omar@example.com").unwrap();
+
+    assert!(add_connection(&db, "lead", "jane", "invited").is_ok());
+    assert!(
+        add_connection(&db, "lead", "jane", "connected").is_err(),
+        "a second row for jane"
+    );
+    assert!(
+        add_connection(&db, "lead", "omar", "connected").is_err(),
+        "omar is no member"
+    );
+    assert!(
+        add_connection(&db, "globex-lead", "jane", "connected").is_err(),
+        "another org's lead"
+    );
+    add_member(&db, "acme", "omar", "member").unwrap();
+    assert!(
+        add_connection(&db, "lead", "omar", "connected").is_ok(),
+        "omar's own"
+    );
+
+    db.execute("DELETE FROM members WHERE user_id = 'omar'", [])
+        .unwrap();
+    assert_eq!(count(&db, "connections"), 1, "omar's gone with him");
+    db.execute("DELETE FROM leads WHERE id = 'lead'", [])
+        .unwrap();
+    assert_eq!(count(&db, "connections"), 0, "jane's gone with the lead");
+}
+
+fn add_mark(db: &Connection, mark: &str, member: &str) -> rusqlite::Result<usize> {
+    db.execute(
+        "INSERT INTO marks (org_id, lead_id, mark, member_id, created_at)
+         VALUES ('acme', 'lead', ?1, ?2, 1)",
+        params![mark, member],
+    )
+}
+
+// A mark is one per lead and kind, set by a user, and stays when they leave the org: it is the
+// lead's. It goes with the lead.
+#[test]
+fn keeps_a_mark_once_per_lead_and_kind_after_its_member_leaves() {
+    let db = with_jane_at_acme();
+    add_lead(&db, "lead", "acme", JANE_DOE).unwrap();
+
+    assert!(add_mark(&db, "messaged", "jane").is_ok());
+    assert!(
+        add_mark(&db, "messaged", "jane").is_err(),
+        "the same mark twice"
+    );
+    assert!(add_mark(&db, "converted", "jane").is_ok());
+    db.execute("DELETE FROM marks WHERE mark = 'converted'", [])
+        .unwrap();
+    assert!(
+        add_mark(&db, "converted", "nobody").is_err(),
+        "no such user"
+    );
+
+    db.execute("DELETE FROM members WHERE user_id = 'jane'", [])
+        .unwrap();
+    assert_eq!(count(&db, "marks"), 1, "the mark stays with the lead");
+    db.execute("DELETE FROM leads WHERE id = 'lead'", [])
+        .unwrap();
+    assert_eq!(count(&db, "marks"), 0, "gone with the lead");
+}
+
+fn add_stage(db: &Connection, lead: &str, stage: &str) -> rusqlite::Result<usize> {
+    db.execute(
+        "INSERT INTO stages (org_id, lead_id, stage, reason, since, computed_at)
+         VALUES ('acme', ?1, ?2, '{\"rule\":\"untouched\"}', 1, 1)",
+        params![lead, stage],
+    )
+}
+
+fn add_stage_change(
+    db: &Connection,
+    id: &str,
+    lead: &str,
+    from_stage: Option<&str>,
+) -> rusqlite::Result<usize> {
+    db.execute(
+        "INSERT INTO stage_changes (id, org_id, lead_id, from_stage, to_stage, changed_at)
+         VALUES (?1, 'acme', ?2, ?3, 'warming', 1)",
+        params![id, lead, from_stage],
+    )
+}
+
+// A lead has one stage, and its changes any number, its first from no stage; both go with the
+// lead.
+#[test]
+fn keeps_one_stage_a_lead_and_its_changes_until_the_lead_goes() {
+    let db = with_jane_at_acme();
+    add_lead(&db, "lead", "acme", JANE_DOE).unwrap();
+
+    assert!(add_stage(&db, "lead", "new").is_ok());
+    assert!(
+        add_stage(&db, "lead", "warm").is_err(),
+        "a second stage for the lead"
+    );
+    assert!(add_stage(&db, "nobody", "new").is_err(), "no such lead");
+    assert!(add_stage_change(&db, "first", "lead", None).is_ok());
+    assert!(add_stage_change(&db, "second", "lead", Some("new")).is_ok());
+    assert!(
+        add_stage_change(&db, "third", "nobody", Some("new")).is_err(),
+        "no such lead"
+    );
+
+    db.execute("DELETE FROM leads WHERE id = 'lead'", [])
+        .unwrap();
+    assert_eq!(count(&db, "stages"), 0, "the stage goes with the lead");
+    assert_eq!(count(&db, "stage_changes"), 0, "its changes too");
 }
