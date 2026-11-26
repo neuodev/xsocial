@@ -204,6 +204,14 @@ const LABEL_BY_TOOL = new Map([
 	["count_visits", "Counted the profiles you viewed"],
 	["count_member_visits", "Counted a member's profile views"],
 	["set_linkedin_plan", "Changed your LinkedIn plan"],
+	// Each lead's stage, its connections and marks, and the stage settings.
+	["get_lead_stage", "Read a lead's stage"],
+	["record_connections", "Recorded who you're connected with"],
+	["set_lead_marks", "Marked leads"],
+	["clear_lead_marks", "Took leads' marks back"],
+	["get_stage_rule", "Read the stage settings"],
+	["preview_stage_rule", "Previewed the stage settings"],
+	["set_stage_rule", "Changed the stage settings"],
 	// Sending on LinkedIn.
 	["set_scheduling", "Changed scheduling"],
 	["set_auto_react", "Changed reacting on its own"],

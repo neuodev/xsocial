@@ -23,6 +23,7 @@ mod publora;
 mod pulls;
 mod refs;
 mod skills;
+mod stages;
 mod strategy;
 mod tagging;
 mod visits;
@@ -209,6 +210,7 @@ const BACK_UP_FIRST: &str = "Xsocial is moving this computer's data to the cloud
 /// | `tagging_router()` | the lead tags and company tags, and tagging (mcp/tagging.rs) |
 /// | `publora_router()` | the org's Publora keys and the accounts they reach (mcp/publora.rs) |
 /// | `visits_router()`  | the LinkedIn pages the user's account viewed, and the limits (mcp/visits.rs) |
+/// | `stages_router()`  | each lead's stage, connections, marks and the stage settings (mcp/stages.rs) |
 /// | `page_router()`   | reading the page the user shared from Chrome (src/page.rs)  |
 /// | `chat_router()`    | chatting with the Xsocial agent (src/assistant.rs)          |
 ///
@@ -1177,6 +1179,7 @@ impl Server {
                 + Self::tagging_router()
                 + Self::publora_router()
                 + Self::visits_router()
+                + Self::stages_router()
                 + Self::page_router(),
             extension_router: Self::tool_router()
                 + Self::content_router()
@@ -1194,6 +1197,7 @@ impl Server {
                 + Self::tagging_router()
                 + Self::publora_router()
                 + Self::visits_router()
+                + Self::stages_router()
                 + Self::page_router()
                 + Self::chat_router(),
         }
@@ -1272,7 +1276,7 @@ impl Server {
     }
 
     #[tool(
-        description = "A page of the leads being monitored, oldest first (or with `order: \"run\"` in the order a run checks them), at most 100 (50 unless `limit` says), with `total` matching and the `next` page's cursor (null after the last). Every filter is optional and those given must all hold: `profiles` keeps only those LinkedIn profiles (in any form); `search` keeps leads whose name, headline, location or profile URL holds every word, whatever the case (\"recruiter cairo\"); `regex` keeps leads with any of those fields matching a regular expression, case-sensitive unless it starts with (?i) (\"(?i)^ahmed\"); each list filter keeps the leads matching any of its values, and every lead when empty or left out: `tiers` keeps those tiers (fresh: never checked; active: posted in the last 14 days; quiet: 15 to 60; dormant: longer or never); `importance` keeps those bands within their tier by the last 60 days' posts (high, medium, other); `owners` keeps the leads those members own (are assigned), by their user ids from list_org_members; `leadTags` keeps the leads tagged with those lead tags, and `companyTags` those working at a company tagged with those company tags, each by its id from list_subject_tags. To go through every lead, ask again with `cursor` set to `next` until it is null. count_leads tells how many are in each tier and band."
+        description = "A page of the leads being monitored, oldest first (or with `order: \"run\"` in the order a run checks them), at most 100 (50 unless `limit` says), with `total` matching and the `next` page's cursor (null after the last). Every filter is optional and those given must all hold: `profiles` keeps only those LinkedIn profiles (in any form); `search` keeps leads whose name, headline, location or profile URL holds every word, whatever the case (\"recruiter cairo\"); `regex` keeps leads with any of those fields matching a regular expression, case-sensitive unless it starts with (?i) (\"(?i)^ahmed\"); each list filter keeps the leads matching any of its values, and every lead when empty or left out: `tiers` keeps those tiers (fresh: never checked; active: posted in the last 14 days; quiet: 15 to 60; dormant: longer or never); `importance` keeps those bands within their tier by the last 60 days' posts (high, medium, other); `owners` keeps the leads those members own (are assigned), by their user ids from list_org_members; `leadTags` keeps the leads tagged with those lead tags, and `companyTags` those working at a company tagged with those company tags, each by its id from list_subject_tags; `stages` keeps the leads in those stages (new, warming, warm, invited, connected, messaged, converted, cold, abandoned; each lead carries its `stage`, null until first decided): `[\"warm\"]` for the leads to recommend connecting with, `[\"connected\"]` for those to recommend the first message to, then act on them at once with set_lead_marks. To go through every lead, ask again with `cursor` set to `next` until it is null. count_leads tells how many are in each tier and band."
     )]
     async fn list_leads(
         &self,
@@ -1315,7 +1319,7 @@ impl Server {
     }
 
     #[tool(
-        description = "How many leads match the filters of list_leads (`profiles`, `search`, `regex`, `owners`, `leadTags`, `companyTags`; its `tiers`, `importance`, `order`, `cursor` and `limit` are ignored) in each tier, in the order runs check them: `fresh` (never checked), `active` (posted in the last 14 days) and `quiet` (15 to 60), each split by the importance of its last 60 days' posts (`high`: one of high importance; `medium`: one of medium, none high; `other`), and `dormant` (longer ago, or never); `all` is every tier together."
+        description = "How many leads match the filters of list_leads (`profiles`, `search`, `regex`, `owners`, `leadTags`, `companyTags`, `stages`; its `tiers`, `importance`, `order`, `cursor` and `limit` are ignored) in each tier, in the order runs check them: `fresh` (never checked), `active` (posted in the last 14 days) and `quiet` (15 to 60), each split by the importance of its last 60 days' posts (`high`: one of high importance; `medium`: one of medium, none high; `other`), and `dormant` (longer ago, or never); `all` is every tier together."
     )]
     async fn count_leads(
         &self,
@@ -3412,7 +3416,8 @@ mod tests {
             + Server::companies_router()
             + Server::tagging_router()
             + Server::publora_router()
-            + Server::visits_router())
+            + Server::visits_router()
+            + Server::stages_router())
         .list_all()
         .into_iter()
         .map(|tool| tool.name.to_string())
@@ -3690,6 +3695,7 @@ mod tests {
             + Server::tagging_router()
             + Server::publora_router()
             + Server::visits_router()
+            + Server::stages_router()
             + Server::page_router()
             + Server::chat_router();
 

@@ -7,6 +7,7 @@
 use serde::Deserialize;
 use serde_json::{Value, json};
 use xsocial_core::limits::PaceNow;
+use xsocial_core::stages::rule::StageRule;
 
 use crate::cloud::segment;
 use crate::models::settings::{Effort, Engine, ImportanceLevels, Model};
@@ -30,6 +31,10 @@ pub struct OrgSettings {
     pub default_owner_id: Option<String>,
     /// Whether the API answers for Publora itself, for developing (api/src/mock.rs).
     pub mock_publora: bool,
+    /// The stage settings: the six numbers the org's leads are given their stage by
+    /// (docs/warm.md, §3); the defaults from an API that has none yet.
+    #[serde(default)]
+    pub stage_rule: StageRule,
     /// The secrets, only as hints: "apify_api_4b…NoP6", or `None` when not set.
     pub secrets: Hints,
 }

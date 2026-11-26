@@ -11,6 +11,7 @@ export * from "@/app/proposals";
 export * from "@/app/refs";
 export * from "@/app/responses";
 export * from "@/app/schedules";
+export * from "@/app/stages";
 export * from "@/app/strategy";
 export * from "@/app/visits";
 export * from "@/engage";

@@ -4,6 +4,8 @@ use schemars::JsonSchema;
 use serde::{Deserialize, Serialize};
 // The one form a profile is stored in, shared with the API (packages/core).
 pub use xsocial_core::leads::canonical_url;
+// A lead's stage, shared with the API (packages/core).
+pub use xsocial_core::stages::stage::Stage;
 
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize, JsonSchema)]
 #[serde(rename_all = "camelCase")]
@@ -38,6 +40,10 @@ pub struct Lead {
     /// an API that gives leads no company tags yet.
     #[serde(default)]
     pub company_tag_ids: Vec<String>,
+    /// Its stage in the cycle from the first comment to a customer (docs/warm.md), as the API
+    /// decided it; `None` until first decided, and from an API that gives leads no stage yet.
+    #[serde(default)]
+    pub stage: Option<Stage>,
 }
 
 /// One profile's [`Details`], as `add_leads` takes them alongside its list of profiles: the
