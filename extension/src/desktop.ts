@@ -16,6 +16,7 @@ import {
 	CompanyLeadsSchema,
 	CompanyPageSchema,
 	CompanySchema,
+	type ConnectionState,
 	type Engage,
 	type Followed,
 	FollowedSchema,
@@ -223,6 +224,26 @@ const DoneSchema = z.strictObject({ message: z.string() });
 /** How many of the visits sent were new, as record_visits answers it. */
 const RecordedVisitsSchema = z.strictObject({ recorded: z.int() });
 
+/**
+ * How the user stood to a profile's person when its page showed it (connection.ts), for
+ * record_connections; mirrors `ConnectionReading` in src-tauri/src/remote/stages.rs.
+ *
+ *   { leadUrl: "https://www.linkedin.com/in/jane-doe", state: "invited", source: "page",
+ *     seenAt: 1795000000000 }
+ */
+export type ConnectionReading = {
+	/** The profile, in the form the app stores a lead's in (linkedin.ts, `leadUrl`). */
+	leadUrl: string;
+	state: ConnectionState;
+	/** Always the page: the extension only says what a profile showed. */
+	source: "page";
+	/** When the page showed it, in milliseconds. */
+	seenAt: number;
+};
+
+/** record_connections' answer: how many of the readings were of leads. */
+const RecordedReadingsSchema = z.strictObject({ recorded: z.int() });
+
 // JSON-RPC and MCP envelopes, reduced to the fields used here. `z.object`, not strict: the
 // protocol allows fields this client does not use (`_meta`, annotations), and a strict schema
 // would reject every answer that has them. The tools' own results above are strict.
@@ -400,6 +421,9 @@ export type Desktop = {
 	}) => Promise<ReferencePage>;
 	/** Records the LinkedIn pages the user's account viewed (visits.ts); how many were new. */
 	recordVisits: (visits: QueuedVisit[]) => Promise<number>;
+	// Records how the user stands to the people of profiles opened (connected.ts), as their pages
+	// showed it; how many were of leads, the others counting for nothing.
+	recordConnections: (readings: ConnectionReading[]) => Promise<number>;
 	/** The profiles the user's account viewed, against the limits of their LinkedIn plan. */
 	countVisits: () => Promise<MemberVisits>;
 	/** Sets the user's LinkedIn plan; null forgets it, which weighs them as `free`. */
@@ -575,6 +599,8 @@ export function connect(): Desktop {
 			ReferencePageSchema.parse(await callTool("search_references", search)),
 		recordVisits: async (visits) =>
 			RecordedVisitsSchema.parse(await callTool("record_visits", { visits })).recorded,
+		recordConnections: async (readings) =>
+			RecordedReadingsSchema.parse(await callTool("record_connections", { readings })).recorded,
 		countVisits: async () => MemberVisitsSchema.parse(await callTool("count_visits", {})),
 		setLinkedinPlan: async (plan) => {
 			DoneSchema.parse(await callTool("set_linkedin_plan", { plan }));

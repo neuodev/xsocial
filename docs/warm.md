@@ -124,14 +124,15 @@ learns to read, in the same `main section`:
 
 LinkedIn's labels change with its language (our users read it in English and Arabic), so the
 parser prefers structure (the degree badge, the actions' links and `aria-*` roles) to words, and
-is tested in vitest on saved pages (`extension/src/fixtures/`: 1st, 2nd with Connect, 2nd with
-Follow first, pending, 3rd+, one's own; English and Arabic). The profile page joins the pages the
-service worker re-reads on change (`background.ts`'s followed pages), so clicking Connect is read
-as `invited` within seconds; the invitation's request (`network.ts`) can confirm it later (§10).
+is tested in vitest on saved pages (`extension/src/fixtures/header/`: 1st, 2nd with Connect or
+Follow first, pending, 3rd+, one's own; English and Arabic; `connection.ts`). A profile's tab is
+read once quiet after it loads and after each request it makes (`connected.ts`), so clicking
+Connect is read as `invited` within seconds; the invitation's request (`network.ts`) can confirm
+it later (§10).
 
-Each reading goes to the app through a new MCP tool, `record_connections` (`[{ leadUrl, account,
-state, seenAt }]`, many at once), only for profiles that are leads; a reading equal to the stored
-one only moves its `seen_at`. Opening a profile to check it is a visit (docs/visits.md), so the
+Each reading that differs from the last one told goes to the app through a new MCP tool,
+`record_connections` (`[{ leadUrl, state, source, seenAt }]`, many at once), which counts only the
+profiles that are leads; a reading equal to the stored one only moves its `seen_at`. Opening a profile to check it is a visit (docs/visits.md), so the
 panel never opens one by itself to read it.
 
 ## 6. Data (API)

@@ -1,4 +1,5 @@
 import { channelFor } from "@/channel";
+import { followProfileTab, forgetProfileTab, readAfterRequest } from "@/connected";
 import { sduiIdOf } from "@/engaged";
 import { isLinkedIn, isNotifications, isPostPage, isProfileViews } from "@/linkedin";
 import { type Context, log, serveFlush } from "@/log";
@@ -19,7 +20,8 @@ import { forgetTab, recordLoad, sendQueue } from "@/visits";
  *   and what people did in answer to the user's comments, as LinkedIn's notifications page tells
  *   it (record.ts).
  * - It adds the person of each LinkedIn profile or Apollo person page you open, when auto-add is
- *   on (visit.ts).
+ *   on (visit.ts), and tells the app how you stand to them as the profile shows it: connected,
+ *   invited or not connected, read again as the page changes (connected.ts).
  * - It records each LinkedIn page the account views, as Xsocial's or the member's own
  *   (visits.ts).
  * - It opens the side panel (src/panel) when you click the toolbar icon.
@@ -63,10 +65,12 @@ const onCaptured: OnCaptured = (entry) => {
 			keptRequests.splice(0, keptRequests.length - MAX_KEPT_REQUESTS);
 		}
 		// More notifications or replies loading, as the user scrolls or opens them.
-		if (followedTabs.has(entry.tabId)) readSoon(entry.tabId);
+		if (followedTabs.has(entry.tabId)) readPageSoon(entry.tabId);
+		// A profile's top card changing, as the user clicks Connect.
+		readAfterRequest(entry.tabId);
 	}
 	log("debug", `${entry.request.kind}-captured`, describeEntry(entry));
-	void record(entry.request);
+	void recordCapturedRequest(entry.request);
 };
 
 /**
@@ -74,7 +78,7 @@ const onCaptured: OnCaptured = (entry) => {
  * post's page shows under the user's comment finds that comment recorded; then the responses to
  * them; then the whole text of the replies among those; then the views of the user's profile.
  */
-async function record(request: Captured) {
+async function recordCapturedRequest(request: Captured) {
 	await recordEngaged(request);
 	await recordResponses(request);
 	await completeReplies(request);
@@ -112,7 +116,7 @@ const QUIET_FOR_MS = 1500;
 const readWaitingByTab = new Map<number, ReturnType<typeof setTimeout>>();
 
 /** Reads the tab's page once it has been quiet for QUIET_FOR_MS, putting off a read already waiting. */
-function readSoon(tabId: number) {
+function readPageSoon(tabId: number) {
 	clearTimeout(readWaitingByTab.get(tabId));
 	const readQuietPage = () => {
 		readWaitingByTab.delete(tabId);
@@ -122,7 +126,7 @@ function readSoon(tabId: number) {
 }
 
 /** Notes whether the tab is on a page to follow now, after it moved to `url`. */
-function follow(tabId: number, url: string | undefined) {
+function followTab(tabId: number, url: string | undefined) {
 	if (isFollowed(url)) followedTabs.add(tabId);
 	else followedTabs.delete(tabId);
 }
@@ -147,7 +151,7 @@ const MAX_LOGGED_ACTION_CHARS = 2_000;
  *       requestBody: "{\"requestId\":\"com.linkedin.sdui.reactions.create\",…" }
  */
 function describeEntry({ tabId, request }: Entry): Context {
-	const summary = {
+	const entrySummary = {
 		tabId,
 		kind: request.kind,
 		method: request.method,
@@ -157,9 +161,9 @@ function describeEntry({ tabId, request }: Entry): Context {
 		responseBytes: request.responseBody?.length ?? null,
 	};
 	const sduiId = sduiIdOf(request.url);
-	if (sduiId === null) return summary;
+	if (sduiId === null) return entrySummary;
 	return {
-		...summary,
+		...entrySummary,
 		sduiId,
 		requestBody: request.requestBody?.slice(0, MAX_LOGGED_ACTION_CHARS) ?? null,
 	};
@@ -177,13 +181,18 @@ void chrome.sidePanel.setPanelBehavior({ openPanelOnActionClick: true });
  *   it shows. A page LinkedIn changes in place, as its feed and its own links do, isn't loaded
  *   again, so it isn't read again; what the user does there is still seen in its requests.
  * - The notifications page, a post's page and the profile-views page are read whenever the tab
- *   moves to them, and again as they change (`readSoon`).
+ *   moves to them, and again as they change (`readPageSoon`).
+ * - A person's profile has its connection read as the tab moves to it and once it has loaded,
+ *   and again after each request it makes (connected.ts).
  */
 chrome.tabs.onUpdated.addListener((tabId, change, tab) => {
 	if (change.url !== undefined) void recordLoad(tabId, change.url);
 	if (change.url !== undefined || change.status === "loading") void handleVisit(tabId, tab.url);
-	if (change.url !== undefined || change.status === "complete") follow(tabId, tab.url);
-	if (change.url !== undefined && isFollowed(change.url)) readSoon(tabId);
+	if (change.url !== undefined || change.status === "complete") {
+		followTab(tabId, tab.url);
+		followProfileTab(tabId, tab.url);
+	}
+	if (change.url !== undefined && isFollowed(change.url)) readPageSoon(tabId);
 	if (change.status === "complete" && isLinkedIn(tab.url)) void readPage({ tabId, onCaptured });
 });
 
@@ -192,6 +201,7 @@ chrome.tabs.onRemoved.addListener((tabId) => {
 	followedTabs.delete(tabId);
 	clearTimeout(readWaitingByTab.get(tabId));
 	readWaitingByTab.delete(tabId);
+	forgetProfileTab(tabId);
 	forgetClosedTab(tabId);
 	forgetTab(tabId);
 	void forgetMark(tabId);
