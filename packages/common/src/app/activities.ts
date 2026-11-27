@@ -59,6 +59,9 @@ export const ActivitySchema = z.strictObject({
 	// The lead's stage (docs/warm.md), shown as its coloured icon beside their name; null until
 	// first decided.
 	leadStage: StageSchema.nullable(),
+	// The names of the org's lead tags on the lead, in the order the tags were added: who the
+	// lead is ("Decision maker"), beside the activity's own `tags`; [] for an untagged lead.
+	leadTags: z.array(z.string()),
 	kind: z.enum(KINDS),
 	url: z.string(),
 	text: z.string().nullable(),

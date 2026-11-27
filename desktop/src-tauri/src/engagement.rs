@@ -1400,6 +1400,7 @@ mod tests {
             lead_url: "https://www.linkedin.com/in/jane-doe".to_string(),
             lead_picture: None,
             lead_stage: None,
+            lead_tags: Vec::new(),
             kind,
             url: "https://www.linkedin.com/feed/update/1".to_string(),
             text: text.map(str::to_string),

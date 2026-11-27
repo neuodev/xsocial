@@ -485,6 +485,7 @@ mod tests {
                 lead_url: "https://www.linkedin.com/in/jane".to_string(),
                 lead_picture: None,
                 lead_stage: None,
+                lead_tags: Vec::new(),
                 kind,
                 url: format!("https://www.linkedin.com/feed/update/{id}"),
                 text: Some("Hiring!".to_string()),

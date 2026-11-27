@@ -67,7 +67,8 @@ type CardProps = {
  * One activity to review, as a to-do for the user on LinkedIn, read top to bottom:
  *
  *   (JD) Jane Doe · posted 2 hr. ago                     ✦ → 🗄 ⏰ ✓  ← small ghost icons
- *   [High] [Funding]: how much it matters and its tags, when it has any
+ *   [◑ Warm] [👤 Founder] [High] [Funding]: the lead's stage and tags, then how much the
+ *   activity matters and its own tags, when it has any (@xsocial/ui's `Labels`)
  *   what it is about, in a line or two, then "Show post", which folds out the post (or the
  *   comment, under the post it is on); the post itself when Xsocial wrote no such line (`Gist`)
  *   ─ Xsocial suggests: why, then what to send, to change and schedule: the reaction and
@@ -95,7 +96,12 @@ export function Card({ card, shelf, acts, schedule }: CardProps) {
 					<Actions shelf={shelf} until={activity.snoozedUntil} act={(name) => acts[name](card)} />
 				</div>
 			</div>
-			<Labels stage={activity.leadStage} importance={activity.importance} tags={activity.tags} />
+			<Labels
+				stage={activity.leadStage}
+				leadTags={activity.leadTags}
+				importance={activity.importance}
+				tags={activity.tags}
+			/>
 			<Gist activity={activity} />
 			<Suggested card={card} schedule={schedule} queue={queue} />
 			<Scheduled schedules={card.schedules} queued={queued} />

@@ -690,6 +690,7 @@ mod tests {
             lead_url: "https://www.linkedin.com/in/jane-doe".to_string(),
             lead_picture: None,
             lead_stage: None,
+            lead_tags: Vec::new(),
             owner_id: "u".to_string(),
             kind,
             url: if on_bobs {

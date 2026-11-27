@@ -1,5 +1,6 @@
 import type { Stage } from "@xsocial/common";
 import { cva, cx } from "class-variance-authority";
+import { UserRound } from "lucide-react";
 
 import { STAGE_NAMES, StageIcon } from "@/stages";
 
@@ -15,8 +16,10 @@ export const IMPORTANCE_NAMES: Record<Importance, string> = {
 
 // A small full pill. An importance steps down DESIGN.md's ink-to-grey ladder so the eye finds
 // high first: ink filled for high, a hairline with body text for medium, a hairline with faint
-// text for low. A tag is a soft grey pill. The lead's stage is a hairline pill led by its
-// coloured icon (stages.tsx), as Linear's status chip: the one colour in the row.
+// text for low. An activity's tag is a soft grey pill. The lead's stage is a hairline pill led
+// by its coloured icon (stages.tsx), as Linear's status chip: the one colour in the row. A lead
+// tag is a hairline pill led by a grey person glyph, so who the lead is reads apart from what
+// the post is about.
 const labelPill = cva("inline-flex h-5 items-center rounded-full border px-2 text-body-sm", {
 	variants: {
 		look: {
@@ -25,34 +28,44 @@ const labelPill = cva("inline-flex h-5 items-center rounded-full border px-2 tex
 			low: "border-hairline text-faint",
 			tag: "border-transparent bg-hairline-soft text-body",
 			stage: "gap-1.5 border-hairline text-body",
+			"lead-tag": "gap-1 border-hairline text-body",
 		},
 	},
 });
 
-// An activity's chips, in one row, as Linear lays out an issue's properties on its card: its
-// lead's stage, its importance, then its tags: "[◑ Warm] [High] [Funding] [Launch]". Nothing
-// for an activity with none of them. Tag names are the user's, in any language, so each takes
-// `dir="auto"`. `className` places the row in its card (its margin), so a card without chips
-// keeps no empty gap.
+// An activity's chips, in one row, as Linear lays out an issue's properties on its card: first
+// who the lead is, their stage then their lead tags, then what the activity is, its importance
+// then its tags: "[◑ Warm] [👤 Founder] [High] [Funding] [Launch]". Nothing for an activity
+// with none of them. Tag names are the user's, in any language, so each takes `dir="auto"`.
+// `className` places the row in its card (its margin), so a card without chips keeps no
+// empty gap.
 export function Labels({
 	stage,
+	leadTags,
 	importance,
 	tags,
 	className,
 }: {
 	// The lead's stage (docs/warm.md); null until first decided.
 	stage: Stage | null;
+	// The names of the lead's tags ("Founder"), in the order the org added them.
+	leadTags: string[];
 	importance: Importance | null;
+	// The names of the activity's own tags ("Funding").
 	tags: string[];
 	className?: string;
 }) {
-	if (stage === null && importance === null && tags.length === 0) return null;
+	const hasLabels = stage !== null || leadTags.length > 0 || importance !== null || tags.length > 0;
+	if (!hasLabels) return null;
 	return (
 		<ul
-			aria-label="Stage, importance and tags"
+			aria-label="Stage, lead tags, importance and tags"
 			className={cx("flex flex-wrap items-center gap-1.5", className)}
 		>
 			<StageChip stage={stage} />
+			{leadTags.map((leadTag) => (
+				<LeadTagPill key={leadTag} leadTag={leadTag} />
+			))}
 			<ImportancePill importance={importance} />
 			{tags.map((tag) => (
 				<TagPill key={tag} tag={tag} />
@@ -118,6 +131,18 @@ function ImportancePill({ importance }: { importance: Importance | null }) {
 	);
 }
 
+// One of the lead's tags, a 12px grey person glyph then its name: "👤 Founder".
+function LeadTagPill({ leadTag }: { leadTag: string }) {
+	return (
+		<li dir="auto" className={labelPill({ look: "lead-tag" })}>
+			<UserRound aria-hidden="true" className="size-3 shrink-0 text-mute" />
+			{leadTag}
+			<span className="sr-only"> lead tag</span>
+		</li>
+	);
+}
+
+// One of the activity's own tags: "Funding".
 function TagPill({ tag }: { tag: string }) {
 	return (
 		<li dir="auto" className={labelPill({ look: "tag" })}>

@@ -136,6 +136,11 @@ pub struct Activity {
     /// and from an API that sends none yet (`default`).
     #[serde(default)]
     pub lead_stage: Option<Stage>,
+    /// The names of the org's lead tags on the lead ("Decision maker"), in the order the tags
+    /// were added: who the lead is, beside the activity's own `tags`. Empty for an untagged
+    /// lead, and from an API that sends none yet (`default`).
+    #[serde(default)]
+    pub lead_tags: Vec<String>,
     pub kind: Kind,
     pub url: String,
     pub text: Option<String>,
