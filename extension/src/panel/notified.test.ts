@@ -1,6 +1,6 @@
 import { describe, expect, it } from "vitest";
 
-import { emptyWhy, tally } from "@/panel/notified";
+import { explainEmpty, tally } from "@/panel/notified";
 
 describe("tally", () => {
 	it.each([
@@ -11,10 +11,12 @@ describe("tally", () => {
 	});
 });
 
-describe("emptyWhy", () => {
+describe("explainEmpty", () => {
 	it("tells whether the page has notifications about the user's comments at all", () => {
-		expect(emptyWhy(0)).toMatch(/^When someone reacts to or replies to your comments/);
-		expect(emptyWhy(1)).toBe("1 notification answers your comments, not on a lead's activity.");
-		expect(emptyWhy(3)).toBe("3 notifications answer your comments, none on a lead's activity.");
+		expect(explainEmpty(0)).toMatch(/^When someone reacts to or replies to your comments/);
+		expect(explainEmpty(1)).toBe("1 notification answers your comments, not on a lead's activity.");
+		expect(explainEmpty(3)).toBe(
+			"3 notifications answer your comments, none on a lead's activity.",
+		);
 	});
 });
