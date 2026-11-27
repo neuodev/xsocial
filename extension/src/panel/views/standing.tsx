@@ -96,14 +96,17 @@ function Loading() {
 /** The app could not be reached, or refused: why, and "Try again". */
 export function Unreachable({ error, retry }: { error: string; retry: () => void }) {
 	return (
-		<div className="flex flex-col gap-3">
-			<Notice tone="warning" title="Can't reach the Xsocial app">
-				{error}
-			</Notice>
-			<Button variant="ghost" onClick={retry} className="self-start">
-				Try again
-			</Button>
-		</div>
+		<Notice
+			tone="warning"
+			title="Can't reach the Xsocial app"
+			action={
+				<Button variant="ghost" onClick={retry}>
+					Try again
+				</Button>
+			}
+		>
+			{error}
+		</Notice>
 	);
 }
 
@@ -113,14 +116,17 @@ export function Unreachable({ error, retry }: { error: string; retry: () => void
  */
 export function Outdated({ advice, retry }: { advice: string; retry: () => void }) {
 	return (
-		<div className="flex flex-col gap-3">
-			<Notice tone="warning" title="Update the Xsocial extension">
-				{advice}
-			</Notice>
-			<Button variant="ghost" onClick={retry} className="self-start">
-				Check again
-			</Button>
-		</div>
+		<Notice
+			tone="warning"
+			title="Update the Xsocial extension"
+			action={
+				<Button variant="ghost" onClick={retry}>
+					Check again
+				</Button>
+			}
+		>
+			{advice}
+		</Notice>
 	);
 }
 

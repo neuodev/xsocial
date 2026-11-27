@@ -265,13 +265,21 @@ const CallResultSchema = z.object({
 // A request waiting for its answer, by JSON-RPC id.
 type Waiting = { resolve: (result: unknown) => void; reject: (error: Error) => void };
 
-// Why the app cannot be reached, as Chrome reports it, in words the user can act on.
-//
-//   "Specified native messaging host not found." → the app has never run (it registers itself)
-//   anything else                                → passed on as it is
-function explain(message: string): string {
-	if (message.includes("not found")) return "Open the Xsocial app once so Chrome can find it.";
-	return message;
+/**
+ * Explains why the app cannot be reached, as Chrome reports it, in words the user can act on:
+ *
+ *   "Specified native messaging host not found." → the app has never run (it registers itself)
+ *   "Native host has exited."                    → the app quit, restarted or updated
+ *   anything else                                → passed on as it is
+ */
+function explainUnreachable(chromeMessage: string): string {
+	if (chromeMessage.includes("not found")) {
+		return "Open the Xsocial app once so Chrome can find it.";
+	}
+	if (chromeMessage.includes("Native host has exited")) {
+		return "The app quit or restarted. Open it, then try again.";
+	}
+	return chromeMessage;
 }
 
 export type Desktop = {
@@ -467,7 +475,7 @@ export function connect(): Desktop {
 	/** Fails every waiting request with why the connection went. */
 	port.onDisconnect.addListener(() => {
 		const reason = chrome.runtime.lastError?.message;
-		closedError = new Error(explain(reason ?? "The Xsocial app closed the connection."));
+		closedError = new Error(explainUnreachable(reason ?? "The Xsocial app closed the connection."));
 		for (const waitingRequest of waitingById.values()) waitingRequest.reject(closedError);
 		waitingById.clear();
 	});
