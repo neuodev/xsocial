@@ -6499,7 +6499,7 @@ dependencies = [
 
 [[package]]
 name = "xsocial"
-version = "2.14.0"
+version = "2.15.0"
 dependencies = [
  "base64 0.23.1",
  "block2",
@@ -6541,7 +6541,7 @@ dependencies = [
 
 [[package]]
 name = "xsocial-api"
-version = "1.14.0"
+version = "1.15.0"
 dependencies = [
  "aes-gcm",
  "argon2",
