@@ -94,6 +94,7 @@ impl Reason {
     /// | engaged: nothing                                                    | No engagement or answer in 30 days                                      |
     /// | unanswered: 5 comments, 52 days                                     | No answer to 5 comments in 52 days                                      |
     /// | invitation-pending, 12 days ago                                     | Invited 12 days ago                                                     |
+    /// | invitation-pending, an hour ago                                     | Invited today                                                           |
     /// | invitation-stale, 34 days ago                                       | Invitation pending for 34 days                                          |
     pub fn describe_reason(&self, now: i64) -> String {
         match self {
@@ -102,8 +103,8 @@ impl Reason {
             Reason::Messaged => "Connected, and the first message sent".to_string(),
             Reason::Connected => "Connected, and no message sent yet".to_string(),
             Reason::InvitationPending { since } => format!(
-                "Invited {} ago",
-                write_days(count_days_between(*since, now))
+                "Invited {}",
+                write_days_ago(count_days_between(*since, now))
             ),
             Reason::InvitationStale { since } => format!(
                 "Invitation pending for {}",
@@ -177,6 +178,16 @@ fn write_days(day_count: i64) -> String {
         return "1 day".to_string();
     }
     format!("{day_count} days")
+}
+
+// Writes how long ago, in days, as people say it: 0 → "today", 1 → "yesterday", 12 → "12 days
+// ago".
+fn write_days_ago(day_count: i64) -> String {
+    match day_count {
+        0 => "today".to_string(),
+        1 => "yesterday".to_string(),
+        _ => format!("{} ago", write_days(day_count)),
+    }
 }
 
 // Writes how many times, in words: 1 → "once", 2 → "twice", 5 → "5 times".
@@ -320,13 +331,11 @@ mod tests {
 
     #[test]
     fn says_how_long_an_invitation_has_waited() {
-        assert_eq!(
-            Reason::InvitationPending {
-                since: subtract_days(1)
-            }
-            .describe_reason(NOW),
-            "Invited 1 day ago"
-        );
+        // An hour ago, a day ago, 12 days ago.
+        let invited_at = |since: i64| Reason::InvitationPending { since }.describe_reason(NOW);
+        assert_eq!(invited_at(NOW - DAY_MS / 24), "Invited today");
+        assert_eq!(invited_at(subtract_days(1)), "Invited yesterday");
+        assert_eq!(invited_at(subtract_days(12)), "Invited 12 days ago");
         assert_eq!(
             Reason::InvitationStale {
                 since: subtract_days(34)
