@@ -1027,10 +1027,22 @@ pub async fn remove_from_claude_desktop() -> Result<claude::Setup> {
 /// Makes the operating system's login item match `enabled`: a Launch Agent on macOS, a Run
 /// registry entry on Windows. A copy that never starts at login (the dev build, channel.rs)
 /// only ever removes it.
+///
+/// It writes only when the item differs from the setting: the app applies it at every launch,
+/// and each Launch Agent written anew is one more registration macOS's background-task manager
+/// may announce ("xsocial can run in the background"), which an ad-hoc signed app, never known
+/// as the same app across updates, otherwise saw after every update. An app moved elsewhere
+/// keeps its item pointing at its old place until the setting is turned off and on.
 pub fn apply_launch_at_login(app: &AppHandle, enabled: bool) -> std::result::Result<(), String> {
-    let enabled = enabled && channel::CURRENT.starts_at_login();
+    let should_start_at_login = enabled && channel::CURRENT.starts_at_login();
     let autolaunch = app.autolaunch();
-    let applied = if enabled {
+    let is_registered = autolaunch
+        .is_enabled()
+        .map_err(|error| format!("could not read the login item: {error}"))?;
+    if is_registered == should_start_at_login {
+        return Ok(());
+    }
+    let applied = if should_start_at_login {
         autolaunch.enable()
     } else {
         autolaunch.disable()
