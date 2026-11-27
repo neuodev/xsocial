@@ -45,6 +45,16 @@ pub struct StoredStage {
     pub computed_at: i64,
 }
 
+/// How many of an org's leads one stage holds, and how many of them the runs checked since a
+/// moment ([`Stages::count_checked_leads_by_stage`]): coverage's counts by stage.
+#[derive(Debug, Clone, PartialEq, Eq, Deserialize, Serialize)]
+#[serde(rename_all = "camelCase")]
+pub struct StageCoverage {
+    pub stage: Stage,
+    pub leads: i64,
+    pub checked: i64,
+}
+
 /// A `stages` row as D1 returns it, before it becomes a [`StoredStage`].
 #[derive(Deserialize)]
 #[serde(rename_all = "camelCase")]
@@ -182,6 +192,38 @@ impl Stages<'_> {
             .into_iter()
             .map(|stale_row| stale_row.lead_id)
             .collect())
+    }
+
+    /// Counts `org`'s leads on the list (archived ones too) in each stage now, and how many of
+    /// them the runs checked since `since`, in milliseconds: how far the budget reaches each
+    /// stage (docs/warm.md, §7). Only the stages holding a lead are answered, in no order.
+    ///
+    /// For example, 40 warm leads of which 31 were checked this week, and 900 cold of which 12:
+    /// `[{ stage: warm, leads: 40, checked: 31 }, { stage: cold, leads: 900, checked: 12 }]`.
+    pub async fn count_checked_leads_by_stage(
+        &self,
+        org: &OrgId,
+        since: i64,
+    ) -> worker::Result<Vec<StageCoverage>> {
+        self.db
+            .statement(
+                // The leads checked since then, each once however many checks it had.
+                "WITH checked_leads AS (
+                     SELECT DISTINCT lead_id FROM scrapes
+                     WHERE org_id = ?1 AND started_at >= ?2
+                 )
+                 SELECT stages.stage, COUNT(*) AS leads,
+                        COUNT(checked_leads.lead_id) AS checked
+                 FROM leads
+                 JOIN stages ON stages.org_id = leads.org_id AND stages.lead_id = leads.id
+                 LEFT JOIN checked_leads ON checked_leads.lead_id = leads.id
+                 WHERE leads.org_id = ?1 AND leads.removed_at IS NULL
+                 GROUP BY stages.stage",
+                &[D1Type::Text(org.as_str()), ms(since)],
+            )?
+            .all()
+            .await?
+            .results()
     }
 
     /// Checks whether any of `org`'s leads, on the list or archived, has never had its stage

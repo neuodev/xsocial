@@ -18,6 +18,7 @@
 //! # The user's instructions
 //! ```
 
+use xsocial_core::stages::stage::Stage;
 use xsocial_core::strategy::brief::{Author, Brief, Task};
 use xsocial_core::strategy::examples::{Example, Verdict};
 use xsocial_core::strategy::member::Aim;
@@ -586,6 +587,61 @@ pub fn checks(brief: &Brief) -> Vec<Check> {
         .collect()
 }
 
+/// Writes where the lead stands with the user (docs/warm.md, §2), and how a comment or reply to
+/// them should read in that stage, for "The lead" section of a proposal's question: a warm lead
+/// can be spoken to more personally; an invited one is never pitched the invitation; nothing
+/// private ever goes in a public comment. Xsocial never connects or sends a message itself: the
+/// user does, so the writer never asks to connect either.
+///
+/// | stage     | line                                                                         |
+/// | --------- | ---------------------------------------------------------------------------- |
+/// | none      | `Where they stand: not decided yet; write as to a lead you haven't engaged.` |
+/// | warm      | `Where they stand: warm. They answered you lately: …`                        |
+/// | invited   | `Where they stand: invited. … Never mention or pitch the invitation.`        |
+pub fn write_stage_guidance(stage: &Option<Stage>) -> String {
+    let guidance = match stage {
+        None => "not decided yet; write as to a lead you haven't engaged.",
+        Some(Stage::New) => {
+            "new. You haven't engaged them yet, or they haven't answered. Make a first impression \
+             on this post alone: specific to what they wrote, with no familiarity you haven't \
+             earned."
+        }
+        Some(Stage::Warming) => {
+            "warming. They have started to answer you. Build on it, warmer than to a stranger, \
+             but refer to an exchange only if it shows in what follows; never invent one."
+        }
+        Some(Stage::Warm) => {
+            "warm. They answered you lately, more than once. Be more personal and \
+             conversational: it is the moment to get to know them. The user connects with them \
+             themselves: never ask to connect."
+        }
+        Some(Stage::Invited) => {
+            "invited. The user sent them an invitation to connect, still pending. Engage lightly \
+             and genuinely, on the post alone. Never mention or pitch the invitation."
+        }
+        Some(Stage::Connected) => {
+            "connected. You are contacts on LinkedIn now. Write as to a contact; anything private, \
+             or a first message, belongs in LinkedIn's messages, never in a comment."
+        }
+        Some(Stage::Messaged) => {
+            "messaged. The user has written to them in private. Keep the comment about the post; \
+             never refer to the private conversation."
+        }
+        Some(Stage::Converted) => {
+            "converted: a customer. Support them as a valued customer would be: warm, on their \
+             side, never selling."
+        }
+        Some(Stage::Cold) => {
+            "cold. Many of the user's comments went unanswered. Keep it short and genuine; never \
+             push, and never remark on their silence."
+        }
+        Some(Stage::Abandoned) => {
+            "abandoned: the user put them aside. Keep it short and genuine, as to a stranger."
+        }
+    };
+    format!("Where they stand: {guidance}")
+}
+
 #[cfg(test)]
 mod tests {
     use serde_json::json;
@@ -721,5 +777,19 @@ mod tests {
         assert_eq!(scale(0, "formal", "casual"), "neither formal nor casual");
         assert_eq!(scale(-2, "serious", "funny"), "very funny");
         assert_eq!(tone(&Tone::default()), None);
+    }
+
+    #[test]
+    fn tells_the_writer_where_the_lead_stands() {
+        assert_eq!(
+            write_stage_guidance(&None),
+            "Where they stand: not decided yet; write as to a lead you haven't engaged."
+        );
+        assert!(write_stage_guidance(&Some(Stage::Warm)).contains("Be more personal"));
+        assert!(
+            write_stage_guidance(&Some(Stage::Invited))
+                .ends_with("Never mention or pitch the invitation.")
+        );
+        assert!(write_stage_guidance(&Some(Stage::Cold)).contains("never remark on their silence"));
     }
 }

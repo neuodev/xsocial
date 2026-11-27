@@ -637,6 +637,9 @@ const CoverageSchema = z.strictObject({
 	),
 	// Each tier in the order runs check them; empty before any run recorded tiers.
 	costs: z.array(TierCostSchema),
+	// Each stage holding a lead now, its leads and how many of them the runs checked over the
+	// same days (src-tauri/src/remote/stages.rs, `StageCoverage`).
+	stages: z.array(z.strictObject({ stage: StageSchema, leads: z.int(), checked: z.int() })),
 });
 
 export type Coverage = z.infer<typeof CoverageSchema>;

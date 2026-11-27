@@ -132,6 +132,17 @@ pub struct StageMoveCount {
     pub leads: u32,
 }
 
+/// How many of the org's leads one stage holds now, and how many of them the runs checked over
+/// the coverage's days (`GET /analytics/coverage`'s `stages`): how far the budget reaches each
+/// stage. For example, `{ stage: "warm", leads: 40, checked: 31 }`.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, JsonSchema)]
+#[serde(rename_all = "camelCase")]
+pub struct StageCoverage {
+    pub stage: Stage,
+    pub leads: u32,
+    pub checked: u32,
+}
+
 /// `POST /leads/connections`'s answer: how many readings were of the org's leads.
 #[derive(Deserialize)]
 struct RecordedReadings {

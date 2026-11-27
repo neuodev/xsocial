@@ -11,7 +11,7 @@ use crate::models::leads::Standing;
 use crate::models::lookups::Lookup;
 use crate::models::researches::Research;
 use crate::models::runs::Run;
-use crate::remote::stages::StageMoveCount;
+use crate::remote::stages::{StageCoverage, StageMoveCount};
 use crate::remote::{Remote, query};
 use crate::state::Error;
 
@@ -28,13 +28,17 @@ pub struct EngagementFacts {
     pub stage_moves: Vec<StageMoveCount>,
 }
 
-/// The org's runs that planned by tier, and their checks counted (`GET /analytics/coverage`).
+/// The org's runs that planned by tier, their checks counted, and each stage's leads with how many
+/// of them were checked (`GET /analytics/coverage`).
 #[derive(Debug, Deserialize)]
 #[serde(rename_all = "camelCase")]
 pub struct CoverageFacts {
     pub run_budget_cents: u32,
     pub runs: Vec<Run>,
     pub checks: Vec<Checks>,
+    /// None from an API that counts no stages yet (`default`).
+    #[serde(default)]
+    pub stages: Vec<StageCoverage>,
 }
 
 /// What each of the org's runs spent, its members' research, and the companies they looked up

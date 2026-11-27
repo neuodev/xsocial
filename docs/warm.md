@@ -180,10 +180,12 @@ One pure rule joins core's `stages/collection.rs`, read by the desktop's `priori
 - **Band** (`assign_collection_band`), ahead of today's keys: `fresh` tier first as now (a new lead's
   first look), then the pre-connection stages (`warm`, `warming`, `new`, `invited`) together, then
   `connected` and `messaged`, then `converted`, then `cold`; inside a band, today's order (tier,
-  last checked, importance, tags) is unchanged. `get_coverage` gains the counts by stage.
+  last checked, importance, tags) is unchanged. `get_coverage` gains `stages`: each stage's leads
+  and how many the runs checked (`/analytics/coverage`).
 
-The proposals writer is unchanged, except its brief (`brief.rs`) learns the stage, so a comment to
-a `warm` lead can be more personal, and one to an `invited` lead never pitches the invitation.
+The proposals writer is unchanged, except its question's "The lead" says where they stand, from
+the activity's `leadStage` (`brief.rs`, `write_stage_guidance`), so a comment to a `warm` lead can
+be more personal, and one to an `invited` lead never pitches the invitation.
 
 ## 8. Screens (DESIGN.md)
 
