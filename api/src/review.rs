@@ -655,7 +655,8 @@ async fn cards_of(
         proposals,
         choices,
         db.schedules().for_activities_statement(org, user, &ids)?,
-        db.engagements().on_activities_statement(org, user, &ids)?,
+        db.engagements()
+            .prepare_list_on_activities(org, user, &ids)?,
         db.responses().on_activities_statement(org, user, &ids)?,
     ];
     let [
@@ -670,7 +671,7 @@ async fn cards_of(
     let mut activities = models::activities::among_from(&activities, call.now)?;
     let mut proposals = models::proposals::for_activities_from(&proposals, &choices)?;
     let mut schedules = models::schedules::for_activities_from(&schedules)?;
-    let mut engagements = models::engagements::on_activities_from(&engagements)?;
+    let mut engagements = models::engagements::read_listed_engagements(&engagements)?;
     let mut responses = models::responses::on_activities_from(&responses)?;
 
     // Each activity asked, in order, with what of the others is its own.

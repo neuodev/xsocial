@@ -7,9 +7,12 @@ import {
 	describeAgainstLimit,
 	describeKinds,
 	describeOverLimit,
+	describePartCount,
 	formatCount,
 	isOverDayLimit,
 	listBreakdown,
+	listEngagementBreakdown,
+	listPeriodTotals,
 } from "@/panel/counts";
 
 /** Builds the counts of one kind and source, `day` of them today and as many in the week and month. */
@@ -41,8 +44,40 @@ function buildSarasVisits(): MemberVisits {
 			countKind("feed", "own", 0),
 		],
 		days: [],
+		engagements: {
+			day: { comments: 4, reactions: 12 },
+			week: { comments: 18, reactions: 60 },
+			month: { comments: 41, reactions: 130 },
+		},
 	};
 }
+
+describe("listPeriodTotals", () => {
+	it("says the week's and the month's profiles against their limits", () => {
+		expect(listPeriodTotals(buildSarasVisits())).toEqual([
+			"Last 7 days: 612 / 1,000 profiles",
+			"Last 30 days: 2,140 / 3,400 profiles",
+		]);
+	});
+});
+
+describe("describePartCount", () => {
+	it("names one and many, the thousands grouped", () => {
+		expect(describePartCount("comments", 1)).toBe("1 comment");
+		expect(describePartCount("comments", 0)).toBe("0 comments");
+		expect(describePartCount("reactions", 1240)).toBe("1,240 reactions");
+	});
+});
+
+describe("listEngagementBreakdown", () => {
+	it("says each period's comments and reactions", () => {
+		expect(listEngagementBreakdown(buildSarasVisits().engagements)).toEqual([
+			"Last 24 hours: 4 comments, 12 reactions",
+			"Last 7 days: 18 comments, 60 reactions",
+			"Last 30 days: 41 comments, 130 reactions",
+		]);
+	});
+});
 
 describe("formatCount", () => {
 	it("groups thousands", () => {

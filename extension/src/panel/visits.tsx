@@ -1,7 +1,7 @@
 import { LINKEDIN_PLANS, type LinkedinPlan, type MemberVisits, safe } from "@xsocial/common";
 import { Button, Chip, Dialog, IconButton, Meter, Skeleton, Tooltip, toast } from "@xsocial/ui";
 import { cva } from "class-variance-authority";
-import { X } from "lucide-react";
+import { MessageSquare, ThumbsUp, X } from "lucide-react";
 import { useCallback, useEffect, useState } from "react";
 import { desktop } from "@/panel/connection";
 import {
@@ -10,19 +10,23 @@ import {
 	describeAgainstLimit,
 	formatCount,
 	listBreakdown,
+	listEngagementBreakdown,
+	listPeriodTotals,
 	NAME_BY_PLAN,
 } from "@/panel/counts";
 import { rememberVisits, useOpenQuestion, usePendingOpens } from "@/panel/opens";
 import { usePanelHost } from "@/panel/views/host";
 
 /**
- * The visits strip under the panel's header (docs/visits.md §6), on every view: the profiles the
- * member's LinkedIn account viewed today against their plan's limit, as a `Meter` ring and a
- * count, then the week's and the month's, quieter:
+ * The visits strip under the panel's header (docs/visits.md §6), on every view, one row of
+ * today's figures: the profiles the member's LinkedIn account viewed against their plan's
+ * limit, as a `Meter` ring and a count, then the comments and reactions they made:
  *
- *     ◔ 134 / 200 profiles today · 90 Xsocial · 44 yours        612 / 1,000 week · 2,140 / 3,400 month
+ *     ◔ 134 / 200 profiles  ·  💬 4  ·  👍 12  today
  *
- * Hovering shows today's breakdown by kind and source, and the warning near a limit (counts.ts).
+ * Hovering the profiles shows today's breakdown by kind and source, the week's and the month's
+ * against their limits, and the warning near one; hovering the comments and reactions shows
+ * their last 24 hours, 7 days and 30 days (counts.ts).
  * A profile the panel opens counts at once, before the app's next count includes it (opens.ts).
  * Under it, while the member hasn't said which LinkedIn plan they have, the plan question.
  */
@@ -87,12 +91,12 @@ export function VisitsStrip() {
 	);
 }
 
-/** The strip's shape while the app first answers: the ring and the day's count, pulsing. */
+/** The strip's shape while the app first answers: the ring and today's figures, pulsing. */
 function StripSkeleton() {
 	return (
 		<div className="flex h-7 items-center gap-2 border-hairline border-b px-4">
 			<Skeleton className="size-3.5 rounded-full" label="Loading your profile views" />
-			<Skeleton className="h-3 w-40" />
+			<Skeleton className="h-3 w-56" />
 		</div>
 	);
 }
@@ -108,60 +112,71 @@ const levelText = cva("", {
 });
 
 /**
- * The strip's one row: the ring of today's profiles, coloured by the worst of the three periods;
- * today's count against its limit, with how many were Xsocial's and the member's own; the
- * week's and month's at its end. Hovering today's part, on the left, shows its breakdown and the
- * warning; the rest of the row shows nothing.
+ * The strip's one row, today's figures only, the rest in its hovers:
+ *
+ *     ◔ 20 / 200 profiles  ·  💬 4  ·  👍 12  today
+ *
+ * - the ring of today's profiles, coloured by the worst of the three periods, so a week or a
+ *   month near its limit still shows; then today's count against its limit, coloured by its
+ *   own. Hovering them shows today's breakdown by source and kind, the week's and the month's
+ *   against their limits, and the warning near one;
+ * - the comments and reactions made on the leads' posts today, no limits (LinkedIn publishes
+ *   none). Hovering them shows the last 24 hours, 7 days and 30 days.
  */
 function Strip({ visits }: { visits: MemberVisits }) {
 	const today = visits.profiles.day;
-	const todayText = `${describeAgainstLimit({ count: today.xsocial + today.own, limit: visits.limits.day })} profiles today`;
+	const todayProfiles = describeAgainstLimit({
+		count: today.xsocial + today.own,
+		limit: visits.limits.day,
+	});
+	const todayText = `${todayProfiles} profiles today`;
 	return (
-		<div className="flex h-7 min-w-0 items-center gap-2 border-hairline border-b px-4 text-body-sm tabular-nums">
+		<div className="flex h-7 min-w-0 items-center gap-2 border-hairline border-b px-4 text-body-sm text-fg-tertiary tabular-nums">
 			<Tooltip
 				label={todayText}
-				points={listBreakdown(visits)}
+				points={[...listBreakdown(visits), ...listPeriodTotals(visits)]}
 				hint={chooseHint(visits) ?? undefined}
 				side="bottom"
 			>
-				<span className="flex min-w-0 items-center gap-2">
+				<span className="flex shrink-0 items-center gap-2">
 					<Meter
 						counts={{ xsocial: today.xsocial, own: today.own, limit: visits.limits.day }}
 						level={visits.levels.worst}
 						label={todayText}
 					/>
-					<span className={levelText({ level: visits.levels.day, className: "shrink-0" })}>
-						{todayText}
-					</span>
-					<Sources visits={visits} />
+					<span className={levelText({ level: visits.levels.day })}>{todayProfiles} profiles</span>
 				</span>
 			</Tooltip>
-			<span className="ms-auto min-w-0 truncate">
-				<PeriodCount visits={visits} period="week" />
-				<span className="text-mute"> · </span>
-				<PeriodCount visits={visits} period="month" />
-			</span>
+			<Separator />
+			<Tooltip
+				label="Your comments and reactions on your leads' posts"
+				points={listEngagementBreakdown(visits.engagements)}
+				side="bottom"
+			>
+				<span className="flex shrink-0 items-center gap-2">
+					<span className="flex items-center gap-1">
+						<MessageSquare aria-hidden="true" className="size-3 text-mute" />
+						{formatCount(visits.engagements.day.comments)}
+						<span className="sr-only"> comments</span>
+					</span>
+					<Separator />
+					<span className="flex items-center gap-1">
+						<ThumbsUp aria-hidden="true" className="size-3 text-mute" />
+						{formatCount(visits.engagements.day.reactions)}
+						<span className="sr-only"> reactions</span>
+					</span>
+				</span>
+			</Tooltip>
+			<span className="text-mute">today</span>
 		</div>
 	);
 }
 
-/** Today's profiles by source: "· 90 Xsocial · 44 yours". */
-function Sources({ visits }: { visits: MemberVisits }) {
-	const today = visits.profiles.day;
+/** The quiet dot between the strip's figures. */
+function Separator() {
 	return (
-		<span className="shrink-0 truncate text-mute">
-			· {formatCount(today.xsocial)} Xsocial · {formatCount(today.own)} yours
-		</span>
-	);
-}
-
-/** One longer period's profiles against its limit, coloured by its level: "612 / 1,000 week". */
-function PeriodCount({ visits, period }: { visits: MemberVisits; period: "week" | "month" }) {
-	const profiles = visits.profiles[period];
-	const counted = { count: profiles.xsocial + profiles.own, limit: visits.limits[period] };
-	return (
-		<span className={levelText({ level: visits.levels[period] })}>
-			{describeAgainstLimit(counted)} {period}
+		<span aria-hidden="true" className="text-mute">
+			·
 		</span>
 	);
 }

@@ -71,9 +71,20 @@ const DayProfileCountsSchema = z.strictObject({
 export type DayProfileCounts = z.infer<typeof DayProfileCountsSchema>;
 
 /**
+ * How many comments (replies too) and reactions a member made in one period on their leads'
+ * posts and comments, a reaction taken back left out: `{ comments: 4, reactions: 12 }`.
+ */
+const PartCountsSchema = z.strictObject({
+	comments: z.int(),
+	reactions: z.int(),
+});
+export type PartCounts = z.infer<typeof PartCountsSchema>;
+
+/**
  * A member's visits: their plan, the profiles of the last day, week and month from each source
  * (their own browsing always counted), their limits, each period's level and the worst, every
- * kind's counts, and the last 30 days, oldest first.
+ * kind's counts, the last 30 days, oldest first, and the comments and reactions they made in
+ * each period.
  */
 export const MemberVisitsSchema = z.strictObject({
 	/** The plan they picked; null weighs them against `free`'s limits. */
@@ -92,5 +103,11 @@ export const MemberVisitsSchema = z.strictObject({
 	}),
 	byKind: z.array(VisitCountsOfKindSchema),
 	days: z.array(DayProfileCountsSchema),
+	engagements: z.strictObject({
+		day: PartCountsSchema,
+		week: PartCountsSchema,
+		month: PartCountsSchema,
+	}),
 });
 export type MemberVisits = z.infer<typeof MemberVisitsSchema>;
+export type PartCountsByPeriod = MemberVisits["engagements"];

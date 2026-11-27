@@ -28,7 +28,7 @@ use crate::http::{self, Refusal};
 use crate::models;
 use crate::models::activities::Activity;
 use crate::models::changes;
-use crate::models::engagements::{Comment, Engagement, Made};
+use crate::models::engagements::{Comment, CommentChange, Engagement, NewEngagement, ReactionUndo};
 use crate::models::proposals::Proposal;
 use crate::models::responses::{self, Content as Answered, Person};
 use crate::orgs;
@@ -230,10 +230,15 @@ pub async fn delete(
     let entered = orgs::enter(request, call, org).await?;
     call.db
         .engagements()
-        .get(org, &entered.user, id)
+        .find_engagement(org, &entered.user, id)
         .await?
         .ok_or_else(Refusal::not_found)?;
-    if !call.db.engagements().delete(org, &entered.user, id).await? {
+    if !call
+        .db
+        .engagements()
+        .delete_engagement(org, &entered.user, id)
+        .await?
+    {
         return Err(Refusal::new(
             409,
             "The app made this one through Publora: it's on LinkedIn.",
@@ -321,11 +326,13 @@ pub async fn respond(
         let completed = match &notified.comment_text {
             Some(text) if fuller(&comment.text, text) => {
                 call.db
-                    .batch(vec![call.db.engagements().complete(
-                        org,
-                        &entered.user,
-                        &comment.id,
-                        text,
+                    .batch(vec![call.db.engagements().prepare_complete_comment(
+                        &CommentChange {
+                            org,
+                            member: &entered.user,
+                            id: &comment.id,
+                            value: text,
+                        },
                     )?])
                     .await?;
                 true
@@ -454,14 +461,14 @@ pub async fn past(
     let [proposals, choices] = db.proposals().for_activities_statements(org, &ids)?;
     let engagements = db
         .engagements()
-        .on_activities_statement(org, &entered.user, &ids)?;
+        .prepare_list_on_activities(org, &entered.user, &ids)?;
     let [proposals, choices, engagements] = <[D1Result; 3]>::try_from(
         db.batch_results(vec![proposals, choices, engagements])
             .await?,
     )
     .map_err(|_| Refusal::internal("the past's batch answered another number"))?;
     let mut proposals = models::proposals::for_activities_from(&proposals, &choices)?;
-    let mut engagements = models::engagements::on_activities_from(&engagements)?;
+    let mut engagements = models::engagements::read_listed_engagements(&engagements)?;
 
     // Each activity with its own, in the order they were read.
     let past = activities
@@ -509,13 +516,19 @@ impl Member<'_> {
     ) -> Result<bool, Refusal> {
         let db = self.call.db;
         let engagements = db.engagements();
+        let reaction_undo = ReactionUndo {
+            org: self.org,
+            member: self.user,
+            activity,
+            undone_at: at,
+        };
         let Some((content, urn)) = made.engagement() else {
-            let undo = engagements.undo_reaction(self.org, self.user, activity, at)?;
+            let undo = engagements.prepare_undo_reaction(&reaction_undo)?;
             let results = db.batch_results(vec![undo]).await?;
             return first_changed(&results);
         };
         let id = random::id()?;
-        let new = Made {
+        let new = NewEngagement {
             id: &id,
             member: self.user,
             activity,
@@ -523,7 +536,7 @@ impl Member<'_> {
             linkedin_urn: urn.as_deref(),
             source,
             made_at: at,
-            now: self.call.now,
+            recorded_at: self.call.now,
         };
         // The part made by hand never goes out twice: what of it waits to go out for the user is
         // cancelled, whether or not this was known already. One being sent goes on.
@@ -537,25 +550,25 @@ impl Member<'_> {
         let recording = match &content {
             Content::Reaction { reaction } => {
                 let standing = engagements
-                    .standing_reaction(self.org, self.user, activity)
+                    .find_standing_reaction(self.org, self.user, activity)
                     .await?;
                 if standing == Some(*reaction) {
                     db.batch(vec![cancel]).await?;
                     return Ok(false);
                 }
                 vec![
-                    engagements.undo_reaction(self.org, self.user, activity, at)?,
-                    engagements.record(self.org, &new)?,
+                    engagements.prepare_undo_reaction(&reaction_undo)?,
+                    engagements.prepare_record(self.org, &new)?,
                 ]
             }
-            Content::Repost => vec![engagements.record(self.org, &new)?],
+            Content::Repost => vec![engagements.prepare_record(self.org, &new)?],
             Content::Comment { text } => {
                 let comments = engagements
-                    .comments(self.org, self.user, Some(activity))
+                    .list_comments(self.org, self.user, Some(activity))
                     .await?;
                 let recorded = recorded(&comments);
                 match known_comment(&recorded, text, urn.as_deref()) {
-                    Known::New => vec![engagements.record(self.org, &new)?],
+                    Known::New => vec![engagements.prepare_record(self.org, &new)?],
                     Known::Same => {
                         db.batch(vec![cancel]).await?;
                         return Ok(false);
@@ -564,13 +577,23 @@ impl Member<'_> {
                         let urn = urn.as_deref().unwrap_or_default();
                         db.batch(vec![
                             cancel,
-                            engagements.name(self.org, self.user, &comment, urn)?,
+                            engagements.prepare_name_comment(&CommentChange {
+                                org: self.org,
+                                member: self.user,
+                                id: &comment,
+                                value: urn,
+                            })?,
                         ])
                         .await?;
                         return Ok(false);
                     }
                     Known::Completed(comment) => {
-                        vec![engagements.complete(self.org, self.user, &comment, text)?]
+                        vec![engagements.prepare_complete_comment(&CommentChange {
+                            org: self.org,
+                            member: self.user,
+                            id: &comment,
+                            value: text,
+                        })?]
                     }
                 }
             }
@@ -589,7 +612,7 @@ impl Member<'_> {
             .call
             .db
             .engagements()
-            .comments_ending(self.org, self.user, comment_id)
+            .list_comments_ending_with(self.org, self.user, comment_id)
             .await?;
         Ok(comments
             .into_iter()
@@ -613,18 +636,23 @@ impl Member<'_> {
     ) -> Result<Vec<String>, Refusal> {
         let db = self.call.db;
         let on_post = db.activities().on_post(self.org, post_id).await?;
-        let unnamed = db.engagements().comments(self.org, self.user, None).await?;
+        let unnamed = db
+            .engagements()
+            .list_comments(self.org, self.user, None)
+            .await?;
         let found = unnamed.iter().find(|comment| {
             comment.linkedin_urn.is_none()
                 && on_post.contains(&comment.activity_id)
                 && (same_words(&comment.text, text) || fuller(text, &comment.text))
         });
         if let Some(comment) = found {
-            db.batch(vec![db.engagements().name(
-                self.org,
-                self.user,
-                &comment.id,
-                urn,
+            db.batch(vec![db.engagements().prepare_name_comment(
+                &CommentChange {
+                    org: self.org,
+                    member: self.user,
+                    id: &comment.id,
+                    value: urn,
+                },
             )?])
             .await?;
             return Ok(vec![comment.activity_id.clone()]);
@@ -714,7 +742,7 @@ impl Member<'_> {
             .call
             .db
             .engagements()
-            .on_activity(self.org, self.user, activity)
+            .list_on_activity(self.org, self.user, activity)
             .await?;
         Ok(http::json(200, &Engagements { engagements })?)
     }

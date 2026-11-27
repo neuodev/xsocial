@@ -46,7 +46,7 @@ use crate::cipher::Cipher;
 use crate::collection::{bundle_key, item_key};
 use crate::ids::{build_membership, parse_org_id};
 use crate::models::Db;
-use crate::models::engagements::Made;
+use crate::models::engagements::{NewEngagement, ReactionUndo};
 use crate::models::keys::SealedKey;
 use crate::models::schedules::Schedule;
 use crate::publora::Publora;
@@ -722,7 +722,7 @@ impl Publisher<'_> {
         let now = sent.now;
         let engagements = self.db.engagements();
         let id = random::id().map_err(|error| worker::Error::RustError(error.to_string()))?;
-        let made = Made {
+        let made = NewEngagement {
             id: &id,
             member: &schedule.member_id,
             activity: &schedule.activity_id,
@@ -730,25 +730,25 @@ impl Publisher<'_> {
             linkedin_urn: sent.urn,
             source: Source::Schedule,
             made_at: now,
-            now,
+            recorded_at: now,
         };
         // The engagement: a reaction replaces the one standing, unless it is the same.
         let mut statements = Vec::new();
         if let Content::Reaction { reaction } = &schedule.content {
             let standing = engagements
-                .standing_reaction(org, &schedule.member_id, &schedule.activity_id)
+                .find_standing_reaction(org, &schedule.member_id, &schedule.activity_id)
                 .await?;
             if standing != Some(*reaction) {
-                statements.push(engagements.undo_reaction(
+                statements.push(engagements.prepare_undo_reaction(&ReactionUndo {
                     org,
-                    &schedule.member_id,
-                    &schedule.activity_id,
-                    now,
-                )?);
-                statements.push(engagements.record(org, &made)?);
+                    member: &schedule.member_id,
+                    activity: &schedule.activity_id,
+                    undone_at: now,
+                })?);
+                statements.push(engagements.prepare_record(org, &made)?);
             }
         } else {
-            statements.push(engagements.record(org, &made)?);
+            statements.push(engagements.prepare_record(org, &made)?);
         }
         // The schedule finished, and the clean send counted.
         statements.push(self.db.schedules().finish(org, &schedule.id, &id, now)?);
