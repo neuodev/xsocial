@@ -77,6 +77,9 @@ pub struct Activity {
     /// The lead's stage in the cycle from the first comment to a customer (docs/warm.md), shown
     /// as its coloured icon beside their name; `None` until first decided.
     pub lead_stage: Option<Stage>,
+    /// The names of the org's lead tags on the lead ("Decision maker"), in the order the tags
+    /// were added: who the lead is, beside the activity's own tags (what it is about).
+    pub lead_tags: Vec<String>,
     pub owner_id: String,
     pub kind: Kind,
     pub url: String,
@@ -275,6 +278,7 @@ struct Row {
     lead_url: String,
     lead_picture: Option<String>,
     lead_stage: Option<Stage>,
+    lead_tag_names: String,
     owner_id: String,
     kind: Kind,
     url: String,
@@ -319,6 +323,8 @@ impl Row {
         };
         let tags: Vec<String> = serde_json::from_str(&self.tag_names)
             .map_err(|error| bad_row(&self.id, "tags", error))?;
+        let lead_tags: Vec<String> = serde_json::from_str(&self.lead_tag_names)
+            .map_err(|error| bad_row(&self.id, "lead tags", error))?;
         let target = self.target_url.map(|url| Target {
             url,
             text: self.target_text,
@@ -348,6 +354,7 @@ impl Row {
             lead_url: self.lead_url,
             lead_picture: self.lead_picture,
             lead_stage: self.lead_stage,
+            lead_tags,
             owner_id: self.owner_id,
             kind: self.kind,
             url: self.url,
@@ -391,13 +398,18 @@ fn by_most(kinds: [(Reaction, Option<i64>); 6]) -> Vec<ReactionCount> {
 }
 
 /// The start of every query reading activities as [`Activity`]: each with its lead and the
-/// lead's stage (null until first decided), its tags' names (a JSON array, in the order the tags
-/// were added) and its proposal.
+/// lead's stage (null until first decided) and lead tags' names, its own tags' names (each a JSON
+/// array, in the order the tags were added) and its proposal.
 const SELECT_ACTIVITY: &str = "SELECT activities.id, activities.lead_id AS leadId,
         leads.name AS leadName, leads.linkedin_url AS leadUrl,
         leads.picture_url AS leadPicture,
         (SELECT stages.stage FROM stages
          WHERE stages.org_id = leads.org_id AND stages.lead_id = leads.id) AS leadStage,
+        (SELECT json_group_array(name) FROM (
+             SELECT lead_tags.name FROM lead_tag_links
+             JOIN lead_tags ON lead_tags.id = lead_tag_links.tag_id
+             WHERE lead_tag_links.lead_id = leads.id
+             ORDER BY lead_tags.created_at, lead_tags.id)) AS leadTagNames,
         leads.owner_id AS ownerId, activities.kind,
         activities.url, activities.text, activities.occurred_at AS occurredAt,
         activities.target_url AS targetUrl, activities.target_text AS targetText,

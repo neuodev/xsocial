@@ -510,8 +510,8 @@ fn shows_the_orgs_feed_to_every_member(test: &Test) {
     assert_eq!(theirs, ["c1", "p1"]);
 }
 
-/// An activity shows its lead, its proposal, its tags, and what its post shows besides its text,
-/// without the images whose links have expired.
+/// An activity shows its lead and the lead's tags, its proposal, its own tags, and what its post
+/// shows besides its text, without the images whose links have expired.
 fn shows_an_activity_with_its_lead_proposal_and_media(test: &Test) {
     let jane = test.person("jane");
     let org = test.by(&jane).org("Acme");
@@ -538,6 +538,16 @@ fn shows_an_activity_with_its_lead_proposal_and_media(test: &Test) {
         StatusCode::OK
     );
     let id = test.by(&jane).activity_id(&org, "p1");
+    // The lead's own tag, from the org's lead tags, apart from the activity's.
+    let founder = test.by(&jane).post(
+        &format!("/v1/orgs/{org}/lead-tags"),
+        json!({ "name": "Founder", "description": "Started the company they run." }),
+    );
+    let lead_tagged = test.by(&jane).put(
+        &format!("/v1/orgs/{org}/leads/{lead}/tags"),
+        json!({ "tagIds": [founder.body["id"]] }),
+    );
+    assert_eq!(lead_tagged.status, StatusCode::OK, "{lead_tagged:?}");
 
     let shown = test
         .by(&jane)
@@ -550,6 +560,7 @@ fn shows_an_activity_with_its_lead_proposal_and_media(test: &Test) {
     assert_eq!(activity["ownerId"], json!(jane.id));
     assert_eq!(activity["url"], json!(url("p1")));
     assert_eq!(activity["tags"], json!(["Hiring"]));
+    assert_eq!(activity["leadTags"], json!(["Founder"]));
     assert_eq!(activity["proposalId"], leased["proposal"]["id"]);
     assert_eq!(activity["proposalStatus"], "written");
     assert_eq!(activity["summary"], "منشور عن التوظيف.");
