@@ -231,6 +231,16 @@ impl Remote {
             .await
     }
 
+    /// Archives at once the user's activities `selection` names, out of their review; the ids it
+    /// archived, those unknown, another member's, settled or archived already left out.
+    pub async fn archive_many(
+        &self,
+        selection: ActivitySelection<'_>,
+    ) -> Result<Vec<String>, Error> {
+        self.update_many("/activities/archive", selection, json!({}))
+            .await
+    }
+
     /// Asks the bulk route `path` to update the activities `selection` names, with `extra`'s
     /// fields beside the selection (`{ "until": … }`): the review's in one request, however
     /// many; named ids [`MAX_SELECTED_IDS`] a request (2,500 ids → 3 requests). The ids it

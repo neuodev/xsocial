@@ -373,6 +373,29 @@ pub async fn snooze_many(
     answer_ids(snoozed)
 }
 
+/// `POST /v1/orgs/<org>/activities/archive`: archives at once the user's activities the body
+/// names ([`SelectionAsked`]), as settling many does them: out of the review, on the Archived
+/// shelf until unarchived or deleted. One archived, deleted or settled already is passed over.
+///
+///   { "from": "review", "importance": "low" } → 200 { "ids": ["a1", "a2", …] }
+pub async fn archive_many(
+    org: &str,
+    request: &mut Request,
+    call: &Call<'_>,
+) -> Result<Response, Refusal> {
+    let entered = orgs::enter(request, call, org).await?;
+    let asked: SelectionAsked = http::body(request).await?;
+    let mut ids_json = String::new();
+    let update = BulkUpdate {
+        org,
+        owner: &entered.user,
+        selection: selection(asked, &mut ids_json)?,
+        now: call.now,
+    };
+    let archived = call.db.activities().archive_many(&update).await?;
+    answer_ids(archived)
+}
+
 /// The activities `asked` selects, as the bulk query reads them. The ids' JSON array is written
 /// into `ids_json`, which the caller keeps, as `ActivitySelection::Ids` borrows it. A 400 for
 /// more than [`MAX_SELECTED_IDS`] ids.

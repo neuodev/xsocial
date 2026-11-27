@@ -111,6 +111,7 @@
 //! POST   /v1/orgs/<org>/activities/<id>/settle  settle it                     (its lead's owner)
 //! POST   /v1/orgs/<org>/activities/settle       settle one's own at once (by importance or id)
 //! POST   /v1/orgs/<org>/activities/snooze       snooze one's own at once (by importance or id)
+//! POST   /v1/orgs/<org>/activities/archive      archive one's own at once (by importance or id)
 //! POST   /v1/orgs/<org>/activities/<id>/snooze  snooze it                     (its lead's owner)
 //! POST   /v1/orgs/<org>/activities/<id>/wake    wake it                       (its lead's owner)
 //! POST   /v1/orgs/<org>/activities/<id>/archive    archive it                 (its lead's owner)
@@ -668,6 +669,7 @@ pub enum Route<'a> {
     },
     SettleMany(&'a str),
     SnoozeMany(&'a str),
+    ArchiveMany(&'a str),
     Snooze {
         org: &'a str,
         activity: &'a str,
@@ -1514,6 +1516,9 @@ pub fn route<'a>(method: &Method, path: &'a str) -> Routed<'a> {
         }
         ["v1", "orgs", org, "activities", "snooze"] => {
             to(&[(Method::Post, Route::SnoozeMany(org))])
+        }
+        ["v1", "orgs", org, "activities", "archive"] => {
+            to(&[(Method::Post, Route::ArchiveMany(org))])
         }
         ["v1", "orgs", org, "activities", activity, "importance"] => {
             to(&[(Method::Put, Route::SetImportance { org, activity })])
@@ -2781,6 +2786,11 @@ mod tests {
                 Method::Post,
                 "/v1/orgs/o/activities/snooze",
                 Route::SnoozeMany("o"),
+            ),
+            (
+                Method::Post,
+                "/v1/orgs/o/activities/archive",
+                Route::ArchiveMany("o"),
             ),
             (
                 Method::Post,

@@ -190,6 +190,18 @@ pub struct BulkUpdate<'a> {
     pub now: i64,
 }
 
+/// What a bulk update sets on each activity it selects ([`Activities::set_many`]). Its texts are
+/// this module's own, never the caller's.
+struct BulkChange<'a> {
+    /// The column set: `settled_at`, `snoozed_until` or `archived_at`.
+    column: &'static str,
+    /// What it is set to.
+    value: D1Type<'a>,
+    /// The condition, on `activities`, of the selected activities left as they are: those
+    /// archived or deleted already, for archiving; `FALSE` for none.
+    passed_over: &'static str,
+}
+
 /// Which of a member's unsettled activities a bulk update takes.
 pub enum ActivitySelection<'a> {
     /// Those waiting in their review at `now` (not snoozed, nor archived), of one importance
@@ -1006,7 +1018,12 @@ impl Activities<'_> {
     /// time and is not among them: 2,357 waiting, settled with `ActivitySelection::Waiting(None)`
     /// → their 2,357 ids; asked again → none.
     pub async fn settle_many(&self, update: &BulkUpdate<'_>) -> worker::Result<Vec<String>> {
-        self.set_many(update, "settled_at", ms(update.now)).await
+        let settling = BulkChange {
+            column: "settled_at",
+            value: ms(update.now),
+            passed_over: "FALSE",
+        };
+        self.set_many(update, settling).await
     }
 
     /// Snoozes until `until` every activity `update` selects, in one statement however many they
@@ -1017,28 +1034,49 @@ impl Activities<'_> {
         update: &BulkUpdate<'_>,
         until: i64,
     ) -> worker::Result<Vec<String>> {
-        self.set_many(update, "snoozed_until", ms(until)).await
+        let snoozing = BulkChange {
+            column: "snoozed_until",
+            value: ms(until),
+            passed_over: "FALSE",
+        };
+        self.set_many(update, snoozing).await
     }
 
-    /// Sets `column` to `value` on every activity `update` selects, in one statement, and returns
-    /// their ids. `column` is one of this module's, never the caller's text.
+    /// Archives at `update.now` every activity `update` selects, in one statement however many
+    /// they are: out of its lead's owner's review, on their Archived shelf, snoozed or not. One
+    /// archived already keeps its time, and one deleted stays deleted: neither is among the ids
+    /// returned. 952 waiting, archived with `ActivitySelection::Waiting(None)` → their 952 ids;
+    /// asked again → none.
+    pub async fn archive_many(&self, update: &BulkUpdate<'_>) -> worker::Result<Vec<String>> {
+        let archiving = BulkChange {
+            column: "archived_at",
+            value: ms(update.now),
+            passed_over: "activities.archived_at IS NOT NULL OR activities.removed_at IS NOT NULL",
+        };
+        self.set_many(update, archiving).await
+    }
+
+    /// Sets `change.column` to `change.value` on every activity `update` selects but those
+    /// `change.passed_over` names, in one statement, and returns their ids.
     async fn set_many(
         &self,
         update: &BulkUpdate<'_>,
-        column: &str,
-        value: D1Type<'_>,
+        change: BulkChange<'_>,
     ) -> worker::Result<Vec<String>> {
         // The outer `activities` is the table updated; the inner, in the subquery, the one
         // joined to its lead and proposal to pick the rows.
         let sql = format!(
-            "UPDATE activities SET {column} = ?5
+            "UPDATE activities SET {} = ?5
              WHERE id IN (
                  SELECT activities.id FROM activities
                  JOIN leads ON leads.id = activities.lead_id
                  LEFT JOIN proposals ON proposals.activity_id = activities.id
-                 WHERE activities.org_id = ?1 AND leads.owner_id = ?2 AND {})
+                 WHERE activities.org_id = ?1 AND leads.owner_id = ?2 AND {}
+                   AND NOT ({}))
              RETURNING id",
-            update.selection.condition()
+            change.column,
+            update.selection.condition(),
+            change.passed_over,
         );
         self.ids(
             &sql,
@@ -1047,7 +1085,7 @@ impl Activities<'_> {
                 D1Type::Text(update.owner),
                 ms(update.now),
                 update.selection.value(),
-                value,
+                change.value,
             ],
         )
         .await

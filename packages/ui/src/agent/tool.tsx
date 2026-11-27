@@ -55,6 +55,7 @@ const LABEL_BY_TOOL = new Map([
 	["schedule_activities", "Scheduled activities"],
 	["settle_activities", "Settled activities"],
 	["snooze_activities", "Snoozed activities"],
+	["archive_activities", "Archived activities"],
 	["cancel_schedules", "Cancelled schedules"],
 	["retry_schedules", "Retried schedules"],
 	["record_engagement", "Recorded an engagement"],
