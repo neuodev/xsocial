@@ -329,6 +329,48 @@ fn snoozes_many_activities_at_once(test: &Test) {
     );
 }
 
+/// One request archives many of one's activities at once, as it settles them: those waiting of one
+/// importance, or some by id, one archived already and an unknown one passed over; asked again,
+/// it archives none. Each leaves the review for the archived shelf.
+fn archives_many_activities_at_once(test: &Test) {
+    let (jane, org, _) = jane_collected(test);
+    test.by(&jane)
+        .write_all(&org, |link| link.ends_with("p1").then_some("low"));
+    let (post, comment) = (
+        test.by(&jane).activity_id(&org, "p1"),
+        test.by(&jane).activity_id(&org, "c1"),
+    );
+    let path = format!("/v1/orgs/{org}/activities/archive");
+    let archive = |body: Value| {
+        let answer = test.by(&jane).post(&path, body);
+        assert_eq!(answer.status, StatusCode::OK, "{answer:?}");
+        let archived_ids: Vec<String> = answer.body["ids"]
+            .as_array()
+            .expect("the ids archived")
+            .iter()
+            .map(text)
+            .collect();
+        archived_ids
+    };
+    let waiting = format!("/v1/orgs/{org}/review");
+    let archived = format!("/v1/orgs/{org}/review?shelf=archived");
+
+    // The low p1 only.
+    let low = archive(json!({ "from": "review", "importance": "low" }));
+    assert_eq!(low, [post.as_str()]);
+    assert_eq!(test.by(&jane).ids(&waiting), ["c1"]);
+    assert_eq!(test.by(&jane).ids(&archived), ["p1"]);
+
+    // By id: c1 archives; p1, archived already, and an unknown id are passed over.
+    let by_id = archive(json!({ "from": "ids", "ids": [post, comment, "nope"] }));
+    assert_eq!(by_id, [comment.as_str()]);
+    assert!(test.by(&jane).ids(&waiting).is_empty());
+    let mut shelved = test.by(&jane).ids(&archived);
+    shelved.sort();
+    assert_eq!(shelved, ["c1", "p1"]);
+    assert!(archive(json!({ "from": "review" })).is_empty());
+}
+
 /// Archived, an activity leaves the review (snoozed or not) for the archived shelf, staying in
 /// the feed; unarchived, it waits again; deleted, it is in no list, and none of it can be undone.
 fn archives_unarchives_and_deletes_an_activity(test: &Test) {
@@ -718,6 +760,7 @@ fn main() {
             snoozes_wakes_and_settles_an_activity,
             settles_many_activities_at_once,
             snoozes_many_activities_at_once,
+            archives_many_activities_at_once,
             archives_unarchives_and_deletes_an_activity,
             archiving_a_lead_takes_it_out_of_runs_and_the_review,
             shows_the_orgs_feed_to_every_member,

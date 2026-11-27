@@ -137,6 +137,10 @@ pub struct Many {
 const NOT_UNSETTLED: &str =
     "It is not one of your unsettled activities: unknown, another member's, or settled already.";
 
+/// Why an activity named by id was not archived.
+const NOT_IN_REVIEW: &str = "It is not one of your activities in review: unknown, another \
+                             member's, settled, deleted or archived already.";
+
 /// Why a schedule named by id was not cancelled.
 const NOT_WAITING: &str =
     "It is not one of your schedules still waiting: unknown, being sent, or finished already.";
@@ -261,6 +265,16 @@ impl AppState {
         let snoozed = remote.snooze_many(activities.selection(), until).await?;
         (self.notify)(&[Topic::Activities]);
         Ok(outcome(activities.named(), &snoozed, NOT_UNSETTLED))
+    }
+
+    /// Archives every one of `activities` out of the review, onto the Archived shelf until
+    /// unarchived or deleted, as `archive_activity` does one, in one statement however many
+    /// (`Remote::archive_many`).
+    pub async fn archive_activities(&self, activities: &Activities) -> Result<Many, Error> {
+        let remote = self.account.remote()?;
+        let archived = remote.archive_many(activities.selection()).await?;
+        (self.notify)(&[Topic::Activities]);
+        Ok(outcome(activities.named(), &archived, NOT_IN_REVIEW))
     }
 
     /// Cancels every one of `schedules` still waiting: none of them goes out. `All` takes every

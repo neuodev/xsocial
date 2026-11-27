@@ -111,7 +111,7 @@ delete_activity). A lead they archive (archive_leads) is left out of runs and th
 unarchived (list_archived_leads, unarchive_leads). What they choose to send is scheduled (schedule_engagement) and goes out \
 later through Publora, paced in one queue (list_schedules; retry_schedule, cancel_schedule); \
 many at once, by importance or by id, with schedule_activities, settle_activities, \
-snooze_activities, cancel_schedules and retry_schedules; \
+snooze_activities, archive_activities, cancel_schedules and retry_schedules; \
 unless they turned scheduling off (get_status, set_scheduling), in which case they react, \
 repost and comment on LinkedIn by hand and nothing can be scheduled. Everything done on \
 LinkedIn on a lead's post or comment is an engagement (list_engagements), whoever made it: the \
@@ -2636,6 +2636,20 @@ impl Server {
     }
 
     #[tool(
+        description = "Archives many lead activities at once out of the review, onto the Archived shelf until unarchived or deleted, as archive_activity does one: those waiting for review at one importance (or all of them), or those named by id. All of them in one call, however many (thousands included): never call it again for the same ones, and never archive_activity them one by one. Returns how many were archived (`done`, a count) and, of those named by id, those `skipped` with why (another member's, settled, deleted or archived already). Only when the user asks."
+    )]
+    async fn archive_activities(
+        &self,
+        Parameters(args): Parameters<ActivitiesArgs>,
+    ) -> Result<Json<Many>, String> {
+        self.state
+            .archive_activities(&args.activities)
+            .await
+            .map(Json)
+            .map_err(message)
+    }
+
+    #[tool(
         description = "Cancels many schedules still waiting at once, as cancel_schedule does one: every one in the queue (`{ \"from\": \"all\" }`), or those named by id (list_schedules); none of them goes out. All of them in one call, however many: never call it again for the same ones. Returns how many were cancelled (`done`, a count) and, of those named by id, those `skipped` with why (being sent, or finished). Only when the user asks."
     )]
     async fn cancel_schedules(
@@ -3664,6 +3678,7 @@ mod tests {
             "schedule_activities",
             "settle_activities",
             "snooze_activities",
+            "archive_activities",
             "cancel_schedules",
             "retry_schedules",
             "cancel_proposals",
