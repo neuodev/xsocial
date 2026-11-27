@@ -16,6 +16,7 @@ use xsocial_core::stages::rule::StageRule;
 
 use super::{Done, Server, done, message};
 use crate::remote::stages::{ConnectionReading, LeadStage, StagePreview};
+use crate::search;
 
 #[derive(Debug, Deserialize, JsonSchema)]
 #[serde(rename_all = "camelCase", deny_unknown_fields)]
@@ -39,6 +40,14 @@ pub struct LeadMarksArgs {
     /// `messaged` (the user sent the leads the first message) or `converted` (the leads became
     /// customers).
     pub mark: Mark,
+}
+
+#[derive(Debug, Deserialize, JsonSchema)]
+#[serde(rename_all = "camelCase", deny_unknown_fields)]
+pub struct LeadsToConnectArgs {
+    /// Where the page starts: the `next` of the page before; the first page when left out.
+    #[serde(default)]
+    pub cursor: Option<String>,
 }
 
 #[derive(Debug, Deserialize, JsonSchema)]
@@ -119,6 +128,20 @@ impl Server {
             .await
             .map_err(message)?;
         Ok(done("Taken back."))
+    }
+
+    #[tool(
+        description = "The user's own warm leads, those to connect with now (warm: they answered the user's engagement lately, and are not connected yet), in the order a run checks them, a page of 50 from `cursor` (the page before's `next`) on, with `total`, how many there are in all. Recommend connecting with them; never connect yourself: the user does, on LinkedIn."
+    )]
+    async fn list_leads_to_connect(
+        &self,
+        Parameters(args): Parameters<LeadsToConnectArgs>,
+    ) -> Result<Json<search::Page>, String> {
+        self.state
+            .list_leads_to_connect(args.cursor)
+            .await
+            .map(Json)
+            .map_err(message)
     }
 
     #[tool(

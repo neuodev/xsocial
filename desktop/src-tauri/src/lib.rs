@@ -304,6 +304,7 @@ pub fn run() {
             commands::stages::record_connections,
             commands::stages::set_lead_marks,
             commands::stages::clear_lead_marks,
+            commands::stages::list_leads_to_connect,
             commands::stages::read_stage_rule,
             commands::stages::preview_stage_rule,
             commands::stages::set_stage_rule,
