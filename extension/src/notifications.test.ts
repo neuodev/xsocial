@@ -1,26 +1,35 @@
 // @vitest-environment happy-dom
+import { readFileSync } from "node:fs";
+import path from "node:path";
 import { describe, expect, it } from "vitest";
 
-import { commentsOf, notificationsIn } from "@/notifications";
+import { listAnsweredComments, readNotifications } from "@/notifications";
 
-// When the page was read.
+/** When the page was read. */
 const NOW = 1_791_000_000_000;
-const DAY = 24 * 60 * 60 * 1000;
+const MINUTE = 60 * 1000;
+const HOUR = 60 * MINUTE;
+const DAY = 24 * HOUR;
 
-// Two cards as LinkedIn's notifications page renders them, trimmed from
-// Downloads/Notifications _ LinkedIn.html: their classes, keys and pictures left out, the rest
-// as it is. Ahmed Nagib liked the user's comment on a post, then replied to it.
+/**
+ * Two cards as LinkedIn's notifications page rendered them until November 2026, the headline
+ * marked by a `componentkey`, trimmed from Downloads/Notifications _ LinkedIn.html: their
+ * classes and pictures left out, the rest as it is. Ahmed Nagib liked the user's comment on a
+ * post, then replied to it. They still read, as the headline is found by its words.
+ */
 const LIKED = `<div><div><div><strong>Ahmed Nagib</strong><span> </span>liked your comment.</div><div><div><div><div><a href="https://www.linkedin.com/in/anagib/"><figure><img alt="View profile"></figure></a></div></div></div><div><div><div><p componentkey="notification-card-headline_b42885ab"><span><strong>Ahmed Nagib</strong><span> </span>liked your comment.</span></p></div></div><div><div><div><p><span>Nice one ya Ahmed. I worked on an EdTech product myself, and getting schools to adopt anything is the slow part.</span></p></div><hr role="presentation"><div><p><span>That’s why we built Xplain AI: an AI learning app made for children from day one.</span></p></div></div></div><p>11 reactions • 3 comments</p></div></div><div><div><div><div><p><span>1d</span></p></div><button type="button" aria-label="More options"></button></div></div></div></div><hr role="presentation"><a href="https://www.linkedin.com/feed/?highlightedUpdateUrn=urn%3Ali%3Aactivity%3A7516610840712609792&amp;highlightedUpdateType=REACTED_TO_YOUR_COMMENT&amp;origin=inapp&amp;showCommentBox=true&amp;commentUrn=urn%3Ali%3Acomment%3A7516610787713548288&amp;dashCommentUrn=urn%3Ali%3Afsd_comment%3A%287516610787713548288%2Curn%3Ali%3AugcPost%3A7516386688269733891%29"><div><strong>Ahmed Nagib</strong><span> </span>liked your comment.</div><div></div></a></div></div>`;
 
 const REPLIED = `<div><div><div><strong>Ahmed Nagib</strong><span> </span>replied to your comment.</div><div><div><div><div><a href="https://www.linkedin.com/in/anagib/"><figure><img alt="View profile"></figure></a></div></div></div><div><div><div><p componentkey="notification-card-headline_1117862e"><span><strong>Ahmed Nagib</strong><span> </span>replied to your comment.</span></p></div></div><div><div><div><p><span><strong>Ahmed Ghait</strong><span> </span>Thanks! It was planned from the start, based on research.</span></p></div><hr role="presentation"><div><p><span>That’s why we built Xplain AI: an AI learning app made for children from day one.</span></p></div></div></div><p>11 reactions • 3 comments</p></div></div><div><div><div><div><p><span>1d</span></p></div><button type="button" aria-label="More options"></button></div></div></div></div><hr role="presentation"><a href="https://www.linkedin.com/feed/?highlightedUpdateUrn=urn%3Ali%3Aactivity%3A7517512751586418688&amp;highlightedUpdateType=REPLIED_TO_YOUR_COMMENT&amp;origin=inapp&amp;showCommentBox=true&amp;commentUrn=urn%3Ali%3Acomment%3A7516610787713548288&amp;replyUrn=7517512688768274432&amp;dashCommentUrn=urn%3Ali%3Afsd_comment%3A%287516610787713548288%2Curn%3Ali%3AugcPost%3A7516386688269733891%29&amp;dashReplyUrn=urn%3Ali%3Afsd_comment%3A%287517512688768274432%2Curn%3Ali%3AugcPost%3A7516386688269733891%29"><div><strong>Ahmed Nagib</strong><span> </span>replied to your comment.</div><div></div></a></div></div>`;
 
-// The user's comment and Ahmed Nagib's reply, as the app names them.
+/** The user's comment and Ahmed Nagib's reply, as the app names them. */
 const COMMENT = "urn:li:comment:(ugcPost:7516386688269733891,7516610787713548288)";
 const REPLY = "urn:li:comment:(ugcPost:7516386688269733891,7517512688768274432)";
 const NAGIB = { name: "Ahmed Nagib", url: "https://www.linkedin.com/in/anagib" };
 
-// A card in the same shape: `who` and `what` in the headline, the texts under it, the time, and
-// the link's query.
+/**
+ * Builds a card in today's shape: `who` and `what` in the bare headline paragraph, the texts
+ * under it, the time, and the link's query, the link saying the headline's words again.
+ */
 function card({
 	who,
 	what,
@@ -35,19 +44,57 @@ function card({
 	query: string;
 }): string {
 	const shown = texts.map((words) => `<div><p><span>${words}</span></p></div>`);
-	return `<div><div><a href="https://www.linkedin.com/in/someone/"><figure></figure></a><p componentkey="notification-card-headline_x"><span><strong>${who}</strong> ${what}</span></p><div>${shown.join('<hr role="presentation">')}</div><p>3 reactions • 2 comments</p><p><span>${time}</span></p><a href="https://www.linkedin.com/feed/?${query}"><div>${who} ${what}</div></a></div></div>`;
+	return `<div><div><a href="https://www.linkedin.com/in/someone/"><figure></figure></a><p><span><strong>${who}</strong> ${what}</span></p><div>${shown.join('<hr role="presentation">')}</div><p>3 reactions • 2 comments</p><p><span>${time}</span></p><a href="https://www.linkedin.com/feed/?${query}"><div>${who} ${what}</div></a></div></div>`;
 }
 
+/** Builds a page of the cards, in order. */
 function page(...cards: string[]): string {
 	return `<html><body><main><section>${cards.join("")}</section></main></body></html>`;
+}
+
+/** Reads the saved notifications page in `language` (fixtures/notifications/en/page.html). */
+function readSavedPage(language: string): string {
+	const pagePath = path.join(
+		import.meta.dirname,
+		"fixtures",
+		"notifications",
+		language,
+		"page.html",
+	);
+	return readFileSync(pagePath, "utf8");
 }
 
 const ON_ACTIVITY =
 	"highlightedUpdateType=REACTED_TO_YOUR_COMMENT&dashCommentUrn=urn%3Ali%3Afsd_comment%3A%287517924698068791296%2Curn%3Ali%3Aactivity%3A7517479559219392512%29";
 
-describe("notificationsIn", () => {
+describe("readNotifications on the saved page", () => {
+	it("reads the reaction and the reply its bare headlines tell, passing the repost over", () => {
+		expect(readNotifications(readSavedPage("en"), NOW)).toEqual([
+			{
+				commentUrn: "urn:li:comment:(ugcPost:7531719186780282881,7531983476967800832)",
+				commentText: "Exactly. And the cost of the three who left never shows up in his 120%.",
+				response: { part: "reaction", reaction: "love" },
+				by: { name: "Hesham Ibrahim", url: "https://www.linkedin.com/in/heshamibrahimm10" },
+				madeAt: NOW - 5 * MINUTE,
+			},
+			{
+				commentUrn: "urn:li:comment:(activity:7531621784383557632,7531684201771851776)",
+				commentText: null,
+				response: {
+					part: "reply",
+					text: "Ahmed Ghait I will sure with you, what I built inshallah 🤗",
+					urn: "urn:li:comment:(activity:7531621784383557632,7531691599932600323)",
+				},
+				by: { name: "Hend Ibrahim", url: "https://www.linkedin.com/in/hendebrahim" },
+				madeAt: NOW - 19 * HOUR,
+			},
+		]);
+	});
+});
+
+describe("readNotifications", () => {
 	it("reads a reaction to the user's comment, with the comment as the card shows it", () => {
-		expect(notificationsIn(page(LIKED), NOW)).toEqual([
+		expect(readNotifications(page(LIKED), NOW)).toEqual([
 			{
 				commentUrn: COMMENT,
 				commentText:
@@ -60,7 +107,7 @@ describe("notificationsIn", () => {
 	});
 
 	it("reads a reply to the user's comment, which the card shows in the comment's place", () => {
-		expect(notificationsIn(page(REPLIED), NOW)).toEqual([
+		expect(readNotifications(page(REPLIED), NOW)).toEqual([
 			{
 				commentUrn: COMMENT,
 				commentText: null,
@@ -76,7 +123,7 @@ describe("notificationsIn", () => {
 	});
 
 	it("reads each of LinkedIn's words for a reaction, and one it does not name", () => {
-		const said = [
+		const headlineEndings = [
 			"celebrated your comment.",
 			"appreciated your comment.",
 			"loved your comment.",
@@ -84,13 +131,13 @@ describe("notificationsIn", () => {
 			"found your comment funny.",
 			"and 1 other reacted to your comment.",
 		];
-		const cards = said.map((what) =>
+		const cards = headlineEndings.map((what) =>
 			card({ who: "Mina Fahmi", what, texts: ["Agreed.", "The post"], query: ON_ACTIVITY }),
 		);
 
-		const reactions = notificationsIn(page(...cards), NOW).map((one) => one.response);
+		const responses = readNotifications(page(...cards), NOW).map((notified) => notified.response);
 
-		expect(reactions).toEqual(
+		expect(responses).toEqual(
 			["celebrate", "support", "love", "insightful", "funny", null].map((reaction) => ({
 				part: "reaction",
 				reaction,
@@ -99,7 +146,7 @@ describe("notificationsIn", () => {
 	});
 
 	it("names a comment on a post by its activity as the app does", () => {
-		const [read] = notificationsIn(
+		const [notified] = readNotifications(
 			page(
 				card({
 					who: "Mina Fahmi",
@@ -111,7 +158,7 @@ describe("notificationsIn", () => {
 			NOW,
 		);
 
-		expect(read?.commentUrn).toBe(
+		expect(notified?.commentUrn).toBe(
 			"urn:li:comment:(activity:7517479559219392512,7517924698068791296)",
 		);
 	});
@@ -126,7 +173,7 @@ describe("notificationsIn", () => {
 				"highlightedUpdateType=MENTIONED_YOU_IN_THIS&dashCommentUrn=urn%3Ali%3Afsd_comment%3A%287517924698068791296%2Curn%3Ali%3Aactivity%3A7517479559219392512%29&dashReplyUrn=urn%3Ali%3Afsd_comment%3A%287517935479871406081%2Curn%3Ali%3Aactivity%3A7517479559219392512%29",
 		});
 
-		expect(notificationsIn(page(mentioned), NOW)).toEqual([
+		expect(readNotifications(page(mentioned), NOW)).toEqual([
 			{
 				commentUrn: "urn:li:comment:(activity:7517479559219392512,7517924698068791296)",
 				commentText: null,
@@ -153,9 +200,9 @@ describe("notificationsIn", () => {
 			}),
 		);
 
-		const made = notificationsIn(page(...cards), NOW).map((one) => NOW - one.madeAt);
+		const agesMs = readNotifications(page(...cards), NOW).map((notified) => NOW - notified.madeAt);
 
-		expect(made).toEqual([0, 12 * 60_000, 7 * 3_600_000, 14 * DAY, 90 * DAY, 365 * DAY]);
+		expect(agesMs).toEqual([0, 12 * MINUTE, 7 * HOUR, 14 * DAY, 90 * DAY, 365 * DAY]);
 	});
 
 	it("tells no comment when the card shows one text alone, which may be the post", () => {
@@ -166,7 +213,7 @@ describe("notificationsIn", () => {
 			query: ON_ACTIVITY,
 		});
 
-		expect(notificationsIn(page(lone), NOW).at(0)?.commentText).toBeNull();
+		expect(readNotifications(page(lone), NOW).at(0)?.commentText).toBeNull();
 	});
 
 	it("passes over other notifications, a mention outside a reply, and a card with no time", () => {
@@ -194,17 +241,19 @@ describe("notificationsIn", () => {
 		const views =
 			'<div><a href="https://www.linkedin.com/analytics/profile-views/">Ziad Khattab viewed your profile.</a></div>';
 
-		expect(notificationsIn(page(posted, mentionedInPost, timeless, views), NOW)).toEqual([]);
+		expect(readNotifications(page(posted, mentionedInPost, timeless, views), NOW)).toEqual([]);
 	});
 
 	it("reads every card of the page in its order", () => {
-		const read = notificationsIn(page(REPLIED, LIKED), NOW).map((one) => one.response.part);
+		const parts = readNotifications(page(REPLIED, LIKED), NOW).map(
+			(notified) => notified.response.part,
+		);
 
-		expect(read).toEqual(["reply", "reaction"]);
+		expect(parts).toEqual(["reply", "reaction"]);
 	});
 });
 
-describe("commentsOf", () => {
+describe("listAnsweredComments", () => {
 	it("names each comment once, in the page's order", () => {
 		const other = card({
 			who: "Sam",
@@ -212,9 +261,9 @@ describe("commentsOf", () => {
 			texts: ["A", "B"],
 			query: ON_ACTIVITY,
 		});
-		const read = notificationsIn(page(REPLIED, other, LIKED), NOW);
+		const notifications = readNotifications(page(REPLIED, other, LIKED), NOW);
 
-		expect(commentsOf(read)).toEqual([
+		expect(listAnsweredComments(notifications)).toEqual([
 			COMMENT,
 			"urn:li:comment:(activity:7517479559219392512,7517924698068791296)",
 		]);
