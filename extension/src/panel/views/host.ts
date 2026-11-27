@@ -9,6 +9,8 @@ import type {
 	Importance,
 	Lead,
 	LeadId,
+	LeadStage,
+	Mark,
 	Seen,
 	ToReview,
 } from "@xsocial/common";
@@ -43,6 +45,12 @@ export type PanelClient = {
 	unlinkLeads: (companyId: CompanyId, leads: LeadId[]) => Promise<number>;
 	/** The companies a lead works at. */
 	leadCompanies: (leadId: LeadId) => Promise<Company[]>;
+	/** A lead's stage: why, since when, each member's connection, the marks and its history. */
+	leadStage: (leadId: LeadId) => Promise<LeadStage>;
+	/** Marks a lead with what only the user can say: the first message sent, or a customer won. */
+	setLeadMark: (leadId: LeadId, mark: Mark) => Promise<void>;
+	/** Takes a mark of the user's back from a lead. */
+	clearLeadMark: (leadId: LeadId, mark: Mark) => Promise<void>;
 	/**
 	 * A page of the activities waiting for review, the most important first, then newest: of one
 	 * level (null for all), from the activity `cursor` on (null for the first page).

@@ -1,9 +1,10 @@
-import type { Lead, Seen, Stage } from "@xsocial/common";
-import { Avatar, Button, IconButton, Notice, Skeleton, StagePill } from "@xsocial/ui";
+import type { Lead, Seen } from "@xsocial/common";
+import { Avatar, Button, IconButton, Notice, Skeleton } from "@xsocial/ui";
 import { Archive, ArchiveRestore, Trash2 } from "lucide-react";
 
 import { Employers } from "@/panel/views/employers";
 import { type Lookup, useLookup } from "@/panel/views/lookup";
+import { LeadStageSection } from "@/panel/views/stage";
 
 /** Writes a day as the card says it: "Oct 11, 2026" in English. */
 const dayFormatter = new Intl.DateTimeFormat(undefined, { dateStyle: "medium" });
@@ -52,8 +53,8 @@ type CardProps = Omit<StandingProps, "see"> & {
 };
 
 /**
- * The card for where the profile stands (lookup.ts, `Lookup`); for a lead, the companies they
- * work at under it (employers.tsx).
+ * The card for where the profile stands (lookup.ts, `Lookup`); for a lead, their stage
+ * (stage.tsx) and the companies they work at (employers.tsx) under it.
  */
 function Card({ lookup, profile, name, add, shelve, remove, retry }: CardProps) {
 	if (lookup.state === "loading") return <Loading />;
@@ -68,6 +69,7 @@ function Card({ lookup, profile, name, add, shelve, remove, retry }: CardProps) 
 					shelve={() => shelve(lookup.lead)}
 					remove={() => remove(lookup.lead)}
 				/>
+				<LeadStageSection key={`stage-${lookup.lead.id}`} lead={lookup.lead} />
 				<Employers key={lookup.lead.id} lead={lookup.lead} />
 			</div>
 		);
@@ -124,10 +126,9 @@ export function Outdated({ advice, retry }: { advice: string; retry: () => void 
 
 /**
  * The person, as the panel can name them: the lead's name from the app, else the tab title's,
- * else the profile's address; a lead's stage beside it, as Linear's label chip (docs/warm.md,
- * @xsocial/ui's `StagePill`).
+ * else the profile's address. A lead's stage shows under the card, with why (stage.tsx).
  *
- *   (JD) Jane Doe  (◑ Warm)
+ *   (JD) Jane Doe
  *        CTO at Acme
  */
 function Person({
@@ -135,7 +136,6 @@ function Person({
 	picture,
 	headline,
 	caption,
-	stage,
 }: {
 	/** Their name, or the profile's address: "Jane Doe". */
 	label: string;
@@ -145,17 +145,12 @@ function Person({
 	headline: string | null;
 	/** Where they stand, under it: "One of your leads now". */
 	caption: string;
-	/** Their stage, for a lead whose stage was decided; null else. */
-	stage: Stage | null;
 }) {
 	return (
 		<div className="flex items-center gap-3">
 			<Avatar label={label} url={picture} size="lg" />
 			<div className="min-w-0">
-				<div className="flex min-w-0 items-center gap-2">
-					<p className="truncate text-label-sm text-ink">{label}</p>
-					<StagePill stage={stage} />
-				</div>
+				<p className="truncate text-label-sm text-ink">{label}</p>
 				<Headline headline={headline} />
 				<p className="text-body-sm text-mute">{caption}</p>
 			</div>
@@ -210,7 +205,6 @@ function LeadCard({ lead, name, shelve, remove }: LeadCardProps) {
 							picture={lead.pictureUrl}
 							headline={lead.headline}
 							caption={`Archived ${dayFormatter.format(lead.archivedAt)}: left out of runs and your review`}
-							stage={lead.stage}
 						/>
 					</div>
 					<Remove remove={remove} />
@@ -234,7 +228,6 @@ function LeadCard({ lead, name, shelve, remove }: LeadCardProps) {
 					picture={lead.pictureUrl}
 					headline={lead.headline}
 					caption={`One of your leads since ${dayFormatter.format(lead.createdAt)}`}
-					stage={lead.stage}
 				/>
 			</div>
 			<IconButton
@@ -278,7 +271,6 @@ function Adding({ seen, name }: { seen: Seen; name: string | null }) {
 				picture={seen.pictureUrl}
 				headline={seen.headline}
 				caption="One of your leads now"
-				stage={null}
 			/>
 		</div>
 	);
@@ -309,7 +301,6 @@ function Prospect({ profile, name, add }: ProspectProps) {
 				picture={null}
 				headline={null}
 				caption="Not one of your leads yet"
-				stage={null}
 			/>
 			<Button variant="primary" onClick={add} className="self-start">
 				Add to leads

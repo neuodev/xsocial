@@ -25,7 +25,10 @@ import {
 	type LeadId,
 	LeadIdSchema,
 	LeadSchema,
+	type LeadStage,
+	LeadStageSchema,
 	type LinkedinPlan,
+	type Mark,
 	type MemberVisits,
 	MemberVisitsSchema,
 	type Message,
@@ -424,6 +427,12 @@ export type Desktop = {
 	// Records how the user stands to the people of profiles opened (connected.ts), as their pages
 	// showed it; how many were of leads, the others counting for nothing.
 	recordConnections: (readings: ConnectionReading[]) => Promise<number>;
+	// A lead's stage: why, since when, each member's connection, the marks and its history.
+	leadStage: (leadId: LeadId) => Promise<LeadStage>;
+	// Marks a lead with what only the user can say: they sent the first message, or became a customer.
+	setLeadMark: (leadId: LeadId, mark: Mark) => Promise<void>;
+	// Takes a mark of the user's back from a lead.
+	clearLeadMark: (leadId: LeadId, mark: Mark) => Promise<void>;
 	/** The profiles the user's account viewed, against the limits of their LinkedIn plan. */
 	countVisits: () => Promise<MemberVisits>;
 	/** Sets the user's LinkedIn plan; null forgets it, which weighs them as `free`. */
@@ -601,6 +610,14 @@ export function connect(): Desktop {
 			RecordedVisitsSchema.parse(await callTool("record_visits", { visits })).recorded,
 		recordConnections: async (readings) =>
 			RecordedReadingsSchema.parse(await callTool("record_connections", { readings })).recorded,
+		leadStage: async (leadId) =>
+			LeadStageSchema.parse(await callTool("get_lead_stage", { leadId })),
+		setLeadMark: async (leadId, mark) => {
+			DoneSchema.parse(await callTool("set_lead_marks", { leadIds: [leadId], mark }));
+		},
+		clearLeadMark: async (leadId, mark) => {
+			DoneSchema.parse(await callTool("clear_lead_marks", { leadIds: [leadId], mark }));
+		},
 		countVisits: async () => MemberVisitsSchema.parse(await callTool("count_visits", {})),
 		setLinkedinPlan: async (plan) => {
 			DoneSchema.parse(await callTool("set_linkedin_plan", { plan }));
