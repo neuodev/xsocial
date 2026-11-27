@@ -39,6 +39,7 @@ use crate::knowledge::{self, Knowledge};
 use crate::media::{Card, CardKind, ImageKind, Media};
 use crate::models::activities::{Activity, Kind as ActivityKind};
 use crate::models::engagements::{Content, Engagement};
+use crate::models::leads::Stage;
 use crate::models::notes::Note;
 use crate::models::proposals::{Action, Kind, Proposal, Status, Suggestion, Written};
 use crate::models::settings::Engine;
@@ -226,13 +227,17 @@ pub fn system(user: &[Box<dyn Section + '_>]) -> String {
 // The question: this lead and this activity.
 
 section! {
+    /// The lead: their name and profile, then where they stand with the user and how to write to
+    /// them in that stage (brief.rs, `write_stage_guidance`).
     struct Lead<'a> {
         title: "The lead",
         body: "
             {name}, {url}
+            {stage}
         ",
         name: &'a str => render::text,
         url: &'a str => render::text,
+        stage: Option<Stage> => brief::write_stage_guidance,
     }
 }
 
@@ -510,31 +515,33 @@ pub struct Context<'a> {
     pub past: &'a [Past],
 }
 
-/// The question for one proposal: the lead, what the user taught Claude about them, what came
-/// of Claude's earlier proposals to them, the lead's recent activity, and the activity to answer.
+/// Writes the question for one proposal: the lead and where they stand with the user, what the
+/// user taught Claude about them, what came of Claude's earlier proposals to them, the lead's
+/// recent activity, and the activity to answer.
 pub fn question(context: &Context) -> String {
     let activity = context.activity;
-    let name = lead_name(activity);
-    let lead = Lead {
-        name: &name,
+    let shown_name = lead_name(activity);
+    let lead_section = Lead {
+        name: &shown_name,
         url: &activity.lead_url,
+        stage: activity.lead_stage,
     };
-    let notes = Notes {
+    let notes_section = Notes {
         notes: context.notes,
     };
-    let outcomes = Outcomes { past: context.past };
-    let history = History {
+    let outcomes_section = Outcomes { past: context.past };
+    let history_section = History {
         activities: context.history,
     };
     // The post's media: the lead's own post's, or for a repost or a comment, the post it is on.
     let media = &activity.media;
-    let post = PostTarget {
+    let post_section = PostTarget {
         when: activity.occurred_at,
         text: activity.text.as_deref(),
         media,
     };
     let target = activity.target.as_ref();
-    let comment = CommentTarget {
+    let comment_section = CommentTarget {
         when: activity.occurred_at,
         text: activity.text.as_deref(),
         author: target.and_then(|target| target.author.as_deref()),
@@ -542,18 +549,24 @@ pub fn question(context: &Context) -> String {
         media,
     };
     // A post with a target is a repost (sources::repost): answered on the original.
-    let repost = RepostTarget {
+    let repost_section = RepostTarget {
         when: activity.occurred_at,
-        author: comment.author,
-        post: comment.post,
+        author: comment_section.author,
+        post: comment_section.post,
         media,
     };
-    let answer: &dyn Section = match (context.kind, target) {
-        (Kind::Comment, None) => &post,
-        (Kind::Comment, Some(_)) => &repost,
-        (Kind::Reply, _) => &comment,
+    let answer_section: &dyn Section = match (context.kind, target) {
+        (Kind::Comment, None) => &post_section,
+        (Kind::Comment, Some(_)) => &repost_section,
+        (Kind::Reply, _) => &comment_section,
     };
-    compose(&[&lead, &notes, &outcomes, &history, answer])
+    compose(&[
+        &lead_section,
+        &notes_section,
+        &outcomes_section,
+        &history_section,
+        answer_section,
+    ])
 }
 
 // The lead's name, or their profile's slug when no scrape has named them yet.
@@ -1559,7 +1572,8 @@ mod tests {
         assert_eq!(
             text,
             "# The lead\n\n\
-             Jane Doe, https://www.linkedin.com/in/jane-doe\n\n\
+             Jane Doe, https://www.linkedin.com/in/jane-doe\n\
+             Where they stand: not decided yet; write as to a lead you haven't engaged.\n\n\
              # What the user taught you about this lead\n\n\
              - Keep it short.\n\n\
              # What came of your earlier proposals to this lead\n\n\
@@ -1644,6 +1658,26 @@ mod tests {
 
         assert!(text.starts_with("# The lead\n\njane-doe, https://www.linkedin.com/in/jane-doe"));
         assert!(text.contains("Their post, from 2026-10-08:\n(no text)"));
+    }
+
+    #[test]
+    fn tells_the_writer_where_an_invited_lead_stands() {
+        let mut post = make_activity(ActivityKind::Post, Some("We're hiring!"));
+        post.lead_stage = Some(Stage::Invited);
+
+        let text = question(&Context {
+            kind: Kind::Comment,
+            activity: &post,
+            history: &[],
+            notes: &[],
+            past: &[],
+        });
+
+        assert!(text.starts_with(
+            "# The lead\n\nJane Doe, https://www.linkedin.com/in/jane-doe\n\
+             Where they stand: invited."
+        ));
+        assert!(text.contains("Never mention or pitch the invitation."));
     }
 
     #[test]

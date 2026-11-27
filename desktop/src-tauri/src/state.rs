@@ -1586,7 +1586,8 @@ impl AppState {
     /// How far the run budget went in the runs of the last `days` days (today included): each
     /// tier's leads a run checked against those it planned, run by run, and what run budget would
     /// check each tier in full, from what checks cost over those days, with how much of each the
-    /// budget as set now covers (src/coverage.rs).
+    /// budget as set now covers (src/coverage.rs); and each stage's leads now, with how many of
+    /// them the runs checked over those days (docs/warm.md, §7).
     pub async fn coverage(&self, days: u32) -> Result<BudgetCoverage, Error> {
         let coverage_facts = self
             .account
@@ -1594,11 +1595,13 @@ impl AppState {
             .read_coverage_facts(days_ago_ms(days))
             .await?;
         let budget_usd = f64::from(coverage_facts.run_budget_cents) / 100.0;
-        Ok(coverage::coverage(
-            &coverage_facts.runs,
-            &coverage_facts.checks,
-            budget_usd,
-        ))
+        let measured_coverage =
+            coverage::measure_coverage(&coverage_facts.runs, &coverage_facts.checks, budget_usd);
+        // Each stage's checks, as the API counted them.
+        Ok(BudgetCoverage {
+            stages: coverage_facts.stages,
+            ..measured_coverage
+        })
     }
 
     /// What each run of the last `days` days (today included) spent on Apify, against the run

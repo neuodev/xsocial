@@ -269,8 +269,9 @@ fn shares_an_imported_runs_charge_among_its_checks(test: &Test) {
     assert_eq!(unknown.status, StatusCode::NOT_FOUND);
 }
 
-/// How far the run budget went: a run's plan by tier, and its checks counted by tier and source.
-fn counts_coverage_by_tier(test: &Test) {
+/// How far the run budget went: a run's plan by tier, its checks counted by tier and source, and
+/// each stage's leads with how many of them were checked.
+fn counts_coverage_by_tier_and_stage(test: &Test) {
     let jane = test.person("jane");
     let org = test.by(&jane).org("Acme");
     let lead = test.by(&jane).add_lead(&org, "jane-doe");
@@ -299,6 +300,11 @@ fn counts_coverage_by_tier(test: &Test) {
         facts["checks"],
         json!([{ "runId": run, "tier": "fresh", "source": "posts", "scrapes": 1, "leads": 1,
                  "charged": 1, "costUsd": 0.002 }])
+    );
+    // The lead was given its first stage as it was added, then checked once.
+    assert_eq!(
+        facts["stages"],
+        json!([{ "stage": "new", "leads": 1, "checked": 1 }])
     );
 }
 
@@ -359,7 +365,7 @@ fn main() {
             counts_what_became_of_ones_own_leads,
             counts_costs_per_lead_per_day,
             shares_an_imported_runs_charge_among_its_checks,
-            counts_coverage_by_tier,
+            counts_coverage_by_tier_and_stage,
             counts_usage_and_records_research,
         ],
     );

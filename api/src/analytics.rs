@@ -30,6 +30,7 @@ use crate::models::researches::Research;
 use crate::models::runs::{Run, Spent};
 use crate::models::scrapes::{Charge, Checks};
 use crate::models::stages::history::StageMoveCount;
+use crate::models::stages::stage::StageCoverage;
 use crate::orgs;
 use crate::random;
 
@@ -58,6 +59,8 @@ struct Coverage {
     run_budget_cents: u32,
     runs: Vec<Run>,
     checks: Vec<Checks>,
+    /// Each stage's leads now, and how many of them the runs checked since `since`.
+    stages: Vec<StageCoverage>,
 }
 
 #[derive(Serialize)]
@@ -166,17 +169,21 @@ pub async fn read_coverage(
     orgs::enter(request, call, org).await?;
     let org_id = parse_org_id(org)?;
     let since_ms = read_since(request)?;
-    // The settings, the runs and their checks, read at the same time.
-    let (org_settings, planned_runs, checks) = try_join3(
+    // The settings, the runs, their checks and the stages' checks, read at the same time.
+    let (org_settings, planned_runs, checks, stage_coverages) = try_join4(
         call.db.settings().read_org(&org_id),
         call.db.runs().planned_since(org, since_ms),
         call.db.scrapes().checks_since(org, since_ms),
+        call.db
+            .stages()
+            .count_checked_leads_by_stage(&org_id, since_ms),
     )
     .await?;
     let coverage = Coverage {
         run_budget_cents: org_settings.run_budget_cents,
         runs: planned_runs,
         checks,
+        stages: stage_coverages,
     };
     Ok(http::json(200, &coverage)?)
 }

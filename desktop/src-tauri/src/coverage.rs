@@ -40,6 +40,7 @@ use serde::{Deserialize, Serialize};
 use crate::models::runs::Run;
 use crate::models::scrapes::Source;
 use crate::priority::{Tier, Tiers};
+use crate::remote::stages::StageCoverage;
 use crate::report::Coverage;
 use crate::sources;
 
@@ -69,6 +70,10 @@ pub struct BudgetCoverage {
     /// What each tier costs a run, in the order runs check them, each adding to those before,
     /// and how much of it the run budget covers; empty before any run recorded tiers.
     pub costs: Vec<TierCost>,
+    /// Each stage's leads now, and how many of them the runs checked over the same days
+    /// (docs/warm.md, §7), as the API counts them; empty until [`measure_coverage`]'s caller
+    /// adds them.
+    pub stages: Vec<StageCoverage>,
 }
 
 /// One run's coverage.
@@ -101,10 +106,10 @@ pub struct TierCost {
     pub covered_percent: Option<u32>,
 }
 
-/// How far `budget_usd` goes, from the `runs` that recorded tiers (oldest first) and their
-/// `checks`.
-pub fn coverage(runs: &[Run], checks: &[Checks], budget_usd: f64) -> BudgetCoverage {
-    let latest = runs.iter().rev().find_map(|run| run.planned_tiers);
+/// Measures how far `budget_usd` goes, from the `runs` that recorded tiers (oldest first) and
+/// their `checks`; the stages' counts left for the caller, which reads them apart.
+pub fn measure_coverage(runs: &[Run], checks: &[Checks], budget_usd: f64) -> BudgetCoverage {
+    let latest_plan = runs.iter().rev().find_map(|run| run.planned_tiers);
     BudgetCoverage {
         budget_usd,
         runs: runs
@@ -112,7 +117,8 @@ pub fn coverage(runs: &[Run], checks: &[Checks], budget_usd: f64) -> BudgetCover
             .filter(|run| run.planned_tiers.is_some())
             .map(|run| covered_run(run, checks))
             .collect(),
-        costs: latest.map_or_else(Vec::new, |plan| costs(plan, checks, budget_usd)),
+        costs: latest_plan.map_or_else(Vec::new, |plan| costs(plan, checks, budget_usd)),
+        stages: Vec::new(),
     }
 }
 
@@ -359,7 +365,7 @@ mod tests {
             check(afternoon, "c", Source::Posts, Tier::Quiet, 0.001),
         ];
 
-        let covered = coverage(&runs, &counted(&scrapes), 1.0);
+        let covered = measure_coverage(&runs, &counted(&scrapes), 1.0);
 
         let by_run: Vec<(i64, Shares)> = covered
             .runs
@@ -399,7 +405,7 @@ mod tests {
             ..run(1, plan(0, 0, 0, 0))
         };
 
-        let covered = coverage(&[before, run(2, plan(1, 0, 0, 0))], &[], 1.0);
+        let covered = measure_coverage(&[before, run(2, plan(1, 0, 0, 0))], &[], 1.0);
 
         let started: Vec<i64> = covered.runs.iter().map(|run| run.started_at).collect();
         assert_eq!(started, [2]);
@@ -438,7 +444,7 @@ mod tests {
             check(0, "d", Source::Posts, Tier::Dormant, 0.00105),
         ];
 
-        let costs = coverage(&runs, &counted(&scrapes), 1.0).costs;
+        let costs = measure_coverage(&runs, &counted(&scrapes), 1.0).costs;
 
         let rows: Vec<(Tier, u32, u32, Option<u32>)> = costs
             .iter()
@@ -479,11 +485,11 @@ mod tests {
         let runs = [run(0, plan(0, 1, 1, 0))];
         let scrapes = [check(0, "a", Source::Posts, Tier::Active, 0.003)];
 
-        let costs = coverage(&runs, &counted(&scrapes), 1.0).costs;
+        let costs = measure_coverage(&runs, &counted(&scrapes), 1.0).costs;
         let quiet = costs.iter().find(|cost| cost.tier == Tier::Quiet).unwrap();
         assert!((quiet.check_usd - 0.003).abs() < 1e-9);
 
-        let unmeasured = coverage(&runs, &[], 1.0).costs;
+        let unmeasured = measure_coverage(&runs, &[], 1.0).costs;
         let active = unmeasured
             .iter()
             .find(|cost| cost.tier == Tier::Active)
@@ -493,7 +499,7 @@ mod tests {
 
     #[test]
     fn has_no_costs_before_any_run_recorded_tiers() {
-        let covered = coverage(&[], &[], 2.0);
+        let covered = measure_coverage(&[], &[], 2.0);
 
         assert!(covered.runs.is_empty());
         assert!(covered.costs.is_empty());
