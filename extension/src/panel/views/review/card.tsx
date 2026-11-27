@@ -31,6 +31,7 @@ import {
 	Repeat2,
 	Trash2,
 	Undo2,
+	UserPlus,
 } from "lucide-react";
 import { type ReactNode, useOptimistic, useState } from "react";
 
@@ -74,9 +75,10 @@ type CardProps = {
  *   ─ Scheduled: what the app will send for it, and what was just sent, queued (queued.ts)
  *   ─ Done on LinkedIn: what was done, by whom
  *
- * The icons open the agent on a new chat about the proposal, to revise it together (as the
- * desktop window's "Revise with Xsocial" does), open the post in the tab beside the panel, then
- * act on the activity as its shelf allows (`Actions`): archive, snooze and settle it.
+ * The icons open a warm lead's profile to connect with them (`ConnectLink`), open the agent on a
+ * new chat about the proposal, to revise it together (as the desktop window's "Revise with
+ * Xsocial" does), open the post in the tab beside the panel, then act on the activity as its
+ * shelf allows (`Actions`): archive, snooze and settle it.
  */
 export function Card({ card, shelf, acts, schedule }: CardProps) {
 	const activity = card.activity;
@@ -87,6 +89,7 @@ export function Card({ card, shelf, acts, schedule }: CardProps) {
 			<div className="flex items-center gap-2">
 				<Lead activity={activity} />
 				<div className="flex shrink-0 items-center gap-0.5">
+					<ConnectLink activity={activity} />
 					<Revise card={card} />
 					<Open url={postUrl(activity)} label={TO_POST} hint={BESIDE_THE_PANEL} />
 					<Actions shelf={shelf} until={activity.snoozedUntil} act={(name) => acts[name](card)} />
@@ -286,6 +289,24 @@ export function Open({ url, label, hint }: { url: string; label: string; hint: s
 			icon={<ArrowRight className="size-4" aria-hidden="true" />}
 			size="sm"
 			onClick={() => host.open(url)}
+		/>
+	);
+}
+
+// A warm lead's Connect (docs/warm.md, §8), ringed in the accent as what Xsocial suggests: their
+// profile opened beside the panel, where the user connects, as Xsocial never does; nothing for a
+// lead in any other stage.
+function ConnectLink({ activity }: { activity: Activity }) {
+	const host = usePanelHost();
+	if (activity.leadStage !== "warm") return null;
+	return (
+		<IconButton
+			label="Connect with them"
+			hint="Warm: they answered you lately. Opens their profile beside the panel, where you connect."
+			icon={<UserPlus className="size-4" aria-hidden="true" />}
+			size="sm"
+			tone="accent"
+			onClick={() => host.open(activity.leadUrl)}
 		/>
 	);
 }

@@ -1,6 +1,6 @@
 //! The window's commands on each lead's stage (docs/warm.md): thin wrappers over `AppState`'s
 //! actions (state/stages.rs), which the MCP tools wrap too (mcp/stages.rs). A lead's profile,
-//! the Leads screen and Settings → Leads → Stages call them through `api.ts`.
+//! the Leads screen and Settings → Org → Stages call them through `api.ts`.
 
 use std::sync::Arc;
 
@@ -11,6 +11,7 @@ use xsocial_core::stages::rule::StageRule;
 
 use super::Result;
 use crate::remote::stages::{ConnectionReading, LeadStage, StagePreview};
+use crate::search;
 use crate::state::AppState;
 
 /// A lead's stage, with why, its connections, marks and history.
@@ -50,6 +51,15 @@ pub async fn clear_lead_marks(
     mark: Mark,
 ) -> Result<()> {
     state.clear_lead_marks(&lead_ids, mark).await
+}
+
+/// The signed-in member's warm leads, those to connect with now, a page from `cursor` on.
+#[tauri::command]
+pub async fn list_leads_to_connect(
+    state: State<'_, Arc<AppState>>,
+    cursor: Option<String>,
+) -> Result<search::Page> {
+    state.list_leads_to_connect(cursor).await
 }
 
 /// The org's stage settings.

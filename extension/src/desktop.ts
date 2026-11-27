@@ -433,6 +433,9 @@ export type Desktop = {
 	setLeadMark: (leadId: LeadId, mark: Mark) => Promise<void>;
 	// Takes a mark of the user's back from a lead.
 	clearLeadMark: (leadId: LeadId, mark: Mark) => Promise<void>;
+	// The user's own warm leads, to connect with now, a page from the lead `cursor` on (null for
+	// the first), with how many there are in all.
+	leadsToConnect: (cursor: string | null) => Promise<LeadsPage>;
 	/** The profiles the user's account viewed, against the limits of their LinkedIn plan. */
 	countVisits: () => Promise<MemberVisits>;
 	/** Sets the user's LinkedIn plan; null forgets it, which weighs them as `free`. */
@@ -618,6 +621,8 @@ export function connect(): Desktop {
 		clearLeadMark: async (leadId, mark) => {
 			DoneSchema.parse(await callTool("clear_lead_marks", { leadIds: [leadId], mark }));
 		},
+		leadsToConnect: async (cursor) =>
+			PageSchema.parse(await callTool("list_leads_to_connect", { cursor })),
 		countVisits: async () => MemberVisitsSchema.parse(await callTool("count_visits", {})),
 		setLinkedinPlan: async (plan) => {
 			DoneSchema.parse(await callTool("set_linkedin_plan", { plan }));

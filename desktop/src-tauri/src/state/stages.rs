@@ -1,6 +1,7 @@
 //! The actions on each lead's stage in the cycle from the first comment to a customer
 //! (docs/warm.md): reading it, recording how leads stand to the user's LinkedIn account, the
-//! user's marks on a lead, and the org's stage settings read, previewed and saved.
+//! user's marks on a lead, the user's warm leads to connect with, and the org's stage settings
+//! read, previewed and saved.
 //!
 //! Each lives once, here, on `AppState`. The window's commands (commands/stages.rs) and the MCP
 //! tools (mcp/stages.rs) are thin wrappers over them, as remote/stages.rs holds their routes.
@@ -13,9 +14,11 @@ use serde_json::json;
 use xsocial_core::ids::LeadId;
 use xsocial_core::stages::mark::Mark;
 use xsocial_core::stages::rule::StageRule;
+use xsocial_core::stages::stage::Stage;
 
 use super::{AppState, Error};
 use crate::remote::stages::{ConnectionReading, LeadStage, StagePreview};
+use crate::search;
 
 /// The most leads one call marks, or takes a mark back from: a page of the Leads screen, or of
 /// list_leads.
@@ -71,6 +74,25 @@ impl AppState {
             try_join_all(leads.iter().map(|lead| remote.clear_lead_mark(lead, mark))).await;
         self.changed_leads();
         cleared.map(|_| ())
+    }
+
+    /// Lists the signed-in member's own warm leads, those to connect with now (docs/warm.md, §8),
+    /// in the order a run checks them, a page from the lead `cursor` on (the first with `None`),
+    /// with how many there are in all: the panel's To connect. A warm lead is never connected:
+    /// once connected, it moves on to `connected`.
+    pub async fn list_leads_to_connect(
+        &self,
+        cursor: Option<String>,
+    ) -> Result<search::Page, Error> {
+        let member = self.account.me().await?;
+        let warm_leads_query = search::Query {
+            stages: vec![Stage::Warm],
+            owners: vec![member.id],
+            order: Some(search::Order::Run),
+            cursor,
+            ..search::Query::default()
+        };
+        self.list_leads(&warm_leads_query).await
     }
 
     /// Reads the org's stage settings: the six numbers its leads are given their stage by.

@@ -52,6 +52,13 @@ export type PanelClient = {
 	/** Takes a mark of the user's back from a lead. */
 	clearLeadMark: (leadId: LeadId, mark: Mark) => Promise<void>;
 	/**
+	 * The user's own warm leads, to connect with now, a page from the lead `cursor` on (null for
+	 * the first), with how many there are in all and where the next page starts (null after it).
+	 */
+	leadsToConnect: (
+		cursor: string | null,
+	) => Promise<{ leads: Lead[]; total: number; next: string | null }>;
+	/**
 	 * A page of the activities waiting for review, the most important first, then newest: of one
 	 * level (null for all), from the activity `cursor` on (null for the first page).
 	 */

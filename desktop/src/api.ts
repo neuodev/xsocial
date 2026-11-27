@@ -2843,6 +2843,9 @@ export const api = {
 	/** Records how leads stand to the user's account, as set by hand; how many were of leads. */
 	recordConnections: (readings: ConnectionReading[]) =>
 		call(z.int(), "record_connections", { readings }),
+	/** The user's own warm leads, to connect with now, a page from `cursor` on (null for the first). */
+	listLeadsToConnect: (cursor: string | null) =>
+		call(LeadPageSchema, "list_leads_to_connect", { cursor }),
 	/** Marks leads messaged or converted, one or many (the selection). */
 	setLeadMarks: (leadIds: LeadId[], mark: Mark) =>
 		call(z.null(), "set_lead_marks", { leadIds, mark }),

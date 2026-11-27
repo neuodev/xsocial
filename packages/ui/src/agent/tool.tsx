@@ -209,6 +209,7 @@ const LABEL_BY_TOOL = new Map([
 	["record_connections", "Recorded who you're connected with"],
 	["set_lead_marks", "Marked leads"],
 	["clear_lead_marks", "Took leads' marks back"],
+	["list_leads_to_connect", "Listed your leads to connect with"],
 	["get_stage_rule", "Read the stage settings"],
 	["preview_stage_rule", "Previewed the stage settings"],
 	["set_stage_rule", "Changed the stage settings"],
