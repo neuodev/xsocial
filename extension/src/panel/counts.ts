@@ -1,6 +1,8 @@
 import type {
 	LinkedinPlan,
 	MemberVisits,
+	PartCounts,
+	PartCountsByPeriod,
 	VisitCountsOfKind,
 	VisitKind,
 	VisitSource,
@@ -103,6 +105,53 @@ export function listBreakdown(visits: MemberVisits): string[] {
 	return [
 		`Xsocial: ${describeKinds(visits.byKind, "xsocial")}`,
 		`You: ${describeKinds(visits.byKind, "own")}`,
+	];
+}
+
+/**
+ * Lists the week's and the month's profiles against their limits, for the hover of today's,
+ * which the strip no longer shows beside it.
+ *
+ *     ["Last 7 days: 612 / 1,000 profiles", "Last 30 days: 2,140 / 3,400 profiles"]
+ */
+export function listPeriodTotals(visits: MemberVisits): string[] {
+	const describePeriod = (period: "week" | "month") => {
+		const profiles = visits.profiles[period];
+		const counted = { count: profiles.xsocial + profiles.own, limit: visits.limits[period] };
+		return `${describeAgainstLimit(counted)} profiles`;
+	};
+	return [`Last 7 days: ${describePeriod("week")}`, `Last 30 days: ${describePeriod("month")}`];
+}
+
+/** What a comment and a reaction are called in the strip: one, then many. */
+const NOUNS_BY_PART: Record<keyof PartCounts, { one: string; many: string }> = {
+	comments: { one: "comment", many: "comments" },
+	reactions: { one: "reaction", many: "reactions" },
+};
+
+/**
+ * Describes how many comments or reactions were made, their thousands grouped.
+ *
+ *     ("comments", 1) → "1 comment"     ("reactions", 1240) → "1,240 reactions"
+ */
+export function describePartCount(part: keyof PartCounts, count: number): string {
+	const nouns = NOUNS_BY_PART[part];
+	return `${formatCount(count)} ${count === 1 ? nouns.one : nouns.many}`;
+}
+
+/**
+ * Lists what the engagement row's hover says: each period's comments and reactions.
+ *
+ *     ["Last 24 hours: 4 comments, 12 reactions", "Last 7 days: 18 comments, 60 reactions",
+ *      "Last 30 days: 41 comments, 130 reactions"]
+ */
+export function listEngagementBreakdown(engagements: PartCountsByPeriod): string[] {
+	const describeParts = (parts: PartCounts) =>
+		`${describePartCount("comments", parts.comments)}, ${describePartCount("reactions", parts.reactions)}`;
+	return [
+		`Last 24 hours: ${describeParts(engagements.day)}`,
+		`Last 7 days: ${describeParts(engagements.week)}`,
+		`Last 30 days: ${describeParts(engagements.month)}`,
 	];
 }
 

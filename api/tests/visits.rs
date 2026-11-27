@@ -10,7 +10,8 @@ use xsocial_testing::{self as support, tests};
 use reqwest::StatusCode;
 use serde_json::{Value, json};
 
-use support::people::{As, Test};
+use support::collected::{self, jane_collected};
+use support::people::{As, Test, text};
 
 const MINUTE_MS: i64 = 60_000;
 
@@ -19,6 +20,8 @@ const MINUTE_MS: i64 = 60_000;
 trait Visiting {
     fn record_visits(&self, org: &str, visits: Value) -> u64;
     fn read_visits(&self, org: &str) -> Value;
+    fn find_activity_id(&self, org: &str, linkedin_id: &str) -> String;
+    fn record_by_hand(&self, org: &str, activity: &str, made: Value);
 }
 
 impl Visiting for As<'_> {
@@ -37,6 +40,27 @@ impl Visiting for As<'_> {
         let answer = self.get(&format!("/v1/orgs/{org}/me/visits"));
         assert_eq!(answer.status, StatusCode::OK, "{answer:?}");
         answer.body
+    }
+
+    /// Finds the id of `org`'s activity of LinkedIn id `linkedin_id` ("p1"), in the feed.
+    fn find_activity_id(&self, org: &str, linkedin_id: &str) -> String {
+        let feed = self.get(&format!("/v1/orgs/{org}/feed"));
+        let activity = feed.body["activities"]
+            .as_array()
+            .expect("a list of activities")
+            .iter()
+            .find(|activity| activity["url"] == json!(collected::url(linkedin_id)))
+            .unwrap_or_else(|| panic!("{linkedin_id} in the feed"));
+        text(&activity["id"])
+    }
+
+    /// Records `made` on `org`'s activity `activity`, now, as the user told it by hand.
+    fn record_by_hand(&self, org: &str, activity: &str, made: Value) {
+        let answer = self.post(
+            &format!("/v1/orgs/{org}/activities/{activity}/engagements"),
+            json!({ "made": made, "source": "manual" }),
+        );
+        assert_eq!(answer.status, StatusCode::OK, "{answer:?}");
     }
 }
 
@@ -304,6 +328,44 @@ fn shows_an_admin_counts_but_no_pages(test: &Test) {
     );
 }
 
+/// The visits count the comments (replies too) and reactions the member made in each period: a
+/// reaction taken back counts for nothing, and a repost isn't counted.
+fn counts_the_comments_and_reactions_made(test: &Test) {
+    let (jane, org, _) = jane_collected(test);
+    let post = test.by(&jane).find_activity_id(&org, "p1");
+    let comment = test.by(&jane).find_activity_id(&org, "c1");
+    let untouched = test.by(&jane).read_visits(&org);
+
+    // A like taken back, then a love: one reaction standing.
+    let made_on_post = [
+        json!({ "part": "reaction", "reaction": "like" }),
+        json!({ "part": "unreaction" }),
+        json!({ "part": "reaction", "reaction": "love" }),
+        json!({ "part": "repost", "urn": null }),
+        json!({ "part": "comment", "text": "Well said!", "urn": null }),
+    ];
+    for made in made_on_post {
+        test.by(&jane).record_by_hand(&org, &post, made);
+    }
+    test.by(&jane).record_by_hand(
+        &org,
+        &comment,
+        json!({ "part": "comment", "text": "Agreed.", "urn": null }),
+    );
+    let engaged = test.by(&jane).read_visits(&org);
+
+    let none = json!({ "comments": 0, "reactions": 0 });
+    assert_eq!(
+        untouched["engagements"],
+        json!({ "day": none, "week": none, "month": none })
+    );
+    let made = json!({ "comments": 2, "reactions": 1 });
+    assert_eq!(
+        engaged["engagements"],
+        json!({ "day": made, "week": made, "month": made })
+    );
+}
+
 fn main() {
     support::people::run(
         36,
@@ -312,6 +374,7 @@ fn main() {
             merges_the_windows_open_with_its_load,
             weighs_a_member_against_their_plans_limits,
             shows_an_admin_counts_but_no_pages,
+            counts_the_comments_and_reactions_made,
         ],
     );
 }

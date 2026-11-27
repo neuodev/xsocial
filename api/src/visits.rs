@@ -4,7 +4,8 @@
 //!
 //! ```text
 //! POST /v1/orgs/<org>/visits                   { "visits": [{ "id", "url", "source", "origin", "visitedAt" }] }
-//! GET  /v1/orgs/<org>/me/visits                the user's counts, limits, levels and 30 days
+//! GET  /v1/orgs/<org>/me/visits                the user's counts, limits, levels, 30 days, and
+//!                                              the comments and reactions they made
 //! GET  /v1/orgs/<org>/members/<user>/visits    the same for another member (admins)
 //! ```
 //!
@@ -196,7 +197,8 @@ pub async fn read_member(
 // --- What the routes share ------------------------------------------------------------------
 
 /// Answers `membership`'s member's visits: their counts in each period, their limits and
-/// levels, the breakdown by kind, and the last 30 days in their time zone.
+/// levels, the breakdown by kind, the last 30 days in their time zone, and the comments and
+/// reactions they made on their leads' posts in each period (models/engagements.rs).
 async fn answer_visits(call: &Call<'_>, membership: &Membership) -> Result<Response, Refusal> {
     // Their settings first: their time zone decides which 30 days the chart reads.
     let member_settings = call.db.settings().read_member(membership).await?;
@@ -210,11 +212,15 @@ async fn answer_visits(call: &Call<'_>, membership: &Membership) -> Result<Respo
     };
     let period_starts = find_period_starts(call.now);
 
-    // The counts by kind and the chart's slices, read at the same time.
+    // The counts by kind, the chart's slices and the comments and reactions made, read at the
+    // same time.
     let visits_table = call.db.visits();
-    let (visit_counts_of_kinds, slice_counts) = futures_util::future::try_join(
+    let (visit_counts_of_kinds, slice_counts, engagement_counts) = futures_util::future::try_join3(
         visits_table.count_by_kind(membership, &period_starts),
         visits_table.count_profiles_by_slice(membership, &chart_span),
+        call.db
+            .engagements()
+            .count_by_period(membership, &period_starts),
     )
     .await?;
 
@@ -227,6 +233,7 @@ async fn answer_visits(call: &Call<'_>, membership: &Membership) -> Result<Respo
         levels: weigh_profiles(&profiles, &limits),
         by_kind: visit_counts_of_kinds,
         days: group_into_days(&slice_counts, &chart_days, &zone),
+        engagements: engagement_counts,
     };
     Ok(http::json(200, &member_visits)?)
 }

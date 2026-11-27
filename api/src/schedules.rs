@@ -552,7 +552,7 @@ pub async fn auto(
         call.db.settings().read_member(&membership),
         call.db
             .engagements()
-            .on_activity(org, member, &proposal.activity_id),
+            .list_on_activity(org, member, &proposal.activity_id),
     )
     .await?;
     let auto_on = Auto::new(

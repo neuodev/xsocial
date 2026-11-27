@@ -351,6 +351,31 @@ pub struct ProfileCounts {
     pub month: SourceCounts,
 }
 
+/// How many comments and reactions a member made on LinkedIn in one period, on their leads'
+/// posts and comments (the `engagements` the API keeps): their replies count as comments, a
+/// reaction they took back counts for nothing, and reposts aren't counted.
+#[derive(Debug, Clone, Copy, Default, PartialEq, Eq, Serialize, Deserialize, JsonSchema)]
+#[serde(rename_all = "camelCase")]
+pub struct PartCounts {
+    pub comments: u32,
+    pub reactions: u32,
+}
+
+/// How many comments and reactions a member made in each period: a comment of the day is also
+/// counted in the week and the month.
+///
+/// ```json
+/// { "day": { "comments": 4, "reactions": 12 }, "week": { "comments": 18, "reactions": 60 },
+///   "month": { "comments": 41, "reactions": 130 } }
+/// ```
+#[derive(Debug, Clone, Copy, Default, PartialEq, Eq, Serialize, Deserialize, JsonSchema)]
+#[serde(rename_all = "camelCase")]
+pub struct EngagementCounts {
+    pub day: PartCounts,
+    pub week: PartCounts,
+    pub month: PartCounts,
+}
+
 /// Where each period's count stands against its limit, and the worst of the three, which
 /// decides the colour of the side panel's ring.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize, JsonSchema)]
@@ -382,7 +407,8 @@ pub struct DayProfileCounts {
 ///   "limits": { "day": 200, "week": 1000, "month": 3400 },
 ///   "levels": { "day": "near", "week": "calm", "month": "calm", "worst": "near" },
 ///   "byKind": [{ "source": "own", "kind": "search", "day": 12, "week": 40, "month": 90 }],
-///   "days": [{ "date": "2026-10-24", "xsocial": 0, "own": 3 }, …] }
+///   "days": [{ "date": "2026-10-24", "xsocial": 0, "own": 3 }, …],
+///   "engagements": { "day": { "comments": 4, "reactions": 12 }, "week": { … }, "month": { … } } }
 /// ```
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, JsonSchema)]
 #[serde(rename_all = "camelCase")]
@@ -396,6 +422,10 @@ pub struct MemberVisits {
     pub by_kind: Vec<VisitCountsOfKind>,
     /// The last 30 days, oldest first, today last.
     pub days: Vec<DayProfileCounts>,
+    /// The comments and reactions they made in each period, shown beside the profiles; all
+    /// zero from an API that sends none yet (`default`).
+    #[serde(default)]
+    pub engagements: EngagementCounts,
 }
 
 /// Adds up the profiles viewed in each period from each source, from the counts by kind. Only
