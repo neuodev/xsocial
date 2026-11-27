@@ -50,11 +50,12 @@ export function gatherConnectionClues(profilePath: string): ConnectionClues | nu
 	const topCard = document.querySelector("main section section");
 	const heading = topCard?.querySelector("h1, h2");
 	if (!topCard || !heading) return null;
-	// A path without its last slash, so "/in/jane-doe/" and "/in/jane-doe" are the same profile.
-	const trimPath = (path: string) => path.replace(/\/$/, "");
-	const shownProfilePath = trimPath(profilePath);
+	// A path without its last slash, lower-cased with its escapes, so "/in/Jane-Doe/",
+	// "/in/jane-doe" and "/in/%d8%b3" against "/in/%D8%B3" name the same profile.
+	const normalizePath = (path: string) => path.replace(/\/$/, "").toLowerCase();
+	const shownProfilePath = normalizePath(profilePath);
 	const links = [...topCard.querySelectorAll("a")];
-	const linksToProfile = links.filter((link) => trimPath(link.pathname) === shownProfilePath);
+	const linksToProfile = links.filter((link) => normalizePath(link.pathname) === shownProfilePath);
 	if (linksToProfile.length === 0) return null;
 
 	/**
