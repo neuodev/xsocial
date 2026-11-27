@@ -247,13 +247,25 @@ function Revise({ card }: { card: ActivityCard }) {
 // One line, Linear-style: a small picture, the name in ink, then what they did and how long ago
 // in grey, the full time in its tooltip; the name gives way first when the line is short. The
 // lead's stage is a chip under it, with the importance and tags (@xsocial/ui's `Labels`).
+//
+// The name opens the lead's LinkedIn profile in the tab beside the panel (the host's `open`),
+// which marks the tab first, so the load counts as Xsocial's visit against the day's limit,
+// asking first once over it (docs/visits.md; the extension's opens.ts).
 export function Lead({ activity }: { activity: Activity }) {
+	const host = usePanelHost();
 	const leadName = activity.leadName ?? activity.leadUrl;
 	return (
 		<div className="flex min-w-0 flex-1 items-center gap-2">
 			<Avatar label={leadName} url={activity.leadPicture} size="sm" />
 			<p className="flex min-w-0 items-baseline gap-1.5 text-body-sm">
-				<bdi className="truncate text-label-sm text-ink">{leadName}</bdi>
+				<button
+					type="button"
+					title="Open their LinkedIn profile"
+					onClick={() => host.open(activity.leadUrl)}
+					className="min-w-0 cursor-pointer truncate text-start text-label-sm text-ink hover:underline"
+				>
+					<bdi>{leadName}</bdi>
+				</button>
 				<Written activity={activity} />
 			</p>
 		</div>
