@@ -30,6 +30,9 @@
 	--color-faint: lch(66 1 282);
 	--color-hairline: lch(89.84 0 282);
 	--color-hairline-soft: lch(94.44 0.5 282);
+	/* A chip's outline on a card (§7 Label chip): a step darker than the hairline, so a pill
+	   shows its edge on the card it sits on. */
+	--color-hairline-strong: lch(84.44 0 282);
 	--color-canvas: lch(94.44 0.5 282);
 	--color-canvas-elevated: lch(97.94 0.5 282);
 	/* A list's group header (§2 Surfaces, group header): its fill, lit a step brighter at its
@@ -253,6 +256,8 @@
 	--color-faint: lch(39.452 1.425 272);
 	--color-hairline: lch(13.08 1.48 272);
 	--color-hairline-soft: lch(9.345 0.85 272);
+	/* Linear's popover edge on dark: the hairline barely parts from a card's surface. */
+	--color-hairline-strong: lch(22.193 1.93 272);
 	--color-canvas: lch(2.595 0.4 272);
 	--color-canvas-elevated: lch(5.52 0.4 272);
 	--color-group: lch(9.232 0.85 272);

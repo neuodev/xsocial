@@ -15,20 +15,21 @@ export const IMPORTANCE_NAMES: Record<Importance, string> = {
 };
 
 // A small full pill. An importance steps down DESIGN.md's ink-to-grey ladder so the eye finds
-// high first: ink filled for high, a hairline with body text for medium, a hairline with faint
-// text for low. An activity's tag is a soft grey pill. The lead's stage is a hairline pill led
+// high first: ink filled for high, an outline with body text for medium, an outline with faint
+// text for low. An activity's tag is a soft grey pill. The lead's stage is an outlined pill led
 // by its coloured icon (stages.tsx), as Linear's status chip: the one colour in the row. A lead
-// tag is a hairline pill led by a grey person glyph, so who the lead is reads apart from what
-// the post is about.
+// tag is an outlined pill led by a grey person glyph, so who the lead is reads apart from what
+// the post is about. Outlines are the chip's own edge (`hairline-strong`, Linear's label chip),
+// a step past the card's hairline, which barely parts from the card's surface in dark mode.
 const labelPill = cva("inline-flex h-5 items-center rounded-full border px-2 text-body-sm", {
 	variants: {
 		look: {
 			high: "border-primary bg-primary text-on-primary",
-			medium: "border-hairline text-body",
-			low: "border-hairline text-faint",
+			medium: "border-hairline-strong text-body",
+			low: "border-hairline-strong text-faint",
 			tag: "border-transparent bg-hairline-soft text-body",
-			stage: "gap-1.5 border-hairline text-body",
-			"lead-tag": "gap-1 border-hairline text-body",
+			stage: "gap-1.5 border-hairline-strong text-body",
+			"lead-tag": "gap-1 border-hairline-strong text-body",
 		},
 	},
 });
