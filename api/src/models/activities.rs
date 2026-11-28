@@ -146,6 +146,114 @@ pub struct ImportanceCounts {
     pub low: i64,
 }
 
+/// What a member's review is narrowed to, each list keeping an activity matching any of its
+/// values, and every activity while it is empty: the levels of importance kept (the unranked
+/// ones as medium), and the lead tags kept, by id (an activity of a lead tagged with any).
+///
+/// `{ importances: [High, Low], lead_tags: ["t1"] }` keeps the high and low activities of the
+/// leads tagged t1; the default keeps all.
+#[derive(Debug, Default)]
+pub struct ReviewFilter {
+    pub importances: Vec<Importance>,
+    pub lead_tags: Vec<String>,
+}
+
+impl ReviewFilter {
+    /// Writes the importances kept as the JSON array the query reads (`["high","low"]`), or
+    /// `None`, keeping every level, when none is; the caller binds it with `optional`.
+    fn write_importances(&self) -> worker::Result<Option<String>> {
+        let names: Vec<&str> = self
+            .importances
+            .iter()
+            .map(|level| level.as_str())
+            .collect();
+        write_json_list(&names)
+    }
+
+    /// Writes the lead tags kept as the JSON array the query reads (`["t1"]`), or `None`,
+    /// keeping every lead, when none is.
+    fn write_lead_tags(&self) -> worker::Result<Option<String>> {
+        write_json_list(&self.lead_tags)
+    }
+}
+
+/// Writes `values` as a JSON array, what `json_each` reads, or `None` for none.
+fn write_json_list<T: Serialize>(values: &[T]) -> worker::Result<Option<String>> {
+    if values.is_empty() {
+        return Ok(None);
+    }
+    json(values).map(Some)
+}
+
+/// The condition keeping the activities of one of the importances bound at `placeholder` (a
+/// JSON array), or all when it is null.
+fn keep_importances(placeholder: &str) -> String {
+    format!(
+        "({placeholder} IS NULL OR {IMPORTANCE} IN (SELECT value FROM json_each({placeholder})))"
+    )
+}
+
+/// The condition keeping the activities of a lead tagged with one of the lead tags bound at
+/// `placeholder` (a JSON array of ids), or all when it is null.
+fn keep_lead_tags(placeholder: &str) -> String {
+    format!(
+        "({placeholder} IS NULL OR EXISTS (
+             SELECT 1 FROM lead_tag_links
+             WHERE lead_tag_links.lead_id = leads.id
+               AND lead_tag_links.tag_id IN (SELECT value FROM json_each({placeholder}))))"
+    )
+}
+
+/// Writes the `FROM … WHERE` of a member's review on the shelf `shelved` (its condition), with
+/// `extra_join` after the leads' join ("" for none): `?1` the org, `?2` the owner, `?3` the
+/// moment the shelf is read at.
+fn write_reviewed(shelved: &str, extra_join: &str) -> String {
+    format!(
+        "FROM activities
+         JOIN leads ON leads.id = activities.lead_id
+         {extra_join}
+         LEFT JOIN proposals ON proposals.activity_id = activities.id
+         WHERE activities.org_id = ?1 AND leads.owner_id = ?2 AND {UNSETTLED} AND {shelved}"
+    )
+}
+
+/// A page of a member's review asked for: theirs in `org`, on `shelf`, narrowed by `filter`, at
+/// most `limit` from the activity `from` on, as read at `now`.
+pub struct ReviewAsked<'a> {
+    pub org: &'a str,
+    pub owner: &'a str,
+    pub shelf: Shelf,
+    pub filter: &'a ReviewFilter,
+    pub from: Option<&'a str>,
+    pub limit: usize,
+    pub now: i64,
+}
+
+/// How many activities of a member's review are at each level of importance, and of a lead
+/// with each lead tag, as a filter menu counts them: each under the other's filter only, so a
+/// level's count says what ticking it would add.
+///
+/// ```json
+/// { "high": 2, "medium": 5, "low": 1, "countByLeadTag": { "t1": 3, "t2": 1 } }
+/// ```
+#[derive(Debug, Serialize)]
+#[serde(rename_all = "camelCase")]
+pub struct ReviewCounts {
+    #[serde(flatten)]
+    pub by_importance: ImportanceCounts,
+    /// By lead tag id; a tag on none of the activities is left out. An activity of a lead with
+    /// two tags counts under both.
+    pub count_by_lead_tag: std::collections::BTreeMap<String, i64>,
+}
+
+/// One lead tag's count, as D1 answers [`Activities::review_counts`]'s second query.
+#[derive(Deserialize)]
+#[serde(rename_all = "camelCase")]
+struct LeadTagCountRow {
+    tag_id: String,
+    count: i64,
+}
+
 /// The three lists a member's unsettled activities fall in, by their archive and snooze at a
 /// moment: waiting in the review, snoozed until later, or archived, put aside until unarchived.
 ///
@@ -693,76 +801,100 @@ impl Activities<'_> {
         page(rows, limit, now)
     }
 
-    /// Up to `limit` activities of `owner`'s review in `org`, on `shelf` at `now`: the unsettled
-    /// activities of the leads they own whose proposal Claude wrote, the most important first,
-    /// then newest first, from the activity `from` on. `importance` keeps those of one level,
-    /// the unranked ones with medium.
+    /// Lists a page of a member's review, as `asked`: the unsettled activities of the leads they
+    /// own whose proposal Claude wrote, on its shelf, narrowed by its filter (importances, lead
+    /// tags), the most important first, then newest first, from the activity `from` on.
     ///
     /// For a low post from today, a high one from yesterday and an unranked one from an hour
-    /// ago: the high one, the unranked one, then the low one. Paged by an activity, which keeps
-    /// its place in the order once settled, so the next page starts where it should.
-    #[allow(clippy::too_many_arguments)]
-    pub async fn review(
-        &self,
-        org: &str,
-        owner: &str,
-        shelf: Shelf,
-        importance: Option<Importance>,
-        from: Option<&str>,
-        limit: usize,
-        now: i64,
-    ) -> worker::Result<Page> {
+    /// ago: the high one, the unranked one, then the low one; filtered to high and low, the high
+    /// one then the low one. Paged by an activity, which keeps its place in the order once
+    /// settled, so the next page starts where it should.
+    pub async fn review(&self, asked: &ReviewAsked<'_>) -> worker::Result<Page> {
         let (order, start) = (review_key("activities"), review_key("start"));
-        let shelved = shelf.condition("?3");
+        let shelved = asked.shelf.condition("?3");
+        let (importances_kept, lead_tags_kept) = (keep_importances("?4"), keep_lead_tags("?5"));
+        let importances = asked.filter.write_importances()?;
+        let lead_tags = asked.filter.write_lead_tags()?;
         let rows: Vec<Row> = self
             .db
             .statement(
                 &format!(
                     "{SELECT_ACTIVITY}
                      WHERE activities.org_id = ?1 AND leads.owner_id = ?2 AND {UNSETTLED}
-                       AND {shelved}
-                       AND (?4 IS NULL OR {IMPORTANCE} = ?4)
-                       AND (?5 IS NULL OR ({order}) >= (
+                       AND {shelved} AND {importances_kept} AND {lead_tags_kept}
+                       AND (?6 IS NULL OR ({order}) >= (
                              SELECT {start} FROM activities AS start
-                             WHERE start.org_id = ?1 AND start.id = ?5))
-                     ORDER BY {order} LIMIT ?6"
+                             WHERE start.org_id = ?1 AND start.id = ?6))
+                     ORDER BY {order} LIMIT ?7"
                 ),
                 &[
-                    D1Type::Text(org),
-                    D1Type::Text(owner),
-                    ms(now),
-                    optional(importance.map(Importance::as_str)),
-                    optional(from),
-                    D1Type::Integer((limit + 1) as i32),
+                    D1Type::Text(asked.org),
+                    D1Type::Text(asked.owner),
+                    ms(asked.now),
+                    optional(importances.as_deref()),
+                    optional(lead_tags.as_deref()),
+                    optional(asked.from),
+                    D1Type::Integer((asked.limit + 1) as i32),
                 ],
             )?
             .all()
             .await?
             .results()?;
-        page(rows, limit, now)
+        page(rows, asked.limit, asked.now)
     }
 
-    /// How many activities of `owner`'s review in `org` are on `shelf` at `now`, at each level of
-    /// importance: a high, an unranked and a low one → `{ high: 1, medium: 1, low: 1 }`.
-    pub async fn review_counts(
-        &self,
-        org: &str,
-        owner: &str,
-        shelf: Shelf,
-        now: i64,
-    ) -> worker::Result<ImportanceCounts> {
-        let shelved = shelf.condition("?3");
-        self.counts(
-            &format!(
-                "FROM activities
-                 JOIN leads ON leads.id = activities.lead_id
-                 LEFT JOIN proposals ON proposals.activity_id = activities.id
-                 WHERE activities.org_id = ?1 AND leads.owner_id = ?2 AND {UNSETTLED}
-                   AND {shelved}"
-            ),
-            &[D1Type::Text(org), D1Type::Text(owner), ms(now)],
-        )
-        .await
+    /// Counts a member's review on `asked`'s shelf, as a filter menu counts it: at each level of
+    /// importance under its lead tag filter, and by lead tag under its importance filter (its
+    /// `from` and `limit` unused). With a high post of a lead tagged t1 and a low one of an
+    /// untagged lead, filtered to high: `{ high: 1, medium: 0, low: 1, t1: 1 }`.
+    pub async fn review_counts(&self, asked: &ReviewAsked<'_>) -> worker::Result<ReviewCounts> {
+        let shelved = asked.shelf.condition("?3");
+        let importances = asked.filter.write_importances()?;
+        let lead_tags = asked.filter.write_lead_tags()?;
+        let reviewed = write_reviewed(&shelved, "");
+        let lead_tags_kept = keep_lead_tags("?4");
+        let by_importance = self
+            .counts(
+                &format!("{reviewed} AND {lead_tags_kept}"),
+                &[
+                    D1Type::Text(asked.org),
+                    D1Type::Text(asked.owner),
+                    ms(asked.now),
+                    optional(lead_tags.as_deref()),
+                ],
+            )
+            .await?;
+        // Each activity once per tag of its lead, so grouping by tag counts each tag's.
+        let reviewed_by_tag = write_reviewed(
+            &shelved,
+            "JOIN lead_tag_links ON lead_tag_links.lead_id = leads.id",
+        );
+        let importances_kept = keep_importances("?4");
+        let lead_tag_rows: Vec<LeadTagCountRow> = self
+            .db
+            .statement(
+                &format!(
+                    "SELECT lead_tag_links.tag_id AS tagId, count(*) AS count
+                     {reviewed_by_tag} AND {importances_kept}
+                     GROUP BY lead_tag_links.tag_id"
+                ),
+                &[
+                    D1Type::Text(asked.org),
+                    D1Type::Text(asked.owner),
+                    ms(asked.now),
+                    optional(importances.as_deref()),
+                ],
+            )?
+            .all()
+            .await?
+            .results()?;
+        Ok(ReviewCounts {
+            by_importance,
+            count_by_lead_tag: lead_tag_rows
+                .into_iter()
+                .map(|row| (row.tag_id, row.count))
+                .collect(),
+        })
     }
 
     /// Up to `limit` activities of `org`'s feed, as `asked`, the newest found first, from the
