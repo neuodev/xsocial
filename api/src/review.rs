@@ -6,9 +6,11 @@
 //! snoozes, wakes, archives, unarchives or deletes its activities, which are in their review alone.
 //!
 //! ```text
-//! GET  /v1/orgs/<org>/review?shelf=waiting&importance=high&from=&limit=
+//! GET  /v1/orgs/<org>/review?shelf=waiting&importance=high,low&leadTags=<id>,<id>&from=&limit=
 //! GET  /v1/orgs/<org>/review/cards?…                    (as /review, its page as cards)
-//! GET  /v1/orgs/<org>/review/counts?shelf=snoozed        { "high": 2, "medium": 5, "low": 1 }
+//! GET  /v1/orgs/<org>/review/counts?shelf=&importance=&leadTags=
+//!                                                       { "high": 2, "medium": 5, "low": 1,
+//!                                                         "countByLeadTag": { "<id>": 3 } }
 //! POST /v1/orgs/<org>/activities/<id>/snooze             { "until": 1792000000000 }
 //! POST /v1/orgs/<org>/activities/<id>/settle
 //! POST /v1/orgs/<org>/activities/settle                  { "from": "review", "importance": "low" }
@@ -42,7 +44,9 @@ use crate::Call;
 use crate::collection::{bundle_key, item_key};
 use crate::http::{self, Refusal};
 use crate::models;
-use crate::models::activities::{Activity, ActivitySelection, BulkUpdate, FeedAsked, Shelf};
+use crate::models::activities::{
+    Activity, ActivitySelection, BulkUpdate, FeedAsked, ReviewAsked, ReviewFilter, Shelf,
+};
 use crate::models::engagements::Engagement;
 use crate::models::proposals::Proposal;
 use crate::models::responses::Response as ResponseMade;
@@ -198,50 +202,81 @@ impl From<Card> for Acted {
     }
 }
 
-/// `GET /v1/orgs/<org>/review?shelf=&importance=&from=&limit=`: a page of the user's review, the
-/// unsettled activities of the leads they own whose proposal Claude wrote, the most important
-/// first, then newest first. `shelf` is `waiting` (the default), `snoozed` or `archived`;
-/// `importance` keeps one level, the unranked ones with medium.
+/// `GET /v1/orgs/<org>/review?shelf=&importance=&leadTags=&from=&limit=`: a page of the user's
+/// review, the unsettled activities of the leads they own whose proposal Claude wrote, the most
+/// important first, then newest first. `shelf` is `waiting` (the default), `snoozed` or
+/// `archived`; `importance` keeps those levels (`high,low`), the unranked ones with medium;
+/// `leadTags` those of a lead tagged with any of those lead tags, by id ([`review_filter`]).
 pub async fn review(
     org: &str,
     request: &mut Request,
     call: &Call<'_>,
 ) -> Result<Response, Refusal> {
     let entered = orgs::enter(request, call, org).await?;
-    let shelf = shelf(request)?;
-    let importance: Option<Importance> = http::query_as(request, "importance")?;
-    let asked = http::page(request)?;
+    let filter = review_filter(request)?;
+    let page_asked = http::page(request)?;
     let page = call
         .db
         .activities()
-        .review(
+        .review(&ReviewAsked {
             org,
-            &entered.user,
-            shelf,
-            importance,
-            asked.from.as_deref(),
-            asked.limit,
-            call.now,
-        )
+            owner: &entered.user,
+            shelf: shelf(request)?,
+            filter: &filter,
+            from: page_asked.from.as_deref(),
+            limit: page_asked.limit,
+            now: call.now,
+        })
         .await?;
     Ok(http::json(200, &page)?)
 }
 
-/// `GET /v1/orgs/<org>/review/counts?shelf=`: how many activities of the user's review are on
-/// the shelf, at each level of importance.
+/// `GET /v1/orgs/<org>/review/counts?shelf=&importance=&leadTags=`: how many activities of the
+/// user's review are on the shelf at each level of importance, under the lead tag filter, and
+/// with each lead tag, under the importance filter: what each choice of a filter menu holds.
+///
+///   { "high": 2, "medium": 5, "low": 1, "countByLeadTag": { "t1": 3 } }
 pub async fn review_counts(
     org: &str,
     request: &mut Request,
     call: &Call<'_>,
 ) -> Result<Response, Refusal> {
     let entered = orgs::enter(request, call, org).await?;
-    let shelf = shelf(request)?;
+    let filter = review_filter(request)?;
     let counts = call
         .db
         .activities()
-        .review_counts(org, &entered.user, shelf, call.now)
+        .review_counts(&ReviewAsked {
+            org,
+            owner: &entered.user,
+            shelf: shelf(request)?,
+            filter: &filter,
+            from: None,
+            limit: 0,
+            now: call.now,
+        })
         .await?;
     Ok(http::json(200, &counts)?)
+}
+
+/// The most lead tags a review is filtered by at once.
+const MAX_LEAD_TAGS: usize = 100;
+
+/// Reads what the review is narrowed to from `?importance=` (levels, comma-separated) and
+/// `?leadTags=` (lead tag ids, comma-separated), each empty for all: `?importance=high,low`
+/// keeps those two levels. A 400 for a level that isn't one, or more than 100 lead tags.
+fn review_filter(request: &Request) -> Result<ReviewFilter, Refusal> {
+    let importances: Vec<Importance> = http::query_list_as(request, "importance")?;
+    let lead_tags: Vec<String> = http::query_list_as(request, "leadTags")?;
+    if lead_tags.len() > MAX_LEAD_TAGS {
+        return Err(Refusal::bad_request(format!(
+            "A review is filtered by at most {MAX_LEAD_TAGS} lead tags."
+        )));
+    }
+    Ok(ReviewFilter {
+        importances,
+        lead_tags,
+    })
 }
 
 /// `GET /v1/orgs/<org>/feed?kind=&leads=&importance=&search=&from=&limit=`: a page of
@@ -593,30 +628,29 @@ pub async fn cards(org: &str, request: &mut Request, call: &Call<'_>) -> Result<
     Ok(http::json(200, &Cards { cards })?)
 }
 
-/// `GET /v1/orgs/<org>/review/cards?shelf=&importance=&from=&limit=`: a page of the user's review,
-/// as `review` lists it, as its cards: what took the desktop two round trips (`review`, then
-/// `activities/cards`) in one.
+/// `GET /v1/orgs/<org>/review/cards?shelf=&importance=&leadTags=&from=&limit=`: a page of the
+/// user's review, as `review` lists it, as its cards: what took the desktop two round trips
+/// (`review`, then `activities/cards`) in one.
 pub async fn review_cards(
     org: &str,
     request: &mut Request,
     call: &Call<'_>,
 ) -> Result<Response, Refusal> {
     let entered = orgs::enter(request, call, org).await?;
-    let shelf = shelf(request)?;
-    let importance: Option<Importance> = http::query_as(request, "importance")?;
-    let asked = http::page(request)?;
+    let filter = review_filter(request)?;
+    let page_asked = http::page(request)?;
     let page = call
         .db
         .activities()
-        .review(
+        .review(&ReviewAsked {
             org,
-            &entered.user,
-            shelf,
-            importance,
-            asked.from.as_deref(),
-            asked.limit,
-            call.now,
-        )
+            owner: &entered.user,
+            shelf: shelf(request)?,
+            filter: &filter,
+            from: page_asked.from.as_deref(),
+            limit: page_asked.limit,
+            now: call.now,
+        })
         .await?;
     let ids: Vec<String> = page
         .activities

@@ -196,6 +196,26 @@ pub fn query_as<T: DeserializeOwned>(request: &Request, name: &str) -> Result<Op
         .transpose()
 }
 
+/// The query parameter `name` read as a comma-separated list of `T`'s values, each as
+/// [`query_as`] reads one: `?importance=high,low` → `[High, Low]`; empty when it isn't there or
+/// holds nothing; a 400 naming it for any piece that isn't one of them (`?importance=high,huge`).
+pub fn query_list_as<T: DeserializeOwned>(
+    request: &Request,
+    name: &str,
+) -> Result<Vec<T>, Refusal> {
+    let Some(text) = query(request, name)? else {
+        return Ok(Vec::new());
+    };
+    text.split(',')
+        .map(str::trim)
+        .filter(|piece| !piece.is_empty())
+        .map(|piece| {
+            serde_json::from_value(serde_json::Value::String(piece.to_string()))
+                .map_err(|_| Refusal::bad_request(format!("`{name}` isn't one this route takes.")))
+        })
+        .collect()
+}
+
 /// A page's size when none is asked for, and the largest one asked for that is taken.
 const DEFAULT_PAGE: usize = 50;
 const MAX_PAGE: usize = 100;

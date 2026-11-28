@@ -100,7 +100,7 @@ fn lists_ones_review_most_important_first(test: &Test) {
     assert_eq!(test.by(&jane).ids(&review), ["c4", "p1", "p2", "p3"]);
     assert_eq!(
         test.by(&jane).counts(&format!("{review}/counts")),
-        json!({ "high": 2, "medium": 1, "low": 1 })
+        json!({ "high": 2, "medium": 1, "low": 1, "countByLeadTag": {} })
     );
     assert_eq!(
         test.by(&jane).ids(&format!("{review}?importance=medium")),
@@ -169,7 +169,7 @@ fn snoozes_wakes_and_settles_an_activity(test: &Test) {
     assert_eq!(
         test.by(&jane)
             .counts(&format!("/v1/orgs/{org}/review/counts?shelf=snoozed")),
-        json!({ "high": 0, "medium": 1, "low": 0 })
+        json!({ "high": 0, "medium": 1, "low": 0, "countByLeadTag": {} })
     );
 
     assert_eq!(action("wake", json!({})).status, StatusCode::OK);
@@ -403,7 +403,7 @@ fn archives_unarchives_and_deletes_an_activity(test: &Test) {
     assert_eq!(
         test.by(&jane)
             .counts(&format!("/v1/orgs/{org}/review/counts?shelf=archived")),
-        json!({ "high": 0, "medium": 1, "low": 0 })
+        json!({ "high": 0, "medium": 1, "low": 0, "countByLeadTag": {} })
     );
     assert!(test.by(&jane).ids(&feed).contains(&"p1".to_string()));
 
@@ -763,6 +763,64 @@ fn sets_an_activitys_importance_and_tags_as_its_owner(test: &Test) {
     assert_eq!(untagged.body["tags"], json!([]));
 }
 
+/// The review narrows to several levels at once, and to the leads tagged with any of some lead
+/// tags; its counts count each filter's choices under the other filter only, as a filter menu
+/// does. A level that isn't one is refused.
+fn filters_the_review_by_levels_and_lead_tags(test: &Test) {
+    let jane = test.person("jane");
+    let org = test.by(&jane).org("Acme");
+    let tagged_lead = test.by(&jane).add_lead(&org, "jane-doe");
+    let untagged_lead = test.by(&jane).add_lead(&org, "omar-ali");
+    test.by(&jane).scraped(&org, &tagged_lead, &["p1", "p2"]);
+    test.by(&jane).scraped(&org, &untagged_lead, &["p3", "p4"]);
+    test.by(&jane)
+        .write_all(&org, |link| match link.rsplit(':').next() {
+            Some("p1") | Some("p3") => Some("high"),
+            Some("p2") => Some("low"),
+            _ => None,
+        });
+    let founder = test.by(&jane).post(
+        &format!("/v1/orgs/{org}/lead-tags"),
+        json!({ "name": "Founder", "description": "Started the company they run." }),
+    );
+    let founder = text(&founder.body["id"]);
+    let tagging = test.by(&jane).put(
+        &format!("/v1/orgs/{org}/leads/{tagged_lead}/tags"),
+        json!({ "tagIds": [founder] }),
+    );
+    assert_eq!(tagging.status, StatusCode::OK, "{tagging:?}");
+    let review = format!("/v1/orgs/{org}/review");
+    // The ids a filtered review lists, sorted, as two of the same level keep no set order here.
+    let sorted_ids = |query: &str| {
+        let mut ids = test.by(&jane).ids(&format!("{review}?{query}"));
+        ids.sort();
+        ids
+    };
+
+    assert_eq!(sorted_ids("importance=high,low"), ["p1", "p2", "p3"]);
+    assert_eq!(sorted_ids(&format!("leadTags={founder}")), ["p1", "p2"]);
+    assert_eq!(
+        sorted_ids(&format!("importance=high&leadTags={founder}")),
+        ["p1"]
+    );
+    assert_eq!(
+        test.by(&jane)
+            .counts(&format!("{review}/counts?leadTags={founder}")),
+        json!({ "high": 1, "medium": 0, "low": 1, "countByLeadTag": { founder.as_str(): 2 } })
+    );
+    assert_eq!(
+        test.by(&jane)
+            .counts(&format!("{review}/counts?importance=high")),
+        json!({ "high": 2, "medium": 1, "low": 1, "countByLeadTag": { founder.as_str(): 1 } })
+    );
+    assert_eq!(
+        test.by(&jane)
+            .get(&format!("{review}?importance=huge"))
+            .status,
+        StatusCode::BAD_REQUEST
+    );
+}
+
 fn main() {
     support::people::run(
         5,
@@ -780,6 +838,7 @@ fn main() {
             keeps_an_activity_to_its_leads_owner,
             shows_activities_as_cards_in_the_order_asked,
             sets_an_activitys_importance_and_tags_as_its_owner,
+            filters_the_review_by_levels_and_lead_tags,
         ],
     );
 }
