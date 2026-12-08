@@ -121,3 +121,5 @@ The installers are not code signed: our users are few and allow the app once by 
 
 Working agreements (commits, code style, dependencies) are in [AGENTS.md](AGENTS.md); the
 design system is in [DESIGN.md](DESIGN.md).
+
+![](https://ahmedghait.com/api/visit/xsocial)
